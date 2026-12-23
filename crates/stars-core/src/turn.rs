@@ -824,69 +824,6 @@ pub fn generate_turn_with_orders(
         report.skipped.retain(|s| *s != SkippedStep::RandomEvents);
     }
 
-    // --- DoOrders(1) -> DoBattles: fleets that have come to share a place
-    // with an enemy fight, before anything lands or unloads.
-    report.battles = crate::combat::do_battles(state, rng);
-    // --- DoBombing, straight after the battles: the bombers in orbit of an
-    // enemy planet with no starbase left.
-    report.bombings = crate::bombing::do_bombing(state, rng);
-
-    // --- SatisfyOrders after movement: the tasks a fleet performs on arrival.
-    // A task is consumed when it executes, which is why every waypoint in a
-    // saved game that has already been reached reads 0.
-    for pass in [3u8, 4] {
-        let (done, drops) =
-            crate::orders::execute_tasks_pass(state, pass, &moved_this_turn, rng, &mut recycled);
-        report.tasks_done.extend(done);
-        let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
-        report.colonised.extend(settled);
-    }
-
-    // --- DoOrders(1) -> DoThingInteractions(1): a fleet that has come to rest
-    // on the Mystery Trader trades with it, and a computer player with a
-    // starbase planet near one trades without sending anything. It happens
-    // here, after movement and before the second pass of orders, which is why
-    // a fleet cannot both trade and carry out a task in the same year: the
-    // Trader keeps the fleet.
-    let (trades, ai_trades) = trade_with_trader(state, rng);
-    report.trades = trades;
-    report.ai_trades = ai_trades;
-
-    // --- SatisfyOrders(3): laying mines. A fleet ordered to lay does so where
-    // it now is, into its own field if one reaches that far.
-    for index in 0..state.fleets.len() {
-        let key = (state.fleets[index].owner, state.fleets[index].id);
-        let laid = lay_mines_for_fleet(state, index, moved_this_turn.contains(&key));
-        let id = state.fleets[index].id;
-        let owner = usize::try_from(state.fleets[index].owner).ok();
-        let total: i32 = laid.iter().map(|(_, mines)| mines).sum();
-        for (kind, mines) in laid {
-            report.mines_laid.push((id, kind, mines));
-        }
-        if let (Some(player), true) = (owner, total > 0) {
-            let mut params = vec![i16::try_from(id).unwrap_or(0)];
-            params.extend_from_slice(&crate::message::Message::long(total));
-            state.messages.push(crate::message::Message {
-                player,
-                id: crate::message::id::MINES_LAID,
-                object: crate::message::fleet_object(id),
-                params,
-            });
-        }
-    }
-
-    // --- SatisfyOrders(3): remote mining. A fleet that stayed put all turn
-    // over an unowned planet, carrying mining robots and ordered to mine, digs
-    // as `CMineFromLpfl` mines would and leaves the minerals on the surface.
-    for index in 0..state.fleets.len() {
-        let key = (state.fleets[index].owner, state.fleets[index].id);
-        let Some(mined) = remote_mine_for_fleet(state, index, rng, moved_this_turn.contains(&key))
-        else {
-            continue;
-        };
-        report.remote_mined.push(mined);
-    }
-
     // --- MoveThings(1): a packet thrown this year covers half a year, and
     // decays for it; and the wormholes think about moving.
     report.packets_landed.extend(move_packets(state, true, rng));
@@ -895,6 +832,40 @@ pub fn generate_turn_with_orders(
     // --- FuelFleets: a fleet in orbit of a starbase with a dock — its own
     // or a friend's — leaves the year with a full tank.
     fuel_fleets(state);
+
+    // --- DoOrders(1) -> DoBattles: fleets that have come to share a place
+    // with an enemy fight, before anything lands or unloads.
+    report.battles = crate::combat::do_battles(state, rng);
+    // --- DoBombing, straight after the battles: the bombers in orbit of an
+    // enemy planet with no starbase left.
+    report.bombings = crate::bombing::do_bombing(state, rng);
+
+    // --- DoOrders(1) -> DoThingInteractions(1): a fleet that has come to rest
+    // on the Mystery Trader trades with it, and a computer player with a
+    // starbase planet near one trades without sending anything. It happens
+    // here, after movement and before the arrival tasks, which is why a fleet
+    // cannot both trade and carry out a task in the same year: the Trader
+    // keeps the fleet.
+    let (trades, ai_trades) = trade_with_trader(state, rng);
+    report.trades = trades;
+    report.ai_trades = ai_trades;
+
+    // --- DoOrders(1) -> SatisfyOrders(3), DropColonists, SatisfyOrders(4):
+    // the tasks a fleet performs on arrival. A task is consumed when it
+    // executes, which is why every waypoint in a saved game that has already
+    // been reached reads 0. Laying mines and remote mining are tasks of the
+    // first of the two passes.
+    for pass in [3u8, 4] {
+        let (done, drops) =
+            crate::orders::execute_tasks_pass(state, pass, &moved_this_turn, rng, &mut recycled);
+        report.tasks_done.extend(done);
+        if pass == 3 {
+            lay_mines(state, &moved_this_turn, &mut report);
+            remote_mine(state, &moved_this_turn, rng, &mut report);
+        }
+        let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
+        report.colonised.extend(settled);
+    }
 
     // --- SweepForMines, which the original runs late, after the second pass
     // of orders: everything armed with beams clears what it is sitting in.
@@ -917,15 +888,6 @@ pub fn generate_turn_with_orders(
         }
     }
     heal_ships(state, &no_heal, &attacked_planets, &moved_this_turn);
-
-    // --- UpdatePlayerScores, which the original runs near the end of the
-    // year, once everything that could change a score has happened.
-    report.scores = crate::score::scores(state);
-    mark_the_dead(state, &report.scores);
-    let (met, winners) = crate::victory::resolve(state, &report.scores);
-    report.victory = met;
-    report.winners = winners;
-    declare_the_winners(state, &report.scores, &report.winners);
 
     // --- Patrol: every patrolling fleet looks for something to intercept.
     // The original does this as it writes each player's file, after
@@ -1030,6 +992,15 @@ pub fn generate_turn_with_orders(
     // inhabited planet next year.
     update_guesses(state, rng);
 
+    // --- UpdatePlayerScores, which the original runs near the end of the
+    // year, once everything that could change a score has happened.
+    report.scores = crate::score::scores(state);
+    mark_the_dead(state, &report.scores);
+    let (met, winners) = crate::victory::resolve(state, &report.scores);
+    report.victory = met;
+    report.winners = winners;
+    declare_the_winners(state, &report.scores, &report.winners);
+
     state.turn += 1;
     report.year = state.year();
     // The scoreboard is stamped with the year just finished, so it is filled
@@ -1041,6 +1012,55 @@ pub fn generate_turn_with_orders(
     // the objects themselves.
     report.patrols = detect_things(state, rng);
     report
+}
+
+/// Laying mines, a task of `SatisfyOrders` on its third pass: a fleet ordered
+/// to lay does so where it now is, into its own field if one reaches that far.
+fn lay_mines(
+    state: &mut GameState,
+    moved_this_turn: &std::collections::BTreeSet<(i16, u16)>,
+    report: &mut TurnReport,
+) {
+    for index in 0..state.fleets.len() {
+        let key = (state.fleets[index].owner, state.fleets[index].id);
+        let laid = lay_mines_for_fleet(state, index, moved_this_turn.contains(&key));
+        let id = state.fleets[index].id;
+        let owner = usize::try_from(state.fleets[index].owner).ok();
+        let total: i32 = laid.iter().map(|(_, mines)| mines).sum();
+        for (kind, mines) in laid {
+            report.mines_laid.push((id, kind, mines));
+        }
+        if let (Some(player), true) = (owner, total > 0) {
+            let mut params = vec![i16::try_from(id).unwrap_or(0)];
+            params.extend_from_slice(&crate::message::Message::long(total));
+            state.messages.push(crate::message::Message {
+                player,
+                id: crate::message::id::MINES_LAID,
+                object: crate::message::fleet_object(id),
+                params,
+            });
+        }
+    }
+}
+
+/// Remote mining, a task of `SatisfyOrders` on its third pass: a fleet that
+/// stayed put all turn over an unowned planet, carrying mining robots and
+/// ordered to mine, digs as `CMineFromLpfl` mines would and leaves the
+/// minerals on the surface.
+fn remote_mine(
+    state: &mut GameState,
+    moved_this_turn: &std::collections::BTreeSet<(i16, u16)>,
+    rng: &mut Rng,
+    report: &mut TurnReport,
+) {
+    for index in 0..state.fleets.len() {
+        let key = (state.fleets[index].owner, state.fleets[index].id);
+        let Some(mined) = remote_mine_for_fleet(state, index, rng, moved_this_turn.contains(&key))
+        else {
+            continue;
+        };
+        report.remote_mined.push(mined);
+    }
 }
 
 /// The look each player's orders get as their file is written

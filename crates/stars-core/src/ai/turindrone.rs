@@ -839,7 +839,7 @@ pub(crate) fn colony_design(state: &GameState, player: usize) -> Option<u8> {
     };
     designs
         .get(usize::from(COLONY_SLOT))
-        .is_some_and(&has_module)
+        .is_some_and(has_module)
         .then_some(COLONY_SLOT)
 }
 

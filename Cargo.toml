@@ -11,7 +11,6 @@ repository = "https://github.com/Mach1212/stars-1996"
 authors = ["Maciej Pruchnik", "Stars-re contributors"]
 
 [workspace.dependencies]
-stars-core = { path = "crates/stars-core" }
 stars-formats = { path = "crates/stars-formats" }
 serde_json = "1"
 thiserror = "1"

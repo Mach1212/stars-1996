@@ -280,9 +280,9 @@ impl PlanetRecord {
             // skip over those bytes; the concentration itself follows.
             let bitmask = *data.get(4)?;
             index = 5;
-            for mineral in 0..3 {
+            for (mineral, level) in record.min_level.iter_mut().enumerate() {
                 if (bitmask >> (2 * mineral)) & 0x03 == 1 {
-                    record.min_level[mineral] = *data.get(index)?;
+                    *level = *data.get(index)?;
                     index += 1;
                 }
             }

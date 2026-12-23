@@ -426,26 +426,27 @@ pub fn auto_terraform(
     }
     let mut moved = false;
 
-    // The drift, on the original environment.
+    // The drift, on the original environment, which is today's on a planet
+    // nobody has terraformed.
     let v = usize::from(rng.random(3).unsigned_abs());
-    if let Some(orig) = planet.env_orig.as_mut() {
-        // An immune variable stores -1 as its ideal, which the routine skips.
-        // Written as one chain so the generator is stepped in the original's
-        // order: Random(10) is only rolled once the variable qualifies, and
-        // Random(1000) only when the population does not already settle it.
-        if v < VARIABLES
-            && !race.is_immune(v)
-            && orig[v] != race.env_center[v]
-            && rng.random(10) == 0
-            && (planet.pop >= DRIFT_CERTAIN_POP || i32::from(rng.random(1000)) < planet.pop)
-        {
-            if race.env_center[v] < orig[v] {
-                orig[v] -= 1;
-            } else {
-                orig[v] += 1;
-            }
-            moved = true;
+    let mut orig = planet.env_orig.unwrap_or(planet.env);
+    // An immune variable stores -1 as its ideal, which the routine skips.
+    // Written as one chain so the generator is stepped in the original's
+    // order: Random(10) is only rolled once the variable qualifies, and
+    // Random(1000) only when the population does not already settle it.
+    if v < VARIABLES
+        && !race.is_immune(v)
+        && orig[v] != race.env_center[v]
+        && rng.random(10) == 0
+        && (planet.pop >= DRIFT_CERTAIN_POP || i32::from(rng.random(1000)) < planet.pop)
+    {
+        if race.env_center[v] < orig[v] {
+            orig[v] -= 1;
+        } else {
+            orig[v] += 1;
         }
+        planet.env_orig = Some(orig);
+        moved = true;
     }
 
     // The terraforming, all the way to the reachable bound.

@@ -64,6 +64,12 @@ fn generate(folder: &Path, base: &str, seed: u32) -> Result<Vec<u8>, Failure> {
         });
         std::fs::write(path, lines)?;
     }
+    for battle in &report.battles {
+        println!(
+            "battle at {:?} of players {:?}",
+            battle.record.planet, battle.record.player_mask
+        );
+    }
     if !report.skipped.is_empty() {
         println!("the port says it skipped {:?}", report.skipped);
     }
