@@ -1,0 +1,10 @@
+/target/
+/dist/
+.env
+
+# The original game is not ours to publish.
+*.exe
+*.EXE
+*.hlp
+*.HLP
+STARS.INI
