@@ -1,5 +1,6 @@
 /target/
 /dist/
+/fixtures/
 .env
 
 # The original game is not ours to publish.

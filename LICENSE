@@ -1,6 +1,8 @@
 MIT License
 
 Copyright (c) 2026 Mach1212
+Copyright (c) 2026 Stars-re contributors (crates/stars-formats, crates/stars-core
+and docs began as https://github.com/dparnell/stars-like-rust at a6ec159)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

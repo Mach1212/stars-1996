@@ -6,27 +6,41 @@ Stars! is a turn-based space strategy game for Windows 3.1, from 1996. This is a
 that runs in the web browser as WebAssembly, without an emulator, and with multiplayer over a server
 instead of files sent by email.
 
-**It is not playable yet.** What works so far is the ground to build it on: the original running where a
-program can drive it, and its turn generation as a reference to check the new engine against.
+**It is not playable yet.** The engine generates turns, and is being corrected until they are the ones the
+original generates.
 
 ## What is here
 
 | Path | What it is |
 |---|---|
+| `crates/stars-core/` | the engine: a game's state, its turns and its computer players |
+| `crates/stars-formats/` | reads and writes the original's files |
+| `docs/` | how the original works: its formulas, files and screens |
 | `notes/specs/` | what the game, its multiplayer and its hosting should be |
 | `tools/reference/` | runs the original, to compare the rebuild with |
+
+The tests read saved games that are fetched separately:
+
+```sh
+tools/fetch-fixtures.sh
+cargo test --workspace
+```
 
 ## Comparing with the original
 
 The original is not in this repository. The tools need a folder with your own copy of `STARS.exe`,
 release 2.60i (SHA-256 `5770dade2db0e11918631d5c128c0bf7ab48e371f7b2267a4ff02531bb8e198e`).
 
-**Its turns.** `oracle` runs the original's own machine code without its interface. The same game and the
-same seed always give the same turn:
+**Its turns.** `oracle` runs the original's own machine code without its interface: first the computer
+players' orders, then the turn. The same game and the same seed always give the same files, and
+`compare_turn` generates the turn with the engine and lists every record that differs:
 
 ```sh
 tools/reference/build-oracle.sh /tmp/oracle
-/tmp/oracle/build/oracle STARS.exe <game folder> <BASE> <turns> <seed>
+/tmp/oracle/build/oracle STARS.exe <game folder> <BASE> orders <seed>
+cp -r <game folder> <after>
+/tmp/oracle/build/oracle STARS.exe <after> <BASE> turn <seed>
+cargo run --release -p stars-core --features trace --example compare_turn <game folder> <after> <BASE> <seed>
 ```
 
 **Its interface.** `original.sh` starts it in Windows for Workgroups 3.11 in DOSBox-X, on a display of its
@@ -41,4 +55,7 @@ tools/reference/original.sh stop
 
 ## License
 
-The code is under the [MIT license](LICENSE). Stars! itself, its art and its texts belong to their owners.
+The code is under the [MIT license](LICENSE). The engine, the file formats and `docs/` began as
+[stars-like-rust](https://github.com/dparnell/stars-like-rust), and the reference tools run on the harness
+of [stars-decomp](https://github.com/recompgames/stars-decomp). Stars! itself, its art and its texts belong
+to their owners.

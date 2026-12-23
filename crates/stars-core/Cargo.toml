@@ -1,0 +1,26 @@
+[package]
+name = "stars-core"
+description = "Deterministic Stars! game model and simulation (universe, planets, fleets, races, tech, production, movement, scanning, combat, research, RNG) plus turn processing and AI. No I/O, rendering, or platform code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# Keeps every random number asked for, to line them up with the original's.
+trace = []
+
+[dependencies]
+stars-formats.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# Test-only: the golden vectors under docs/vectors/ are JSON so that they stay
+# readable next to the specs. The library itself has no serialization deps.
+serde_json.workspace = true
+
+[[example]]
+name = "compare_turn"
+required-features = ["trace"]
