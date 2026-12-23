@@ -1297,10 +1297,7 @@ pub(crate) fn find_buddy_and_join_up(
     }
     let (at, word) = {
         let b = &state.fleets[buddy];
-        (
-            b.position,
-            (u16::try_from(b.owner).unwrap_or(0) << 9) | (b.id & 0x1ff),
-        )
+        (b.position, b.word())
     };
     let fleet = &mut state.fleets[index];
     fleet.waypoints.truncate(1);
@@ -1376,7 +1373,7 @@ pub(crate) fn target_attack(
             if bands && computer {
                 continue;
             }
-            let word = (u16::try_from(other.owner).unwrap_or(0) << 9) | (other.id & 0x1ff);
+            let word = other.word();
             let already = chased_by(state, word);
             if already > 0 && rng.random(3) == 0 {
                 continue;

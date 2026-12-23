@@ -50,9 +50,9 @@ enum End {
 /// owner in the four under those and the number in the low nine
 /// (`FLookupOrbitingXfer`, `1038:24fa`, copies it into the `XFER`).
 #[must_use]
-pub fn packet_word(packet: &crate::packet::Packet) -> u16 {
-    let owner = u16::try_from(packet.owner.max(0)).unwrap_or(0) & 0x0f;
-    (1 << 13) | (owner << 9) | (packet.id & 0x1ff)
+pub fn packet_word(owner: i16, id: u16) -> u16 {
+    let owner = u16::try_from(owner.max(0)).unwrap_or(0) & 0x0f;
+    (1 << 13) | (owner << 9) | (id & 0x1ff)
 }
 
 /// How much a packet can hold: `ChgCargo` (`1050:6034`) caps a thing's
@@ -91,7 +91,7 @@ fn resolve(state: &GameState, class: Option<GrobjClass>, id: u16) -> Option<End>
             state
                 .packets
                 .iter()
-                .position(|p| packet_word(p) == id)
+                .position(|p| packet_word(p.owner, p.id) == id)
                 .map(End::Packet)
         }
         // A jettison has no destination: the cargo left the source and went
@@ -1298,7 +1298,7 @@ mod tests {
             include: true,
             turn: 0,
         }];
-        let word = packet_word(&state.packets[0]);
+        let word = packet_word(state.packets[0].owner, state.packets[0].id);
         assert_eq!(word, (1 << 13) | 7);
 
         // The client clamps its asking to what the packet has, as it does

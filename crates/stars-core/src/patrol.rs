@@ -244,9 +244,7 @@ pub fn patrol_for(
         if found_unmarked {
             taken.push(target);
         }
-        let (position, id) = (state.fleets[target].position, state.fleets[target].id);
-        // A waypoint names a fleet by its owner and number together.
-        let word = (u16::try_from(state.fleets[target].owner).unwrap_or(0) << 9) | (id & 0x1ff);
+        let (position, word) = (state.fleets[target].position, state.fleets[target].word());
         let warp = state.fleets[index].warp.unwrap_or(0);
         let fleet = &mut state.fleets[index];
         fleet.waypoints.insert(
@@ -261,7 +259,7 @@ pub fn patrol_for(
                 task_data: Vec::new(),
             },
         );
-        ordered.push((fleet.id, id));
+        ordered.push((fleet.id, word & 0x1ff));
     }
     ordered
 }

@@ -43,7 +43,7 @@
 //! | 0 | 1 | `itok` | the token acting |
 //! | 1 | 1 | `brcDest` | destination square, `y << 4 \| x`; `0xFF` means the token left the battle |
 //! | 2 | 2 | `ctok` | **number of `KILL` records that follow** |
-//! | 4 | 2 | `iRound:4, dzDis:4, itokAttack:8` | round, range, and target token |
+//! | 4 | 2 | `iRound:4, dzDis:4, itokAttack:8` | round, disengage countdown, and target token |
 //!
 //! Records are walked by advancing `6 + ctok * 8` bytes at a time until
 //! `cbData` is reached (`CBattleKills` in the original does exactly this).
@@ -212,6 +212,13 @@ impl BattleToken {
         ((self.tactics >> 12) & 0x0f) as u8
     }
 
+    /// Moves it makes before it leaves the battle, while it disengages
+    /// (`dzDis`).
+    #[must_use]
+    pub fn disengage(self) -> u8 {
+        ((self.flags >> 5) & 0x1f) as u8
+    }
+
     /// Squares of movement still available this round (`dMovesLeft`).
     #[must_use]
     pub fn moves_left(self) -> u8 {
@@ -243,7 +250,7 @@ pub const BRC_DEPARTED: u8 = 0xff;
 /// The game has two, and the binary's own debug symbols name both: `BTLREC`
 /// and `BTLREC26`. They are the same six bytes but divide the middle word
 /// differently, so a record read with the wrong one parses into nonsense —
-/// impossible target ids, shots at absurd ranges, tokens crossing the board in
+/// impossible target ids, tokens crossing the board in
 /// a single round.
 ///
 /// Which applies is decided by the **file version**, not by anything in the
@@ -253,7 +260,7 @@ pub const BRC_DEPARTED: u8 = 0xff;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionLayout {
     /// `BTLREC`: `itok`, `brcDest`, `ctok` as a 16-bit count, then the packed
-    /// round/range/target word.
+    /// round/disengage/target word.
     Modern,
     /// `BTLREC26`: `itok`, `brcDest`, `itokAttack`, `ctok` as a *byte*, then
     /// the round word. The attacked token has its own byte here rather than
@@ -290,8 +297,9 @@ pub struct BattleAction {
     pub destination: Option<Square>,
     /// Battle round, 0..=15.
     pub round: u8,
-    /// Range to the target, in squares.
-    pub range: u8,
+    /// The low four bits of the moves the token had left before it leaves the
+    /// battle (`dzDis`), which only counts down while it disengages.
+    pub disengage: u8,
     /// The token being attacked.
     pub target: u8,
     /// Damage dealt by this action.
@@ -423,7 +431,7 @@ impl BattleRecord {
                 token: *data.get(at)?,
                 destination: (brc_dest != BRC_DEPARTED).then(|| Square::from_brc(brc_dest)),
                 round: (packed & 0x0f) as u8,
-                range: ((packed >> 4) & 0x0f) as u8,
+                disengage: ((packed >> 4) & 0x0f) as u8,
                 target: packed_target.unwrap_or((packed >> 8) as u8),
                 kills,
             });
@@ -491,7 +499,7 @@ impl BattleRecord {
                     .to_le_bytes(),
             );
             let packed = u16::from(a.round & 0x0f)
-                | (u16::from(a.range & 0x0f) << 4)
+                | (u16::from(a.disengage & 0x0f) << 4)
                 | (u16::from(a.target) << 8);
             out.extend_from_slice(&packed.to_le_bytes());
             for k in &a.kills {
@@ -661,7 +669,7 @@ mod encode_tests {
                     token: 0,
                     destination: Some(Square { x: 2, y: 4 }),
                     round: 0,
-                    range: 0,
+                    disengage: 0,
                     target: 0,
                     kills: Vec::new(),
                 },
@@ -669,7 +677,7 @@ mod encode_tests {
                     token: 0,
                     destination: Some(Square { x: 2, y: 4 }),
                     round: 1,
-                    range: 3,
+                    disengage: 3,
                     target: 1,
                     kills: vec![Kill {
                         token: 1,
@@ -683,7 +691,7 @@ mod encode_tests {
                     token: 1,
                     destination: None,
                     round: 2,
-                    range: 0,
+                    disengage: 0,
                     target: 0,
                     kills: Vec::new(),
                 },

@@ -425,70 +425,6 @@ pub fn torpedo_split(
     chosen
 }
 
-/// Damage a stack of ships takes, and what survives.
-///
-/// Shields **overlap across the whole token**: twenty scouts with 20 shield
-/// points each present a single 400-point pool that must be stripped before
-/// any armour is touched. Beam weapons are stopped by that pool; torpedoes
-/// damage shields and armour together (`MANUAL.PDF` p. 23-2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StackDamage {
-    /// Shield points remaining.
-    pub shields: i32,
-    /// Ships destroyed.
-    pub ships_killed: i32,
-    /// Damage carried by the surviving, partly-damaged ships.
-    pub armour_damage: i32,
-}
-
-/// Apply beam damage to a token.
-///
-/// Beams strip the shared shield pool first and only then bite into armour.
-/// Damage that would overkill the token spills over to other tokens in the
-/// same square, which the caller handles; the leftover is returned as
-/// `overflow`.
-#[must_use]
-pub fn apply_beam_damage(
-    damage: i32,
-    shields: i32,
-    ships: i32,
-    armour_per_ship: i32,
-    existing_armour_damage: i32,
-) -> (StackDamage, i32) {
-    let absorbed = damage.min(shields.max(0));
-    let mut remaining = damage - absorbed;
-    let shields_left = (shields - absorbed).max(0);
-
-    if remaining <= 0 || ships <= 0 || armour_per_ship <= 0 {
-        return (
-            StackDamage {
-                shields: shields_left,
-                ships_killed: 0,
-                armour_damage: existing_armour_damage,
-            },
-            0,
-        );
-    }
-
-    // Damage already carried counts toward killing the first ship.
-    let total_armour = armour_per_ship * ships - existing_armour_damage;
-    let spent = remaining.min(total_armour);
-    remaining -= spent;
-
-    let inflicted = existing_armour_damage + spent;
-    let killed = (inflicted / armour_per_ship).min(ships);
-    let carried = inflicted - killed * armour_per_ship;
-
-    (
-        StackDamage {
-            shields: shields_left,
-            ships_killed: killed,
-            armour_damage: carried,
-        },
-        remaining,
-    )
-}
-
 /// Integer division rounding up, which the original spells as `(a + b - 1) / b`.
 fn ceil_div(a: i32, b: i32) -> i32 {
     if b == 0 {
@@ -532,6 +468,28 @@ pub struct Weapon {
 }
 
 impl Weapon {
+    /// What this many ships put out with it in one volley, or how many
+    /// torpedoes they launch.
+    #[must_use]
+    pub fn volley(self, ships: i32) -> i32 {
+        if self.torpedo {
+            self.count * ships
+        } else {
+            (self.dp * self.count).wrapping_mul(ships)
+        }
+    }
+
+    /// How its hits show in the recording.
+    #[must_use]
+    pub fn flags(self) -> u8 {
+        match (self.torpedo, self.missile) {
+            (true, true) => hit_flag::TORPEDO | hit_flag::MISSILE,
+            (true, false) => hit_flag::TORPEDO,
+            _ if self.dp >= 200 => hit_flag::HEAVY_BEAM,
+            _ => hit_flag::BEAM,
+        }
+    }
+
     /// Whether this weapon only damages shields.
     #[must_use]
     pub fn is_sapper(self) -> bool {
@@ -570,23 +528,26 @@ impl Weapon {
 /// enemy in range takes the whole thing rather than sharing it out.
 #[must_use]
 pub fn gattling_damage(weapon: Weapon, ships: i32, capacitor_pct: i32, deflection_pct: i32) -> i32 {
-    if weapon.torpedo {
-        return 0;
-    }
-    let mut dp = weapon.dp * weapon.count * ships;
+    let mut dp = weapon.volley(ships);
     if capacitor_pct != 0 {
-        dp = dp * capacitor_pct / 100;
+        dp = percent(dp, capacitor_pct);
     }
     if deflection_pct < 100 {
-        dp = dp * deflection_pct / 100;
+        dp = percent(dp, deflection_pct);
     }
     dp
 }
 
-/// Beam damage a stack does to a target, before shields.
+/// A percentage of a number, in the 32 bits the original has for it: a volley
+/// too large for them wraps round there too.
+fn percent(value: i32, pct: i32) -> i32 {
+    value.wrapping_mul(pct) / 100
+}
+
+/// Beam damage a volley ([`Weapon::volley`]) does to a target, before shields.
 ///
-/// The order matters, because each step truncates. `FAttack` computes the base
-/// as `weapon dp x launchers x ships` **first**, then applies:
+/// The order matters, because each step truncates. `FAttack` takes the whole
+/// volley and then applies:
 ///
 /// 1. the attacker's **capacitor**, scaling up;
 /// 2. the target's **beam deflection**, scaling down;
@@ -598,24 +559,20 @@ pub fn gattling_damage(weapon: Weapon, ships: i32, capacitor_pct: i32, deflectio
 #[must_use]
 pub fn beam_damage(
     weapon: Weapon,
-    ships: i32,
+    volley: i32,
     range: i32,
     capacitor_pct: i32,
     beam_deflection_pct: i32,
 ) -> i32 {
-    if weapon.torpedo || range > weapon.range {
-        return 0;
-    }
-    let mut dp = weapon.dp * weapon.count * ships;
-
+    let mut dp = volley;
     if capacitor_pct != 0 {
-        dp = dp * capacitor_pct / 100;
+        dp = percent(dp, capacitor_pct);
     }
     if beam_deflection_pct < 100 {
-        dp = dp * beam_deflection_pct / 100;
+        dp = percent(dp, beam_deflection_pct);
     }
     if range > 0 && weapon.nominal_range > 0 {
-        dp = dp * (100 - 10 * range / weapon.nominal_range) / 100;
+        dp = percent(dp, 100 - 10 * range / weapon.nominal_range);
     }
     dp
 }
@@ -664,6 +621,42 @@ pub struct TokenState {
     pub damage: Damage,
 }
 
+/// What strikes a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Strike {
+    /// Damage that has to get through the shields first.
+    pub damage: i32,
+    /// Damage that goes to the armour whatever the shields hold: the other
+    /// half of what torpedoes do.
+    pub to_armour: i32,
+    /// Whether it takes down shields and nothing else.
+    pub shields_only: bool,
+    /// The most ships it can destroy: a torpedo destroys no more than one.
+    pub most_kills: i32,
+}
+
+impl Strike {
+    /// A beam's.
+    #[must_use]
+    pub fn beam(damage: i32) -> Self {
+        Self {
+            damage,
+            to_armour: 0,
+            shields_only: false,
+            most_kills: i32::MAX,
+        }
+    }
+
+    /// One that stops at the shields: a sapper's, or torpedoes that missed.
+    #[must_use]
+    pub fn on_shields(damage: i32) -> Self {
+        Self {
+            shields_only: true,
+            ..Self::beam(damage)
+        }
+    }
+}
+
 /// What one attack did to a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttackResult {
@@ -673,119 +666,128 @@ pub struct AttackResult {
     pub ships_killed: i32,
     /// The token afterwards.
     pub after: TokenState,
-    /// Damage left over, which spills onto other tokens in the same square.
+    /// Damage left over, which the attacker turns on its next target.
     pub overflow: i32,
+    /// Whether it got through to the armour.
+    pub reached_armour: bool,
 }
 
-/// Apply damage to a token, exactly as `FDamageTok` does.
+/// Apply damage to a token (`FDamageTok`, `30:5234` in 2.60i).
 ///
-/// Shields pool across the whole stack and are stripped first — beam damage
-/// cannot touch armour until they are gone. What remains kills ships one at a
-/// time, and **already-damaged ships die first** because they cost less to
-/// finish off. Whatever is left after that is spread over the survivors as
-/// fresh damage.
+/// Shields pool across the whole stack and are stripped first. What gets
+/// through kills ships one at a time, and **already-damaged ships die first**
+/// because they cost less to finish off. Whatever is left after that is spread
+/// over the survivors as fresh damage.
 ///
-/// `shields_only` marks a sapper, which strips shields and stops.
+/// A starbase is one hull whose damage only adds up, by at least a five
+/// hundredth of its armour a hit.
+///
+/// `None` is a strike on shields that are already down, which does nothing.
 #[must_use]
-pub fn apply_damage(state: TokenState, damage: i32, shields_only: bool) -> AttackResult {
-    let mut token = state;
-    let mut dp = damage.max(0);
-
-    // --- shields, pooled across the stack
+pub fn apply_damage(state: TokenState, strike: Strike, starbase: bool) -> Option<AttackResult> {
+    let mut after = state;
+    let mut dp = strike.damage;
     let mut shield_damage = 0;
-    if token.shields > 0 && token.ships > 0 {
-        let pool = token.shields * token.ships;
-        if dp < pool {
-            shield_damage = dp;
-            token.shields = (pool - dp) / token.ships;
-            dp = 0;
-        } else {
-            shield_damage = pool;
-            dp -= pool;
-            token.shields = 0;
-        }
+    if state.shields != 0 {
+        let pool = state.shields.wrapping_mul(state.ships);
+        shield_damage = dp.min(pool);
+        after.shields = (pool - shield_damage) / state.ships;
+        dp -= shield_damage;
+    } else if strike.shields_only {
+        return None;
     }
-
-    if shields_only || dp == 0 || token.ships == 0 || token.armor <= 0 {
-        return AttackResult {
+    if (dp == 0 || strike.shields_only) && strike.to_armour == 0 {
+        return Some(AttackResult {
             shield_damage,
             ships_killed: 0,
-            after: token,
-            overflow: if shields_only { 0 } else { dp },
+            after,
+            overflow: dp,
+            reached_armour: false,
+        });
+    }
+    dp += strike.to_armour;
+
+    let armor = state.armor;
+    let already = state.damage.pct_damage;
+    if starbase {
+        dp += armor.wrapping_mul(already) / 500;
+        let dies = dp >= armor;
+        let pct_damage = match dp.wrapping_mul(500) / armor {
+            _ if dies => 500,
+            same if same == already => same + 1,
+            more => more,
         };
+        after.ships = i32::from(!dies);
+        after.damage = Damage {
+            pct_ships: 100,
+            pct_damage,
+        };
+        return Some(AttackResult {
+            shield_damage,
+            ships_killed: i32::from(dies),
+            after,
+            overflow: 0,
+            reached_armour: true,
+        });
     }
 
-    // --- armour
-    let ships_before = token.ships;
-    let armor = token.armor;
-
-    // How many ships are already damaged, and by how much each.
-    let (damaged_before, carried) = if token.damage.pct_damage == 0 {
+    // How many ships are damaged already, and by how much each.
+    let (damaged, carried) = if already == 0 {
         (0, 0)
     } else {
         (
-            (ships_before * token.damage.pct_ships / 100).max(1),
-            (armor * token.damage.pct_damage / 500).max(1),
+            (state.ships * state.damage.pct_ships / 100).max(1),
+            (armor.wrapping_mul(already) / 500).max(1),
         )
     };
-
-    let mut ships = ships_before;
-    let mut damaged = damaged_before;
-
-    // Damaged ships die first: they only need finishing off.
-    if damaged_before != 0 {
-        let cost = armor - carried;
-        let mut left = damaged_before;
-        while cost <= dp && left != 0 {
-            dp -= cost;
-            left -= 1;
+    let mut kills_left = strike.most_kills;
+    let mut destroy = |ships: &mut i32, armor: i32| {
+        while dp >= armor && *ships != 0 && kills_left != 0 {
+            dp -= armor;
+            *ships -= 1;
+            kills_left -= 1;
         }
-        damaged = left;
-        ships = left + (ships_before - damaged_before);
+    };
+    let mut still_damaged = damaged;
+    destroy(&mut still_damaged, armor - carried);
+    let mut ships = still_damaged + state.ships - damaged;
+    destroy(&mut ships, armor);
+    if kills_left <= 0 {
+        dp = 0;
     }
 
-    // Then undamaged ships, at the design's full armour each.
-    while armor <= dp && ships != 0 {
-        dp -= armor;
-        ships -= 1;
-    }
-
-    // Whatever is left becomes damage spread over the survivors.
-    let after_damage = if dp == 0 || ships == 0 {
-        if damaged == 0 {
-            Damage::default()
-        } else {
-            Damage {
-                pct_ships: ceil_div(damaged * 100, ships.max(1)),
-                pct_damage: token.damage.pct_damage,
+    if ships != 0 {
+        let damage = if dp != 0 {
+            if still_damaged != 0 {
+                dp += carried * still_damaged + ships - 1;
             }
-        }
-    } else {
-        let mut spread = dp;
-        if damaged != 0 {
-            spread += armor * damaged + (ships - 1);
-        }
-        spread = (spread / ships).max(1);
-        Damage {
-            pct_ships: 100,
-            pct_damage: ceil_div(spread * 500, armor).clamp(1, 499),
-        }
-    };
-
-    let killed = ships_before - ships;
-    token.ships = ships;
-    token.damage = if ships == 0 {
-        Damage::default()
-    } else {
-        after_damage
-    };
-
-    AttackResult {
-        shield_damage,
-        ships_killed: killed,
-        after: token,
-        overflow: if ships == 0 { dp } else { 0 },
+            let each = (dp / ships).max(1);
+            Damage {
+                pct_ships: 100,
+                pct_damage: ceil_div(each.wrapping_mul(500), armor).max(1),
+            }
+        } else if still_damaged != 0 {
+            Damage {
+                pct_ships: ceil_div(still_damaged * 100, ships),
+                pct_damage: already,
+            }
+        } else {
+            Damage::default()
+        };
+        after.damage = Damage {
+            pct_damage: damage.pct_damage.min(499),
+            ..damage
+        };
+        dp = 0;
     }
+    after.ships = ships;
+    Some(AttackResult {
+        shield_damage,
+        ships_killed: state.ships - ships,
+        after,
+        overflow: (dp - strike.to_armour).max(0),
+        reached_armour: true,
+    })
 }
 
 /// The highest firing initiative the game tracks.
@@ -822,6 +824,9 @@ pub struct CombatToken {
     /// Squares of movement still available this round, which decides whether
     /// an enemy can close before the next exchange.
     pub moves_left: u8,
+    /// Moves it still makes before it leaves the battle (`dzDis`), which it
+    /// counts down as long as it disengages.
+    pub disengage: u8,
     /// The class this token belongs to, for other tokens' target filters.
     pub class: TargetClass,
     /// What this token shoots at by preference.
@@ -830,14 +835,12 @@ pub struct CombatToken {
     pub secondary_target: TargetClass,
     /// Whether it is a starbase.
     pub is_starbase: bool,
-    /// The reach of its longest useful weapon, in squares (`dxyLim`).
-    pub weapon_reach: i32,
     /// Torpedo jamming, as a percentage.
     pub pct_jam: i32,
     /// Battle-computer accuracy bonus, as a percentage.
     pub pct_computer: i32,
     /// The stack's mass, which sets its place in the movement order —
-    /// heaviest moves first. See [`move_round`].
+    /// heaviest moves first. See [`jittered_mass`].
     pub mass: i32,
     /// The movement order's jitter (`TOK.dwt`): `Random(15)`, drawn when
     /// the token is built (`SpdOfShip`) and again for every active token
@@ -861,202 +864,329 @@ impl CombatToken {
         other.player != self.player && self.enemies & (1u16 << (other.player & 15)) != 0
     }
 
+    /// Take a strike, as the token of this number. What it did, and the damage
+    /// left over.
+    ///
+    /// A ship whose plan is to disengage if challenged does so from the first
+    /// damage to its armour on.
+    fn take(&mut self, number: usize, strike: Strike, mut flags: u8) -> Option<(Hit, i32)> {
+        let result = apply_damage(self.state, strike, self.is_starbase)?;
+        self.state = result.after;
+        self.active &= self.state.ships > 0;
+        if result.reached_armour {
+            if !self.is_starbase && self.tactic == Tactic::DisengageIfChallenged {
+                self.tactic = Tactic::Disengage;
+                self.disengage = DISENGAGE_MOVES;
+            }
+        } else if flags & hit_flag::TORPEDO != 0 {
+            flags |= hit_flag::NO_HIT | hit_flag::DEFLECTED;
+        }
+        let hit = Hit {
+            target: number,
+            flags,
+            shield_damage: result.shield_damage,
+            ships_killed: result.ships_killed,
+            damage_after: self.state.damage,
+        };
+        Some((hit, result.overflow))
+    }
+
+    /// The range of its longest weapon, in squares (`dxyLim`). An unarmed
+    /// token has minus one in a field of four bits, which reads as fifteen.
+    #[must_use]
+    pub fn reach(&self) -> i32 {
+        let ranges = self.weapons.iter().map(|w| w.range);
+        ranges.max().unwrap_or(15)
+    }
+
+    /// The range of its shortest weapon (`dxyMax`), which an unarmed token has
+    /// as in [`CombatToken::reach`].
+    #[must_use]
+    pub fn shortest_reach(&self) -> i32 {
+        let ranges = self.weapons.iter().map(|w| w.range);
+        ranges.min().unwrap_or(15)
+    }
+
+    /// The initiative one of its weapons fires at.
+    #[must_use]
+    pub fn fires_at(&self, weapon: &Weapon) -> i32 {
+        (weapon.initiative + self.initiative_base).min(MAX_INITIATIVE)
+    }
+
     /// The initiative each of this token's weapons fires at.
     #[must_use]
     pub fn firing_initiatives(&self) -> Vec<i32> {
-        let mut out: Vec<i32> = self
-            .weapons
-            .iter()
-            .map(|w| (w.initiative + self.initiative_base).min(MAX_INITIATIVE))
-            .collect();
+        let mut out: Vec<i32> = self.weapons.iter().map(|w| self.fires_at(w)).collect();
         out.sort_unstable();
         out.dedup();
         out
     }
 }
 
-/// One token damaging another.
+/// How a hit shows in the recording (`KILL.grfWeapon`), which decides what the
+/// battle viewer draws.
+pub mod hit_flag {
+    /// A beam of less than 200 damage points.
+    pub const BEAM: u8 = 0x01;
+    /// A stronger beam.
+    pub const HEAVY_BEAM: u8 = 0x02;
+    /// A torpedo.
+    pub const TORPEDO: u8 = 0x04;
+    /// One of the four missiles, which are torpedoes too.
+    pub const MISSILE: u8 = 0x08;
+    /// Torpedoes the shields took whole.
+    pub const NO_HIT: u8 = 0x40;
+    /// Torpedoes that missed, or did not get through.
+    pub const DEFLECTED: u8 = 0x80;
+}
+
+/// One token taking damage from another's fire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DamageEvent {
-    /// The token that fired.
-    pub attacker: usize,
+pub struct Hit {
     /// The token that was hit.
     pub target: usize,
+    /// What hit it, from [`hit_flag`].
+    pub flags: u8,
     /// Shield points stripped.
     pub shield_damage: i32,
     /// Ships destroyed.
     pub ships_killed: i32,
-    /// The range it was fired at, in squares.
-    pub range: u8,
-    /// Whether the weapon was a torpedo.
-    pub torpedo: bool,
-    /// The target's damage word afterwards (`pctSh:7, pctDp:9`).
-    pub damage_after: u16,
+    /// The target's damage afterwards.
+    pub damage_after: Damage,
 }
 
-/// How attractive a token is as a target for a beam weapon.
-///
-/// The original scores value against how much damage it would take to get
-/// through, and picks the **highest**: cost per point of work. A token that is
-/// expensive and nearly dead scores best.
+/// What one token's fire did at one initiative.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volley {
+    /// The token that fired.
+    pub attacker: usize,
+    /// The moves it had left to make its escape as it fired
+    /// ([`CombatToken::disengage`]).
+    pub disengage: u8,
+    /// Everything it hit, in order.
+    pub hits: Vec<Hit>,
+}
+
+/// How much a target is worth to a weapon: its price against the work of
+/// destroying it, so that an expensive token that is nearly dead comes first.
+/// A target worth nothing is not shot at.
 #[must_use]
-pub fn beam_target_score(target: &CombatToken, sapper: bool) -> i32 {
+pub fn target_worth(attacker: &CombatToken, weapon: Weapon, target: &CombatToken) -> i32 {
     let ships = target.state.ships;
-    if ships <= 0 {
-        return 0;
-    }
-    let mut value = target.value.saturating_mul(ships);
+    let mut value = target.value.wrapping_mul(ships);
     value = if value < 100_000 {
         value * 100
     } else {
         10_000_000
     };
+    let shields = target.state.shields * ships;
+    let armour = armour_remaining(target.state).max(1);
+
+    if weapon.torpedo {
+        let mut accuracy = weapon.accuracy;
+        if attacker.pct_computer >= target.pct_jam {
+            accuracy += (100 - accuracy) * (attacker.pct_computer - target.pct_jam) / 100;
+        } else {
+            accuracy -= accuracy * (target.pct_jam - attacker.pct_computer) / 100;
+        }
+        if accuracy <= 0 {
+            return 0;
+        }
+        // The torpedoes it takes for the armour alone, and for the shields
+        // first and then for what is left of the armour, in hundredths.
+        let through = if armour < 100_000 {
+            armour * 200 / accuracy
+        } else {
+            armour / accuracy * 200
+        };
+        let on_shields = accuracy / 2 + (100 - accuracy) / 8;
+        let shields_first = if shields < 100_000 {
+            shields * 100 / on_shields
+        } else {
+            shields / on_shields * 100
+        };
+        let then_armour = armour
+            .wrapping_sub(shields_first.wrapping_mul(accuracy) / 200)
+            .wrapping_mul(100)
+            / (accuracy * (1 + i32::from(weapon.missile)));
+        let torpedoes = through.min(shields_first.wrapping_add(then_armour));
+        return if torpedoes > 0 {
+            (value / torpedoes).max(1)
+        } else {
+            0
+        };
+    }
+
     if target.beam_deflection_pct < 100 {
-        value = value * target.beam_deflection_pct / 100;
+        value = percent(value, target.beam_deflection_pct);
     }
-
-    let shields_left = target.state.shields * ships;
-    let armor_single = target.state.armor;
-    let mut armor_left = armor_single * ships;
-    if target.state.damage.pct_damage != 0 {
-        armor_left -=
-            armor_single * target.state.damage.pct_damage / 10 * target.state.damage.pct_ships / 10
-                * ships
-                / 500;
-    }
-    if armor_left <= 0 {
-        armor_left = 1;
-    }
-
-    if sapper {
-        // A sapper only cares about shields, and is useless without them.
-        if shields_left <= 0 {
+    if weapon.is_sapper() {
+        if shields <= 0 {
             0
         } else {
-            ceil_div(value * 100, shields_left)
+            ceil_div(value * 100, shields)
         }
     } else {
-        (value * 100 / (armor_left + shields_left + 1)).max(1)
+        (value * 100 / (armour + shields + 1)).max(1)
     }
 }
 
-/// Fire one weapon, spilling any overkill onto the next-best target.
-///
-/// Returns the damage done, in order. The original re-picks a target after
-/// each kill and scales the surviving damage down in proportion to what got
-/// through, which is what stops one enormous volley from sweeping a whole
-/// side.
-fn fire_weapon(
+/// Everything one token fires at one initiative (`FAttack`, `30:4310` in
+/// 2.60i), slot by slot.
+fn attack(tokens: &mut [CombatToken], attacker: usize, initiative: i32, rng: &mut Rng) -> Vec<Hit> {
+    let us = tokens[attacker].clone();
+    let mut hits = Vec::new();
+    for &weapon in us.weapons.iter().filter(|w| us.fires_at(w) == initiative) {
+        if weapon.is_gattling() {
+            fire_gattling(tokens, &us, weapon, &mut hits);
+        } else if weapon.torpedo {
+            fire_torpedoes(tokens, attacker, weapon, rng, &mut hits);
+        } else {
+            fire_beam(tokens, attacker, weapon, &mut hits);
+        }
+    }
+    hits
+}
+
+/// A gattling does not choose a target: every enemy in range takes the whole
+/// volley, with no falloff and no spilling between them. It takes the union of
+/// the two target classes, where the other weapons fall back from one to the
+/// other.
+fn fire_gattling(
+    tokens: &mut [CombatToken],
+    us: &CombatToken,
+    weapon: Weapon,
+    hits: &mut Vec<Hit>,
+) {
+    for (target, them) in tokens.iter_mut().enumerate() {
+        if !them.alive()
+            || !us.hostile(them)
+            || i32::from(distance(us.square, them.square)) > weapon.range
+            || !(is_target_of(them, us.primary_target) || is_target_of(them, us.secondary_target))
+        {
+            continue;
+        }
+        let dp = gattling_damage(
+            weapon,
+            us.state.ships,
+            us.capacitor_pct,
+            them.beam_deflection_pct,
+        );
+        let strike = Strike {
+            shields_only: weapon.is_sapper(),
+            ..Strike::beam(dp)
+        };
+        hits.extend(
+            them.take(target, strike, weapon.flags())
+                .map(|(hit, _)| hit),
+        );
+    }
+}
+
+/// A beam goes for one target at a time. What is left when that one is
+/// destroyed, in proportion to what got through to it, goes on to the next.
+fn fire_beam(tokens: &mut [CombatToken], attacker: usize, weapon: Weapon, hits: &mut Vec<Hit>) {
+    let mut left = weapon.volley(tokens[attacker].state.ships);
+    while left > 0 {
+        let Some(target) = select_target(tokens, attacker, weapon) else {
+            break;
+        };
+        let us = &tokens[attacker];
+        let them = &tokens[target];
+        let dp = beam_damage(
+            weapon,
+            left,
+            i32::from(distance(us.square, them.square)),
+            us.capacitor_pct,
+            them.beam_deflection_pct,
+        );
+        let strike = Strike {
+            shields_only: weapon.is_sapper(),
+            ..Strike::beam(dp)
+        };
+        let Some((hit, overflow)) = tokens[target].take(target, strike, weapon.flags()) else {
+            break;
+        };
+        hits.push(hit);
+        if overflow <= 0 || dp <= 0 {
+            break;
+        }
+        // Whole numbers while both fit in sixteen bits, and a long double's
+        // precision beyond them.
+        let remaining = if left < 0x1_0000 && overflow < 0x1_0000 {
+            left.wrapping_mul(overflow) / dp
+        } else {
+            i32::try_from(i64::from(left) * i64::from(overflow) / i64::from(dp)).unwrap_or(i32::MAX)
+        };
+        left = remaining.min(left - 1);
+    }
+}
+
+/// Torpedoes go for one target at a time too, no more at each than
+/// [`torpedo_split`] says it takes. The ones that miss hit its shields, and
+/// then the ones that hit do half their damage to what is left of the shields
+/// and half to the armour.
+fn fire_torpedoes(
     tokens: &mut [CombatToken],
     attacker: usize,
     weapon: Weapon,
-    events: &mut Vec<DamageEvent>,
+    rng: &mut Rng,
+    hits: &mut Vec<Hit>,
 ) {
-    if weapon.torpedo {
-        // Torpedoes need the generator, so the caller supplies it separately.
-        return;
-    }
-    let (square, capacitor, ships) = {
-        let t = &tokens[attacker];
-        (t.square, t.capacitor_pct, t.state.ships)
-    };
-
-    if weapon.is_gattling() {
-        // A gattling does not choose a target: every enemy in range takes the
-        // whole volley, with no falloff and no spilling between them.
-        let sapper = weapon.is_sapper();
-        let in_range: Vec<usize> = tokens
-            .iter()
-            .enumerate()
-            .filter(|(i, t)| {
-                *i != attacker
-                    && t.alive()
-                    && tokens[attacker].hostile(t)
-                    && i32::from(distance(square, t.square)) <= weapon.range
-                    // The union, not the two-pass fallback: this arm tests both
-                    // classes at once and skips only a token in neither.
-                    && (is_target_of(t, tokens[attacker].primary_target)
-                        || is_target_of(t, tokens[attacker].secondary_target))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        for target in in_range {
-            let dp = gattling_damage(weapon, ships, capacitor, tokens[target].beam_deflection_pct);
-            if dp <= 0 {
-                continue;
-            }
-            let result = apply_damage(tokens[target].state, dp, sapper);
-            tokens[target].state = result.after;
-            if result.after.ships <= 0 {
-                tokens[target].active = false;
-            }
-            events.push(DamageEvent {
-                attacker,
-                target,
-                shield_damage: result.shield_damage,
-                ships_killed: result.ships_killed,
-                range: distance(square, tokens[target].square),
-                torpedo: false,
-                damage_after: result.after.damage.to_raw(),
-            });
-        }
-        return;
-    }
-    let sapper = weapon.is_sapper();
-    let mut remaining = weapon.dp * weapon.count * ships;
-
-    // Up to one pass per token: each pass either damages something or stops.
-    for _ in 0..tokens.len() {
-        if remaining <= 0 {
-            break;
-        }
-
-        // Pick the best target in range, primary class first.
-        let Some(target) = select_target(tokens, attacker, weapon.range, sapper) else {
+    let mut left = weapon.volley(tokens[attacker].state.ships);
+    while left > 0 {
+        let Some(target) = select_target(tokens, attacker, weapon) else {
             break;
         };
-
-        let range = distance(square, tokens[target].square);
-        let deflection = tokens[target].beam_deflection_pct;
-
-        // Recompute this volley's damage against this particular target, then
-        // scale it to whatever is left of the weapon's output.
-        let full = weapon.dp * weapon.count * ships;
-        let mut dp = beam_damage(weapon, ships, i32::from(range), capacitor, deflection);
-        if full > 0 {
-            dp = (i64::from(dp) * i64::from(remaining) / i64::from(full)) as i32;
+        let computer = tokens[attacker].pct_computer;
+        let them = &mut tokens[target];
+        let accuracy = torpedo_accuracy(weapon.accuracy, them.pct_jam, computer);
+        let split = torpedo_split(
+            left,
+            torpedoes_hitting(left, accuracy, rng),
+            them.state.ships,
+            weapon,
+            them.state.shields * them.state.ships,
+            armour_remaining(them.state),
+        );
+        if split.splash() > 0 {
+            let flags = weapon.flags() | hit_flag::DEFLECTED;
+            let missed = them.take(target, Strike::on_shields(split.splash()), flags);
+            hits.extend(missed.map(|(hit, _)| hit));
         }
-        if dp <= 0 {
-            break;
-        }
-
-        let before = tokens[target].state;
-        let result = apply_damage(before, dp, sapper);
-        tokens[target].state = result.after;
-        if result.after.ships == 0 {
-            tokens[target].active = false;
-        }
-
-        if result.shield_damage > 0 || result.ships_killed > 0 {
-            events.push(DamageEvent {
-                attacker,
-                target,
-                shield_damage: result.shield_damage,
-                ships_killed: result.ships_killed,
-                range,
-                torpedo: false,
-                damage_after: result.after.damage.to_raw(),
-            });
-        }
-
-        // Overkill spills, scaled down in proportion to what got through.
-        if result.overflow > 0 && dp > 0 {
-            let scaled = i64::from(remaining) * i64::from(result.overflow) / i64::from(dp);
-            remaining = (remaining - 1).min(scaled as i32);
-        } else {
-            remaining = 0;
-        }
+        let strike = Strike {
+            to_armour: split.strike(),
+            most_kills: split.fired(),
+            ..Strike::beam(split.strike())
+        };
+        let landed = them.take(target, strike, weapon.flags());
+        hits.extend(landed.map(|(hit, _)| hit));
+        left -= split.fired();
     }
+}
+
+/// Armour points a stack has left, across every ship in it.
+///
+/// `dpArmorLeft = dpSingle * csh`, less what the already-damaged ships are
+/// carrying: `dpSingle * pctDp / 10 * pctSh / 10 * csh / 500`.
+#[must_use]
+pub fn armour_remaining(state: TokenState) -> i32 {
+    let whole = state.armor.wrapping_mul(state.ships);
+    let Damage {
+        pct_ships,
+        pct_damage,
+    } = state.damage;
+    let damaged = state.armor.wrapping_mul(pct_damage) / 10 * pct_ships / 10;
+    whole - damaged.wrapping_mul(state.ships) / 500
+}
+
+/// The players who still have a token on the board, as a bitmask.
+#[must_use]
+pub fn players_left(tokens: &[CombatToken]) -> u16 {
+    tokens
+        .iter()
+        .filter(|t| t.alive())
+        .fold(0, |players, t| players | 1 << (t.player & 15))
 }
 
 /// Resolve one round of firing at the tokens' current positions.
@@ -1068,162 +1198,36 @@ fn fire_weapon(
 ///
 /// Within one initiative the original scans the token array **backwards**, so
 /// the later token fires first. The array itself was shuffled at the start of
-/// the battle (`RandomizeTokOrder`), and a recording stores it post-shuffle —
-/// so replaying from a recording gets the real order for free.
-///
-/// Torpedoes are skipped: they roll per shot, and reproducing a recorded
-/// battle needs the generator in the right state.
-/// Fire one token's torpedo launcher, rolling each shot.
-///
-/// Source: the `hstTorp` arm of the firing loop in `battle.c`. The token keeps
-/// picking targets while it still has torpedoes, and each volley is split by
-/// [`torpedo_split`], so a token with more torpedoes than the first target
-/// needs carries the rest to the next one.
-///
-/// Unlike the beam loop this consumes RNG — `CTorpHit` rolls every torpedo
-/// individually below 201 of them — so a recorded battle cannot be reproduced
-/// through it without the generator in the same state. See `docs/rng/prng.md`.
-pub fn fire_torpedoes(
-    tokens: &mut [CombatToken],
-    attacker: usize,
-    weapon: Weapon,
-    rng: &mut Rng,
-    events: &mut Vec<DamageEvent>,
-) {
-    let ships = tokens[attacker].state.ships;
-    let mut left = weapon.count * ships;
-
-    for _ in 0..tokens.len() {
-        if left <= 0 || !tokens[attacker].alive() {
-            break;
-        }
-        // Torpedoes use the same target preference as beams.
-        let Some(target) = select_target(tokens, attacker, weapon.range, false) else {
-            break;
-        };
-
-        let accuracy = torpedo_accuracy(
-            weapon.accuracy,
-            tokens[target].pct_jam,
-            tokens[attacker].pct_computer,
-        );
-        let hits = torpedoes_hitting(left, accuracy, rng);
-
-        let state = tokens[target].state;
-        let pool = state.shields * state.ships;
-        let armour_left = armour_remaining(state);
-        let split = torpedo_split(left, hits, state.ships, weapon, pool, armour_left);
-
-        // The misses splash the shields first, then the hits land on shields
-        // and armour together.
-        let mut after = state;
-        if split.splash() > 0 {
-            after = apply_damage(after, split.splash(), true).after;
-        }
-        let strike = apply_damage(after, split.strike(), false);
-        let mut hull = apply_damage(strike.after, split.strike(), false);
-        hull.ships_killed += strike.ships_killed;
-        tokens[target].state = hull.after;
-        if hull.after.ships <= 0 {
-            tokens[target].active = false;
-        }
-        events.push(DamageEvent {
-            attacker,
-            target,
-            shield_damage: strike.shield_damage + split.splash().min(pool),
-            ships_killed: hull.ships_killed,
-            range: distance(tokens[attacker].square, tokens[target].square),
-            torpedo: true,
-            damage_after: hull.after.damage.to_raw(),
-        });
-
-        left -= split.fired();
-    }
-}
-
-/// Armour points a stack has left, across every ship in it.
-///
-/// `dpArmorLeft = dpSingle * csh`, less what the already-damaged ships are
-/// carrying: `dpSingle * pctDp / 10 * pctSh / 10 * csh / 500`.
-#[must_use]
-pub fn armour_remaining(state: TokenState) -> i32 {
-    let mut left = state.armor * state.ships;
-    if state.damage.pct_damage != 0 {
-        left -= state.armor * state.damage.pct_damage / 10 * state.damage.pct_ships / 10
-            * state.ships
-            / 500;
-    }
-    left.max(0)
-}
-
-pub fn fire_round(tokens: &mut [CombatToken]) -> Vec<DamageEvent> {
-    let mut events = Vec::new();
-
-    for initiative in (0..=MAX_INITIATIVE).rev() {
-        // The original scans tokens from the **last** index down to zero, so
-        // where two tokens fire at the same initiative the later one shoots
-        // first. In a symmetric duel that decides who survives, which is why
-        // the direction matters rather than being an implementation detail.
-        for attacker in (0..tokens.len()).rev() {
-            if !tokens[attacker].alive() {
-                continue;
-            }
-            let base = tokens[attacker].initiative_base;
-            let firing: Vec<Weapon> = tokens[attacker]
-                .weapons
-                .iter()
-                .filter(|w| (w.initiative + base).min(MAX_INITIATIVE) == initiative)
-                .copied()
-                .collect();
-
-            for weapon in firing {
-                if !tokens[attacker].alive() {
-                    break;
-                }
-                fire_weapon(tokens, attacker, weapon, &mut events);
-            }
-        }
-    }
-
-    events
-}
-
-/// Resolve one round of firing, torpedoes included.
-///
-/// As [`fire_round`], with the torpedo arm run through [`fire_torpedoes`]
-/// — which rolls each shot — so a whole battle can be played out. The
-/// events come back in firing order.
-pub fn fire_round_rng(tokens: &mut [CombatToken], rng: &mut Rng) -> Vec<DamageEvent> {
-    let mut events = Vec::new();
-
+/// the battle (`RandomizeTokOrder`), and a recording stores it post-shuffle.
+/// Nobody fires once a single player is left.
+pub fn fire_round(tokens: &mut [CombatToken], rng: &mut Rng) -> Vec<Volley> {
+    let mut volleys = Vec::new();
     for initiative in (0..=MAX_INITIATIVE).rev() {
         for attacker in (0..tokens.len()).rev() {
-            if !tokens[attacker].alive() {
+            let us = &tokens[attacker];
+            if !us.alive() || !us.weapons.iter().any(|w| us.fires_at(w) == initiative) {
                 continue;
             }
-            let base = tokens[attacker].initiative_base;
-            let firing: Vec<Weapon> = tokens[attacker]
-                .weapons
-                .iter()
-                .filter(|w| (w.initiative + base).min(MAX_INITIATIVE) == initiative)
-                .copied()
-                .collect();
-
-            for weapon in firing {
-                if !tokens[attacker].alive() {
-                    break;
-                }
-                if weapon.torpedo {
-                    fire_torpedoes(tokens, attacker, weapon, rng, &mut events);
-                } else {
-                    fire_weapon(tokens, attacker, weapon, &mut events);
-                }
+            if players_left(tokens).count_ones() < 2 {
+                return volleys;
+            }
+            let disengage = us.disengage;
+            let hits = attack(tokens, attacker, initiative, rng);
+            if !hits.is_empty() {
+                volleys.push(Volley {
+                    attacker,
+                    disengage,
+                    hits,
+                });
             }
         }
     }
-
-    events
+    volleys
 }
+
+/// The moves a disengaging token makes before it leaves (`dzDis = 7`,
+/// `CheckTarget`).
+pub const DISENGAGE_MOVES: u8 = 7;
 
 /// How many movement phases a round has.
 ///
@@ -1232,57 +1236,6 @@ pub fn fire_round_rng(tokens: &mut [CombatToken], rng: &mut Rng) -> Vec<DamageEv
 /// therefore moves in the **last** phase and one with three moves in every
 /// phase, which is what staggers slow ships behind fast ones.
 pub const MOVEMENT_PHASES: u8 = 3;
-
-/// Run one round's movement: set each token's allowance, then the three phases.
-///
-/// Source: the round loop in `battle.c`.
-///
-/// ```c
-/// for each active token:
-///     ptok->dMovesLeft = (grobj == grobjPlanet) ? 0 : DxyFromSpdRound(spd, iRound);
-/// for (j = 3; j > 0; j--)
-///     for tokens in descending order of wtT:
-///         if (j <= ptok->dMovesLeft) DxyMoveTokTo(ptok, j, ...);
-/// ```
-///
-/// A **starbase never moves**: its allowance is zeroed outright rather than
-/// computed.
-///
-/// # The order within a phase is jittered
-///
-/// The sweep is by descending [`jittered_mass`] — the token's mass, up to
-/// fourteen percent lighter or sixteen heavier by its `dwt` — so heavier
-/// first, as `MANUAL.PDF` says, but perturbed by a draw that is re-rolled
-/// for every active token after each round's movement (`FDoCoolBattle`,
-/// `10f0:92d0`). The order therefore cannot be reproduced without the
-/// generator in the original's state. Ties keep the lower index.
-pub fn move_round(tokens: &mut [CombatToken], round: u8, rng: &mut Rng) {
-    for token in tokens.iter_mut() {
-        token.moves_left = if token.is_starbase {
-            0
-        } else {
-            movement_this_round(token.speed_index, round)
-        };
-    }
-
-    let mut order: Vec<usize> = (0..tokens.len()).filter(|i| tokens[*i].alive()).collect();
-    order.sort_by_key(|i| (std::cmp::Reverse(jittered_mass(&tokens[*i])), *i));
-
-    for phase in (1..=MOVEMENT_PHASES).rev() {
-        for &mover in &order {
-            if !tokens[mover].alive() || phase > tokens[mover].moves_left {
-                continue;
-            }
-            let search = move_search(tokens, mover, primary_target_exists(tokens, mover));
-            let square = match search.beeline {
-                Some(target) => beeline_move(tokens, mover, target, rng),
-                None => choose_move(tokens, mover, search.radius.max(1), rng),
-            };
-            tokens[mover].square = square;
-        }
-    }
-    reroll_jitter(tokens, rng);
-}
 
 /// A token's mass as the movement sweep ranks it (`FDoCoolBattle`,
 /// `10f0:91f0`): `wt + wt × (2 × (dwt − 7)) / 100`, the product and quotient
@@ -1308,21 +1261,25 @@ pub fn reroll_jitter(tokens: &mut [CombatToken], rng: &mut Rng) {
 
 /// Where a token would like to be, and how it gets there.
 ///
-/// Source: `DxyMoveTokTo` (`10f0:5f18`), whose selection and step-toward logic
-/// are recovered in full; the square scoring it relies on
-/// (`ScoreGuessBattleDamage`, `10f0:598c`) is only partly recovered — see
-/// [`score_square`] and `docs/formulas/combat.md`.
+/// Source: `DxyMoveTokTo` (`10f0:5f18`; `30:3c7a` in 2.60i), with the scores
+/// of [`score_square`].
 ///
 /// Every stage of the choice breaks ties with `Random`, so a token's movement
 /// cannot be reproduced without the generator in the same state.
 ///
-/// A token that scores its current square best simply stays.
-pub fn choose_move(tokens: &[CombatToken], mover: usize, radius: i32, rng: &mut Rng) -> Square {
+/// A token that scores its current square best simply stays. One with nothing
+/// to engage in reach heads for the nearest enemy it could hurt
+/// ([`MoveSearch::beeline`]), but it scores the squares around it all the same
+/// (`30:3eb6` in 2.60i), and draws for the ties among them.
+pub fn choose_move(
+    tokens: &[CombatToken],
+    mover: usize,
+    search: MoveSearch,
+    rng: &mut Rng,
+) -> Square {
     let token = &tokens[mover];
     let here = token.square;
-    if radius <= 0 {
-        return here;
-    }
+    let radius = search.radius.max(1);
 
     let x0 = i32::from(here.x);
     let y0 = i32::from(here.y);
@@ -1340,7 +1297,7 @@ pub fn choose_move(tokens: &[CombatToken], mover: usize, radius: i32, rng: &mut 
     for x in (x0 - radius).max(0)..=(x0 + radius).min(board) {
         for y in (y0 - radius).max(0)..=(y0 + radius).min(board) {
             let square = Square::new(x as u8, y as u8);
-            let mut score = score_square(tokens, mover, square);
+            let mut score = score_square(tokens, mover, square, rng);
 
             // Disengaging tokens avoid piling onto friends and prefer to move.
             if token.tactic == Tactic::Disengage {
@@ -1379,45 +1336,11 @@ pub fn choose_move(tokens: &[CombatToken], mover: usize, radius: i32, rng: &mut 
         }
     }
 
+    let best = search.beeline.unwrap_or(best);
     if distance(here, best) <= 1 {
         return best;
     }
     step_toward(near, here, best, rng)
-}
-
-/// Step toward a square out of reach — the **beeline** of `DxyMoveTokTo`
-/// when [`move_search`] found nothing engageable: the eight neighbours are
-/// scored as they would be for a radius-one search, and the step toward
-/// `target` is chosen among them by [`step_toward`]'s rules.
-#[must_use]
-pub fn beeline_move(tokens: &[CombatToken], mover: usize, target: Square, rng: &mut Rng) -> Square {
-    let token = &tokens[mover];
-    let here = token.square;
-    if distance(here, target) <= 1 {
-        return target;
-    }
-    let x0 = i32::from(here.x);
-    let y0 = i32::from(here.y);
-    let board = i32::from(BOARD_SIZE) - 1;
-    let mut near = [[i32::MAX; 3]; 3];
-    for x in (x0 - 1).max(0)..=(x0 + 1).min(board) {
-        for y in (y0 - 1).max(0)..=(y0 + 1).min(board) {
-            let square = Square::new(x as u8, y as u8);
-            let mut score = score_square(tokens, mover, square);
-            if token.tactic == Tactic::Disengage {
-                let crowd = tokens
-                    .iter()
-                    .filter(|t| t.player == token.player && t.square == square)
-                    .count();
-                score += 2 * i32::try_from(crowd).unwrap_or(0);
-                if square == here {
-                    score -= 1;
-                }
-            }
-            near[(x - x0 + 1) as usize][(y - y0 + 1) as usize] = score;
-        }
-    }
-    step_toward(near, here, target, rng)
 }
 
 /// Take one step from `here` toward `target`, choosing among the neighbours by
@@ -1485,10 +1408,14 @@ fn pick_lowest(scores: &[i32; 3], rng: &mut Rng) -> i32 {
 
 /// Damage one token would do to another at a given range.
 ///
-/// Source: `DpFromPtokBrcToBrc` (`10f0:4d2e`), transcribed from the
-/// disassembly. This is the *estimate* that drives target scoring and
-/// movement, not the resolution of an actual shot — the two differ, and it is
-/// worth knowing which is which.
+/// Source: `DpFromPtokBrcToBrc` (`10f0:4d2e`; `30:315a` in 2.60i). This is the
+/// *estimate* that drives target scoring and movement, not the resolution of
+/// an actual shot — the two differ, and it is worth knowing which is which.
+///
+/// Torpedoes are counted two hundred times over, so that misses can contribute
+/// a fraction of a torpedo's damage to shields. That is enough of them for the
+/// average ([`torpedoes_hitting`]) unless a single one is fired, for which the
+/// original rolls two hundred times each time it looks at a square.
 ///
 /// `proximity` drops both the range checks, so a token can weigh threats that
 /// cannot quite reach it yet. A disengaging token uses it.
@@ -1498,10 +1425,10 @@ pub fn damage_estimate(
     target: &CombatToken,
     range: i32,
     proximity: bool,
+    rng: &mut Rng,
 ) -> i32 {
-    // A token-level reach check comes first: past its longest weapon, nothing
-    // it carries is worth evaluating.
-    if !proximity && range > attacker.weapon_reach {
+    // Past its longest weapon nothing it carries is worth evaluating.
+    if !proximity && range > attacker.reach() {
         return 0;
     }
 
@@ -1513,32 +1440,29 @@ pub fn damage_estimate(
         }
 
         let mut dp = if w.torpedo {
-            // The count is scaled by 200 so that misses can contribute a
-            // fraction of a torpedo's damage to shields.
-            let salvo = w.count * attacker.state.ships * 200;
-            let hits =
-                salvo * torpedo_accuracy(w.accuracy, target.pct_jam, attacker.pct_computer) / 100;
-            let mut dp = hits * w.dp / 200;
+            let salvo = w.volley(attacker.state.ships) * 200;
+            let accuracy = torpedo_accuracy(w.accuracy, target.pct_jam, attacker.pct_computer);
+            let hits = torpedoes_hitting(salvo, accuracy, rng);
+            let mut dp = hits.wrapping_mul(w.dp) / 200;
             if target.state.shields > 0 {
-                // Collateral: torpedoes that miss still splash the shields,
-                // for an eighth of their damage each.
-                dp += (salvo - hits) * w.dp / 1600;
+                // The ones that miss still splash the shields, for an eighth
+                // of their damage each.
+                dp += (salvo - hits).wrapping_mul(w.dp) / 1600;
             }
             dp
         } else {
-            // Note the order: the estimate applies the range falloff *before*
-            // beam deflection, where `FAttack` applies deflection first. Each
-            // step truncates, so they are not interchangeable.
-            let mut dp = w.dp * w.count;
+            // The estimate applies the range falloff *before* beam
+            // deflection, and over a starbase's extra square of range, where
+            // [`beam_damage`] does neither.
+            let mut dp = w.volley(1);
             if attacker.capacitor_pct != 0 {
-                dp = dp * attacker.capacitor_pct / 100;
+                dp = percent(dp, attacker.capacitor_pct);
             }
-            let effective = range.min(w.range);
-            if effective > 0 && w.nominal_range > 0 {
-                dp -= dp * effective / 10 / w.nominal_range;
+            if range > 0 && w.range > 0 {
+                dp -= dp.wrapping_mul(range) / 10 / w.range;
             }
             if target.beam_deflection_pct < 100 {
-                dp = dp * target.beam_deflection_pct / 100;
+                dp = percent(dp, target.beam_deflection_pct);
             }
             if w.is_sapper() {
                 // A sapper cannot do more than the shields it is there to
@@ -1551,36 +1475,27 @@ pub fn damage_estimate(
         if out_of_range {
             // Beyond reach the threat is discounted the further away it is,
             // but never below one point per launcher.
-            let divisor = range + 10 - w.range;
-            if divisor > 0 {
-                dp /= divisor;
-            }
-            dp = dp.max(w.count);
+            dp = (dp / (range + 10 - w.range)).max(w.count);
         }
 
-        // Beam damage is per ship; the torpedo path already folded the count in.
+        // Beam damage is per ship; the torpedoes are every ship's already.
         total += if w.torpedo {
             dp
         } else {
-            dp * attacker.state.ships
+            dp.wrapping_mul(attacker.state.ships)
         };
     }
 
     // Never more than the target could still absorb: shields plus armour,
     // less whatever damage it is already carrying.
     if !proximity {
-        let ships = target.state.ships;
-        let mut capacity = (target.state.shields + target.state.armor) * ships;
-        let dv = target.state.damage;
-        if (dv.pct_ships != 0 || dv.pct_damage != 0) && capacity > 0 {
-            capacity -= target.state.armor * dv.pct_damage / 10 * dv.pct_ships / 10 * ships / 500;
-            if capacity <= 0 {
-                capacity = 1;
-            }
+        let state = target.state;
+        let mut capacity = (state.shields + state.armor).wrapping_mul(state.ships);
+        if state.damage != Damage::default() && capacity > 0 {
+            let whole = state.armor.wrapping_mul(state.ships);
+            capacity = (capacity - (whole - armour_remaining(state))).max(1);
         }
-        if total > capacity {
-            total = capacity;
-        }
+        total = total.min(capacity);
     }
     total
 }
@@ -1602,7 +1517,7 @@ pub fn damage_estimate(
 /// least as many moves left as the mover can close by one square, so the band
 /// runs from one nearer to the furthest corner of their reachable box.
 #[must_use]
-pub fn score_square(tokens: &[CombatToken], mover: usize, square: Square) -> i32 {
+pub fn score_square(tokens: &[CombatToken], mover: usize, square: Square, rng: &mut Rng) -> i32 {
     let us = &tokens[mover];
     let mut given_best = 0;
     let mut taken_total = 0;
@@ -1654,11 +1569,11 @@ pub fn score_square(tokens: &[CombatToken], mover: usize, square: Square) -> i32
 
         for range in near..=far {
             let given = if we_attack {
-                damage_estimate(us, them, range, false)
+                damage_estimate(us, them, range, false, rng)
             } else {
                 0
             };
-            let taken = damage_estimate(them, us, range, proximity);
+            let taken = damage_estimate(them, us, range, proximity, rng);
             // Scored from the enemy's point of view, with the enemy's tactic:
             // what they deal is `taken`, what they suffer is `given`.
             let theirs = target_score(taken, given, them.tactic);
@@ -1796,12 +1711,7 @@ pub fn is_target_of(token: &CombatToken, class: TargetClass) -> bool {
 /// The gattling arm is the exception and does not use this — it takes the
 /// *union* of the two classes, because it fires at everything at once.
 #[must_use]
-pub fn select_target(
-    tokens: &[CombatToken],
-    attacker: usize,
-    range: i32,
-    sapper: bool,
-) -> Option<usize> {
+pub fn select_target(tokens: &[CombatToken], attacker: usize, weapon: Weapon) -> Option<usize> {
     let us = &tokens[attacker];
     for class in [us.primary_target, us.secondary_target] {
         let mut best: Option<(usize, i32)> = None;
@@ -1809,13 +1719,13 @@ pub fn select_target(
             if i == attacker || !them.alive() || !us.hostile(them) {
                 continue;
             }
-            if i32::from(distance(us.square, them.square)) > range {
+            if i32::from(distance(us.square, them.square)) > weapon.range {
                 continue;
             }
             if !is_target_of(them, class) {
                 continue;
             }
-            let score = beam_target_score(them, sapper);
+            let score = target_worth(us, weapon, them);
             if score > 0 && best.is_none_or(|(_, b)| score > b) {
                 best = Some((i, score));
             }
@@ -1852,18 +1762,25 @@ pub struct MoveSearch {
 
 /// Decide the search radius for a token's move.
 ///
-/// Source: `DzMoveRangeToConsider` (`10f0:5312`).
+/// Source: `DzMoveRangeToConsider` (`10f0:5312`; `30:356e` in 2.60i).
 ///
 /// If any target of the right class is close enough that the token could
 /// engage it — its distance, plus one if that enemy can close as fast, within
 /// the token's weapon reach plus its remaining movement — the token searches
-/// out to its full remaining movement and picks a square normally.
+/// out to its full remaining movement and picks a square normally. A token out
+/// for damage wants every weapon in reach, not only the longest, and a sapper
+/// is no reach at all against shields that are down.
 ///
-/// If nothing is in reach it stops scoring the neighbourhood and simply heads
-/// for the nearest enemy it could hurt, which is why fleets close across an
-/// empty board in a straight line rather than dithering.
+/// If nothing is in reach it looks no further than the squares around it and
+/// heads for the nearest enemy it could hurt, which is why fleets close across
+/// an empty board in a straight line rather than dithering.
 #[must_use]
-pub fn move_search(tokens: &[CombatToken], mover: usize, primary: bool) -> MoveSearch {
+pub fn move_search(
+    tokens: &[CombatToken],
+    mover: usize,
+    primary: bool,
+    rng: &mut Rng,
+) -> MoveSearch {
     let us = &tokens[mover];
     let moves = i32::from(us.moves_left);
     let class = if primary {
@@ -1871,41 +1788,47 @@ pub fn move_search(tokens: &[CombatToken], mover: usize, primary: bool) -> MoveS
     } else {
         us.secondary_target
     };
-    let reach = us.weapon_reach + moves;
+    let reach = us.reach();
+    let wanted = if matches!(
+        us.tactic,
+        Tactic::MaximiseDamage | Tactic::MaximiseNetDamage
+    ) {
+        us.shortest_reach()
+    } else {
+        reach
+    };
+    // Only a sapper of range three can be what gives a token its reach.
+    let on_armour = if reach == 3 {
+        let beams = us.weapons.iter().filter(|w| !w.torpedo && !w.is_sapper());
+        beams.map(|w| w.nominal_range).max().unwrap_or(-1)
+    } else {
+        reach
+    };
 
-    let mut nearest: Option<(i32, Square)> = None;
-
-    for (i, them) in tokens.iter().enumerate() {
-        if i == mover || !them.alive() || !us.hostile(them) {
+    let mut nearest = i32::from(BOARD_SIZE);
+    let mut beeline = None;
+    for them in tokens {
+        if !them.alive() || !us.hostile(them) || !is_target_of(them, class) {
             continue;
         }
-        if !is_target_of(them, class) {
-            continue;
-        }
-
         let mut dz = i32::from(distance(us.square, them.square));
         if them.moves_left >= us.moves_left {
             dz += 1;
         }
-
-        if dz <= reach {
-            // Something is engageable: search the full movement allowance.
+        let does_harm = them.state.shields > 0 || on_armour == reach || dz <= on_armour + moves;
+        if dz <= wanted + moves && does_harm {
             return MoveSearch {
                 radius: moves,
                 beeline: None,
             };
         }
-
-        // Otherwise remember the nearest enemy this token could actually hurt.
-        if nearest.is_none_or(|(best, _)| dz < best) && damage_estimate(us, them, dz, true) > 0 {
-            nearest = Some((dz, them.square));
+        if dz < nearest && damage_estimate(us, them, 0, false, rng) > 0 {
+            nearest = dz;
+            beeline = Some(them.square);
         }
     }
 
-    MoveSearch {
-        radius: 1,
-        beeline: nearest.map(|(_, square)| square),
-    }
+    MoveSearch { radius: 1, beeline }
 }
 
 #[cfg(test)]
@@ -2055,7 +1978,7 @@ mod gattling_tests {
         // At the edge of its reach it does exactly the same.
         assert_eq!(gattling_damage(w, 5, 0, 100), point_blank);
         // The ordinary beam path does lose damage out there.
-        assert!(beam_damage(w, 5, 3, 0, 100) < point_blank);
+        assert!(beam_damage(w, w.volley(5), 3, 0, 100) < point_blank);
         // Capacitor scales up, deflection scales down.
         assert_eq!(gattling_damage(w, 5, 120, 100), 200 * 120 / 100);
         assert_eq!(gattling_damage(w, 5, 0, 90), 200 * 90 / 100);
@@ -2080,7 +2003,7 @@ mod gattling_tests {
                 pct_computer: 0,
                 mass: 0,
                 jitter: 7,
-                weapon_reach: 1,
+                disengage: 0,
                 enemies: 0xffff,
                 player,
                 active: true,
@@ -2099,15 +2022,15 @@ mod gattling_tests {
             });
             let _ = i;
         }
-        let mut events = Vec::new();
-        fire_weapon(&mut tokens, 0, w, &mut events);
+        let volleys = fire_round(&mut tokens, &mut Rng::randomize(1));
 
         // Both enemies within one square die; the one five squares away is
         // untouched.
         assert_eq!(tokens[1].state.ships, 0, "adjacent enemy");
         assert_eq!(tokens[2].state.ships, 0, "enemy one square away");
         assert_eq!(tokens[3].state.ships, 1, "enemy out of range");
-        assert_eq!(events.len(), 2);
+        assert_eq!(volleys.len(), 1);
+        assert_eq!(volleys[0].hits.len(), 2);
     }
 }
 
@@ -2126,10 +2049,10 @@ mod movement_phase_tests {
             is_starbase: starbase,
             pct_jam: 0,
             pct_computer: 0,
-            weapon_reach: 1,
             enemies: 0xffff,
             mass,
             jitter: 7,
+            disengage: 0,
             player: 0,
             active: true,
             square: Square::new(0, 0),
@@ -2163,53 +2086,23 @@ mod movement_phase_tests {
         // 55 × −2 / 100 = −1.1, truncated to −1.
         assert_eq!(jittered_mass(&t), 54);
     }
-
-    /// A round hands each token its allowance, and a starbase gets none however
-    /// its speed reads.
-    #[test]
-    fn the_round_sets_each_allowance_and_pins_starbases() {
-        let mut tokens = vec![mover(12, 100, false), mover(12, 50, true)];
-        let mut rng = Rng::randomize(1);
-        move_round(&mut tokens, 0, &mut rng);
-        assert_eq!(tokens[0].moves_left, movement_this_round(12, 0));
-        assert_eq!(tokens[1].moves_left, 0, "a starbase never moves");
-    }
-
-    /// Speed 4 alternates two moves and one by round parity, which is what
-    /// staggers it against a faster ship.
-    #[test]
-    fn the_allowance_follows_the_round() {
-        let mut tokens = vec![mover(4, 100, false)];
-        let mut rng = Rng::randomize(1);
-        for round in 0..4u8 {
-            move_round(&mut tokens, round, &mut rng);
-            let want = if round % 2 == 0 { 2 } else { 1 };
-            assert_eq!(tokens[0].moves_left, want, "round {round} allowance");
-        }
-    }
-
-    /// Heavier tokens are taken first within a phase.
-    #[test]
-    fn the_sweep_is_heaviest_first() {
-        let mut tokens = vec![
-            mover(12, 10, false),
-            mover(12, 900, false),
-            mover(12, 90, false),
-        ];
-        // No enemies, so nothing actually moves; the point is the order the
-        // sweep would take, which is what `move_round` sorts by.
-        let mut order: Vec<usize> = (0..tokens.len()).collect();
-        order.sort_by_key(|i| (std::cmp::Reverse(tokens[*i].mass), *i));
-        assert_eq!(order, vec![1, 2, 0]);
-
-        let mut rng = Rng::randomize(1);
-        move_round(&mut tokens, 0, &mut rng);
-    }
 }
 
 #[cfg(test)]
 mod target_class_tests {
     use super::*;
+
+    const GUN: Weapon = Weapon {
+        torpedo: false,
+        dp: 10,
+        count: 1,
+        range: 1,
+        nominal_range: 1,
+        initiative: 0,
+        accuracy: 100,
+        abilities: 0,
+        missile: false,
+    };
 
     fn token(player: u8, x: u8, class: TargetClass) -> CombatToken {
         CombatToken {
@@ -2224,7 +2117,7 @@ mod target_class_tests {
             pct_computer: 0,
             mass: 0,
             jitter: 7,
-            weapon_reach: 1,
+            disengage: 0,
             enemies: 0xffff,
             player,
             active: true,
@@ -2287,19 +2180,19 @@ mod target_class_tests {
         tokens[2].value = 100_000; // far more attractive on value alone
 
         assert_eq!(
-            select_target(&tokens, 0, 1, false),
+            select_target(&tokens, 0, GUN),
             Some(1),
             "the primary class wins while it is in range"
         );
 
         // Once the freighter is gone the secondary class is taken up.
         tokens[1].state.ships = 0;
-        assert_eq!(select_target(&tokens, 0, 1, false), Some(2));
+        assert_eq!(select_target(&tokens, 0, GUN), Some(2));
 
         // A token whose primary class is out of range falls back too.
         tokens[1].state.ships = 1;
         tokens[1].square = Square::new(9, 9);
-        assert_eq!(select_target(&tokens, 0, 1, false), Some(2));
+        assert_eq!(select_target(&tokens, 0, GUN), Some(2));
     }
 
     /// Nothing is shot at when neither class matches anything present.
@@ -2311,7 +2204,7 @@ mod target_class_tests {
         ];
         tokens[0].primary_target = TargetClass::Freighters;
         tokens[0].secondary_target = TargetClass::FuelTransports;
-        assert_eq!(select_target(&tokens, 0, 1, false), None);
+        assert_eq!(select_target(&tokens, 0, GUN), None);
     }
 }
 

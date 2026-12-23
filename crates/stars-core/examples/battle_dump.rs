@@ -60,7 +60,7 @@ fn main() {
                         a.token,
                         a.destination,
                         a.round,
-                        a.range,
+                        a.disengage,
                         a.target,
                         a.kills.len()
                     );

@@ -194,4 +194,23 @@ impl Planet {
     pub fn colonists(&self) -> i64 {
         i64::from(self.pop) * 100
     }
+
+    /// Take the ships out of the queue, as when there is no starbase left to
+    /// build them, or a smaller one. A starbase stays, to be started over
+    /// (`KillQueuedShips`).
+    pub fn drop_queued_ships(&mut self) {
+        let first_starbase = u16::from(crate::startup::FIRST_STARBASE_SLOT);
+        self.queue.retain(|q| !q.ship || q.item >= first_starbase);
+        for starbase in self.queue.iter_mut().filter(|q| q.ship) {
+            starbase.completion = 0;
+        }
+    }
+
+    /// Take the mineral packets out of the queue, as when there is no mass
+    /// driver left to throw them (`KillQueuedMassPackets`).
+    pub fn drop_queued_packets(&mut self) {
+        use crate::production::item::{PACKET_IRONIUM, PACKET_MIXED};
+        let is_packet = |item: u16| (PACKET_IRONIUM..=PACKET_MIXED).contains(&item);
+        self.queue.retain(|q| q.ship || !is_packet(q.item));
+    }
 }

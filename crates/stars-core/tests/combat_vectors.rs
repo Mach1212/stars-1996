@@ -166,7 +166,7 @@ fn design_armour_matches_the_vectors() {
 /// the survivors instead of finishing another ship.
 #[test]
 fn damage_matches_the_manuals_worked_examples() {
-    use stars_core::battle::{apply_damage, Damage, TokenState};
+    use stars_core::battle::{apply_damage, Damage, Strike, TokenState};
 
     // "If the ships had 100 dp armor and 50 dp shields each, then stacked
     // together the shields would have absorbed all 500dp and no ships would
@@ -177,7 +177,7 @@ fn damage_matches_the_manuals_worked_examples() {
         armor: 100,
         damage: Damage::default(),
     };
-    let result = apply_damage(stacked, 500, false);
+    let result = apply_damage(stacked, Strike::beam(500), false).expect("does something");
     assert_eq!(result.ships_killed, 0, "the pooled shields absorb it all");
     assert_eq!(result.shield_damage, 500);
     assert_eq!(result.after.shields, 0, "and are stripped doing so");
@@ -191,7 +191,7 @@ fn damage_matches_the_manuals_worked_examples() {
         armor: 150,
         damage: Damage::default(),
     };
-    let result = apply_damage(unshielded, 500, false);
+    let result = apply_damage(unshielded, Strike::beam(500), false).expect("does something");
     assert_eq!(result.ships_killed, 3, "450 of the 500 kills three ships");
     assert_eq!(result.after.ships, 7);
     assert_eq!(
@@ -213,14 +213,14 @@ fn damage_matches_the_manuals_worked_examples() {
         armor: 150,
         damage: Damage::default(),
     };
-    let result = apply_damage(lone, 500, false);
+    let result = apply_damage(lone, Strike::beam(500), false).expect("does something");
     assert_eq!(result.ships_killed, 1);
     assert_eq!(result.overflow, 350, "the excess spills to other tokens");
 }
 
 #[test]
 fn a_sapper_strips_shields_and_stops() {
-    use stars_core::battle::{apply_damage, Damage, TokenState};
+    use stars_core::battle::{apply_damage, Damage, Strike, TokenState};
 
     let token = TokenState {
         ships: 5,
@@ -228,15 +228,17 @@ fn a_sapper_strips_shields_and_stops() {
         armor: 100,
         damage: Damage::default(),
     };
-    let result = apply_damage(token, 500, true);
+    let result = apply_damage(token, Strike::on_shields(500), false).expect("does something");
     assert_eq!(result.shield_damage, 100, "5 ships x 20 shield points");
     assert_eq!(result.ships_killed, 0, "a sapper never touches armour");
-    assert_eq!(result.overflow, 0);
+    assert_eq!(result.overflow, 400, "the rest is for the next target");
+    let bare = result.after;
+    assert_eq!(apply_damage(bare, Strike::on_shields(500), false), None);
 }
 
 #[test]
 fn damaged_ships_are_finished_off_first() {
-    use stars_core::battle::{apply_damage, Damage, TokenState};
+    use stars_core::battle::{apply_damage, Damage, Strike, TokenState};
 
     // Ten ships of 100 armour, half of them already at 80% damage: those cost
     // only 20 apiece to destroy, so 100 damage kills five of them rather than
@@ -250,7 +252,7 @@ fn damaged_ships_are_finished_off_first() {
             pct_damage: 400, // 400/500 of 100 armour = 80 already taken
         },
     };
-    let result = apply_damage(token, 100, false);
+    let result = apply_damage(token, Strike::beam(100), false).expect("does something");
     assert_eq!(
         result.ships_killed, 5,
         "five hulks at 20 apiece, not one fresh ship"
@@ -276,24 +278,23 @@ fn beam_damage_falls_off_with_range() {
     };
 
     assert_eq!(
-        beam_damage(weapon, 1, 0, 0, 100),
+        beam_damage(weapon, 100, 0, 0, 100),
         100,
         "point blank is full"
     );
     // A tenth of the damage is lost across the full range band.
     assert_eq!(
-        beam_damage(weapon, 1, 3, 0, 100),
+        beam_damage(weapon, 100, 3, 0, 100),
         90,
         "10% lost at max range"
     );
-    assert_eq!(beam_damage(weapon, 1, 1, 0, 100), 97);
-    assert_eq!(beam_damage(weapon, 1, 4, 0, 100), 0, "out of range");
+    assert_eq!(beam_damage(weapon, 100, 1, 0, 100), 97);
 
     // Damage scales with the number of ships firing.
-    assert_eq!(beam_damage(weapon, 8, 0, 0, 100), 800);
+    assert_eq!(beam_damage(weapon, weapon.volley(8), 0, 0, 100), 800);
     // A capacitor scales it up; beam deflection scales it down.
-    assert_eq!(beam_damage(weapon, 1, 0, 120, 100), 120);
-    assert_eq!(beam_damage(weapon, 1, 0, 0, 90), 90);
+    assert_eq!(beam_damage(weapon, 100, 0, 120, 100), 120);
+    assert_eq!(beam_damage(weapon, 100, 0, 0, 90), 90);
 }
 
 /// The movement scoring's shape, from `ScoreGuessBattleDamage`.
@@ -330,12 +331,12 @@ fn movement_scoring_prefers_squares_it_can_shoot_from() {
         primary_target: stars_core::battle::TargetClass::Any,
         secondary_target: stars_core::battle::TargetClass::Any,
         is_starbase: false,
-        weapon_reach: 1,
         enemies: 0xffff,
         pct_jam: 0,
         pct_computer: 0,
         mass: 0,
         jitter: 7,
+        disengage: 0,
         state: TokenState {
             ships: 1,
             shields: 0,
@@ -344,6 +345,8 @@ fn movement_scoring_prefers_squares_it_can_shoot_from() {
         },
     };
 
+    let mut rng = stars_core::Rng::randomize(1);
+
     // Two ships that want to maximise damage dealt.
     let tokens = vec![
         token(0, 5, 5, Tactic::MaximiseDamage),
@@ -351,8 +354,8 @@ fn movement_scoring_prefers_squares_it_can_shoot_from() {
     ];
 
     // Lower is better. Closing on the enemy must score better than fleeing.
-    let closing = score_square(&tokens, 0, Square::new(7, 7));
-    let fleeing = score_square(&tokens, 0, Square::new(0, 0));
+    let closing = score_square(&tokens, 0, Square::new(7, 7), &mut rng);
+    let fleeing = score_square(&tokens, 0, Square::new(0, 0), &mut rng);
     assert!(
         closing < fleeing,
         "an attacker should prefer closing ({closing}) to fleeing ({fleeing})"
@@ -361,8 +364,8 @@ fn movement_scoring_prefers_squares_it_can_shoot_from() {
     // A token told to disengage should prefer the opposite.
     let mut running = tokens.clone();
     running[0].tactic = Tactic::Disengage;
-    let closing = score_square(&running, 0, Square::new(7, 7));
-    let fleeing = score_square(&running, 0, Square::new(0, 0));
+    let closing = score_square(&running, 0, Square::new(7, 7), &mut rng);
+    let fleeing = score_square(&running, 0, Square::new(0, 0), &mut rng);
     assert!(
         fleeing < closing,
         "a disengaging token should prefer fleeing ({fleeing}) to closing ({closing})"
@@ -371,8 +374,8 @@ fn movement_scoring_prefers_squares_it_can_shoot_from() {
     // With no enemies left there is nothing to weigh, so every square ties.
     let alone = vec![token(0, 5, 5, Tactic::MaximiseDamage)];
     assert_eq!(
-        score_square(&alone, 0, Square::new(0, 0)),
-        score_square(&alone, 0, Square::new(9, 9))
+        score_square(&alone, 0, Square::new(0, 0), &mut rng),
+        score_square(&alone, 0, Square::new(9, 9), &mut rng)
     );
 }
 
@@ -400,12 +403,12 @@ fn target_classes_match_the_filter() {
         primary_target: TargetClass::Any,
         secondary_target: TargetClass::Any,
         is_starbase: starbase,
-        weapon_reach: 0,
         enemies: 0xffff,
         pct_jam: 0,
         pct_computer: 0,
         mass: 0,
         jitter: 7,
+        disengage: 0,
         state: TokenState {
             ships: 1,
             shields: 0,

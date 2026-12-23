@@ -26,6 +26,7 @@ fn builder(race: &Race, levels: [u8; 6]) -> Builder<'_> {
         trader_parts: 0,
         starbase: false,
         tutorial: false,
+        recycling: false,
     }
 }
 

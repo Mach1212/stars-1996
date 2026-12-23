@@ -350,11 +350,9 @@ pub fn run(
         }
         grobj::THING => {
             let word = target_id?;
-            let Some(i) = state
-                .packets
-                .iter()
-                .position(|p| crate::orders::packet_word(p) == word && p.position == target_point)
-            else {
+            let Some(i) = state.packets.iter().position(|p| {
+                crate::orders::packet_word(p.owner, p.id) == word && p.position == target_point
+            }) else {
                 // Not a packet, or not here: "a futile pursuit".
                 tell(
                     state,

@@ -477,6 +477,11 @@ pub struct GameState {
     /// kept here rather than on the waypoint, whose record's bit it never
     /// reaches. Cleared at the start of a turn.
     pub no_auto_track: std::collections::BTreeSet<(i16, u16, usize)>,
+    /// Every player's technology as the year began. The original works out
+    /// what ships cost as it loads the game and leaves it at that, so a level
+    /// gained during the year makes nothing cheaper before the next. See
+    /// [`GameState::ship_cost`].
+    pub levels_at_load: Vec<[u8; components::TECH_FIELDS]>,
     /// `gd.fGameOverMan`: somebody has won, or only one player is left.
     /// Set by the year's scoring (`UpdatePlayerScores`, `10b8:6258`) and
     /// carried in the file header's game-over bit; the game may be played
@@ -566,6 +571,7 @@ impl GameState {
             battles: Vec::new(),
             revealed_designs: std::collections::BTreeSet::new(),
             no_auto_track: std::collections::BTreeSet::new(),
+            levels_at_load: Vec::new(),
             game_over: false,
         }
     }

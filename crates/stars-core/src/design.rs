@@ -670,7 +670,7 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
 
     // Bleeding Edge Technology's price for that: until you are past *every*
     // requirement, a part that requires anything costs twice as much.
-    if excess < 1 && bet && part.tech.iter().any(|t| *t >= 1) {
+    if excess < 1 && bet && !who.recycling && part.tech.iter().any(|t| *t >= 1) {
         for value in cost.iter_mut() {
             *value *= 2;
         }
@@ -686,6 +686,39 @@ impl Cost {
         self.minerals
             .iter_mut()
             .chain(std::iter::once(&mut self.resources))
+    }
+}
+
+impl crate::GameState {
+    /// What one ship of a player's design is worth this year, or a starbase
+    /// before the reductions a planet gets for building it
+    /// ([`GameState::levels_at_load`](crate::GameState::levels_at_load)).
+    #[must_use]
+    pub fn ship_cost(&self, player: usize, design: &ShipDesign) -> Cost {
+        let mut who = crate::parts::Builder::player(&self.players[player]);
+        if let Some(levels) = self.levels_at_load.get(player) {
+            who.levels = *levels;
+        }
+        design.parts_cost(&who).unwrap_or_default()
+    }
+
+    /// What one ship is worth to whoever takes it apart. Bleeding Edge
+    /// Technology's double price for the newest parts is not paid back, for
+    /// which the original works the cost out again, with the levels of the
+    /// moment.
+    #[must_use]
+    pub fn recycled_cost(&self, player: usize, design: &ShipDesign) -> Cost {
+        if !self.players[player]
+            .race
+            .has_lrt(crate::race::lrt::BLEEDING_EDGE_TECH)
+        {
+            return self.ship_cost(player, design);
+        }
+        let who = crate::parts::Builder {
+            recycling: true,
+            ..crate::parts::Builder::player(&self.players[player])
+        };
+        design.parts_cost(&who).unwrap_or_default()
     }
 }
 
@@ -710,6 +743,23 @@ impl ShipDesign {
     /// for the parts it already has — which is [`ShipDesign::upgrade_cost`].
     #[must_use]
     pub fn true_cost(&self, who: &crate::parts::Builder<'_>) -> Option<Cost> {
+        let mut cost = self.parts_cost(who)?;
+        if self.is_starbase() {
+            let cheap = who.race.has_lrt(crate::race::lrt::ISB)
+                || who.race.prt() == Some(crate::race::Prt::Ar);
+            for value in cost.iter_mut() {
+                if cheap {
+                    *value -= *value / 5;
+                }
+                // Round up, as `GetProductionCosts` does with `(x + 1) / 2`.
+                *value = (*value + 1) / 2;
+            }
+        }
+        Some(cost)
+    }
+
+    /// The hull and everything fitted to it at this player's prices.
+    fn parts_cost(&self, who: &crate::parts::Builder<'_>) -> Option<Cost> {
         use crate::components::slot;
 
         let hull_category = if self.is_starbase() {
@@ -736,18 +786,6 @@ impl ShipDesign {
             cost.resources += each.resources * n;
             for (total, add) in cost.minerals.iter_mut().zip(each.minerals.iter()) {
                 *total += add * n;
-            }
-        }
-
-        if self.is_starbase() {
-            let cheap = who.race.has_lrt(crate::race::lrt::ISB)
-                || who.race.prt() == Some(crate::race::Prt::Ar);
-            for value in cost.iter_mut() {
-                if cheap {
-                    *value -= *value / 5;
-                }
-                // Round up, as `GetProductionCosts` does with `(x + 1) / 2`.
-                *value = (*value + 1) / 2;
             }
         }
 

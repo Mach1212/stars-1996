@@ -898,7 +898,7 @@ pub(crate) fn target_scout(
                 if bands && computer {
                     continue;
                 }
-                let word = (u16::try_from(other.owner).unwrap_or(0) << 9) | (other.id & 0x1ff);
+                let word = other.word();
                 if chased(state, word) && rng.random(3) == 0 {
                     continue;
                 }

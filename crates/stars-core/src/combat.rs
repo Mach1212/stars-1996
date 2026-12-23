@@ -11,14 +11,9 @@
 //! (`CreateSalvage`), the messages (`SendBattleMessages`) and the
 //! recording every player present gets to watch (`lpbBattleLog`).
 //!
-//! What is not here yet: `FDumpCargo` (a plan's "dump cargo" flag), the
-//! tech learned from wreckage (`ITechLearnATech`), the over-255-token
-//! exclusion of `CplrBattle`, and the jitter of the movement order (see
-//! [`crate::battle::move_round`]). Nothing is verified against a corpus
-//! battle: the recordings in the fixtures cannot be reproduced without the
-//! original's generator state (`docs/rng/prng.md`).
-
-use std::collections::BTreeMap;
+//! What is not here yet: the over-255-token exclusion of `CplrBattle`.
+//! Battles are checked against the original's with `compare_turn`, draw by
+//! draw.
 
 use stars_formats::battle::{BattleAction, BattleRecord, BattleToken, Kill};
 
@@ -32,9 +27,6 @@ use crate::GameState;
 /// How many rounds a battle lasts at most (`for (iRound = 0; iRound < 16;
 /// ...)` in `FDoCoolBattle`).
 pub const ROUNDS: u8 = 16;
-/// The moves a disengaging token makes before it leaves (`dzDis = 7`,
-/// `CheckTarget`).
-pub const DISENGAGE_MOVES: u8 = 7;
 /// The most tokens a battle holds (`vrgtok` is 256 `TOK`s).
 pub const MAX_TOKENS: usize = 255;
 /// The "attack who" values of a battle plan (`mdAttack`).
@@ -545,11 +537,9 @@ struct Origin {
     design: u8,
     /// Ships at the start.
     ships: i32,
-    /// Its disengage countdown, when it is running.
-    disengage: Option<u8>,
     /// The design's shields per ship, for regeneration.
     shields_max: i32,
-    /// The id and class the recording names it by.
+    /// The id and class the recording names it by: a fleet's is its [`Fleet::word`].
     id: u16,
     object_class: u8,
 }
@@ -569,7 +559,12 @@ struct Board {
 /// orbits — whosever it is — or leaves them as salvage in space, and
 /// keeps the rest. Returns the fleets that dumped, by index, whose ships
 /// then move one square slower for the year (`SpdOfShip`, `10f0:339c`).
-fn dump_cargo(state: &mut GameState, encounter: &Encounter) -> Vec<usize> {
+fn dump_cargo(
+    state: &mut GameState,
+    encounter: &Encounter,
+    salvage: &mut Option<Salvage>,
+    rng: &mut Rng,
+) -> Vec<usize> {
     let mut dumped = Vec::new();
     for &index in &encounter.fleets {
         let Some(fleet) = state.fleets.get(index) else {
@@ -598,13 +593,21 @@ fn dump_cargo(state: &mut GameState, encounter: &Encounter) -> Vec<usize> {
                 }
             }
             None => {
-                drop_salvage(state, at, minerals);
+                let owner = state.fleets[index].owner;
+                drop_salvage(state, owner, at, minerals, salvage, rng);
             }
         }
         state.fleets[index].cargo.minerals = [0; 3];
         dumped.push(index);
     }
     dumped
+}
+
+/// What one ship of a design is worth as a target: its price in resources and
+/// boranium.
+fn worth_shooting(state: &GameState, owner: usize, design: &crate::design::ShipDesign) -> i32 {
+    let cost = state.ship_cost(owner, design);
+    cost.resources + cost.minerals[1]
 }
 
 fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: &mut Rng) -> Board {
@@ -651,9 +654,8 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                         initiative_base: fit.initiative,
                         capacitor_pct: fit.pct_capacitor,
                         beam_deflection_pct: fit.pct_beam_defence,
-                        weapon_reach: weapons.iter().map(|w| w.range).max().unwrap_or(0),
                         weapons,
-                        value: design.cost().map_or(0, |c| c.resources + c.minerals[1]),
+                        value: worth_shooting(state, owner, design),
                         state: TokenState {
                             ships: 1,
                             shields: design.shields(regen),
@@ -661,6 +663,7 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                             damage,
                         },
                         tactic: Tactic::MaximiseDamage,
+                        disengage: 0,
                         speed_index: 0,
                         moves_left: 0,
                         class: if armed {
@@ -685,7 +688,6 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                         fleet: None,
                         design: 16 + slot,
                         ships: 1,
-                        disengage: None,
                         shields_max: design.shields(regen),
                         id: u16::try_from(planet.id).unwrap_or(0),
                         object_class: crate::fleet::grobj::PLANET,
@@ -769,9 +771,8 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                 initiative_base: fit.initiative,
                 capacitor_pct: fit.pct_capacitor,
                 beam_deflection_pct: fit.pct_beam_defence,
-                weapon_reach: weapons.iter().map(|w| w.range).max().unwrap_or(0),
                 weapons,
-                value: design.cost().map_or(0, |c| c.resources + c.minerals[1]),
+                value: worth_shooting(state, owner, design),
                 state: TokenState {
                     ships: stack.count,
                     shields: design.shields(regen),
@@ -782,6 +783,11 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                     },
                 },
                 tactic,
+                disengage: if tactic == Tactic::Disengage {
+                    battle::DISENGAGE_MOVES
+                } else {
+                    0
+                },
                 speed_index: speed,
                 moves_left: 0,
                 class,
@@ -797,9 +803,8 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                 fleet: Some(index),
                 design: stack.design,
                 ships: stack.count,
-                disengage: (tactic == Tactic::Disengage).then_some(DISENGAGE_MOVES),
                 shields_max: design.shields(regen),
-                id: fleet.id,
+                id: fleet.word(),
                 object_class: crate::fleet::grobj::FLEET,
             });
         }
@@ -823,31 +828,18 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
     Board { tokens, origins }
 }
 
-/// The players with a live token, as a mask.
-fn players_alive(tokens: &[CombatToken]) -> u16 {
-    tokens
-        .iter()
-        .filter(|t| t.alive())
-        .fold(0u16, |m, t| m | (1 << (t.player & 15)))
-}
-
-/// Whether anyone left still has an enemy left (`grfPlayer & rggrfAttack`).
+/// Whether two players or more are left who have an enemy among each other.
+/// One without is taken off the board's count, which can leave the next
+/// without one.
 fn still_a_fight(tokens: &[CombatToken]) -> bool {
-    let alive = players_alive(tokens);
-    let mut fighters = alive;
-    for p in 0..16u8 {
-        if alive & (1 << p) == 0 {
-            continue;
-        }
-        let enemies = tokens
-            .iter()
-            .filter(|t| t.alive() && t.player == p)
-            .fold(0u16, |m, t| m | t.enemies);
-        if alive & enemies == 0 {
-            fighters &= !(1 << p);
+    let mut left = battle::players_left(tokens);
+    for player in 0..16u8 {
+        let mut theirs = tokens.iter().filter(|t| t.player == player);
+        if theirs.next().is_some_and(|t| t.enemies & left == 0) {
+            left &= !(1 << player);
         }
     }
-    fighters.count_ones() >= 2
+    left.count_ones() >= 2
 }
 
 /// A token's record for the recording.
@@ -862,7 +854,6 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
         .last()
         .copied()
         .map_or(0xff, |i| u8::try_from(i).unwrap_or(0xff));
-    let min_range = token.weapons.iter().map(|w| w.range).min().unwrap_or(0);
     BattleToken {
         id: origin.id,
         player: token.player,
@@ -889,12 +880,12 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
             | (u16::from(token.secondary_target as u8) << 4)
             | (u16::from(token.tactic as u8) << 8)
             | (u16::from(token.class as u8) << 12),
-        movement: u16::try_from(token.weapon_reach.clamp(0, 15)).unwrap_or(0)
-            | (u16::try_from(min_range.clamp(0, 15)).unwrap_or(0) << 4)
+        movement: u16::try_from(token.reach()).unwrap_or(0)
+            | (u16::try_from(token.shortest_reach()).unwrap_or(0) << 4)
             | (u16::from(token.speed_index & 0x0f) << 8),
         flags: 1
             | (u16::from(token.weapons.iter().any(|w| w.torpedo)) << 2)
-            | (u16::from(origin.disengage.unwrap_or(0) & 0x1f) << 5),
+            | (u16::from(token.disengage & 0x1f) << 5),
     }
 }
 
@@ -934,7 +925,7 @@ fn fight(
                 }
             }
         }
-        if !still_a_fight(&board.tokens) {
+        if battle::players_left(&board.tokens).count_ones() < 2 {
             break;
         }
 
@@ -960,41 +951,39 @@ fn fight(
                 if !board.tokens[mover].alive() || phase > board.tokens[mover].moves_left {
                     continue;
                 }
-                if let Some(left) = board.origins[mover].disengage {
-                    if left == 0 {
-                        board.tokens[mover].active = false;
-                        actions.push(BattleAction {
-                            token: u8::try_from(mover).unwrap_or(0),
-                            destination: None,
-                            round,
-                            range: 0,
-                            target: 0,
-                            kills: Vec::new(),
-                        });
-                        continue;
-                    }
-                    board.origins[mover].disengage = Some(left - 1);
-                }
-                let primary = battle::primary_target_exists(&board.tokens, mover);
-                let search = battle::move_search(&board.tokens, mover, primary);
-                let square = match search.beeline {
-                    Some(target) => battle::beeline_move(&board.tokens, mover, target, rng),
-                    None => battle::choose_move(&board.tokens, mover, search.radius.max(1), rng),
-                };
-                if square != board.tokens[mover].square {
-                    board.tokens[mover].square = square;
+                let token = &mut board.tokens[mover];
+                let disengage = token.disengage;
+                let mut step = |destination: Option<Square>| {
                     actions.push(BattleAction {
                         token: u8::try_from(mover).unwrap_or(0),
-                        destination: Some(stars_formats::battle::Square {
-                            x: square.x,
-                            y: square.y,
-                        }),
+                        destination: destination
+                            .map(|s| stars_formats::battle::Square { x: s.x, y: s.y }),
                         round,
-                        range: 0,
-                        target: 0,
+                        disengage: disengage & 0xf,
+                        target: u8::try_from(mover).unwrap_or(0),
                         kills: Vec::new(),
                     });
+                };
+                let leaving = token.tactic == Tactic::Disengage;
+                if leaving {
+                    if disengage == 0 {
+                        token.active = false;
+                        step(None);
+                        continue;
+                    }
+                    token.disengage -= 1;
                 }
+                let primary = battle::primary_target_exists(&board.tokens, mover);
+                let search = battle::move_search(&board.tokens, mover, primary, rng);
+                let square = battle::choose_move(&board.tokens, mover, search, rng);
+                let token = &mut board.tokens[mover];
+                token.moves_left -= 1;
+                // A step is recorded even if it goes nowhere for a token that
+                // is on its way out, or has nothing to fire later.
+                if leaving || square != token.square || token.weapons.is_empty() {
+                    step(Some(square));
+                }
+                token.square = square;
             }
         }
         // Every active token re-rolls its movement jitter for the next
@@ -1005,28 +994,27 @@ fn fight(
         }
 
         // Fire.
-        let events = battle::fire_round_rng(&mut board.tokens, rng);
-        for e in events {
+        for volley in battle::fire_round(&mut board.tokens, rng) {
+            let square = board.tokens[volley.attacker].square;
+            let number = |token: usize| u8::try_from(token).unwrap_or(0);
+            let kills = volley.hits.iter().map(|hit| Kill {
+                token: number(hit.target),
+                weapon: hit.flags,
+                ships_killed: u16::try_from(hit.ships_killed).unwrap_or(u16::MAX),
+                shield_damage: crate::score::pack(hit.shield_damage),
+                damage: hit.damage_after.to_raw(),
+            });
             actions.push(BattleAction {
-                token: u8::try_from(e.attacker).unwrap_or(0),
+                token: number(volley.attacker),
                 destination: Some(stars_formats::battle::Square {
-                    x: board.tokens[e.attacker].square.x,
-                    y: board.tokens[e.attacker].square.y,
+                    x: square.x,
+                    y: square.y,
                 }),
                 round,
-                range: e.range,
-                target: u8::try_from(e.target).unwrap_or(0),
-                kills: vec![Kill {
-                    token: u8::try_from(e.target).unwrap_or(0),
-                    weapon: u8::from(e.torpedo),
-                    ships_killed: u16::try_from(e.ships_killed.clamp(0, 65_535)).unwrap_or(0),
-                    shield_damage: u16::try_from(e.shield_damage.clamp(0, 65_535)).unwrap_or(0),
-                    damage: e.damage_after,
-                }],
+                disengage: volley.disengage & 0xf,
+                target: number(volley.hits[0].target),
+                kills: kills.collect(),
             });
-        }
-        if !still_a_fight(&board.tokens) {
-            break;
         }
     }
 
@@ -1045,171 +1033,209 @@ fn fight(
     }
 }
 
-/// What the battle left: the fleets' ships and damage (`KillShips`, and
-/// `FDamageTok`'s write of `rgdv`), the starbase's state, and salvage
-/// (`CreateSalvage`: a third of the dead ships' minerals plus a dead
-/// fleet's cargo — at a planet, eight tenths of it onto the surface with a
-/// starbase there and half without; in space, half of it as a stationary
-/// packet, merged with any already there).
-fn apply(state: &mut GameState, encounter: &Encounter, board: &Board, outcome: &mut Outcome) {
-    let mut dead_minerals: BTreeMap<Option<usize>, [i64; 3]> = BTreeMap::new();
-    let mut starbase_died = false;
-    for (token, origin) in board.tokens.iter().zip(board.origins.iter()) {
-        let lost = origin.ships - token.state.ships.max(0);
-        match origin.fleet {
-            None => {
-                let Some(planet) = encounter.planet else {
-                    continue;
-                };
-                if token.state.ships <= 0 {
-                    starbase_died = true;
-                    // `KillShips` marks the techs of what it kills.
-                    if let Some(design) = state.planets[planet]
-                        .owner
-                        .and_then(|o| usize::try_from(o).ok())
-                        .and_then(|o| state.designs.get(o))
-                        .and_then(|d| d.get(usize::from(origin.design)))
-                    {
-                        design.mark_techs_seen(&mut outcome.tech_seen, &mut outcome.trader_seen);
-                    }
-                    outcome.losses.push((
-                        state.planets[planet].owner.unwrap_or(-1),
-                        origin.design,
-                        1,
-                    ));
-                } else {
-                    state.planets[planet].starbase_damage =
-                        u16::try_from(token.state.damage.pct_damage.clamp(0, 500)).unwrap_or(0);
+/// What the battle left: every loss in the order it was suffered
+/// (`KillShips`), and then the damage of what is still there.
+fn apply(
+    state: &mut GameState,
+    encounter: &Encounter,
+    board: &Board,
+    outcome: &mut Outcome,
+    dropped: &mut Option<Salvage>,
+    rng: &mut Rng,
+) {
+    let kills = outcome.record.actions.iter().flat_map(|a| &a.kills);
+    let losses: Vec<(Origin, i32)> = kills
+        .filter(|k| k.ships_killed > 0)
+        .map(|k| {
+            (
+                board.origins[usize::from(k.token)],
+                i32::from(k.ships_killed),
+            )
+        })
+        .collect();
+    for (origin, lost) in losses {
+        match (origin.fleet, encounter.planet) {
+            (Some(index), _) => {
+                kill_ships(
+                    state,
+                    encounter,
+                    (index, origin.design, lost),
+                    outcome,
+                    dropped,
+                    rng,
+                );
+            }
+            (None, Some(planet)) => {
+                let base = &mut state.planets[planet];
+                outcome.starbase_destroyed = Some(base.id);
+                // An Alternate Reality race's is where its people live, and
+                // goes with them.
+                let owner = base.owner.and_then(|o| usize::try_from(o).ok());
+                let players = &state.players;
+                if !owner.is_some_and(|o| players[o].race.is_ar()) {
+                    base.starbase = false;
+                    base.starbase_design = None;
+                    base.starbase_damage = 0;
+                    base.fling_dest = None;
+                    base.drop_queued_ships();
+                    base.drop_queued_packets();
                 }
             }
-            Some(index) => {
-                let owner = state.fleets[index].owner;
-                if lost > 0 {
-                    outcome.losses.push((owner, origin.design, lost));
-                    // A third of the ore that built them, and what they knew.
-                    if let Some(design) = usize::try_from(owner)
-                        .ok()
-                        .and_then(|o| state.designs.get(o))
-                        .and_then(|d| d.get(usize::from(origin.design)))
-                    {
-                        design.mark_techs_seen(&mut outcome.tech_seen, &mut outcome.trader_seen);
-                        let cost = design.cost().unwrap_or_default();
-                        let entry = dead_minerals.entry(Some(index)).or_default();
-                        for (e, m) in entry.iter_mut().zip(cost.minerals.iter()) {
-                            *e += i64::from(lost) * i64::from(*m) / 3;
-                        }
-                    }
-                }
-                let fleet = &mut state.fleets[index];
-                if let Some(stack) = fleet.stacks.iter_mut().find(|s| s.design == origin.design) {
-                    stack.count = token.state.ships.max(0);
-                    stack.damaged_pct = token.state.damage.pct_ships;
-                    stack.damage_pct = token.state.damage.pct_damage;
-                }
-            }
+            (None, None) => {}
         }
     }
-    if starbase_died {
-        if let Some(planet) = encounter.planet {
-            let p = &mut state.planets[planet];
-            // Not for an Alternate Reality race's, which is its people.
-            let ar = p
-                .owner
-                .and_then(|o| usize::try_from(o).ok())
-                .and_then(|o| state.players.get(o))
-                .is_some_and(|pl| pl.race.is_ar());
-            if !ar {
-                p.starbase = false;
-                p.starbase_design = None;
-                p.starbase_damage = 0;
-                p.queue.retain(|q| {
-                    !(q.ship && q.item >= u16::from(crate::startup::FIRST_STARBASE_SLOT))
-                });
-                p.fling_dest = None;
-            }
-            outcome.starbase_destroyed = Some(p.id);
+    for (token, origin) in board.tokens.iter().zip(&board.origins) {
+        let damage = token.state.damage;
+        if token.state.ships == 0 {
+            continue;
         }
-    }
-
-    // Dead fleets give up their cargo too.
-    let mut salvage = [0i64; 3];
-    for (fleet, minerals) in &dead_minerals {
-        let mut total = *minerals;
-        if let Some(index) = *fleet {
-            let f = &state.fleets[index];
-            if f.stacks.iter().all(|s| s.count <= 0) {
-                for (t, m) in total.iter_mut().zip(f.cargo.minerals.iter()) {
-                    *t += i64::from(*m);
+        match (origin.fleet, encounter.planet) {
+            (Some(index), _) => {
+                let stacks = &mut state.fleets[index].stacks;
+                if let Some(stack) = stacks.iter_mut().find(|s| s.design == origin.design) {
+                    stack.damaged_pct = damage.pct_ships;
+                    stack.damage_pct = damage.pct_damage;
                 }
             }
-        }
-        for (s, t) in salvage.iter_mut().zip(total.iter()) {
-            *s += t;
+            (None, Some(planet)) => {
+                state.planets[planet].starbase_damage =
+                    u16::try_from(damage.pct_damage).unwrap_or(0);
+            }
+            (None, None) => {}
         }
     }
-    if salvage.iter().any(|&m| m > 0) {
-        match encounter.planet {
-            Some(planet) => {
-                let share = if state.planets[planet].starbase { 8 } else { 5 };
-                for (stock, m) in state.planets[planet]
-                    .surface_min
-                    .iter_mut()
-                    .zip(salvage.iter())
-                {
-                    *stock = stock.saturating_add(i32::try_from(m * share / 10).unwrap_or(0));
-                }
-            }
-            None => {
-                let left = salvage.map(|m| i32::try_from(m - m / 2).unwrap_or(0));
-                if left.iter().any(|&m| m > 0) {
-                    drop_salvage(state, encounter.position, left);
-                    outcome.salvage.push((encounter.position, left));
-                }
-            }
-        }
-    }
-    state.fleets.retain(|f| !f.is_empty());
 }
 
-/// `DropSalvage` (`10f0:24dc`): minerals left in space as a stationary
-/// packet at `at`, joining one already there. Nothing is left on a
-/// planet's position. Returns the id of the packet the salvage is in.
-pub(crate) fn drop_salvage(state: &mut GameState, at: Point, minerals: [i32; 3]) -> Option<u16> {
-    if state.planets.iter().any(|p| p.position == Some(at)) {
-        return None;
+/// `KillShips` (`30:4f0c` in 2.60i): ships of one design go down with their
+/// share of the fleet's cargo, or with all of it if they are its last. What
+/// they were made of and the minerals they carried become salvage
+/// (`CreateSalvage`): a third of the ore, and at a planet eight tenths of the
+/// whole with a starbase there and half without, in space three quarters.
+fn kill_ships(
+    state: &mut GameState,
+    encounter: &Encounter,
+    (index, design_slot, lost): (usize, u8, i32),
+    outcome: &mut Outcome,
+    dropped: &mut Option<Salvage>,
+    rng: &mut Rng,
+) {
+    let owner = state.fleets[index].owner;
+    outcome.losses.push((owner, design_slot, lost));
+    let player = usize::try_from(owner).unwrap_or(0);
+    let design = &state.designs[player][usize::from(design_slot)];
+    design.mark_techs_seen(&mut outcome.tech_seen, &mut outcome.trader_seen);
+    let ore = state.recycled_cost(player, design).minerals;
+
+    let fleet = &mut state.fleets[index];
+    let before = fleet.stacks.clone();
+    if let Some(stack) = fleet.stacks.iter_mut().find(|s| s.design == design_slot) {
+        stack.count -= lost;
     }
-    if let Some(existing) = state
-        .packets
-        .iter_mut()
-        .find(|p| p.warp == 0 && p.position == at)
-    {
-        for (have, m) in existing.minerals.iter_mut().zip(minerals.iter()) {
-            *have = have.saturating_add(
-                i16::try_from(m.clamp(&0, &i32::from(i16::MAX)).to_owned()).unwrap_or(i16::MAX),
-            );
+    let mut dead = Fleet {
+        cargo: crate::fleet::Cargo::default(),
+        ..fleet.clone()
+    };
+    for (stack, was) in dead.stacks.iter_mut().zip(&before) {
+        stack.count = was.count - stack.count;
+    }
+    if fleet.is_empty() {
+        dead.cargo.minerals = fleet.cargo.minerals;
+    } else {
+        crate::fleet::balance_cargo([fleet, &mut dead], [&before, &[]], &state.designs[player]);
+    }
+
+    let mut minerals = dead.cargo.minerals;
+    for (held, each) in minerals.iter_mut().zip(ore) {
+        *held += lost.wrapping_mul(each) / 3;
+    }
+    if let Some(planet) = encounter.planet {
+        let planet = &mut state.planets[planet];
+        let tenths = if planet.starbase { 8 } else { 5 };
+        for (stock, left) in planet.surface_min.iter_mut().zip(minerals) {
+            *stock += left.wrapping_mul(tenths) / 10;
         }
-        return Some(existing.id);
+    } else {
+        let left = minerals.map(|m| m - m / 4);
+        if left != [0; 3] {
+            drop_salvage(state, owner, encounter.position, left, dropped, rng);
+            outcome.salvage.push((encounter.position, left));
+        }
     }
-    let id = state
+}
+
+/// The most a packet or salvage carries, in kT: what is over goes in another.
+const FULLEST_SALVAGE: i32 = 30_000;
+
+/// Salvage by its owner and number.
+pub(crate) type Salvage = (i16, u16);
+
+/// `DropSalvage` (`30:183a` in 2.60i): minerals left in space as a stationary
+/// packet of the player who lost them. Nothing is left on a planet's position,
+/// and something is left anywhere else: with no minerals to leave, up to nine
+/// of each are drawn until there are some.
+///
+/// `into` is the salvage to add to, if there is one already, and becomes the
+/// one the minerals ended up in.
+pub(crate) fn drop_salvage(
+    state: &mut GameState,
+    owner: i16,
+    at: Point,
+    mut minerals: [i32; 3],
+    into: &mut Option<Salvage>,
+    rng: &mut Rng,
+) {
+    if state.planets.iter().any(|p| p.position == Some(at)) {
+        return;
+    }
+    while minerals == [0; 3] {
+        minerals = std::array::from_fn(|_| i32::from(rng.random(10)));
+    }
+    let there = into.and_then(|which| {
+        let mut packets = state.packets.iter();
+        packets.position(|p| (p.owner, p.id) == which)
+    });
+    let mut index = there.unwrap_or_else(|| new_salvage(state, owner, at));
+    state.packets[index].moved = true;
+    for (kind, mut left) in minerals.into_iter().enumerate() {
+        loop {
+            let packet = &mut state.packets[index];
+            let taken = left.min(FULLEST_SALVAGE - packet.mass()).max(0);
+            packet.minerals[kind] += i16::try_from(taken).unwrap_or(0);
+            left -= taken;
+            if left == 0 {
+                break;
+            }
+            index = new_salvage(state, owner, at);
+        }
+    }
+    let packet = &state.packets[index];
+    *into = Some((packet.owner, packet.id));
+}
+
+/// An empty packet that lies still, under its owner's first free number.
+/// Packets are kept in the order of their owners and numbers (`LpthNew`).
+fn new_salvage(state: &mut GameState, owner: i16, at: Point) -> usize {
+    let mut id = 0;
+    while state.packets.iter().any(|p| (p.owner, p.id) == (owner, id)) {
+        id += 1;
+    }
+    let index = state
         .packets
-        .iter()
-        .map(|p| p.id)
-        .max()
-        .map_or(0, |m| m + 1);
-    state.packets.push(crate::packet::Packet {
+        .partition_point(|p| (p.owner, p.id) < (owner, id));
+    let packet = crate::packet::Packet {
         id,
-        owner: -1,
+        owner,
         position: at,
         target: 0x3ff,
         warp: 0,
-        minerals: minerals
-            .map(|m| i16::try_from(m.clamp(0, i32::from(i16::MAX))).unwrap_or(i16::MAX)),
+        minerals: [0; 3],
         decay_rate: 0,
-        moved: true,
+        moved: false,
         include: true,
         turn: u16::try_from(state.turn).unwrap_or(0),
-    });
-    Some(id)
+    };
+    state.packets.insert(index, packet);
+    index
 }
 
 /// `SendBattleMessages` (`10f0:9c0e`), in outline: every player present
@@ -1343,14 +1369,16 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
     // `idBattle = (game.turn & 0xf) * 0x100 + 1`.
     let mut battle_id = (u16::try_from(state.turn).unwrap_or(0) & 0xf) * 0x100 + 1;
 
-    // `LinkFleets`: the fleets at each place, in fleet order.
+    // `LinkFleets`: the fleets at each place in a ring, each one put right
+    // behind the first, so that the rest follow it last to first. The board
+    // is filled in that order before it is shuffled.
     let mut places: Vec<(Point, Vec<usize>)> = Vec::new();
     for (index, fleet) in state.fleets.iter().enumerate() {
         if fleet.is_empty() {
             continue;
         }
         match places.iter_mut().find(|(p, _)| *p == fleet.position) {
-            Some((_, list)) => list.push(index),
+            Some((_, list)) => list.insert(1, index),
             None => places.push((fleet.position, vec![index])),
         }
     }
@@ -1397,7 +1425,8 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         let Some(encounter) = who_fights(state, &fleets, planet) else {
             continue;
         };
-        let dumped = dump_cargo(state, &encounter);
+        let mut salvage = None;
+        let dumped = dump_cargo(state, &encounter, &mut salvage, rng);
         let mut board = build_board(state, &encounter, &dumped, rng);
         if board.tokens.len() < 2 {
             continue;
@@ -1412,8 +1441,9 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
             trader_seen: [0; 13],
             wreckage: Vec::new(),
         };
-        apply(state, &encounter, &board, &mut outcome);
+        apply(state, &encounter, &board, &mut outcome, &mut salvage, rng);
         send_messages(state, &encounter, &mut outcome, battle_id, &board, rng);
+        state.fleets.retain(|f| !f.is_empty());
         state.battles.push(outcome.record.clone());
         outcomes.push(outcome);
         battle_id = battle_id.wrapping_add(1);

@@ -919,11 +919,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
                 out.design(owner, first_base + slot.saturating_sub(16), true);
             } else {
                 out.design(owner, slot, true);
-                if let Some(index) = state
-                    .fleets
-                    .iter()
-                    .position(|f| usize::try_from(f.owner) == Ok(owner) && f.id == token.id)
-                {
+                if let Some(index) = state.fleets.iter().position(|f| f.word() == token.id) {
                     if !state.fleets[index].stacks.is_empty() {
                         view.mark_fleet(index, Detail::Some);
                     }

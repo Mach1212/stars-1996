@@ -23,7 +23,6 @@ use crate::components::slot;
 use crate::ground::WreckageFind;
 use crate::message::{fleet_name_word, fleet_object, id, Message, RESEARCH_OBJECT, THING_OBJECT};
 use crate::orders::ColonistDrop;
-use crate::parts::Builder;
 use crate::planet::MINERALS;
 use crate::race::lrt;
 use crate::rng::Rng;
@@ -72,20 +71,6 @@ fn refusal(state: &GameState, index: usize, worth: &Worth) -> Option<(u16, Vec<i
 fn worth(state: &GameState, index: usize) -> Worth {
     let fleet = &state.fleets[index];
     let owner = usize::try_from(fleet.owner).unwrap_or(usize::MAX);
-    // With Bleeding Edge Technology a part's cost depends on the levels of
-    // the day, so the design is costed again.
-    let costed_again = state
-        .players
-        .get(owner)
-        .filter(|p| p.race.has_lrt(lrt::BLEEDING_EDGE_TECH))
-        .map(|p| Builder {
-            race: &p.race,
-            levels: p.research.levels,
-            researching: p.research.current_field,
-            trader_parts: p.trader_parts,
-            starbase: false,
-            tutorial: state.tutorial_game,
-        });
     let mut worth = Worth::default();
     for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
         let Some(design) = state
@@ -100,11 +85,7 @@ fn worth(state: &GameState, index: usize) -> Worth {
             .slots
             .iter()
             .any(|s| s.is(slot::SPECIAL_M) && COLONY_MODULES.contains(&s.item));
-        let cost = match &costed_again {
-            Some(who) => design.true_cost(who),
-            None => design.cost(),
-        }
-        .unwrap_or_default();
+        let cost = state.recycled_cost(owner, design);
         let part = if design.gift { 4 } else { 1 };
         for (sum, each) in worth.minerals.iter_mut().zip(cost.minerals) {
             *sum += stack.count * each / part;
@@ -169,9 +150,9 @@ pub(crate) fn dismantle(
 
     let Some(place) = place else {
         let left = std::array::from_fn(|i| worth.minerals[i] / 3 + cargo.minerals[i]);
-        let salvage = crate::combat::drop_salvage(state, at, left)
-            .and_then(|id| state.packets.iter().find(|p| p.id == id))
-            .map_or(0, crate::orders::packet_word);
+        let mut salvage = None;
+        crate::combat::drop_salvage(state, owner, at, left, &mut salvage, rng);
+        let salvage = salvage.map_or(0, |(owner, id)| crate::orders::packet_word(owner, id));
         tell(
             state,
             owner,

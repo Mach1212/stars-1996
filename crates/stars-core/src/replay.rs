@@ -173,6 +173,10 @@ fn apply(
                 return;
             };
             if move_ships(state, player, &transfer) {
+                let both = [transfer.id1, transfer.id2];
+                orders
+                    .regrouped
+                    .extend(both.map(crate::orders::split_fleet_id));
                 report.ship_moves += 1;
             } else {
                 report.rejected += 1;
@@ -186,7 +190,10 @@ fn apply(
                 report.rejected += 1;
                 return;
             };
-            if find_fleet(state, player, split.fleet_id).is_none() {
+            if find_fleet(state, player, split.fleet_id).is_some() {
+                let split = crate::orders::split_fleet_id(split.fleet_id);
+                orders.regrouped.insert(split);
+            } else {
                 report.rejected += 1;
             }
         }
@@ -209,6 +216,8 @@ fn apply(
                 return;
             };
             if merge_fleets(state, player, &merge) {
+                let survivor = merge.survivor().map(crate::orders::split_fleet_id);
+                orders.regrouped.extend(survivor);
                 report.merges += 1;
             } else {
                 report.rejected += 1;

@@ -300,7 +300,11 @@ fn a_battle_reveals_the_designs_that_fought() {
         player_mask: 0b11,
         planet: 2,
         position: (1300, 1000),
-        tokens: vec![token(0, 2, 1, 0), token(1, 2, 1, 0), token(1, 1, 2, 16)],
+        tokens: vec![
+            token(0, 2, 1, 0),
+            token(1, 2, (1 << 9) | 1, 0),
+            token(1, 1, 2, 16),
+        ],
         actions: Vec::new(),
         declared_len: 0,
     });
@@ -326,8 +330,8 @@ fn a_battle_reveals_the_designs_that_fought() {
 /// the fleet has got to.
 #[test]
 fn a_minefield_hit_reveals_the_fleet_to_a_space_demolition_owner() {
-    // Their field lies across our scout's path, well out of any scanner's
-    // reach of theirs; hitting it is a matter of chance, so the year is
+    // Their field lies across our scout's path, which is not straight north
+    // (such a leg misses it), well out of any scanner's reach of theirs; hitting it is a matter of chance, so the year is
     // tried on seed after seed until it happens.
     let mut state = a_game();
     for seed in 1.. {
@@ -350,7 +354,7 @@ fn a_minefield_hit_reveals_the_fleet_to_a_space_demolition_owner() {
         ours.cargo.fuel = 5_000;
         ours.warp = Some(9);
         ours.waypoints.push(Waypoint {
-            position: Point::new(1000, 1400),
+            position: Point::new(1010, 1400),
             target: None,
             target_class: 4,
             warp: 9,

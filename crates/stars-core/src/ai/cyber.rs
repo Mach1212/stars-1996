@@ -1718,12 +1718,7 @@ pub(crate) fn target_potent_armada(
                 .filter(|f| f.owner != me && !f.is_empty())
                 .map(|f| (d2(f.position, fleet.position), f))
                 .min_by_key(|(d, _)| *d)
-                .map(|(_, f)| {
-                    (
-                        f.position,
-                        (u16::try_from(f.owner).unwrap_or(0) << 9) | (f.id & 0x1ff),
-                    )
-                })?;
+                .map(|(_, f)| (f.position, f.word()))?;
             move_fleet(
                 &mut state.fleets[index],
                 enemy.0,

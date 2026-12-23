@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use stars_core::battle::{distance, movement_this_round, start_square, Square};
+use stars_core::Rng;
 use stars_formats::{battle_records_in_with, ActionLayout, BattleRecord, StarsFile};
 
 /// The action layout a file's version calls for.
@@ -278,34 +279,6 @@ fn recorded_moves_never_exceed_the_movement_allowance() {
     assert!(departed > 0, "some token should have disengaged");
 }
 
-#[test]
-fn firing_happens_within_the_recorded_range() {
-    let battles = all_battles();
-    if battles.is_empty() {
-        eprintln!("skipping: no Exodus fixtures");
-        return;
-    }
-    // A firing record carries the range it fired at. The longest-reaching weapon
-    // in the component table is the Jihad Missile and its three larger cousins,
-    // at range 5; beams reach 3 and torpedoes 4. Exodus never fires beyond 4
-    // because it never researches missiles, which is why an earlier revision of
-    // this test asserted 4 and the sixteen-AI game broke it.
-    let mut shots = 0;
-    for (year, b) in &battles {
-        for action in b.actions.iter().filter(|a| !a.kills.is_empty()) {
-            assert!(
-                action.range <= 5,
-                "{year} battle {:#06x}: fired at range {}",
-                b.id,
-                action.range
-            );
-            shots += 1;
-        }
-    }
-    eprintln!("{shots} firing actions checked");
-    assert!(shots > 0);
-}
-
 /// Damage resolution checked against the recorded kills.
 ///
 /// A kill record says how many shield points an attack stripped and how many
@@ -313,14 +286,14 @@ fn firing_happens_within_the_recorded_range() {
 /// and the torpedo rolls, but the **first** damage a token takes in a battle
 /// is checkable on its own: at that moment the token is at full shields and
 /// undamaged, which the recording states, so the outcome follows from the
-/// attacker's design, the recorded range, and the damage rules.
+/// attacker's design, the distance between the two, and the damage rules.
 ///
 /// Only beam-armed attackers are used, because torpedo hits are rolled.
 #[test]
 fn first_beam_hits_reproduce_the_recorded_damage() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use stars_core::battle::{apply_damage, beam_damage, Damage, TokenState};
+    use stars_core::battle::{apply_damage, beam_damage, Damage, Strike, TokenState};
     use stars_core::design::{DesignSlot, ShipDesign};
     use stars_formats::{design_records, DesignRecord};
 
@@ -380,8 +353,16 @@ fn first_beam_hits_reproduce_the_recorded_damage() {
 
         for battle in battle_records_in_with(blocks, layout_of(&file)) {
             let mut already_hit: BTreeSet<u8> = BTreeSet::new();
+            let mut squares: Vec<Square> = battle
+                .tokens
+                .iter()
+                .map(|t| Square::new(t.square.x, t.square.y))
+                .collect();
 
             for action in &battle.actions {
+                if let Some(to) = action.destination {
+                    squares[usize::from(action.token)] = Square::new(to.x, to.y);
+                }
                 for kill in &action.kills {
                     let first = already_hit.insert(kill.token);
                     if !first {
@@ -412,13 +393,16 @@ fn first_beam_hits_reproduce_the_recorded_damage() {
                         continue;
                     };
 
+                    let [from, to] =
+                        [action.token, kill.token].map(|token| squares[usize::from(token)]);
+                    let range = i32::from(distance(from, to));
                     let dp: i32 = weapons
                         .iter()
                         .map(|w| {
                             beam_damage(
                                 *w,
-                                i32::from(attacker.ships),
-                                i32::from(action.range),
+                                w.volley(i32::from(attacker.ships)),
+                                range,
                                 i32::from(attacker.pct_capacitor),
                                 i32::from(target.pct_beam_defence),
                             )
@@ -432,7 +416,8 @@ fn first_beam_hits_reproduce_the_recorded_damage() {
                         armor,
                         damage: Damage::default(),
                     };
-                    let result = apply_damage(state, dp, false);
+                    let result = apply_damage(state, Strike::beam(dp), false)
+                        .expect("a beam does something");
 
                     checked += 1;
                     let want = (i32::from(kill.shield_damage), i32::from(kill.ships_killed));
@@ -443,7 +428,7 @@ fn first_beam_hits_reproduce_the_recorded_damage() {
                         notes.push(format!(
                             "{year} battle {:#06x}: token {} hit token {} at range {} for \
                              {dp} dp; computed {got:?}, recorded {want:?}",
-                            battle.id, action.token, kill.token, action.range
+                            battle.id, action.token, kill.token, range
                         ));
                     }
                 }
@@ -589,11 +574,6 @@ fn beam_only_battles_replay_to_the_recorded_casualties() {
                     is_starbase: t.is_starbase(),
                     pct_jam: i32::from(t.pct_jam),
                     pct_computer: i32::from(t.pct_computer),
-                    weapon_reach: if t.initiative_min == 0xFF {
-                        0
-                    } else {
-                        design.weapons().iter().map(|w| w.range).max().unwrap_or(0)
-                    },
                     player: t.player,
                     enemies: 0xffff,
                     active: true,
@@ -605,6 +585,7 @@ fn beam_only_battles_replay_to_the_recorded_casualties() {
                     value: design.cost().map_or(0, |c| c.resources + c.minerals[1]),
                     mass: design.mass().unwrap_or(0) * i32::from(t.ships),
                     jitter: 7,
+                    disengage: t.disengage(),
                     state: TokenState {
                         ships: i32::from(t.ships),
                         shields: i32::from(t.shields),
@@ -632,14 +613,15 @@ fn beam_only_battles_replay_to_the_recorded_casualties() {
                     token: 0,
                     destination: None,
                     round: u8::MAX,
-                    range: 0,
+                    disengage: 0,
                     target: 0,
                     kills: Vec::new(),
                 },
             )) {
                 if action.round != round {
-                    for event in fire_round(&mut tokens) {
-                        killed[event.target] += event.ships_killed;
+                    let volleys = fire_round(&mut tokens, &mut Rng::randomize(1));
+                    for hit in volleys.iter().flat_map(|v| &v.hits) {
+                        killed[hit.target] += hit.ships_killed;
                         fired_any = true;
                     }
                     round = action.round;
@@ -834,11 +816,6 @@ fn movement_scoring_rates_the_engines_choice_among_the_best() {
                     is_starbase: t.is_starbase(),
                     pct_jam: i32::from(t.pct_jam),
                     pct_computer: i32::from(t.pct_computer),
-                    weapon_reach: if t.initiative_min == 0xFF {
-                        0
-                    } else {
-                        design.weapons().iter().map(|w| w.range).max().unwrap_or(0)
-                    },
                     player: t.player,
                     enemies: 0xffff,
                     active: true,
@@ -860,6 +837,7 @@ fn movement_scoring_rates_the_engines_choice_among_the_best() {
                     value: design.cost().map_or(0, |c| c.resources + c.minerals[1]),
                     mass: design.mass().unwrap_or(0) * i32::from(t.ships),
                     jitter: 7,
+                    disengage: t.disengage(),
                     state: TokenState {
                         ships: i32::from(t.ships),
                         shields: i32::from(t.shields),
@@ -935,7 +913,8 @@ fn movement_scoring_rates_the_engines_choice_among_the_best() {
 
                 // What the engine would have done: if nothing is in reach
                 // it heads for the nearest enemy rather than scoring squares.
-                let search = stars_core::battle::move_search(&tokens, mover, true);
+                let search =
+                    stars_core::battle::move_search(&tokens, mover, true, &mut Rng::randomize(1));
 
                 if let Some(target) = search.beeline {
                     // A beeline: the move must reduce the distance to that
@@ -964,7 +943,7 @@ fn movement_scoring_rates_the_engines_choice_among_the_best() {
                             continue;
                         }
                         candidate_count += 1;
-                        let score = score_square(&tokens, mover, square);
+                        let score = score_square(&tokens, mover, square, &mut Rng::randomize(1));
                         if score < best {
                             best = score;
                             best_squares.clear();

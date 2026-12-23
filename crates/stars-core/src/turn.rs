@@ -29,7 +29,7 @@
 
 use crate::fleet::Fleet;
 use crate::mining::mine_minerals;
-use crate::movement::{advance, distance, travel_this_year};
+use crate::movement::{advance, distance, travel_this_year, Point};
 use crate::planet::Planet;
 use crate::population::update_population;
 use crate::production::{auto_build_cap, build_item, item, planetary_item_cost, COST_PARTS};
@@ -61,7 +61,7 @@ pub enum SkippedStep {
     Scores,
 }
 
-use crate::fleet::grobj::{POSITION as GROBJ_POSITION, THING as GROBJ_THING};
+use crate::fleet::grobj::{FLEET as GROBJ_FLEET, POSITION as GROBJ_POSITION, THING as GROBJ_THING};
 
 /// Whether a waypoint aimed at a `THING` names this particular object.
 ///
@@ -184,6 +184,9 @@ pub struct TurnOrders {
     /// Messages the players wrote to one another, which the host delivers
     /// with the year's news.
     pub messages: Vec<stars_formats::PlayerMessage>,
+    /// Fleets whose ships the players split, merged or moved about
+    /// (`FLEET.fCompChg`), by owner and number.
+    pub regrouped: std::collections::BTreeSet<(i16, u16)>,
 }
 
 /// Advance the game by one year, applying a set of recorded orders first.
@@ -210,6 +213,7 @@ pub fn generate_turn_with_orders(
     state.battles.clear();
     state.revealed_designs.clear();
     state.no_auto_track.clear();
+    state.levels_at_load = state.players.iter().map(|p| p.research.levels).collect();
     // The players' letters to one another go out with this year's news
     // (`FLoadLogFile` gathers them into `vlpmsgplrOut`, and
     // `WritePlayerMessages` puts each into the files of those it is for).
@@ -217,6 +221,10 @@ pub fn generate_turn_with_orders(
     for player in &mut state.players {
         player.learned_tech_this_year = false;
     }
+
+    // --- ValidateWaypoints, for the first of three times, and the fleets that
+    // follow others.
+    let mut chases = follow_fleets(state, &orders.regrouped, rng);
 
     // --- DoOrders(0): the recorded cargo transfers, before anything moves or
     // produces. A transfer applied here feeds this year's growth.
@@ -234,6 +242,9 @@ pub fn generate_turn_with_orders(
     // moves — a Transport set at the current planet unloads and then
     // loads, a Colonize colonises, a Scrap scraps — each pass's landings
     // settled before the next.
+    // `SatisfyOrders(1)` forgets who is chased and who was regrouped.
+    chases.targeted.clear();
+    let nobody = std::collections::BTreeSet::new();
     let mut recycled = crate::dismantle::Recycled::new();
     for pass in [1u8, 2] {
         let travelled = Default::default();
@@ -250,10 +261,14 @@ pub fn generate_turn_with_orders(
         field.visible_to = 0;
     }
 
-    // --- MoveThings(0): the Mystery Trader crosses a year, and the packets
-    // already in flight do too, before anything else happens.
-    report.trader_events = move_traders(state, rng);
+    // --- MoveThings(0): the packets already in flight cross a year, and the
+    // Mystery Trader does too, before anything else happens.
+    let any_flies = !state.traders.is_empty() || state.packets.iter().any(|p| p.flies(false));
     report.packets_landed = move_packets(state, false, rng);
+    report.trader_events = move_traders(state, rng);
+    if any_flies {
+        validate_waypoints(state, &mut chases, &nobody, rng);
+    }
 
     // --- MoveFleets, which happens before Produce. Which fleets moved is
     // remembered for the tasks that want a fleet to have been **here all
@@ -299,16 +314,43 @@ pub fn generate_turn_with_orders(
             deferred.insert(index);
         }
     }
-    // The mishaps of the first pass: engines that will not start, colonists
-    // who cannot take the acceleration, engines that cannot take warp 10.
-    let (grounded, blown_up) = first_pass_mishaps(state, rng);
-    let mut in_chase: Vec<usize> = (0..state.fleets.len())
-        .filter(|i| !deferred.contains(i) && !grounded.contains(i))
-        .collect();
+    let mut blown_up: std::collections::BTreeSet<(i16, u16)> = std::collections::BTreeSet::new();
+    let mut in_chase: Vec<usize> = (0..state.fleets.len()).collect();
     let mut passes = 0;
     while !in_chase.is_empty() && passes <= 10 {
         let this_pass = std::mem::take(&mut in_chase);
         for index in this_pass {
+            // A fleet still transporting at its waypoint, or laying mines
+            // there, stays (`MoveFleets`, `10b0:33c5`: `grTask` 1 or 6 on
+            // the current order).
+            if state.fleets[index].waypoints.first().is_some_and(|w| {
+                w.task == stars_formats::task::TRANSPORT || w.task == stars_formats::task::LAY_MINES
+            }) {
+                deferred.remove(&index);
+                continue;
+            }
+            // The first pass has the mishaps, each fleet's right before it
+            // flies: engines that will not start, colonists who cannot take
+            // the acceleration, engines that cannot take warp 10. A chaser
+            // has its own too, and then waits for its quarry.
+            if passes == 0 {
+                let fleet = (state.fleets[index].owner, state.fleets[index].id);
+                match mishap(state, index, rng) {
+                    Mishap::None => {}
+                    Mishap::Grounded => {
+                        deferred.remove(&index);
+                        continue;
+                    }
+                    Mishap::BlownUp => {
+                        blown_up.insert(fleet);
+                        deferred.remove(&index);
+                        continue;
+                    }
+                }
+                if deferred.contains(&index) {
+                    continue;
+                }
+            }
             let cap =
                 chase
                     .iter()
@@ -339,22 +381,12 @@ pub fn generate_turn_with_orders(
                 .players
                 .get(owner)
                 .is_some_and(|p| p.race.has_lrt(crate::race::lrt::IFE));
-            if grounded.contains(&index) {
-                continue;
-            }
-            // A fleet still transporting at its waypoint, or laying mines
-            // there, stays (`MoveFleets`, `10b0:33c5`: `grTask` 1 or 6 on
-            // the current order).
-            if state.fleets[index].waypoints.first().is_some_and(|w| {
-                w.task == stars_formats::task::TRANSPORT || w.task == stars_formats::task::LAY_MINES
-            }) {
-                continue;
-            }
             let from = state.fleets[index].position;
-            let leg_length = state.fleets[index]
+            let bound_for = state.fleets[index]
                 .waypoints
                 .get(1)
-                .map_or(0.0, |w| distance(from, w.position));
+                .map_or(from, |w| w.position);
+            let leg_length = distance(from, bound_for);
             let leg_warp = state.fleets[index].waypoints.get(1).map_or(0, |w| w.warp);
             // A waypoint is consumed when the fleet reaches it, so the list
             // getting shorter is how this pass knows the fleet arrived.
@@ -409,7 +441,9 @@ pub fn generate_turn_with_orders(
                 // nothing.
                 let mut mined = false;
                 if !jump {
-                    if let Some(hit) = cross_minefields(state, index, from, travelled, rng) {
+                    if let Some(hit) =
+                        cross_minefields(state, index, [from, bound_for], travelled, rng)
+                    {
                         report.mine_hits.push((state.fleets[index].id, hit));
                         // A fleet the mines caught does not heal this year
                         // (`FTravelThroughMineFields`, `10b0:…`, `fNoHeal`).
@@ -471,7 +505,7 @@ pub fn generate_turn_with_orders(
         if passes == 0 {
             // Everyone else has moved: the chasers' turn, in as many passes
             // as it takes.
-            in_chase.extend(chase.iter().map(|c| c.0));
+            in_chase.extend(chase.iter().map(|c| c.0).filter(|i| deferred.contains(i)));
         }
         passes += 1;
     }
@@ -485,7 +519,7 @@ pub fn generate_turn_with_orders(
 
     // --- ThingDecay: an armed field goes off under everyone inside it, and
     // then every field loses a slice of itself. A field that runs out is gone.
-    report.mine_hits.extend(detonate_minefields(state));
+    report.mine_hits.extend(detonate_minefields(state, rng));
     report.mines_decayed = decay_minefields(state);
 
     // --- Produce: mine first, so this year's minerals are on the surface
@@ -826,8 +860,12 @@ pub fn generate_turn_with_orders(
 
     // --- MoveThings(1): a packet thrown this year covers half a year, and
     // decays for it; and the wormholes think about moving.
+    let any_flies = state.packets.iter().any(|p| p.flies(true));
     report.packets_landed.extend(move_packets(state, true, rng));
     report.wormholes_moved = move_wormholes(state, rng);
+    if any_flies {
+        validate_waypoints(state, &mut chases, &nobody, rng);
+    }
 
     // --- FuelFleets: a fleet in orbit of a starbase with a dock — its own
     // or a friend's — leaves the year with a full tank.
@@ -883,7 +921,7 @@ pub fn generate_turn_with_orders(
                     attacked_planets.insert(planet);
                 }
             } else {
-                no_heal.insert((i16::from(token.player), token.id));
+                no_heal.insert((i16::from(token.player), token.id & 0x1ff));
             }
         }
     }
@@ -986,7 +1024,7 @@ pub fn generate_turn_with_orders(
 
     // --- ValidateWaypoints: legs aimed at things that moved follow them,
     // legs aimed at fleets that are gone from the spot pick another there.
-    validate_waypoints(state, rng);
+    validate_waypoints(state, &mut chases, &nobody, rng);
 
     // --- UpdateGuesses: what everybody else's scanners will say of each
     // inhabited planet next year.
@@ -1382,12 +1420,7 @@ fn install_starbase(state: &mut GameState, index: usize, slot: u8) -> bool {
             .and_then(|s| designs.get(s))
         {
             if design.hull_id < old.hull_id {
-                planet.queue.retain(|q| {
-                    !(q.ship && q.item < u16::from(crate::startup::FIRST_STARBASE_SLOT))
-                });
-                for q in planet.queue.iter_mut().filter(|q| q.ship) {
-                    q.completion = 0;
-                }
+                planet.drop_queued_ships();
             }
         }
         if let Some(old) = planet.starbase_design {
@@ -1407,12 +1440,7 @@ fn install_starbase(state: &mut GameState, index: usize, slot: u8) -> bool {
         if now.warp < 1 {
             planet.fling_warp = 0;
             planet.fling_dest = None;
-            planet.queue.retain(|q| {
-                q.ship
-                    || !(crate::production::item::PACKET_IRONIUM
-                        ..=crate::production::item::PACKET_MIXED)
-                        .contains(&q.item)
-            });
+            planet.drop_queued_packets();
         } else {
             planet.fling_warp =
                 u8::try_from((now.warp + i32::from(now.paired) - 4).max(0)).unwrap_or(0);
@@ -1784,32 +1812,33 @@ fn lay_mines_for_fleet(state: &mut GameState, index: usize, moved: bool) -> Vec<
 /// Fly one leg past everybody else's minefields.
 ///
 /// Wraps [`crate::minefield::traverse`]: it needs the fleet's race for its
-/// mine expertise, the relations table to know whose fields are friendly, and
-/// it moves the fleet back to where it was stopped when it hits one.
+/// mine expertise, the relations table to know whose fields are friendly —
+/// those whose owner regards the fleet's as a friend — and it moves the fleet
+/// back to where it was stopped when it hits one. The leg is given by where
+/// the fleet set out and where it is bound for.
 fn cross_minefields(
     state: &mut GameState,
     index: usize,
-    from: crate::movement::Point,
+    [from, bound_for]: [crate::movement::Point; 2],
     travelled: i32,
     rng: &mut Rng,
 ) -> Option<crate::minefield::MineHit> {
     let owner = usize::try_from(state.fleets[index].owner).ok()?;
     let player = state.players.get(owner)?;
     let expertise = crate::minefield::mine_expertise(&player.race);
-    let relations = player.relations.clone();
-    let friendly = move |other: i16| -> bool {
-        usize::try_from(other)
-            .ok()
-            .and_then(|i| relations.get(i))
-            .is_some_and(|r| *r == 1)
-    };
+    let friends: Vec<bool> = state
+        .players
+        .iter()
+        .map(|p| p.relations.get(owner) == Some(&crate::relations::Relation::Friend.value()))
+        .collect();
+    let friendly = |other: i16| usize::try_from(other).is_ok_and(|o| friends.get(o) == Some(&true));
     let to = state.fleets[index].position;
     let (field_index, at) = crate::minefield::traverse(
         &state.minefields,
         &state.fleets[index],
         crate::minefield::Leg {
             from,
-            to,
+            to: bound_for,
             travelled,
         },
         expertise,
@@ -1826,7 +1855,7 @@ fn cross_minefields(
     }
 
     let field = state.minefields[field_index].clone();
-    let hit = mine_hit(state, index, &field, at, false)?;
+    let hit = mine_hit(state, index, &field, at, false, rng)?;
 
     // The field pays for it too, and the player who found it can now see it.
     if let Some(field) = state
@@ -1861,6 +1890,7 @@ fn mine_hit(
     field: &crate::minefield::Minefield,
     travelled: i32,
     detonation: bool,
+    rng: &mut Rng,
 ) -> Option<crate::minefield::MineHit> {
     use crate::message::{fleet_name_word, fleet_object, id, Message, THING_OBJECT};
 
@@ -1885,7 +1915,7 @@ fn mine_hit(
     }
 
     // The dead ships' share of the cargo goes down with them.
-    let mut salvage: Option<u16> = None;
+    let mut salvage = None;
     if hit.ships_lost > 0 {
         let mut dead = Fleet {
             stacks: before
@@ -1912,10 +1942,8 @@ fn mine_hit(
             [&before, &[]],
             &designs,
         );
-        if dead.cargo.minerals.iter().any(|m| *m > 0) {
-            let at = state.fleets[index].position;
-            salvage = crate::combat::drop_salvage(state, at, dead.cargo.minerals);
-        }
+        let (whose, at) = (state.fleets[index].owner, state.fleets[index].position);
+        crate::combat::drop_salvage(state, whose, at, dead.cargo.minerals, &mut salvage, rng);
     }
 
     // Both sides hear of it.
@@ -2027,8 +2055,8 @@ fn mine_hit(
                     }
                 }
             }
-            Some(salvage) => {
-                let salvage_full = thing_full(1, -1, salvage);
+            Some((whose, number)) => {
+                let salvage_full = crate::orders::packet_word(whose, number) as i16;
                 if Some(owner) != field_owner {
                     push(
                         owner,
@@ -2081,7 +2109,10 @@ fn mine_hit(
 /// going off whether or not the fleet was moving. A fleet is caught once a
 /// year however many fields go off under it (`det` bit 12), and a
 /// detonation that does no damage is not a hit.
-fn detonate_minefields(state: &mut GameState) -> Vec<(u16, crate::minefield::MineHit)> {
+fn detonate_minefields(
+    state: &mut GameState,
+    rng: &mut Rng,
+) -> Vec<(u16, crate::minefield::MineHit)> {
     let mut hits = Vec::new();
     let armed: Vec<crate::minefield::Minefield> = state
         .minefields
@@ -2096,7 +2127,7 @@ fn detonate_minefields(state: &mut GameState) -> Vec<(u16, crate::minefield::Min
             if fleet.is_empty() || caught.contains(&index) || !field.contains(fleet.position) {
                 continue;
             }
-            if let Some(hit) = mine_hit(state, index, field, 0, true) {
+            if let Some(hit) = mine_hit(state, index, field, 0, true, rng) {
                 hits.push((state.fleets[index].id, hit));
                 caught.insert(index);
             }
@@ -2308,11 +2339,10 @@ fn move_packets(
 
     for index in 0..state.packets.len() {
         let packet = &state.packets[index];
-        if packet.warp == 0 || (after_production && packet.moved) {
-            continue;
-        }
-        if packet.mass() == 0 {
-            arrived.push(index);
+        if !packet.flies(after_production) {
+            if packet.warp != 0 && packet.mass() == 0 {
+                arrived.push(index);
+            }
             continue;
         }
         let Ok(target_id) = i16::try_from(packet.target) else {
@@ -2426,9 +2456,7 @@ fn move_traders(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, crate::wormho
     use crate::message::{id, Message};
     use crate::wormhole::Event;
 
-    // A universe size class, from the planet count the game info gave us; the
-    // original reads `game.mdSize` directly.
-    let size = i32::from(state.galaxy_planets).max(1);
+    let size = i32::from(state.galaxy_size);
     let players = state.players.len();
     let mut events = Vec::new();
 
@@ -3424,6 +3452,7 @@ fn run_queue(
                 trader_parts,
                 starbase: slot >= crate::startup::FIRST_STARBASE_SLOT,
                 tutorial,
+                recycling: false,
             };
             // A starbase over a planet that has one is priced as an
             // upgrade (`GetProductionCosts`).
@@ -3463,6 +3492,7 @@ fn run_queue(
             trader_parts,
             starbase: false,
             tutorial,
+            recycling: false,
         };
         let Some(cost) = crate::production::item_cost(entry.item, &who) else {
             continue;
@@ -4144,8 +4174,7 @@ fn heal_ships(
 /// (`FMatchTarget`, `util.c`), by its designs' hull categories: armed ships
 /// are scouts, warships and utility hulls (categories 2 to 4), unarmed
 /// ships a fleet with none of those, bombers and freighters categories 1
-/// and 5, fuel transports 7, freighters 1; any other class matches
-/// everything.
+/// and 5, fuel transports 7, freighters 1; no other class matches anything.
 fn matches_target_class(fleet: &Fleet, designs: &[crate::design::ShipDesign], class: u8) -> bool {
     use crate::battle::TargetClass;
     let categories: Vec<u8> = fleet
@@ -4162,13 +4191,83 @@ fn matches_target_class(fleet: &Fleet, designs: &[crate::design::ShipDesign], cl
         TargetClass::BombersFreighters => categories.iter().any(|c| *c == 1 || *c == 5),
         TargetClass::FuelTransports => categories.contains(&7),
         TargetClass::Freighters => categories.contains(&1),
-        _ => true,
+        _ => false,
     }
 }
 
-/// `ValidateWaypoints` (`1038:68c6`), at the year's end: every fleet's
-/// position is held inside the galaxy, and each leg beyond the first is
-/// looked at again.
+/// What the year's looks at the fleets' orders remember from one to the next.
+#[derive(Default)]
+struct Chases {
+    /// The fleets that had no order but to be where another fleet is
+    /// (`FLEET.fMark`).
+    following: std::collections::BTreeSet<(i16, u16)>,
+    /// The fleets somebody's orders are aimed at (`FLEET.fTargeted`).
+    targeted: std::collections::BTreeSet<(i16, u16)>,
+}
+
+/// How many fleets can follow one another, each the next.
+const LONGEST_TAIL: usize = 8;
+
+/// The first look at the orders, before any is carried out (`FGenerateTurn`,
+/// `22:0449` in 2.60i). A fleet with no order but the fleet it is at goes
+/// where that one goes next, at the same warp, with a task of its own. If that
+/// one stays, its player is told.
+fn follow_fleets(
+    state: &mut GameState,
+    regrouped: &std::collections::BTreeSet<(i16, u16)>,
+    rng: &mut Rng,
+) -> Chases {
+    let follows = |f: &Fleet| f.waypoints.len() == 1 && f.waypoints[0].target_class == GROBJ_FLEET;
+    let following = state.fleets.iter().filter(|f| follows(f));
+    let mut chases = Chases {
+        following: following.map(|f| (f.owner, f.id)).collect(),
+        ..Chases::default()
+    };
+    validate_waypoints(state, &mut chases, regrouped, rng);
+
+    let mut still_following = !chases.following.is_empty();
+    for _ in 0..LONGEST_TAIL {
+        if !std::mem::take(&mut still_following) {
+            break;
+        }
+        for index in 0..state.fleets.len() {
+            let fleet = &state.fleets[index];
+            let key = (fleet.owner, fleet.id);
+            if !follows(fleet) || !chases.following.contains(&key) {
+                continue;
+            }
+            let leader = fleet.waypoints[0]
+                .target
+                .and_then(|word| state.fleets.iter().find(|f| f.word() == word));
+            match leader {
+                Some(leader) if leader.waypoints.len() > 1 => {
+                    let mut next = leader.waypoints[1].clone();
+                    next.transport = fleet.waypoints[0].transport;
+                    next.task_data = fleet.waypoints[0].task_data.clone();
+                    state.fleets[index].waypoints.push(next);
+                    still_following = true;
+                }
+                // It follows another in turn, whose orders it has yet to get.
+                Some(leader) if follows(leader) => {}
+                _ => {
+                    chases.following.remove(&key);
+                    state.messages.push(crate::message::Message {
+                        player: usize::try_from(key.0).unwrap_or(0),
+                        id: crate::message::id::FOLLOWED_FLEET_STAYED,
+                        object: crate::message::fleet_object(key.1),
+                        params: vec![state.fleets[index].word() as i16],
+                    });
+                }
+            }
+        }
+    }
+    chases
+}
+
+/// `ValidateWaypoints` (`1038:68c6`; `7:42c8` in 2.60i), before the year's
+/// first orders, after anything in space has moved, and at the year's end:
+/// every fleet's position is held inside the galaxy, the place it is at is the
+/// planet there or a point in space, and each leg beyond is looked at again.
 ///
 /// A leg aimed at a **thing** follows it to where it now is — a wormhole
 /// or the Trader having moved — unless the thing is gone, or is a wormhole
@@ -4176,178 +4275,142 @@ fn matches_target_class(fleet: &Fleet, designs: &[crate::design::ShipDesign], cl
 /// point in space where it last was, with `0xf8` said.
 ///
 /// A leg aimed at a **fleet** (and not marked to stop tracking) whose
-/// fleet is gone, or no longer where the leg points, is aimed instead at
-/// the heaviest fleet of the same owner still at the spot that the
-/// chaser's battle plan would target — one no other chaser has been
-/// aimed at this year first; failing any, one of the rest drawn by lot,
-/// the heaviest of them preferred. With nothing there the leg is left as
-/// it was. A fleet the leg still finds is marked as being chased.
-fn validate_waypoints(state: &mut GameState, rng: &mut Rng) {
+/// fleet is gone, or no longer where the leg points, or has had its ships
+/// `regrouped` by another player this year, is aimed instead at the heaviest
+/// fleet of the same owner still at the spot that the chaser's battle plan
+/// would target, or at one of the others drawn by lot, those that nobody
+/// chases yet with better odds. With nothing there the leg is left as it was.
+fn validate_waypoints(
+    state: &mut GameState,
+    chases: &mut Chases,
+    regrouped: &std::collections::BTreeSet<(i16, u16)>,
+    rng: &mut Rng,
+) {
     use crate::message::{fleet_object, id, Message};
 
     // `dGal`: 400 light years for a tiny universe, 400 more a size.
     let span = (state.galaxy_size.max(0) + 1) * 400;
     let (low, high) = (1000i16, 1000i16.saturating_add(span));
-    let mut targeted: std::collections::BTreeSet<(i16, u16)> = std::collections::BTreeSet::new();
 
     for index in 0..state.fleets.len() {
-        if state.fleets[index].is_empty() {
+        let fleet = &mut state.fleets[index];
+        if fleet.is_empty() {
             continue;
         }
-        {
-            let fleet = &mut state.fleets[index];
-            let at = fleet.position;
-            let held = crate::movement::Point::new(at.x.clamp(low, high), at.y.clamp(low, high));
-            if held != at {
-                fleet.position = held;
-                if let Some(first) = fleet.waypoints.first_mut() {
-                    first.position = held;
-                }
+        let follows = chases.following.contains(&(fleet.owner, fleet.id));
+        let at = fleet.position;
+        fleet.position = Point::new(at.x.clamp(low, high), at.y.clamp(low, high));
+        if let Some(here) = fleet.waypoints.first_mut() {
+            use stars_formats::task::{MERGE, TRANSPORT};
+            if fleet.position != at {
+                here.position = fleet.position;
+            }
+            let needed = here.task == TRANSPORT || here.task == MERGE || follows;
+            if here.target_class != crate::fleet::grobj::PLANET && !needed {
+                (here.target_class, here.target) = match fleet.orbiting {
+                    Some(planet) => (crate::fleet::grobj::PLANET, Some(planet)),
+                    None => (GROBJ_POSITION, Some(0)),
+                };
             }
         }
-        let owner = state.fleets[index].owner;
-        let Ok(owner_index) = usize::try_from(owner) else {
+        let (owner, fleet_id) = (fleet.owner, fleet.id);
+        let plan = usize::from(fleet.battle_plan);
+        let Ok(player) = usize::try_from(owner) else {
             continue;
         };
-        let plan_target = state
-            .players
-            .get(owner_index)
-            .and_then(|p| {
-                p.battle_plans
-                    .get(usize::from(state.fleets[index].battle_plan))
-            })
+        let wanted = state.players[player]
+            .battle_plans
+            .get(plan)
             .map_or(1, |p| p.primary_target);
-        let fleet_id = state.fleets[index].id;
 
-        for leg in 1..state.fleets[index].waypoints.len() {
-            let waypoint = state.fleets[index].waypoints[leg].clone();
+        for leg in usize::from(!follows)..state.fleets[index].waypoints.len() {
+            let waypoint = &state.fleets[index].waypoints[leg];
+            let (Some(word), aimed_at) = (waypoint.target, waypoint.position) else {
+                continue;
+            };
             match waypoint.target_class {
                 GROBJ_THING => {
-                    let Some(word) = waypoint.target else {
-                        continue;
-                    };
                     let hole = state
                         .wormholes
                         .iter()
                         .find(|w| names_thing(Some(word), ITH_WORMHOLE, w.id))
-                        .map(|w| (w.position, w.detected_by & (1 << (owner & 15)) != 0));
+                        .map(|w| (w.position, w.detected_by & (1 << player) != 0));
                     let trader = state
                         .traders
                         .iter()
                         .find(|t| names_thing(Some(word), ITH_TRADER, t.id))
                         .map(|t| (t.position, true));
-                    let found = hole.or(trader);
-                    let lost = match found {
-                        None => true,
-                        Some((at, seen)) => !seen && at != waypoint.position,
-                    };
-                    if lost {
-                        if found.is_some() {
-                            state.messages.push(Message {
-                                player: owner_index,
-                                id: id::WORMHOLE_VANISHED,
-                                object: fleet_object(fleet_id),
-                                params: vec![fleet_id as i16],
-                            });
+                    let packet = state
+                        .packets
+                        .iter()
+                        .find(|p| crate::orders::packet_word(p.owner, p.id) == word)
+                        .map(|p| (p.position, true));
+                    let found = hole.or(trader).or(packet);
+                    let waypoint = &mut state.fleets[index].waypoints[leg];
+                    match found {
+                        Some((at, seen)) if seen || at == aimed_at => waypoint.position = at,
+                        _ => {
+                            waypoint.target_class = GROBJ_POSITION;
+                            waypoint.target = u16::try_from(leg).ok();
+                            if found.is_some() {
+                                state.messages.push(Message {
+                                    player,
+                                    id: id::WORMHOLE_VANISHED,
+                                    object: fleet_object(fleet_id),
+                                    params: vec![fleet_id as i16],
+                                });
+                            }
                         }
-                        let w = &mut state.fleets[index].waypoints[leg];
-                        w.target_class = GROBJ_POSITION;
-                        w.target = None;
-                    } else if let Some((at, _)) = found {
-                        state.fleets[index].waypoints[leg].position = at;
                     }
                 }
-                crate::fleet::grobj::FLEET => {
+                GROBJ_FLEET => {
                     if state.no_auto_track.contains(&(owner, fleet_id, leg)) {
                         continue;
                     }
-                    let Some(word) = waypoint.target else {
-                        continue;
-                    };
-                    let (their_owner, number) = crate::orders::split_fleet_id(word);
-                    let quarry = state
-                        .fleets
-                        .iter()
-                        .position(|f| f.owner == their_owner && f.id == number && !f.is_empty());
-                    let still_there =
-                        quarry.is_some_and(|q| state.fleets[q].position == waypoint.position);
-                    if still_there {
-                        if let Some(q) = quarry {
-                            targeted.insert((state.fleets[q].owner, state.fleets[q].id));
-                        }
+                    let (theirs, number) = crate::orders::split_fleet_id(word);
+                    let quarry = (theirs, number);
+                    let still_there = state.fleets.iter().any(|f| {
+                        (f.owner, f.id) == quarry && !f.is_empty() && f.position == aimed_at
+                    });
+                    if still_there && (theirs == owner || !regrouped.contains(&quarry)) {
+                        chases.targeted.insert(quarry);
                         continue;
                     }
-                    let their_designs = usize::try_from(their_owner)
+                    let designs = usize::try_from(theirs)
                         .ok()
                         .and_then(|o| state.designs.get(o))
-                        .cloned()
-                        .unwrap_or_default();
-                    let candidates: Vec<usize> = state
-                        .fleets
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, f)| {
-                            *i != index
-                                && f.owner == their_owner
-                                && !f.is_empty()
-                                && f.position == waypoint.position
-                                && matches_target_class(f, &their_designs, plan_target)
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    // The heaviest not yet chased; ties by a coin.
-                    let mut best: Option<(usize, i32)> = None;
-                    for &c in &candidates {
-                        let f = &state.fleets[c];
-                        if targeted.contains(&(f.owner, f.id)) {
+                        .map_or(&[][..], Vec::as_slice);
+                    let mut heaviest = None;
+                    let mut weight = 0;
+                    let mut by_lot = None;
+                    let mut found = 0;
+                    for (i, f) in state.fleets.iter().enumerate() {
+                        if f.owner != theirs || f.is_empty() || f.position != aimed_at {
                             continue;
                         }
-                        let weight = f.mass(&their_designs);
-                        let take = match best {
-                            None => true,
-                            Some((_, w)) => weight > w || (weight == w && rng.random(2) == 0),
-                        };
-                        if take {
-                            best = Some((c, weight));
-                        }
-                    }
-                    let mut chosen = best.map(|(c, _)| c);
-                    if chosen.is_none() {
-                        // Everyone here is chased already: one by lot, the
-                        // heaviest winning outright.
-                        let mut by_lot: Option<usize> = None;
-                        let mut heaviest: Option<(usize, i32)> = None;
-                        let mut seen = 0i16;
-                        for &c in &candidates {
-                            let f = &state.fleets[c];
-                            let weight = f.mass(&their_designs);
-                            let take = match heaviest {
-                                None => true,
-                                Some((_, w)) => weight > w || (weight == w && rng.random(2) == 0),
-                            };
-                            if take {
-                                heaviest = Some((c, weight));
-                            }
-                            seen += 1;
-                            if rng.random(seen) == 0
-                                && (seen == 1
-                                    || !targeted.contains(&(f.owner, f.id))
-                                    || rng.random(2) != 0)
-                            {
-                                by_lot = Some(c);
+                        if matches_target_class(f, designs, wanted) {
+                            let mass = f.mass(designs);
+                            if mass > weight || (mass == weight && rng.random(2) == 0) {
+                                weight = mass;
+                                heaviest = Some(i);
                             }
                         }
-                        chosen = heaviest.map(|(c, _)| c).or(by_lot);
+                        found += 1;
+                        if rng.random(found) == 0
+                            && (found == 1
+                                || !chases.targeted.contains(&(f.owner, f.id))
+                                || rng.random(2) != 0)
+                        {
+                            by_lot = Some(i);
+                        }
                     }
-                    if let Some(c) = chosen {
-                        let (o, n, at) = {
-                            let f = &state.fleets[c];
-                            (f.owner, f.id, f.position)
-                        };
-                        let w = &mut state.fleets[index].waypoints[leg];
-                        w.target = Some((u16::try_from(o).unwrap_or(0) << 9) | (n & 0x1ff));
-                        w.position = at;
-                        targeted.insert((o, n));
+                    if let Some(chosen) = heaviest.or(by_lot) {
+                        let quarry = &state.fleets[chosen];
+                        chases.targeted.insert((quarry.owner, quarry.id));
+                        let (word, at) = (quarry.word(), quarry.position);
+                        let waypoint = &mut state.fleets[index].waypoints[leg];
+                        waypoint.target = Some(word);
+                        waypoint.position = at;
                     }
                 }
                 _ => {}
@@ -4410,8 +4473,19 @@ const SAFE_AT_WARP_TEN: [u8; 5] = [7, 8, 9, 0xe, 0xf];
 /// (`EstFuelUse` sets `gd.fRadiatingEngine` for engine id 10).
 const RADIATING_ENGINE: u8 = 10;
 
+/// What became of a fleet before it could fly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mishap {
+    /// Nothing that keeps it from flying.
+    None,
+    /// Its engines did not start.
+    Grounded,
+    /// All of its ships are gone.
+    BlownUp,
+}
+
 /// What the first pass of `MoveFleets` does to a fleet before it moves
-/// (`10b0:3496`–`423d`), for every fleet with a leg to fly:
+/// (`10b0:3496`–`423d`), if it has a leg to fly:
 ///
 /// * a **Cheap Engines** race's fleet ordered above warp 6 (and not
 ///   through a gate) fails to start one year in ten (`Random(10) == 0`)
@@ -4424,145 +4498,130 @@ const RADIATING_ENGINE: u8 = 10;
 ///   all of them `0xe1` and the fleet is gone; the dead ships' share of
 ///   the cargo goes with them.
 ///
-/// Returns the fleets that will not move this year, and those (by
-/// `(owner, id)`) that no longer exist.
-#[allow(clippy::type_complexity)]
-fn first_pass_mishaps(
-    state: &mut GameState,
-    rng: &mut Rng,
-) -> (
-    std::collections::BTreeSet<usize>,
-    std::collections::BTreeSet<(i16, u16)>,
-) {
+/// A fleet that blew up is left without ships, for the caller to remove.
+fn mishap(state: &mut GameState, index: usize, rng: &mut Rng) -> Mishap {
     use crate::message::{fleet_object, id, Message};
 
-    let mut grounded = std::collections::BTreeSet::new();
-    let mut blown_up = std::collections::BTreeSet::new();
-    for index in 0..state.fleets.len() {
-        let fleet = &state.fleets[index];
-        let Some(leg) = fleet.waypoints.get(1) else {
-            continue;
-        };
-        if leg.warp == 0 || fleet.is_empty() {
-            continue;
-        }
-        let warp = leg.warp;
-        let Ok(owner) = usize::try_from(fleet.owner) else {
-            continue;
-        };
-        let fleet_id = fleet.id;
-        let Some(player) = state.players.get(owner) else {
-            continue;
-        };
-        let cheap = player.race.has_lrt(crate::race::lrt::CHEAP_ENGINES);
-        let alternate = player.race.prt() == Some(crate::race::Prt::Ar);
-        let designs = state.designs.get(owner).cloned().unwrap_or_default();
-        let tell = |state: &mut GameState, id: u16, params: Vec<i16>| {
-            state.messages.push(Message {
-                player: owner,
-                id,
-                object: fleet_object(fleet_id),
-                params,
-            });
-        };
-        let fleet_param = fleet_id as i16;
+    let fleet = &state.fleets[index];
+    let Some(leg) = fleet.waypoints.get(1) else {
+        return Mishap::None;
+    };
+    if leg.warp == 0 || fleet.is_empty() {
+        return Mishap::None;
+    }
+    let warp = leg.warp;
+    let Ok(owner) = usize::try_from(fleet.owner) else {
+        return Mishap::None;
+    };
+    let fleet_id = fleet.id;
+    let Some(player) = state.players.get(owner) else {
+        return Mishap::None;
+    };
+    let cheap = player.race.has_lrt(crate::race::lrt::CHEAP_ENGINES);
+    let alternate = player.race.prt() == Some(crate::race::Prt::Ar);
+    let designs = state.designs.get(owner).cloned().unwrap_or_default();
+    let tell = |state: &mut GameState, id: u16, params: Vec<i16>| {
+        state.messages.push(Message {
+            player: owner,
+            id,
+            object: fleet_object(fleet_id),
+            params,
+        });
+    };
+    let fleet_param = fleet_id as i16;
 
-        if cheap && warp > 6 && warp != crate::stargate::WARP && rng.random(10) == 0 {
-            tell(state, id::BALKY_ENGINES, vec![fleet_param]);
-            grounded.insert(index);
-            continue;
-        }
-        if warp >= crate::stargate::WARP {
-            continue;
-        }
+    if cheap && warp > 6 && warp != crate::stargate::WARP && rng.random(10) == 0 {
+        tell(state, id::BALKY_ENGINES, vec![fleet_param]);
+        return Mishap::Grounded;
+    }
+    if warp >= crate::stargate::WARP {
+        return Mishap::None;
+    }
 
-        if alternate && state.fleets[index].cargo.colonists > 10 {
-            let colonists = i64::from(state.fleets[index].cargo.colonists);
-            let die = (colonists * 3 + 33) / 100;
-            if die > 0 {
-                #[allow(clippy::cast_possible_truncation)]
-                let die = die as i32;
-                state.fleets[index].cargo.colonists -= die;
-                let [lo, hi] = Message::long(die);
-                tell(
-                    state,
-                    id::WARP_ACCELERATION_KILLED,
-                    vec![lo, hi, fleet_param],
-                );
-            }
-        }
-
-        if warp == 10 {
-            let before = state.fleets[index].stacks.clone();
-            let mut lost_total = 0i32;
-            for stack in &mut state.fleets[index].stacks {
-                if stack.count <= 0 {
-                    continue;
-                }
-                let engine = designs
-                    .get(usize::from(stack.design))
-                    .and_then(|d| {
-                        d.slots
-                            .iter()
-                            .find(|s| s.is(crate::components::slot::ENGINE))
-                    })
-                    .map(|s| s.item);
-                if engine.is_some_and(|e| SAFE_AT_WARP_TEN.contains(&e)) {
-                    continue;
-                }
-                let mut lost = 0;
-                for _ in 0..stack.count {
-                    if rng.random(10) == 0 {
-                        lost += 1;
-                    }
-                }
-                stack.count -= lost;
-                lost_total += lost;
-            }
-            if lost_total == 0 {
-                continue;
-            }
-            if state.fleets[index].is_empty() {
-                tell(state, id::WARP_TEN_LOST_FLEET, vec![fleet_param]);
-                let f = &mut state.fleets[index];
-                f.stacks.clear();
-                f.cargo = crate::fleet::Cargo::default();
-                blown_up.insert((f.owner, f.id));
-                grounded.insert(index);
-                continue;
-            }
-            let mut dead = Fleet {
-                stacks: before
-                    .iter()
-                    .zip(&state.fleets[index].stacks)
-                    .map(|(was, now)| crate::fleet::ShipStack {
-                        design: was.design,
-                        count: was.count - now.count,
-                        damaged_pct: 0,
-                        damage_pct: 0,
-                    })
-                    .collect(),
-                cargo: crate::fleet::Cargo::default(),
-                ..state.fleets[index].clone()
-            };
-            crate::fleet::balance_cargo(
-                [&mut state.fleets[index], &mut dead],
-                [&before, &[]],
-                &designs,
+    if alternate && state.fleets[index].cargo.colonists > 10 {
+        let colonists = i64::from(state.fleets[index].cargo.colonists);
+        let die = (colonists * 3 + 33) / 100;
+        if die > 0 {
+            #[allow(clippy::cast_possible_truncation)]
+            let die = die as i32;
+            state.fleets[index].cargo.colonists -= die;
+            let [lo, hi] = Message::long(die);
+            tell(
+                state,
+                id::WARP_ACCELERATION_KILLED,
+                vec![lo, hi, fleet_param],
             );
-            if lost_total == 1 {
-                tell(state, id::WARP_TEN_LOST_ONE, vec![fleet_param, 0]);
-            } else {
-                #[allow(clippy::cast_possible_truncation)]
-                tell(
-                    state,
-                    id::WARP_TEN_LOST_SHIPS,
-                    vec![lost_total as i16, fleet_param],
-                );
-            }
         }
     }
-    (grounded, blown_up)
+
+    if warp == 10 {
+        let before = state.fleets[index].stacks.clone();
+        let mut lost_total = 0i32;
+        for stack in &mut state.fleets[index].stacks {
+            if stack.count <= 0 {
+                continue;
+            }
+            let engine = designs
+                .get(usize::from(stack.design))
+                .and_then(|d| {
+                    d.slots
+                        .iter()
+                        .find(|s| s.is(crate::components::slot::ENGINE))
+                })
+                .map(|s| s.item);
+            if engine.is_some_and(|e| SAFE_AT_WARP_TEN.contains(&e)) {
+                continue;
+            }
+            let mut lost = 0;
+            for _ in 0..stack.count {
+                if rng.random(10) == 0 {
+                    lost += 1;
+                }
+            }
+            stack.count -= lost;
+            lost_total += lost;
+        }
+        if lost_total == 0 {
+            return Mishap::None;
+        }
+        if state.fleets[index].is_empty() {
+            tell(state, id::WARP_TEN_LOST_FLEET, vec![fleet_param]);
+            let f = &mut state.fleets[index];
+            f.stacks.clear();
+            f.cargo = crate::fleet::Cargo::default();
+            return Mishap::BlownUp;
+        }
+        let mut dead = Fleet {
+            stacks: before
+                .iter()
+                .zip(&state.fleets[index].stacks)
+                .map(|(was, now)| crate::fleet::ShipStack {
+                    design: was.design,
+                    count: was.count - now.count,
+                    damaged_pct: 0,
+                    damage_pct: 0,
+                })
+                .collect(),
+            cargo: crate::fleet::Cargo::default(),
+            ..state.fleets[index].clone()
+        };
+        crate::fleet::balance_cargo(
+            [&mut state.fleets[index], &mut dead],
+            [&before, &[]],
+            &designs,
+        );
+        if lost_total == 1 {
+            tell(state, id::WARP_TEN_LOST_ONE, vec![fleet_param, 0]);
+        } else {
+            #[allow(clippy::cast_possible_truncation)]
+            tell(
+                state,
+                id::WARP_TEN_LOST_SHIPS,
+                vec![lost_total as i16, fleet_param],
+            );
+        }
+    }
+    Mishap::None
 }
 
 /// What a fleet's ramscoops gather over `travelled` light years at `warp`

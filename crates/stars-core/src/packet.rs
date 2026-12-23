@@ -53,6 +53,13 @@ impl Packet {
         i32::from(self.warp) + i32::from(WARP_BIAS)
     }
 
+    /// Whether it moves when the year's packets do: before production all of
+    /// them, and after it those thrown since. Salvage lies where it is.
+    #[must_use]
+    pub fn flies(&self, after_production: bool) -> bool {
+        self.warp != 0 && self.mass() != 0 && !(after_production && self.moved)
+    }
+
     /// How far it travels in a full year: the square of its warp.
     #[must_use]
     pub fn range(&self) -> i32 {

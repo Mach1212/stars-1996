@@ -257,6 +257,9 @@ pub mod id {
     /// `idmWormholeHeadingForHasVanished` (`0xf8`): the wormhole a leg was
     /// aimed at is gone or has moved unseen; the leg now ends where it was.
     pub const WORMHOLE_VANISHED: u16 = 0xf8;
+    /// `idmHadOrdersFollowFleetWhichDidntMove` (`0x138`): the fleet this one
+    /// had orders to follow stayed where it was.
+    pub const FOLLOWED_FLEET_STAYED: u16 = 0x138;
     // `UpdatePlayerScores` (`10b8:6258`), put at the front of the year's
     // news (`FSendPrependedPlrMsg`).
     /// `idmForcesHaveDeclaredWinnerGameAdvisedAccept` (`0xb5`): somebody
@@ -1806,6 +1809,10 @@ impl Message {
             ),
             id::BEAM_DOWN_SPACE => format!(
                 "{} tried to put colonists out into deep space; the order is cancelled.",
+                fleet()
+            ),
+            id::FOLLOWED_FLEET_STAYED => format!(
+                "{} was to follow a fleet that has not moved, and has stayed with it.",
                 fleet()
             ),
             id::WORMHOLE_VANISHED => format!(

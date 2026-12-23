@@ -563,35 +563,52 @@ fn leg_point(from: Point, to: Point, at: i32) -> Point {
     )
 }
 
-/// Where a leg enters and leaves a field, in light years from its start.
+/// Where a leg enters and leaves a field, in light years from its start:
+/// `FIntersectCircleLine`, in the whole numbers it works in.
 ///
-/// The original is `FIntersectCircleLine`; this solves the same quadratic and
-/// clamps to the part of the leg actually flown this year.
+/// The leg runs towards `to`, the waypoint, and the fleet flies `travelled` of
+/// it. On a leg straight north or south the original takes the closest point
+/// to be level with the start, and not with the field's center (`8:afd4` in
+/// 2.60i), so such a leg only meets the fields around its start.
 fn crossing(from: Point, to: Point, field: &Minefield, travelled: i32) -> Option<(i32, i32)> {
-    let dx = f64::from(to.x) - f64::from(from.x);
-    let dy = f64::from(to.y) - f64::from(from.y);
-    let length = dx.hypot(dy);
-    if length <= 0.0 {
+    let [x1, y1, x2, y2, cx, cy] = [
+        from.x,
+        from.y,
+        to.x,
+        to.y,
+        field.position.x,
+        field.position.y,
+    ]
+    .map(i64::from);
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    if dx == 0 && dy == 0 {
         return None;
     }
-    let (ux, uy) = (dx / length, dy / length);
-    let cx = f64::from(field.position.x) - f64::from(from.x);
-    let cy = f64::from(field.position.y) - f64::from(from.y);
-    // Distance along the leg to the closest approach, and how far off it passes.
-    let along = cx * ux + cy * uy;
-    let off2 = (cx * cx + cy * cy) - along * along;
-    let radius = field.radius();
-    let half2 = radius * radius - off2;
-    if half2 <= 0.0 {
+    let sum = dx * dy * (cy - y1) + dx * dx * cx + dy * dy * x1;
+    // The original adds this up in 32 bits, which can wrap round, and turns to
+    // floating point only for the longest legs.
+    let sum = if (dx * dy).max(dx * dx).max(dy * dy) > 500_000 {
+        sum
+    } else {
+        i64::from(sum as i32)
+    };
+    let x = sum / (dx * dx + dy * dy);
+    let y = if dx == 0 { y1 } else { y1 + (x - x1) * dy / dx };
+    let inside = i64::from(field.mines) - (x - cx).pow(2) - (y - cy).pow(2);
+    if inside <= 0 {
         return None;
     }
-    let half = half2.sqrt();
-    let start = (along - half).max(0.0);
-    let end = (along + half).min(f64::from(travelled));
-    if end <= start {
-        return None;
-    }
-    Some((start as i32, end as i32))
+    let behind = if dx == 0 {
+        (y - y1) * dy < 0
+    } else {
+        (x - x1) * dx < 0
+    };
+    let to_center = ((x - x1).pow(2) + (y - y1).pow(2)).isqrt() as i32;
+    let to_center = if behind { -to_center } else { to_center };
+    let half = inside.isqrt() as i32;
+    let start = (to_center - half).max(0);
+    let end = (to_center + half).min(travelled);
+    (end > 0 && start < travelled).then_some((start, end))
 }
 
 /// Whether a fleet counts as flying on ram scoops for the mine tables.

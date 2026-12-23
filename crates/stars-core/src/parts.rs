@@ -228,6 +228,9 @@ pub struct Builder<'a> {
     /// which is when a factory costs two of every mineral rather than four
     /// germanium — see [`crate::production::planetary_item_cost`].
     pub tutorial: bool,
+    /// Whether the parts are being taken apart rather than built, for which
+    /// Bleeding Edge Technology's double price does not count.
+    pub recycling: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -241,6 +244,7 @@ impl<'a> Builder<'a> {
             trader_parts: player.trader_parts,
             starbase: false,
             tutorial: false,
+            recycling: false,
         }
     }
 

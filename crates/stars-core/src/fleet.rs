@@ -150,6 +150,13 @@ impl Fleet {
         self.stacks.iter().map(|s| s.count).sum()
     }
 
+    /// Its owner and number in one word, as waypoints and battle recordings
+    /// name a fleet.
+    #[must_use]
+    pub fn word(&self) -> u16 {
+        (u16::try_from(self.owner).unwrap_or(0) << 9) | (self.id & 0x1ff)
+    }
+
     /// Whether the fleet still exists.
     #[must_use]
     pub fn is_empty(&self) -> bool {
