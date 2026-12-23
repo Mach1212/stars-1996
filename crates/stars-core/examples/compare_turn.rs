@@ -168,6 +168,9 @@ fn main() -> Result<ExitCode, Failure> {
     };
     let ours = generate(Path::new(before), base, seed.parse()?)?;
     let theirs = read(Path::new(after), base, "hst")?;
+    if let Some(path) = std::env::var_os("PORT_HOST") {
+        std::fs::write(path, &ours)?;
+    }
     if std::env::var_os("SHOW_FIELDS").is_some() {
         show_games(&ours, &theirs)?;
     }

@@ -314,14 +314,10 @@ impl WaypointRecord {
     /// recorded this payload as an open question and kept it verbatim; the NB09
     /// structures name it exactly.
     ///
-    /// Returns `None` when the waypoint is not a Transport task or the payload
-    /// is short.
+    /// Returns `None` when the waypoint is not a Transport task.
     #[must_use]
     pub fn transport(&self) -> Option<TransportTask> {
-        if self.task != TASK_TRANSPORT {
-            return None;
-        }
-        TransportTask::decode(&self.task_data)
+        (self.task == TASK_TRANSPORT).then(|| TransportTask::decode(&self.task_data))
     }
 
     /// The two words of a four-byte task payload, if the waypoint's task is
@@ -504,25 +500,20 @@ impl TransportTask {
     /// Decode the ten-byte `ORDER` task union a Transport task carries.
     ///
     /// Each of the five entries is a 16-bit word packed `cQuan:12,
-    /// iAction:4` — one per cargo kind, in the canonical order. Returns `None`
-    /// if fewer than ten bytes are given.
+    /// iAction:4` — one per cargo kind, in the canonical order. An order log
+    /// leaves out the zeros at the end, so what is missing is `0`: nothing to
+    /// do with that cargo.
     #[must_use]
-    pub fn decode(data: &[u8]) -> Option<Self> {
-        if data.len() < 10 {
-            return None;
-        }
-        let mut items = [ItemAction {
-            quantity: 0,
-            action: XferAction::None,
-        }; 5];
-        for (i, slot) in items.iter_mut().enumerate() {
-            let word = u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]);
-            *slot = ItemAction {
+    pub fn decode(data: &[u8]) -> Self {
+        let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+        let items = std::array::from_fn(|i| {
+            let word = u16::from_le_bytes([byte(i * 2), byte(i * 2 + 1)]);
+            ItemAction {
                 quantity: word & 0x0FFF,
                 action: XferAction::from_raw((word >> 12) as u8),
-            };
-        }
-        Some(Self { items })
+            }
+        });
+        Self { items }
     }
 
     /// Re-encode the per-cargo instructions as the ten-byte `ORDER` task

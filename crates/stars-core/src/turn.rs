@@ -4392,7 +4392,7 @@ fn update_guesses(state: &mut GameState, rng: &mut Rng) {
                 crate::bombing::pct_survive(planet, &p.race, p.research.levels).0
             });
             #[allow(clippy::cast_possible_truncation)]
-            let pct = (pct * 100.0) as i64;
+            let pct = (pct * 100.0 + 0.5) as i64;
             ((104 - pct) / 6).clamp(1, 15)
         };
         let planet = &mut state.planets[index];

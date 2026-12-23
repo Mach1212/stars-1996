@@ -593,7 +593,8 @@ impl GameState {
                 .iter()
                 .filter(|b| b.block_type() == stars_formats::block::BlockType::BattlePlan)
             {
-                let Ok(plan) = stars_formats::BattlePlanRecord::from_payload(&block.data) else {
+                let Ok(mut plan) = stars_formats::BattlePlanRecord::from_payload(&block.data)
+                else {
                     continue;
                 };
                 let owner = usize::from(plan.race_id);
@@ -606,6 +607,10 @@ impl GameState {
                         *flag = true;
                     }
                 }
+                // Fleets name a plan by its place in the list. The number in
+                // the record can be wrong: the fifth default plan has the
+                // fourth's.
+                plan.plan_id = u8::try_from(player.battle_plans.len()).unwrap_or(u8::MAX);
                 player.battle_plans.push(plan);
             }
         }

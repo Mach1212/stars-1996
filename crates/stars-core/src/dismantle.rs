@@ -161,9 +161,9 @@ pub(crate) fn dismantle(
         .orbiting
         .and_then(|p| i16::try_from(p).ok());
     let place = place.and_then(|p| state.planets.iter().position(|q| q.id == p));
-    let landed = place.filter(|_| colonizes).and_then(|p| {
-        crate::orders::unload_colonists(state, index, state.planets[p].id, owner, cargo.colonists)
-    });
+    let landed = place
+        .filter(|_| colonizes)
+        .and_then(|p| crate::orders::unload_colonists(state, index, state.planets[p].id));
     state.fleets[index].stacks.clear();
     state.fleets[index].cargo = crate::fleet::Cargo::default();
 

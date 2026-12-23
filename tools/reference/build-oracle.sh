@@ -19,7 +19,8 @@ git -C "$work" checkout -q "$commit"
 
 unicorn=$(nix build --no-link --print-out-paths nixpkgs#unicorn)
 capstone=$(nix build --no-link --print-out-paths nixpkgs#capstone)
-flags="-std=gnu11 -O2 -w -DSOFTFLOAT_FAST_INT64"
+# softfloat orders the fields of its numbers by LITTLEENDIAN, which only its own files set.
+flags="-std=gnu11 -O2 -w -DSOFTFLOAT_FAST_INT64 -DLITTLEENDIAN=1"
 libs="build/libharness.a build/libruntime.a build/libsoftfloat.a"
 
 cd "$work"

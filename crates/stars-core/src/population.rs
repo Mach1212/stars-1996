@@ -124,13 +124,9 @@ pub fn chg_pop_from_planet_with_starbase(
                     // which is 1.0 at 25% of capacity and 0 at capacity.
                     let retard = i64::from(1000 - pct_full);
                     let retard_sq = retard * retard;
-                    pct_grow = if pct_grow < 1000 {
-                        (i64::from(pct_grow) * retard_sq / 562_500) as i32
-                    } else {
-                        // The original divides first to stay inside 32 bits.
-                        let t = i64::from(pct_grow / 10) * retard_sq / 562_500;
-                        (t * 10) as i32
-                    };
+                    // 2.70j works a rate of 1000 and more out in tenths, and
+                    // so rounds it down to a multiple of ten. 2.60i does not.
+                    pct_grow = (i64::from(pct_grow) * retard_sq / 562_500) as i32;
                 }
             }
         }

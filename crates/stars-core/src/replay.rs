@@ -811,13 +811,12 @@ fn set_waypoint(state: &mut GameState, player: usize, order: &WaypointOrder, ins
 
     let waypoint = Waypoint {
         position: Point::new(order.x, order.y),
-        target: (order.target_id != 0).then(|| order.target_id.unsigned_abs()),
-        target_class: 1,
+        target: Some(order.target_id as u16),
+        target_class: order.grobj,
         warp: order.warp,
         task: order.task,
         transport: (order.task == stars_formats::task::TRANSPORT)
-            .then(|| stars_formats::TransportTask::decode(&order.task_data))
-            .flatten(),
+            .then(|| stars_formats::TransportTask::decode(&order.task_data)),
         task_data: order.task_data.clone(),
     };
 

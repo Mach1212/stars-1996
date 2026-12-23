@@ -293,6 +293,9 @@ pub fn apply_cargo_transfers(
         if let Some((planet, player, inhabited)) = landing {
             let landed = -moved[COLONISTS];
             if landed > 0 {
+                if let Some(ground) = state.planets.iter_mut().find(|p| p.id == planet) {
+                    ground.pop -= landed;
+                }
                 match drops
                     .iter_mut()
                     .find(|d| d.planet == planet && d.player == player)
@@ -356,9 +359,13 @@ pub fn resolve_colonist_drops_with(
 ) -> Vec<i16> {
     use crate::ground::{Ground, Outcome};
 
-    let mut planets: Vec<i16> = drops.iter().map(|d| d.planet).collect();
-    planets.sort_unstable();
-    planets.dedup();
+    // In the order the landings were made, all of a planet's with its first.
+    let mut planets: Vec<i16> = Vec::new();
+    for drop in drops {
+        if !planets.contains(&drop.planet) {
+            planets.push(drop.planet);
+        }
+    }
 
     let mut changed = Vec::new();
     for id in planets {
@@ -381,11 +388,7 @@ pub fn resolve_colonist_drops_with(
         if landings.is_empty() {
             continue;
         }
-        // The colonists that landed were added to the planet's count on
-        // the way down (`move_cargo`), so the defenders are what was there
-        // before them.
-        let landed: i32 = landings.iter().map(|l| l.colonists).sum();
-        let held = state.planets[index].pop - landed;
+        let held = state.planets[index].pop;
         let owner = state.planets[index].owner;
         let owner_player = owner
             .and_then(|o| usize::try_from(o).ok())
@@ -1123,86 +1126,19 @@ fn auto_fleet_order(state: &mut GameState, index: usize) -> Option<u8> {
     Some(job)
 }
 
-/// Move cargo between a fleet and a planet, recording nothing.
-///
-/// `amount` is what the fleet gains, matching the order log's convention.
-fn move_cargo(
-    state: &mut GameState,
-    fleet: usize,
-    planet: i16,
-    owner: i16,
-    kind: usize,
-    amount: i32,
-) -> i32 {
-    use stars_formats::{CargoTransferRecord, GrobjClass};
-
-    // A load is what the planet has to give (`SatisfyOrders` asks
-    // `ChgCargo` on the planet first), never more: the replay below settles
-    // the planet's side without holding the fleet to it, which is right for
-    // a logged order the client has already checked and wrong for "load all
-    // available" at a bare planet.
-    let amount = if amount > 0 {
-        let stock = state
-            .planets
-            .iter()
-            .find(|p| p.id == planet)
-            .map_or(0, |p| match kind {
-                COLONISTS => p.pop,
-                FUEL => i32::MAX,
-                k => p.surface_min[k],
-            });
-        // And no more than the fleet has room for: a "load all" of fuel at
-        // a planet asks for everything, and the planet's fuel has no end.
-        let room = {
-            let designs = state
-                .designs
-                .get(usize::try_from(owner).unwrap_or(usize::MAX))
-                .cloned()
-                .unwrap_or_default();
-            let f = &state.fleets[fleet];
-            if kind == FUEL {
-                f.fuel_capacity(&designs) - f.cargo.fuel
-            } else {
-                f.cargo_capacity(&designs) - f.cargo.mass()
-            }
-        };
-        amount.min(stock.max(0)).min(room.max(0))
-    } else {
-        amount
-    };
-    if amount == 0 {
-        return 0;
-    }
-    let owner_bits = u16::try_from(owner.max(0)).unwrap_or(0);
-    let source = (owner_bits << 9) | (state.fleets[fleet].id & 0x1ff);
-    let mut quantities = [0i32; CARGO_KINDS];
-    quantities[kind] = amount;
-    let record = CargoTransferRecord {
-        source,
-        destination: u16::try_from(planet).unwrap_or(0),
-        source_class: Some(GrobjClass::Fleet),
-        destination_class: Some(GrobjClass::Planet),
-        mode: 0x12,
-        selector: 1 << kind,
-        quantities,
-    };
-    apply_cargo_transfer(state, &record)[kind]
-}
-
-/// Put a fleet's colonists on a planet, and record the landing.
+/// Take a fleet's colonists off it to land on a planet, where
+/// [`resolve_colonist_drops_with`] settles what comes of them.
 pub(crate) fn unload_colonists(
     state: &mut GameState,
     fleet: usize,
     planet: i16,
-    owner: i16,
-    carried: i32,
 ) -> Option<ColonistDrop> {
-    let moved = move_cargo(state, fleet, planet, owner, COLONISTS, -carried);
-    let landed = -moved;
-    (landed > 0).then_some(ColonistDrop {
+    let fleet = &mut state.fleets[fleet];
+    let colonists = std::mem::take(&mut fleet.cargo.colonists);
+    (colonists > 0).then_some(ColonistDrop {
         planet,
-        player: owner,
-        colonists: landed,
+        player: fleet.owner,
+        colonists,
         can_colonize: true,
     })
 }

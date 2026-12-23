@@ -82,6 +82,13 @@ return whole
 `PctTrueMaxGrowth` is simply `race.pctIdealGrowth`, doubled for Hyper
 Expansion.
 
+### 2.60i does not round to tens
+
+The branch for a rate of 1000 and more, which divides by ten first and multiplies
+back, is 2.70j's. 2.60i uses `pctGrow * retard^2 / 562500` for every rate, so a big
+planet grows by up to one percent more. Checked against the original's turns: a
+planet at 5,550 of 11,000 with a rate of 1600 grows at 699, and not at 690.
+
 ### Why 562500
 
 The crowding factor is `((1000 - pctFull) / 750)^2`, written with the division

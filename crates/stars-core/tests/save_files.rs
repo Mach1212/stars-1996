@@ -266,6 +266,17 @@ fn compare_by_type(original: &StarsFile, rebuilt: &StarsFile, label: &str, ignor
                 .or_default()
                 .push(block.data.clone());
         }
+        // A battle plan's number is its place among its player's, which is
+        // how the game reads them. The fifth default plan of these files
+        // was written with the fourth's.
+        let mut last = None;
+        let mut place = 0u8;
+        for plan in map.get_mut(&30).into_iter().flatten() {
+            let player = plan[0] & 0x0f;
+            place = if last == Some(player) { place + 1 } else { 0 };
+            last = Some(player);
+            plan[0] = player | (place << 4);
+        }
         map
     };
     let want = group(original);
