@@ -369,6 +369,27 @@ pub fn pay_for_level(research: &mut Research, race: &Race, slow_tech: bool, fiel
 mod tests {
     use super::*;
 
+    #[test]
+    fn total_terraforming_is_not_told_of_terraforming_one_value() {
+        let told = |race: &Race| {
+            let benefits = expected_benefits(&crate::parts::Builder {
+                race,
+                levels: [4, 3, 3, 3, 3, 6],
+                researching: 1,
+                trader_parts: 0,
+                starbase: false,
+                tutorial: false,
+                recycling: false,
+            });
+            let mut parts = benefits.iter();
+            parts.any(|b| b.category == crate::components::slot::TERRA)
+        };
+        let mut race = Race::humanoid();
+        assert!(told(&race), "radiation waits for weapons");
+        race.lrt_bits |= 1 << crate::race::lrt::TT;
+        assert!(!told(&race));
+    }
+
     /// A level the Mystery Trader gives is paid for, not written down — and the
     /// payment is arranged so that part-finished research survives it.
     #[test]
@@ -507,18 +528,15 @@ pub struct Benefit {
 /// so a component one level away comes back as `1`; everything ten or more
 /// levels off is reported as nine, which is the group the dialog draws last.
 ///
-/// **It is not a preview of one field.** The original sets the player's
-/// current field to whichever radio button is selected before it asks, and
-/// puts it back afterwards — but that makes no difference to the answer.
-/// `TechStatus` only consults the current field to decide between its
-/// `LookupNear` (2) and the general `(need - have) + 1`, and for a component
-/// one level short those are the same number; anything short in more than one
-/// field is reported as unreachable whatever is being studied. So the list is
-/// the same for every field, and it is a list of what research in general is
-/// about to bring, sorted by how soon.
+/// **It is a preview of one field**, the one `who` is researching: the dialog
+/// sets the player's field to the choice that is on before it asks, and a
+/// component that waits for any other field is not counted down
+/// ([`crate::parts::tech_status`]).
 ///
 /// A component the player's traits forbid outright never appears, however
-/// close its technology is.
+/// close its technology is. Neither does, for a race with Total Terraforming,
+/// terraforming of one of a planet's values alone, which comes after that
+/// race's own.
 #[must_use]
 pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
     use crate::components::slot;
@@ -526,8 +544,11 @@ pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
 
     /// How far ahead the dialog looks before lumping the rest together.
     const HORIZON: i16 = 9;
+    /// The first terraforming part for one of a planet's values alone.
+    const ONE_VALUE: usize = 8;
 
     let who = *who;
+    let total_terraforming = who.race.has_lrt(crate::race::lrt::TT);
     let mut out = Vec::new();
     for category in crate::parts::CATEGORY_ORDER.iter().copied().chain([
         slot::HULL,
@@ -535,6 +556,9 @@ pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
         slot::PLANETARY,
     ]) {
         for item in 0.. {
+            if total_terraforming && category == slot::TERRA && item == ONE_VALUE {
+                break;
+            }
             let away = match crate::parts::availability(&who, category, item) {
                 Availability::Missing => break,
                 // One level off in the field being studied.

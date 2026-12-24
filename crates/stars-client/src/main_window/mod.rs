@@ -13,6 +13,7 @@ use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
+pub use self::command::open_part_note;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
