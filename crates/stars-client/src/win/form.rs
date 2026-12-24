@@ -369,6 +369,15 @@ impl Form {
     }
 
     /// The button that Enter presses.
+    /// Makes another button the one that Enter presses.
+    pub fn set_default(&mut self, id: u16) {
+        for control in &mut self.controls {
+            if let Kind::Push { default } = &mut control.kind {
+                *default = control.id == id;
+            }
+        }
+    }
+
     fn default_button(&self) -> Option<usize> {
         let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
         let default = |c: &Control| c.kind == Kind::Push { default: true };

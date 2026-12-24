@@ -120,14 +120,13 @@ fn who_sees_a_game_depends_on_its_access() {
     }
     let sees = |hall: &Hall, who| {
         let lobby = hall.lobby(who).unwrap();
-        let games = lobby.public.into_iter().chain(lobby.of_friends);
-        games.map(|game| game.id).collect::<BTreeSet<_>>()
+        [lobby.public, lobby.of_friends]
+            .map(|games| games.into_iter().map(|g| g.id).collect::<BTreeSet<_>>())
     };
-    assert_eq!(
-        sees(&hall, "ben"),
-        BTreeSet::from([open.clone(), friends.clone()])
-    );
-    assert_eq!(sees(&hall, "cy"), BTreeSet::from([open]));
+    let both = BTreeSet::from([open.clone(), friends.clone()]);
+    let open = BTreeSet::from([open]);
+    assert_eq!(sees(&hall, "ben"), [open.clone(), both]);
+    assert_eq!(sees(&hall, "cy"), [open, BTreeSet::new()]);
     assert!(refused(&mut hall, "cy", join(&friends)));
     assert!(refused(&mut hall, "ben", join(&closed)));
 

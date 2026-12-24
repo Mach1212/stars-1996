@@ -354,12 +354,15 @@ impl Hall {
             || game.seat_of(who).is_some()
             || match game.setup.access {
                 Access::Public => true,
-                Access::Friends => {
-                    let mut inside = game.people().chain([game.maker.as_str()]);
-                    inside.any(|other| self.are_friends(who, other))
-                }
+                Access::Friends => self.is_of_friends(who, game),
                 Access::Invited => false,
             }
+    }
+
+    /// Whether a friend plays in a game or made it.
+    pub(super) fn is_of_friends(&self, who: &str, game: &Game) -> bool {
+        let mut inside = game.people().chain([game.maker.as_str()]);
+        inside.any(|other| self.are_friends(who, other))
     }
 
     /// The seat of someone who plays a year of a game now, for their files.
