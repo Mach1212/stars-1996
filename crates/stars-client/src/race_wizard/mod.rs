@@ -14,7 +14,7 @@ use stars_formats::{PlayerRecord, RaceRecord, StarsFile};
 
 pub use self::habitability::shown as hab_value;
 use crate::dialogs::file::{FileDialog, SAVE_RACE_FILTERS};
-pub use crate::dialogs::password::PasswordDialog;
+use crate::dialogs::password::{corner_below, PasswordDialog};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
@@ -110,10 +110,10 @@ impl Subject {
         advantage_points(&self.race)
     }
 
-    /// Which predefined race this is, if any; 7 means a custom one.
+    /// Which predefined race this is, if any; 7 means a custom one. A password alone makes it one.
     #[must_use]
     pub fn preset_index(&self) -> usize {
-        let same = |p: &presets::Preset| p.race == self.race;
+        let same = |p: &presets::Preset| p.race == self.race && self.salt == 0;
         presets::ALL.iter().position(same).unwrap_or(7)
     }
 
@@ -303,7 +303,7 @@ impl RaceWizard {
         }
         if self.subject.salt != 0 {
             self.asked = Some(Asked::Password);
-            let dialog = PasswordDialog::new(world, self.subject.salt);
+            let dialog = PasswordDialog::new(world, self.subject.salt, corner_below(world));
             return Answer::Open(Box::new(dialog));
         }
         self.ask_file(world)

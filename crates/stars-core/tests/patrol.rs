@@ -216,6 +216,14 @@ fn a_patrol_is_set_up_by_the_turn() {
     assert_eq!(report.patrols, vec![(1, 2)]);
     // The leg names the fleet by its owner and number.
     assert_eq!(state.fleets[0].waypoints[1].target, Some((1 << 9) | 2));
+    let bytes = stars_core::save::player_file(&state, 0).expect("write the patrol's view");
+    let file = stars_formats::StarsFile::decode(&bytes).expect("read the patrol's view");
+    let records = stars_formats::fleet::fleet_records(&file);
+    let target = records
+        .iter()
+        .find(|f| f.owner == 1)
+        .expect("visible target");
+    assert_eq!(target.flags_high & 8, 8);
 
     // Out of the scanner's fifty light years, nothing is found.
     let mut state = a_game();

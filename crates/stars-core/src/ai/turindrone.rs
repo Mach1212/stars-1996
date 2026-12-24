@@ -103,6 +103,8 @@ pub struct Report {
     pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
+    /// Slots already retired by the status scan before ship fitting starts.
+    pub(crate) retired_before_fitting: Vec<u8>,
     /// Fleets given the Scrap task, by fleet id.
     pub scrapped: Vec<u16>,
     /// Miners sent to dig, by fleet id, and where.
@@ -351,18 +353,24 @@ pub(super) fn turn_with_colony_count(
         100
     };
     let mut old = [false; 16];
-    let freighters = check_status(state, player, me, 6, 7, recycle, &mut old);
-    let cruisers = check_status(state, player, me, 8, 9, recycle, &mut old);
-    let bombers = check_status(state, player, me, 13, 14, recycle, &mut old);
-    let battleships = check_status(state, player, me, 4, 5, recycle, &mut old);
-    let _mine_layers = check_status(state, player, me, 12, 12, recycle, &mut old);
-    let fifteens = check_status(state, player, me, 15, 15, recycle, &mut old);
-    let _miners = if state.players[player].research.levels[3] < 7 {
-        Status::default()
-    } else {
-        check_status(state, player, me, 2, 3, recycle, &mut old)
+    let scan_miners = state.players[player].research.levels[3] >= 7;
+    let mut scan = |from, to| {
+        let status = check_status(state, player, me, from, to, recycle, &mut old);
+        report
+            .retired_before_fitting
+            .extend((from..=to).filter(|slot| status.retired & (1 << slot) != 0));
+        status
     };
-    let destroyers = check_status(state, player, me, 10, 11, recycle, &mut old);
+    let freighters = scan(6, 7);
+    let cruisers = scan(8, 9);
+    let bombers = scan(13, 14);
+    let battleships = scan(4, 5);
+    scan(12, 12);
+    let fifteens = scan(15, 15);
+    if scan_miners {
+        scan(2, 3);
+    }
+    let destroyers = scan(10, 11);
     // `SplitOutShdefs` from turn 61: the old designs into fleets of their
     // own.
     if state.turn > 60 {
@@ -933,7 +941,12 @@ pub(crate) fn marks(
         let Ok(at) = usize::try_from(planet.id) else {
             continue;
         };
-        if !explored.contains(&planet.id) && planet.owner.is_none() {
+        // 18:09ff classifies every recorded planet. Even a minimal
+        // sighting is no longer unknown to a scout (18:0e44).
+        if !explored.contains(&planet.id)
+            && !state.players[player].minimal_sightings.contains(&planet.id)
+            && planet.owner.is_none()
+        {
             continue;
         }
         // `PctPlanetOptValue`: the planet as terraforming could leave it.
@@ -1311,6 +1324,7 @@ pub(super) fn store_design(
 /// What `CheckAiShdefStatus` reports of a slot range.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Status {
+    retired: u16,
     /// Ships of the range's live designs, capped at 32,000.
     pub count: i32,
     /// The newest live design in the range, by the year it was made.
@@ -1369,6 +1383,7 @@ pub(crate) fn check_status(
             if existing == 0 {
                 let design = &mut state.designs[player][usize::from(slot)];
                 design.obsolete = true;
+                status.retired |= 1 << slot;
                 // 18:065a stamps the turn even on deletion. Subsequent
                 // slots compare their year against the stamped design.
                 design.designed = state.turn;
@@ -1821,8 +1836,17 @@ pub(crate) fn move_to_nearest_starbase(
         // Already there: the orders shrink to this one, and the new order
         // — which has no task — is written over it.
         fleet.waypoints.truncate(1);
-        fleet.waypoints[0].task = stars_formats::task::NONE;
-        fleet.waypoints[0].transport = None;
+        // 18:26f7 copies the requested order even at the present position.
+        fleet.waypoints[0] = Waypoint {
+            position: at,
+            target: Some(target.unsigned_abs()),
+            target_class: grobj::PLANET,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
+            warp: 4,
+            task: stars_formats::task::NONE,
+            transport: None,
+            task_data: Vec::new(),
+        };
         fleet.warp = None;
         return true;
     }
@@ -3174,7 +3198,7 @@ fn ai_fling(
 /// The queue is submitted at 18:110c before the selected copy is used
 /// to compare the delivery dates with mines and with alchemy.
 fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, report: &mut Report) {
-    use crate::production::{eta, item, planetary_item_cost, QueueItem};
+    use crate::production::{eta_with_orbit, item, planetary_item_cost, QueueItem};
     use crate::race::RaceStat;
 
     let race = state.players[player].race.clone();
@@ -3201,7 +3225,9 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         {
             continue;
         }
-        let due = eta(&planet, &who, research_pct, &designs, 0).first;
+        let mines: Vec<_> =
+            crate::mining::orbital_mines(&planet, &race, &designs, &state.fleets).collect();
+        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &mines).first;
         if due == 1 {
             continue;
         }

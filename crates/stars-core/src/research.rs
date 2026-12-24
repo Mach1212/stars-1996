@@ -317,7 +317,7 @@ pub fn advance_research(
 }
 
 /// The field with the lowest level, the first of them if there are several.
-fn lowest_field(research: &Research) -> usize {
+pub(crate) fn lowest_field(research: &Research) -> usize {
     (0..TECH_FIELDS)
         .min_by_key(|field| research.levels[*field])
         .unwrap_or(0)

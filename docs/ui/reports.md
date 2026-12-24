@@ -199,6 +199,10 @@ objects alone:
 | Others' Fleets | fleets you do not, stopping at `0x3fb` |
 | Battles | every recording in the file |
 
+The first two arrays serve more than their reports: Prev and Next in the
+command pane and in the production dialog go through them
+(`SelectAdjPlanet`, `SelectAdjFleet`), whether the report is open or not.
+
 The last two share one index array (`vlprgidMisc`), so opening either
 invalidates the other's cache. This project sorts with a **stable** sort
 where the original uses `qsort`: two rows that even the tie-break cannot

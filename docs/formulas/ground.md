@@ -1,6 +1,7 @@
 # Subsystem: Landing colonists — settling and invasion
 
-- **Status:** transcribed in full, unit-tested; unverified against a real invasion (the corpus has none)
+- **Status:** the corpus has no invasion. Sixteen constructed invasion turns
+  and two competing colonizations matched [2.60i](rule-audit.md).
 - **Ghidra routine(s):** `10b8:34e2` `DropColonists`, called from `DoOrders`
 - **Manual reference:** `MANUAL.PDF` — ground combat
 - **Uses RNG:** only for the wreckage and the artifact a settling turns up

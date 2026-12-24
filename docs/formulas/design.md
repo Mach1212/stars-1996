@@ -119,13 +119,16 @@ Nineteen levels of margin is as far as it counts, which is exactly where both
 floors are reached. The cut is `MulDiv(cost, pct, 100)` — rounded to nearest —
 and nothing ever falls to free: a figure that would reach zero is held at one.
 
-Two categories are excluded: **terraforming modules never get cheaper**, and of
-the planetary items only the five defences do — not the scanners and not the
-Genesis Device.
+Three kinds are excluded: **terraforming modules, planetary scanners and
+planetary defences never get cheaper**. Of the planetary items only the Genesis
+Device does.
 
 Bleeding Edge Technology pays for its steeper curve up front: until the player
 is past **every** one of a component's requirements by a level, anything that
-requires any technology at all costs **twice** as much.
+requires any technology at all costs **twice** as much. The three kinds that
+never get cheaper are not doubled either: for them `GetTruePartCost`
+(`10:7aa8` in 2.60i) compares a margin it never worked out, and the Technology
+Browser of 2.60i shows such a race their plain price.
 
 `MANUAL.PDF` p. 20-14 states both curves and both floors, and agrees with the
 binary. **Page 8-2 does not** — it says 5% a level and 75%, which matches

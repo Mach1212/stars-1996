@@ -165,7 +165,12 @@ impl Player {
                     ctrl: mods.contains("ctrl"),
                     alt: mods.contains("alt"),
                 };
-                self.tell(Event::Key(key(name)?), mods);
+                let key = key(name)?;
+                let letter = match key {
+                    Key::Char(letter) if !mods.ctrl && !mods.alt => Some(letter),
+                    _ => None,
+                };
+                self.key(key, letter, mods);
             }
             _ => {
                 let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
@@ -228,22 +233,28 @@ impl Player {
     }
 
     fn write(&mut self, letter: char) {
-        self.tell(
-            Event::Key(Key::Char(letter.to_ascii_lowercase())),
-            Mods::default(),
-        );
-        self.tell(Event::Text(letter), Mods::default());
+        let key = Key::Char(letter.to_ascii_lowercase());
+        self.key(key, Some(letter), Mods::default());
+    }
+
+    fn key(&mut self, key: Key, letter: Option<char>, mods: Mods) {
+        let input = self.input(Event::Key(key), mods);
+        self.desk.key(&input, letter, &mut self.world);
     }
 
     fn tell(&mut self, event: Event, mods: Mods) {
-        let input = Input {
+        let input = self.input(event, mods);
+        self.desk.handle(&input, &mut self.world);
+    }
+
+    fn input(&self, event: Event, mods: Mods) -> Input {
+        Input {
             event,
             at: self.at,
             screen: self.at,
             mods,
             now: self.world.now,
-        };
-        self.desk.handle(&input, &mut self.world);
+        }
     }
 
     /// Writes the files the game offered beside the picture, under their own names.

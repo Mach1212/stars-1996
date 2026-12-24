@@ -1390,7 +1390,7 @@ fn run(
                 continue;
             }
         }
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
+        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1505,6 +1505,7 @@ pub(crate) fn target_attack(
     index: usize,
     attack_fleets: &[u16],
     rng: &mut Rng,
+    return_flags: &mut u8,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
     let ships: i32 = fleet.stacks.iter().map(|s| s.count).sum();
@@ -1542,8 +1543,12 @@ pub(crate) fn target_attack(
             }
             let word = other.word();
             let already = chased_by(state, word);
-            if already > 0 && rng.random(3) == 0 {
-                continue;
+            if already > 0 {
+                // 18:1556 overwrites the overlapping return word.
+                *return_flags = 0;
+                if rng.random(3) == 0 {
+                    continue;
+                }
             }
             if already * 5 > ships && rng.random(15) == 0 {
                 continue;
@@ -1564,6 +1569,9 @@ pub(crate) fn target_attack(
             let capacity = fleet.fuel_capacity(&designs);
             if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index, false)
             {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= *return_flags;
+                }
                 return None;
             }
             let claimed: BTreeSet<u16> = state

@@ -12,6 +12,7 @@ use stars_formats::{
     game_flag, player_records_in, FileType, PlayerRecord, ProductionTemplate, StarsFile,
 };
 
+use crate::desktop::Desktop;
 use crate::dialogs::host::HostDialog;
 use crate::game::{Game, TurnFiles};
 use crate::new_game::{
@@ -21,8 +22,12 @@ use crate::race_wizard::{RaceWizard, Subject};
 use crate::win::Window;
 use crate::world::{Origin, World};
 
-/// The setting the last game's file is kept under (`File1`).
-pub const LAST_FILE: &str = "File1";
+/// The settings the files of the last turns are kept under, the last first.
+const RECENT: [&str; 9] = [
+    "File1", "File2", "File3", "File4", "File5", "File6", "File7", "File8", "File9",
+];
+/// What the original's paths begin with: the one folder there is.
+const FOLDER: &str = "S:\\";
 /// `Can't open file \w.`
 const CANT_OPEN: u16 = 0x004;
 /// `The tutorial has been run before. Would you like destroy that game and start at the begining?`
@@ -152,6 +157,64 @@ fn only_dot_and_stars(rest: &[u8]) -> bool {
     }
 }
 
+/// The name in the folder of the file a path of the original's leads to.
+fn name_of(path: &str) -> &str {
+    path.strip_prefix(FOLDER).unwrap_or(path)
+}
+
+/// Where the original has the files of a game.
+#[must_use]
+pub fn path_of(base: &str) -> String {
+    format!("{FOLDER}{}", base.to_ascii_uppercase())
+}
+
+#[must_use]
+pub fn file_exists(world: &World, path: &str) -> bool {
+    world.files.read(name_of(path)).is_some()
+}
+
+/// What the original says of a file it cannot open.
+#[must_use]
+pub fn cant_open(world: &World, path: &str) -> String {
+    world.text(CANT_OPEN).replacen("\\w", path, 1)
+}
+
+/// The files of the last turns, as the File menu lists them.
+#[must_use]
+pub fn recent_files(world: &World) -> Vec<String> {
+    let files = RECENT.iter().map_while(|key| world.settings.get(key));
+    files.filter(|name: &String| !name.is_empty()).collect()
+}
+
+/// Puts the file of a turn before the other recent ones, under its path. The tutorial's has none, as
+/// the program names it itself.
+fn remember_file(world: &mut World, name: &str) {
+    let path = match name.rsplit_once('.') {
+        Some((base, extension)) if !base.eq_ignore_ascii_case(TUTORIAL_BASE) => {
+            format!("{}.{extension}", path_of(base))
+        }
+        _ => name.to_string(),
+    };
+    let mut files = recent_files(world);
+    if files
+        .first()
+        .is_some_and(|first| first.eq_ignore_ascii_case(&path))
+    {
+        return;
+    }
+    files.retain(|file| !file.eq_ignore_ascii_case(&path));
+    files.insert(0, path);
+    for (key, file) in RECENT.iter().zip(files) {
+        world.settings.set(key, file);
+    }
+}
+
+/// Whether a file is a race's, which opens beside a game.
+#[must_use]
+pub fn is_race(file: &str) -> bool {
+    split(file).1.starts_with('r')
+}
+
 /// What opening a file came to.
 pub enum Opened {
     /// A turn is open in the world.
@@ -163,12 +226,14 @@ pub enum Opened {
 }
 
 /// Opens a file of the folder as the original opens it: a player's turn, a host file, or a race.
+/// It may be named by its path, as the recent ones are.
 ///
 /// # Errors
 /// With what to tell the player when the file cannot be opened.
-pub fn open_file(world: &mut World, name: &str) -> Result<Opened, String> {
+pub fn open_file(world: &mut World, path: &str) -> Result<Opened, String> {
+    let name = name_of(path);
     let (base, extension) = split(name);
-    let cant_open = || world.text(CANT_OPEN).replacen("\\w", name, 1);
+    let cant_open = || cant_open(world, path);
     let bytes = world.files.read(name).ok_or_else(cant_open)?;
     let salt = lock_of(&bytes);
     if world.is_locked(salt) {
@@ -177,9 +242,9 @@ pub fn open_file(world: &mut World, name: &str) -> Result<Opened, String> {
     match extension.as_str() {
         "hst" => {
             let dialog = HostDialog::new(world, &base)?;
-            Ok(Opened::Window(Box::new(dialog)))
+            Ok(Opened::Window(Box::new(Desktop::under(dialog))))
         }
-        extension if extension.starts_with('r') => {
+        _ if is_race(name) => {
             let subject = Subject::from_file(name, &bytes)?;
             let wizard = RaceWizard::new(world, subject, false, crate::gfx::Point::default());
             Ok(Opened::Window(Box::new(wizard)))
@@ -223,8 +288,8 @@ fn lock_of(bytes: &[u8]) -> u32 {
 /// When the host file is missing or damaged.
 pub fn set_host_password(world: &mut World, base: &str, salt: u32) -> Result<(), String> {
     let name = format!("{base}.hst");
-    let cant_open = || world.text(CANT_OPEN).replacen("\\w", &name, 1);
-    let bytes = world.files.read(&name).ok_or_else(cant_open)?;
+    let bytes = world.files.read(&name);
+    let bytes = bytes.ok_or_else(|| cant_open(world, &name))?;
     let file = StarsFile::decode(&bytes).map_err(|e| e.to_string())?;
     let (mut state, _) = GameState::from_file(&file);
     state.host_password = salt;
@@ -236,7 +301,7 @@ pub fn set_host_password(world: &mut World, base: &str, salt: u32) -> Result<(),
 /// Opens the turn of player `player`, counted from 1, of the game whose files are called `base`.
 fn open_turn(world: &mut World, base: &str, player: usize, name: &str) -> Result<(), String> {
     let read = |extension: &str| world.files.read(&format!("{base}.{extension}"));
-    let cant_open = |file: &str| world.text(CANT_OPEN).replacen("\\w", file, 1);
+    let cant_open = |file: &str| cant_open(world, file);
     let universe = read("xy").ok_or_else(|| cant_open(&format!("{base}.xy")))?;
     let turn = read(&format!("m{player}")).ok_or_else(|| cant_open(name))?;
     let history = read(&format!("h{player}"));
@@ -250,8 +315,11 @@ fn open_turn(world: &mut World, base: &str, player: usize, name: &str) -> Result
     })
     .map_err(|e| e.to_string())?;
     let tutorial_game = game.state.tutorial_game;
-    world.start(name.to_string(), game);
-    world.settings.set(LAST_FILE, name);
+    let computer = game.player().control.is_computer();
+    world.start(name.to_ascii_lowercase(), game);
+    if !computer {
+        remember_file(world, name);
+    }
     // The tutorial's game, opened by its player, starts the tutorial unless it runs already.
     if tutorial_game && player == 1 && !world.tutorial.is_running() {
         crate::tutorial::start(world)?;
@@ -298,7 +366,7 @@ pub fn save_turn(world: &mut World, submit: bool) -> Result<(), String> {
 /// The files of a game in the folder.
 fn game_files(world: &World, base: &str) -> Result<GameFiles, String> {
     let read = |extension: &str| world.files.read(&format!("{base}.{extension}"));
-    let cant_open = |file: &str| world.text(CANT_OPEN).replacen("\\w", file, 1);
+    let cant_open = |file: &str| cant_open(world, file);
     let host = read("hst").ok_or_else(|| cant_open(&format!("{base}.hst")))?;
     let universe = read("xy").ok_or_else(|| cant_open(&format!("{base}.xy")))?;
     let decoded = StarsFile::decode(&host).map_err(|e| e.to_string())?;
@@ -394,19 +462,12 @@ fn write_game(world: &mut World, base: &str, files: &GameFiles) {
     }
 }
 
-/// What a new game goes on with.
-pub enum Begun {
-    /// The turn of the one person who plays it: a file to open.
-    Turn(String),
-    /// The dialog to host it with, when several people play.
-    Host(Box<dyn Window>),
-}
-
-/// Makes the game a setup describes, under the name of a `.xy` file, in place of the open one.
+/// Makes the game a setup describes, under the name of a `.xy` file, in place of the open one. The
+/// file to go on with: the turn of the one person who plays it, or the host file when several do.
 ///
 /// # Errors
 /// When a seat's race file is no good, or the game cannot be made.
-pub fn create_game(world: &mut World, setup: &Setup, file: &str) -> Result<Begun, String> {
+pub fn create_game(world: &mut World, setup: &Setup, file: &str) -> Result<String, String> {
     let (base, _) = split(file);
     let mut rng = setup
         .after_deal
@@ -441,13 +502,12 @@ pub fn create_game(world: &mut World, setup: &Setup, file: &str) -> Result<Begun
     let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
     write_new_game(world, &base, &files);
-    world.session = None;
+    world.close();
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
-        return Ok(Begun::Turn(format!("{base}.m{}", me.unwrap_or(0) + 1)));
+        return Ok(format!("{base}.m{}", me.unwrap_or(0) + 1));
     }
-    let dialog = HostDialog::new(world, &base)?;
-    Ok(Begun::Host(Box::new(dialog)))
+    Ok(format!("{base}.hst"))
 }
 
 /// The player a seat holds, and the emblem they chose if any.
@@ -521,6 +581,8 @@ pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::art::Art;
+    use stars_formats::resources::pack::Pack;
 
     #[test]
     fn files_are_found_whatever_their_case_and_changes_are_told_once() {
@@ -536,6 +598,21 @@ mod tests {
         files.remove("game.m2");
         assert_eq!(files.changed(), ["game.m1"]);
         assert_eq!(files.list(), ["game.xy"]);
+    }
+
+    #[test]
+    fn the_last_turn_comes_first_among_the_recent_files_and_the_tutorial_keeps_its_name() {
+        let mut world = World::new(Art::new(Pack::default()));
+        for name in ["solo.m1", "GAME.M4", "tutorial.m1", "solo.m1"] {
+            remember_file(&mut world, name);
+        }
+        assert_eq!(
+            recent_files(&world),
+            ["S:\\SOLO.m1", "tutorial.m1", "S:\\GAME.M4"]
+        );
+        assert!(!file_exists(&world, "S:\\SOLO.M1"));
+        world.files.write("solo.m1", vec![1]);
+        assert!(file_exists(&world, "S:\\SOLO.M1"));
     }
 
     #[test]

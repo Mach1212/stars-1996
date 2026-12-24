@@ -14,6 +14,7 @@ pub struct OrderRun {
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
+    production_hab_header: u8,
     design_years: [i16; 16],
     colony_count: u32,
     armada_potency: [u8; 4],
@@ -61,6 +62,7 @@ impl OrderRun {
             memory_frame: Vec::new(),
             factory_frame: None,
             fitting_header: 0,
+            production_hab_header: 0,
             design_years: [0; 16],
             colony_count: 0,
             armada_potency: [0; 4],
@@ -521,8 +523,30 @@ impl PlayerFiles<'_> {
                     })
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
-                let previous_fitting = std::mem::take(&mut run.fitting_header);
+                let previous_fitting = run.fitting_header;
+                let previous_hab = std::mem::take(&mut run.production_hab_header);
+                if let Some(last) = report
+                    .planet_order
+                    .last()
+                    .and_then(|id| state.planets.iter().find(|p| p.id == *id))
+                {
+                    // 18:3576 costs production on the final planet. The
+                    // habitable branch at 9:488c pushes 10,000 over the
+                    // header used by Robotoid's direct Privateer fitting.
+                    // Rototill enters this pass at 19:2125. The other
+                    // personalities place the divisor at a different depth.
+                    if kind == super::AiPersonality::Rototill
+                        && crate::hab::pct_planet_desirability(last, &me.race) >= 0
+                    {
+                        run.production_hab_header = (10_000u16 >> 13) as u8;
+                    }
+                }
                 let merged = !report.ship_transfers.is_empty();
+                if merged || kind == super::AiPersonality::Cyber {
+                    // 7:1676 uses this word during a merge. Cyber's
+                    // final production costing reaches it at 34:0df4.
+                    run.fitting_header = 0;
+                }
                 // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
                 // name buffer at 14:0143. A nested replacement (17:3aed)
                 // goes through an extra frame instead.
@@ -540,7 +564,11 @@ impl PlayerFiles<'_> {
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
-                    if old.hull_id >= 0 && !old.obsolete && current.obsolete {
+                    if old.hull_id >= 0
+                        && !old.obsolete
+                        && current.obsolete
+                        && !report.retired_before_fitting.contains(&slot)
+                    {
                         // Cyber fits ships at 21:006e, then merges, then
                         // retires old groups in the checks from 21:01a6.
                         let late = kind == super::AiPersonality::Cyber && slot != 0;
@@ -555,7 +583,19 @@ impl PlayerFiles<'_> {
                             design_index: slot,
                             // Robotoid's direct retirement at 17:05c6
                             // overlaps the BP saved by 7:1d74.
-                            header_high: if kind == super::AiPersonality::TurinDrone && slot <= 2 {
+                            header_high: if kind == super::AiPersonality::Macinti
+                                && slot == 2
+                                && state.turn < 20
+                                && run
+                                    .factory_frame
+                                    .as_ref()
+                                    .is_some_and(|f| f.reached_capacity_check)
+                            {
+                                // The direct retirement at 20:1fb3 reuses the
+                                // pointer saved by 28:21f1 during Cyber's
+                                // final production costing (21:20c8).
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
@@ -648,9 +688,10 @@ impl PlayerFiles<'_> {
                     .map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
-                    if before.designs[player]
-                        .get(usize::from(slot))
-                        .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
+                    if !report.retired_before_fitting.contains(&slot)
+                        && before.designs[player]
+                            .get(usize::from(slot))
+                            .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
                     {
                         log.records.push(LogRecord::ship_design(&ShipDesignChange {
                             mode: 0,
@@ -678,6 +719,12 @@ impl PlayerFiles<'_> {
                         // 21:2f3a is deeper than base fitting. The scratch
                         // word at 0xa0e8 holds the low bits of 9:48ae's product.
                         0
+                    } else if kind == super::AiPersonality::Robotoid
+                        && (11..=13).contains(&slot)
+                        && design.hull_id == 11
+                        && !merged
+                    {
+                        previous_hab
                     } else if kind == super::AiPersonality::Automitron && slot < 16 {
                         // 14:357d saves the design buffer pointer at the
                         // depth reused by Macinti's ship creation.
@@ -695,10 +742,19 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
+                    if kind == super::AiPersonality::TurinDrone && slot < 16 {
+                        // 14:351b leaves its far return offset here.
+                        // Shallower passes do not overwrite this word.
+                        run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
+                    } else if kind == super::AiPersonality::Macinti && slot >= 16 {
+                        run.fitting_header = 0;
+                    }
                     if slot < 16
                         && matches!(
                             kind,
-                            super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                            super::AiPersonality::TurinDrone
+                                | super::AiPersonality::Automitron
+                                | super::AiPersonality::Macinti
                         )
                     {
                         // The design copy at 18:0647 overlaps the next
@@ -727,6 +783,21 @@ impl PlayerFiles<'_> {
                         early = log.records.len();
                     }
                 }
+                // 18:5dd4 retires the old design before 17:2561 fits ships.
+                let scanned = report
+                    .retired_before_fitting
+                    .into_iter()
+                    .map(|slot| {
+                        LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: if merged { STACK_POINTER_HIGH } else { 0 },
+                            design: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                log.records.splice(early..early, scanned);
                 // Cyber draws its ships before the merges; the other
                 // personalities merge immediately after research.
                 let merge_at = if kind == super::AiPersonality::Cyber {
@@ -1134,7 +1205,7 @@ fn waypoint(
             warp: wp.warp,
             grobj: wp.target_class,
             valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
-            flags_high: (wp.flags >> 5) & 6,
+            flags_high: wp.flags >> 5,
             task_data,
         },
         insert,

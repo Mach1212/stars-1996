@@ -48,9 +48,11 @@ fights*) performs no task for the rest of the year.
 far side is the waypoint's object: the planet the fleet orbits, a fleet, a
 mineral packet (minerals only, and no fuel), or deep space (fuel and nothing
 else — and nothing at all can be *loaded* there). What may be **taken** is
-`iSteal`: 3 at the player's own planet, 1 for their own fleet, else the
-scanners' allowance — a Pick Pocket (scanner 5) lets a fleet be robbed, a
-Robber Baron (14) a planet too. A load from a side that may not be taken from
+`iSteal`: 3 at the player's own planet, 1 for their own fleet, else zero.
+In 2.60i `SatisfyOrders` passes that zero to `GetFleetScannerRange`
+(`22:3ff4`, `22:4120`), which adds scanner permissions only to a **nonzero**
+word (`7:3327`). Pick Pocket and Robber Baron expose cargo, and a direct
+cargo order can take it, but a Transport waypoint cannot. A load from a side that may not be taken from
 waits, even when there is nothing to load, and on pass 4 is given up with
 `0x11f`/`0x120`/`0x123`.
 
@@ -168,13 +170,17 @@ stretch. The new leg carries the Route task on, so the chain continues, and
 the player is told (`0x127`, or `0x128` when the warp came out 0 for want of
 fuel). `crate::turn::auto_route_fleet`.
 
-The Route arm of `SatisfyOrders` (`10b0:908f`) runs this on **any** pass for
+The Route arm of `SatisfyOrders` (`22:4eb0` in 2.60i) runs this on **any** pass for
 a fleet with nothing beyond its waypoint at an owned planet with a route; on
 the last pass a fleet that cannot be routed on is given work instead
 (`AutoFleetOrder`, `ship2.c`): at a planet nobody owns — or the owner's own,
 for an Alternate Reality race — a fleet with mining robots merges into
 another of the owner's fleets on the spot that mines under 4,000 kT a year,
 or, failing one, is set to Remote Mining where it is.
+
+The current waypoint keeps Route even when the next leg is added, or there
+is no work to replace it. Only a lone waypoint in orbit can add a leg. The
+host and owner planet records carry the route flag and one-based destination.
 
 ## Lay Minefield (6)
 
@@ -242,6 +248,8 @@ union. The first word is the patrol's warp. The rules are in `save.c`:
 - **The range** is `iDist × 50 + 50` light years, except that the tenth
   setting, which would be 550, means *as far as it takes*. Every patrol in the
   fixtures is set to `0`, so fifty light years.
+- The patroller's file marks the chosen candidate in bit 7 of byte 5 of its
+  partial fleet record, even when out of range (`14:38db` in 2.60i).
 - If the best target is inside the range, and not where the patroller already
   is, a waypoint naming that **fleet** is inserted after the first, and the
   player is told (`0xff`, with both fleets).
@@ -270,7 +278,9 @@ Hand a fleet to another player. The arm is at `10b0:932b`, on pass 4, and the
 block is long enough that the community reconstruction gives up on it — but
 what it does comes apart into four rules.
 
-**Who gets it** is the waypoint's `id`, counted among the **other** players: an
+**Who gets it** is `TASKSELL.iPlrX`, the first word of the task data
+(`22:507f`), not the planet or fleet the waypoint names. It is counted among
+the **other** players: an
 index at or above the giver's own is shifted up by one, so the stored number is
 a position in the list of everybody else. It has to land on a player who is in
 the game.
@@ -293,8 +303,10 @@ copies the position and orders across; this engine renumbers the fleet into the
 recipient's numbering, remaps its stacks onto their design slots and stops it
 where it stands.
 
-No fixture contains one — nobody in the sample gave a fleet away — so this rests
-on the binary alone. The refusals and their words are the original's
+In a constructed 2.60i turn the same fleet at planet 23 went to player 1 or
+2 according to whether the word was 0 or 1. The new fleet does not inherit
+the giver's stationary mark: damage of 200 dropped to 195 on transfer.
+The refusals and their words are the original's
 (`10b0:932b`): a player not in the game or dead (`0x148`); a **computer
 player**, who takes nothing, or anyone whose relation to the giver is
 *enemy* (`0x14c`, "snub your gift"); colonists aboard (`0x149`); no free

@@ -14,6 +14,7 @@ use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
+pub use self::command::next_planet;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
@@ -32,7 +33,7 @@ use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
 use crate::dialogs::score::ScoreWindow;
 use crate::dump;
-use crate::files::is_single_player;
+use crate::files::{is_single_player, recent_files};
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key, Mods};
@@ -40,7 +41,7 @@ use crate::multiplayer::play::Play;
 use crate::print::PrintMapDialog;
 use crate::reports;
 use crate::tutorial;
-use crate::view::Layout;
+use crate::view::{arrangement, Layout};
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -119,7 +120,7 @@ impl MainWindow {
     pub fn new(world: &World) -> Self {
         let menus = world.art.pack().menu().unwrap_or_default();
         let menus = menus.iter().filter_map(|menu| match item(menu) {
-            Item::Menu { text, items } => Some((text, items)),
+            Item::Menu { text, items, .. } => Some((text, items)),
             _ => None,
         });
         let mut panes = Panes::default();
@@ -137,6 +138,15 @@ impl MainWindow {
             chosen: None,
             play: Play::default(),
             circle: Circle::default(),
+        }
+    }
+
+    /// An empty window that opens the first turn of a new game.
+    #[must_use]
+    pub fn opening(world: &World, file: String) -> Self {
+        Self {
+            circle: Circle::opening(file),
+            ..Self::new(world)
         }
     }
 
@@ -167,8 +177,11 @@ impl MainWindow {
             (Answer::Nothing, Some(request)) => self.grant(request, input, world),
             (answer, _) => answer,
         };
-        if matches!(answer, Answer::Open(_)) {
-            self.asked = Some(part);
+        if let Answer::Open(window) = &answer {
+            // What stays open beside the main window answers no question of a pane.
+            if window.is_modal() {
+                self.asked = Some(part);
+            }
             self.held = None;
         }
         answer
@@ -214,13 +227,16 @@ impl MainWindow {
                 return Answer::Nothing;
             }
         }
-        let part = match (self.held, &world.session) {
-            (Some((part, _)), _) => Some(part),
-            (None, Some(session)) => {
+        let captor = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).captures());
+        let part = match (self.held, captor, &world.session) {
+            (Some((part, _)), _, _) | (None, Some(part), _) => Some(part),
+            (None, None, Some(session)) => {
                 let place = Point::new(input.at.x, input.at.y - TOP);
                 self.panes.places(&session.view).at(place)
             }
-            (None, None) => None,
+            (None, None, None) => None,
         };
         if input.is_middle() && part != Some(Part::Map) {
             return Answer::Nothing;
@@ -349,6 +365,26 @@ impl MainWindow {
         }
     }
 
+    /// Lists the files of the last turns above the last line of the File menu.
+    fn list_recent(&mut self, world: &World) {
+        let Some((_, items)) = self.menu.menus.first_mut() else {
+            return;
+        };
+        items.retain(
+            |item| !matches!(item, Item::Command { id, .. } if circle::RECENT.contains(id)),
+        );
+        let last = items.iter().rposition(|item| *item == Item::Separator);
+        let last = last.unwrap_or(items.len());
+        let lines = circle::RECENT.zip(recent_files(world));
+        let lines = (1..).zip(lines).map(|(i, (id, path))| Item::Command {
+            id,
+            text: format!("&{i} {path}"),
+            enabled: true,
+            checked: false,
+        });
+        items.splice(last..last, lines);
+    }
+
     /// Grays the lines that mean nothing in the open game. Most of them are for games with others
     /// in them; one played alone has a password when its race had one.
     fn gray_menu(&mut self, world: &World) {
@@ -361,8 +397,8 @@ impl MainWindow {
                 continue;
             };
             *enabled = match *id {
-                circle::GENERATE => alone,
-                circle::SAVE_AND_SUBMIT | RELATIONS => !alone,
+                circle::GENERATE => world.session.is_some(),
+                circle::SAVE_AND_SUBMIT | circle::WAIT_FOR_NEW | RELATIONS => !alone,
                 circle::CHANGE_PASSWORD => !alone || locked,
                 _ => continue,
             };
@@ -382,6 +418,7 @@ fn item(item: &MenuItem) -> Item {
         MenuItem::Popup { text, items } => Item::Menu {
             text: text.clone(),
             items: items.iter().map(self::item).collect(),
+            checked: false,
         },
     }
 }
@@ -410,13 +447,18 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        self.gray_menu(world);
         canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
+        let below = Rect::new(0, TOP, SCREEN.width, SCREEN.height);
+        let left = arrangement(&world.settings);
+        let view = world.session.as_ref().map(|session| &session.view);
+        let (layout, toolbar) = view.map_or(left, |view| (view.layout, view.toolbar));
+        canvas.within(below, |canvas| {
+            self.panes.draw_borders(canvas, layout, toolbar);
+        });
         if let Some(session) = &world.session {
             let places = self.panes.places(&session.view);
-            canvas.within(Rect::new(0, TOP, SCREEN.width, SCREEN.height), |canvas| {
-                self.panes.draw_borders(canvas, &session.view);
+            canvas.within(below, |canvas| {
                 for part in Part::ALL {
                     let Some(area) = places.of(part) else {
                         continue;
@@ -426,7 +468,7 @@ impl Window for MainWindow {
                 }
                 self.panes.draw_drag(canvas, &session.view);
             });
-            self.toolbar.draw_tip(canvas, world);
+            self.toolbar.draw_over(canvas, world);
         }
         self.menu.draw_open(canvas);
     }
@@ -434,6 +476,8 @@ impl Window for MainWindow {
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         if !self.menu.is_open() {
             self.mark_menu(world);
+            self.list_recent(world);
+            self.gray_menu(world);
         }
         match self.menu.handle(input, MENU_TOP) {
             Some(Outcome::Chosen(command)) => return self.choose(command, world),
@@ -444,6 +488,12 @@ impl Window for MainWindow {
             return self.choose(command, world);
         }
         match input.event {
+            // The original closes an open report before anything else hears the key, and only the
+            // toolbar's field still leaves the keyboard for it.
+            Event::Key(Key::Escape) if world.report.is_some() => {
+                world.report = None;
+                self.tell(Part::Toolbar, input, world)
+            }
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
             Event::Key(Key::F(2)) => self.choose(TECHNOLOGY_BROWSER, world),
             Event::Key(Key::F(3)) => {
@@ -459,6 +509,9 @@ impl Window for MainWindow {
             Event::Key(Key::F(10)) => self.choose(SCORE, world),
             Event::Key(Key::Char('f')) if input.mods.ctrl => self.choose(FIND, world),
             Event::Tick => {
+                if let Some(answer) = self.circle.tick(world) {
+                    return answer;
+                }
                 for answer in [self.play.tick(world), tutorial::tick(world)] {
                     if !matches!(answer, Answer::Nothing) {
                         return answer;

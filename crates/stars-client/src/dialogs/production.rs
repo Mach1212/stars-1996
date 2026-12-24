@@ -15,6 +15,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Button, Event, Input, Mods};
+use crate::main_window::next_planet;
 use crate::names::MINERALS;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{Item, CANCEL, HELP, OK};
@@ -69,9 +70,8 @@ const MOST: i32 = 1020;
 const NOTE: i32 = 180;
 /// The number the menu of templates gives for its last line.
 const CUSTOMIZE_CHOSEN: u16 = 100;
-/// Where the settings keep the place of the dialog, and how the Planets report is sorted.
+/// Where the settings keep the place of the dialog.
 const PLACE: &str = "ProduceDlg";
-const REPORT_SORT: &str = "ReportPlanSort";
 
 const DARK_GREEN: Color = Color::DARK_GREEN;
 const DARK_BLUE: Color = Color::DARK_BLUE;
@@ -124,7 +124,7 @@ impl Line {
 }
 
 /// Draws a line of a list of things to build over all of `row`, in the list's `font`.
-pub fn draw_line(canvas: &mut Canvas, row: Rect, line: &Line, selected: bool, font: Font) {
+fn draw_line(canvas: &mut Canvas, row: Rect, line: &Line, selected: bool, font: Font) {
     let (ink, paper) = line.colors(selected);
     canvas.fill(row, paper);
     let inside = row.grow(-2, -1);
@@ -242,51 +242,6 @@ const fn many(mods: Mods) -> i32 {
         (false, true) => 10,
         (false, false) => 1,
     }
-}
-
-/// The player's next planet, or the one before: in the order of the Planets report, which is by
-/// name here, or by number among those whose starbase can build ships.
-fn adjacent(game: &Game, from: i16, forward: bool, with_dock: bool, ascending: bool) -> i16 {
-    let designs = game.designs();
-    let has_dock = |planet: &&Planet| {
-        let slot = planet.starbase_design.filter(|_| planet.starbase);
-        let design = slot.and_then(|s| designs.get(usize::from(FIRST_STARBASE_SLOT + s)));
-        let hull = design.and_then(|d| stars_core::components::hull(d.hull_id));
-        hull.is_some_and(|hull| hull.cargo_max != 0)
-    };
-    let mut planets: Vec<&Planet> = if with_dock {
-        game.own_planets().filter(has_dock).collect()
-    } else {
-        game.own_planets().collect()
-    };
-    if !with_dock {
-        planets.sort_by_key(|planet| game.planet_name(planet.id));
-        if !ascending {
-            planets.reverse();
-        }
-    }
-    let Some(last) = planets.len().checked_sub(1) else {
-        return from;
-    };
-    let ids: Vec<i16> = planets.iter().map(|planet| planet.id).collect();
-    let next = if with_dock {
-        let after = ids.iter().position(|id| *id > from);
-        let before = ids.iter().rposition(|id| *id < from);
-        if forward {
-            after.unwrap_or(0)
-        } else {
-            before.unwrap_or(last)
-        }
-    } else {
-        let here = ids.iter().position(|id| *id == from).unwrap_or(0);
-        match (forward, here) {
-            (true, here) if here == last => 0,
-            (true, here) => here + 1,
-            (false, 0) => last,
-            (false, here) => here - 1,
-        }
-    };
-    ids[next]
 }
 
 /// The queue as it is put together, and what is left to put into it.
@@ -662,14 +617,12 @@ impl ProductionDialog {
     /// Writes the queue and goes on to another of the player's planets.
     fn step(&mut self, forward: bool, with_dock: bool, world: &mut World) {
         self.write(world);
-        let Some(session) = &mut world.session else {
-            return;
-        };
-        // The report is sorted by name from Z to A until the settings say otherwise.
-        let sort: i32 = world.settings.get(REPORT_SORT).unwrap_or(0);
-        let ascending = sort & 0x100 != 0;
-        self.planet = adjacent(&session.game, self.planet, forward, with_dock, ascending);
-        session.show_planet(self.planet);
+        let step = if forward { 1 } else { -1 };
+        let next = next_planet(world, self.planet, step, with_dock);
+        if let (Some(next), Some(session)) = (next, &mut world.session) {
+            self.planet = next;
+            session.show_planet(next);
+        }
         self.load(world);
     }
 

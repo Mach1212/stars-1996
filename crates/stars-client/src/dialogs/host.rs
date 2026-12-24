@@ -5,7 +5,7 @@ use stars_core::GameState;
 use stars_formats::resources::Name;
 use stars_formats::{password, FileType, StarsFile, Universe};
 
-use super::password::{NewPasswordDialog, PasswordDialog};
+use super::password::{NewPasswordDialog, PasswordDialog, IN_MAIN_WINDOW};
 use crate::files::{next_year, orders_in, set_host_password};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
@@ -438,7 +438,7 @@ impl Window for HostDialog {
             PASSWORD => {
                 if world.is_locked(self.password) {
                     self.asked = Some(Asked::OldPassword(corner));
-                    let asking = PasswordDialog::new(world, self.password);
+                    let asking = PasswordDialog::new(world, self.password, IN_MAIN_WINDOW);
                     return Answer::Open(Box::new(asking));
                 }
                 self.asked = Some(Asked::NewPassword);
