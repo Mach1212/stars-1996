@@ -681,6 +681,13 @@ impl PlayerFiles<'_> {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
+                                && previous_hab != 0
+                            {
+                                // Rototill's final capacity calculation also
+                                // saves BP at 34:1c38, read at 21:2cce.
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::Cyber
+                                && slot == 0
                                 && run
                                     .factory_frame
                                     .as_ref()
