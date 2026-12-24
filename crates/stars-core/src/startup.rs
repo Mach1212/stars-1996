@@ -449,26 +449,31 @@ pub const STARBASES: [Template; 4] = [
 /// race that starts with technology would otherwise begin with a Quick Jump 5
 /// and a Bat Scanner. `GenerateWorld` walks every slot of every starting design
 /// and, for the component classes below, tries a short list of substitutes in
-/// order, taking the first the player's tech levels allow.
-///
-/// The candidate lists come from `create.c`; the order within the engine and
-/// mining lists is the one the turn-0 fixture's design records actually show,
-/// which differs from the order the decompiled source prints — see
-/// `docs/formulas/new-game.md`.
-pub fn upgrade_slots(design: &mut ShipDesign, levels: &[u8; 6]) {
+/// order, taking the first the player's race and tech levels allow (15:3188).
+pub fn upgrade_slots(design: &mut ShipDesign, player: &crate::Player) {
+    let builder = crate::parts::Builder::player(player);
     for s in &mut design.slots {
         let same = [s.item];
         let candidates: &[u8] = match s.category {
-            slot::ENGINE if s.item == 1 => &[10, 5, 4, 3, 2],
+            slot::ENGINE
+                if s.item == 1
+                    && design.hull_id == 15
+                    && (0..85).contains(&player.race.env_center[2]) =>
+            {
+                &[4, 2, 3]
+            }
+            slot::ENGINE if s.item == 1 => &[10, 4, 2, 3],
             slot::SCANNER if s.item == 0 || s.item == 1 => &[4, 2, 1],
             slot::SHIELD | slot::ARMOR if s.item == 0 || s.item == 1 => &[2, 1],
             slot::BEAM if s.item == 0 || s.item == 1 => &[3, 1],
             slot::TORPEDO | slot::BOMB if s.item == 0 => &[1],
-            slot::MINING if s.item == 0 || s.item == 1 => &[2],
+            slot::MINING if s.item == 0 || s.item == 1 => &[2, 0],
             _ => continue,
         };
         for candidate in candidates.iter().chain(same.iter()) {
-            if buildable(s.category, *candidate, levels) {
+            if crate::parts::availability(&builder, s.category, usize::from(*candidate))
+                .is_available()
+            {
                 s.item = *candidate;
                 break;
             }
@@ -480,6 +485,7 @@ pub fn upgrade_slots(design: &mut ShipDesign, levels: &[u8; 6]) {
 ///
 /// Every component category is covered, though [`upgrade_slots`] only ever
 /// asks about the six it substitutes in.
+#[cfg(test)]
 fn buildable(category: u16, item: u8, levels: &[u8; 6]) -> bool {
     let index = usize::from(item);
     let tech: Option<&[i8; 6]> = match category {
@@ -565,7 +571,7 @@ mod tests {
     fn no_technology_upgrades_nothing() {
         let mut design = SHIPS[ship::STALWART_DEFENDER].design();
         let before = design.slots.clone();
-        upgrade_slots(&mut design, &[0; 6]);
+        upgrade_slots(&mut design, &crate::Player::new(crate::Race::humanoid()));
         assert_eq!(design.slots, before);
     }
 
@@ -573,7 +579,9 @@ mod tests {
     #[test]
     fn full_technology_takes_the_first_candidate() {
         let mut design = SHIPS[ship::STALWART_DEFENDER].design();
-        upgrade_slots(&mut design, &[26; 6]);
+        let mut player = crate::Player::new(crate::Race::humanoid());
+        player.research.levels = [26; 6];
+        upgrade_slots(&mut design, &player);
         let items: Vec<u8> = design.slots.iter().map(|s| s.item).collect();
         // Radiating Hydro-Ram Scoop, Yakimora Light Phaser, Beta Torpedo,
         // Possum Scanner, Carbonic Armor, and the two specials untouched.

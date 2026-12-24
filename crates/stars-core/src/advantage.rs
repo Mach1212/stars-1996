@@ -285,10 +285,8 @@ pub fn advantage_points(race: &Race) -> i16 {
         points += 120 * (res_gen - 10);
     }
 
-    if major == Some(Prt::Ar) {
-        // Alternate Reality has no planetary factories or mines to price.
-        points += 210;
-    } else {
+    // 2.60i (28:2f52) prices the economy even for Alternate Reality.
+    {
         // Factory efficiency.
         let d = [
             10 - stat(RaceStat::FactProd),

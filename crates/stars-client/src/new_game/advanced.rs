@@ -203,6 +203,7 @@ impl AdvancedWizard {
             victory: info.victory_bytes(),
             slots: [Slot::Nobody; 16],
             customs: Vec::new(),
+            after_deal: None,
         };
         let shown = (0..game.state.players.len())
             .map(|player| Shown {

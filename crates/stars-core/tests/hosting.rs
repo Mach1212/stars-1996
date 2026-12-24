@@ -11,6 +11,33 @@ use stars_formats::{FileHeader, FileType, LogRecord, LogRecordType, OrderLog, St
 
 const SEED: u32 = 1996;
 
+#[test]
+fn equal_x_planets_are_thinned_in_the_original_order() {
+    use stars_core::{Density, Size, StartDistance};
+    let setup = NewGame {
+        size: Size::Tiny,
+        density: Density::Normal,
+        start_distance: StartDistance::Moderate,
+        id: 12345,
+        ..NewGame::default()
+    };
+    let files = new_game(&setup, &[Some(1)], 12345, &Resources::default()).unwrap();
+    let xy = stars_formats::Universe::decode(&files.universe).unwrap();
+    let planet = &xy.planets_resolved()[18];
+    assert_eq!((planet.x, planet.y, planet.name_index), (1183, 1048, 290));
+    assert_eq!(xy.game().unwrap().start_distance, 1);
+}
+
+#[test]
+fn random_opponents_draw_strength_before_kind() {
+    let mut rng = Rng::randomize(SEED);
+    let opponent = stars_core::opponents::choose(None, None, &mut rng).unwrap();
+    let mut expected = Rng::randomize(SEED);
+    let level = usize::try_from(expected.random(4)).unwrap();
+    let kind = usize::try_from(expected.random(6)).unwrap();
+    assert_eq!((opponent.level, opponent.personality), (level, kind));
+}
+
 fn game() -> NewGame {
     let computer = Control::Computer {
         personality: Some(AiPersonality::Robotoid),
@@ -52,10 +79,11 @@ fn a_pack_supplies_the_host_without_the_executable() {
     setup.players.push(setup.players[2].clone());
     let files = new_game(&setup, &[], SEED, &resources).unwrap();
     let (state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
-    assert_eq!(
-        state.players[2].plural_name,
-        loaded.race_names().unwrap()[24]
-    );
+    let names = loaded.race_names().unwrap();
+    let mut rng = Rng::randomize(SEED);
+    let name = &names[usize::try_from(rng.random(24)).unwrap()];
+    assert_eq!(&state.players[2].name, name);
+    assert!(state.players[2].plural_name.is_empty());
     assert_ne!(state.players[2].name, state.players[3].name);
     let (next, _) = next_year(&files, &[], &[], SEED, &resources).unwrap();
     let (after, _) = GameState::from_file(&StarsFile::decode(&next.host).unwrap());
@@ -70,10 +98,21 @@ fn years_go_by() {
     let resources = Resources::default();
     let mut files = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();
     assert_eq!(files.turns.len(), 3);
-    assert!(matches!(files.histories.as_slice(), [None, None, Some(_)]));
+    // No computer has submitted orders yet.
+    assert!(matches!(files.histories.as_slice(), [None, None, None]));
+    let base_picture = |files: &stars_core::host::GameFiles| {
+        let (state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+        state.designs[0]
+            .iter()
+            .find(|d| d.is_starbase())
+            .unwrap()
+            .picture
+    };
+    assert_eq!(base_picture(&files), 8);
     for year in 1..=5 {
         let (next, standing) =
             next_year(&files, &[None, None, None], &[None; 3], SEED, &resources).unwrap();
+        assert_eq!(base_picture(&next), 136);
         let h = StarsFile::decode(next.histories[2].as_ref().unwrap()).unwrap();
         assert_eq!((h.header.player, h.header.turn), (2, year - 1));
         assert_eq!((standing.turn, standing.dead.len()), (year, 0));
