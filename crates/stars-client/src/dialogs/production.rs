@@ -23,7 +23,7 @@ use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
 use crate::win::popup::{Popup, PopupMenu};
 use crate::win::text::fill;
-use crate::win::{Answer, Form, Reply, What, Window};
+use crate::win::{Answer, Busy, Form, Reply, What, Window};
 use crate::world::World;
 
 const TEMPLATE: u16 = 93;
@@ -799,6 +799,10 @@ impl Window for ProductionDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn busy(&self) -> Option<Busy> {
+        Some(Busy::Production)
     }
 
     fn place(&self, world: &World) -> Option<Point> {

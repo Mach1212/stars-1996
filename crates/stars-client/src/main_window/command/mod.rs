@@ -19,10 +19,12 @@ mod tile;
 mod ui;
 pub(super) mod waypoints;
 
+use stars_core::Planet;
 use stars_formats::{XferAction, CARGO_ORDER};
 
 pub use self::actions::next_planet;
 use self::controls::{DropList, Item, Style};
+pub use self::popups::{industry as industry_note, resource as resources_note};
 pub use self::status::resources;
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
@@ -105,6 +107,8 @@ pub struct CommandPane {
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
+    /// The same for a dialog that one a report asked for lies on. It answers after that one.
+    below: Option<Asked>,
     /// Where the pane's corner is on the screen, as the last press told, and how large it is.
     corner: Point,
     size: Size,
@@ -173,6 +177,14 @@ pub fn open_design_note(world: &World, slot: usize, pointer: Point) -> Answer {
     design_popup_with(world, game.me, slot, damage, pointer)
 }
 
+/// The note about the starbase of the planet in command, if it has one.
+pub fn open_starbase_note(world: &World, planet: &Planet, pointer: Point) -> Answer {
+    let slot = starbase::slot(planet);
+    slot.map_or(Answer::Nothing, |slot| {
+        open_design_note(world, slot, pointer)
+    })
+}
+
 fn title(ctx: &Ctx, kind: Kind) -> Option<String> {
     let (planet, fleet) = (ctx.planet(), ctx.fleet());
     if planet.is_none() && fleet.is_none() {
@@ -236,6 +248,7 @@ impl CommandPane {
             held: None,
             focus: None,
             asked: None,
+            below: None,
             corner: Point::default(),
             size: Size::default(),
         }
@@ -507,12 +520,7 @@ impl CommandPane {
             return Answer::Nothing;
         };
         let answer = match (info, ctx.planet()) {
-            (Info::Starbase, Some(planet)) => {
-                let slot = starbase::slot(planet);
-                slot.map_or(Answer::Nothing, |slot| {
-                    open_design_note(world, slot, input.screen)
-                })
-            }
+            (Info::Starbase, Some(planet)) => open_starbase_note(world, planet, input.screen),
             (Info::Scanner | Info::Defense | Info::Driver, Some(planet)) => {
                 let part = actions::part(&ctx, info, planet);
                 part.map_or_else(

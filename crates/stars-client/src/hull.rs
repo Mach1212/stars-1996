@@ -16,7 +16,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size, Tile};
 use crate::names::MINERALS;
 use crate::win::look::{widest_amount, FACE, HILITE, SHADOW, TEXT};
-use crate::win::popup::Popup;
+use crate::win::popup::{Left, Popup};
 use crate::win::text::fill;
 use crate::win::Answer;
 use crate::world::World;
@@ -574,7 +574,7 @@ pub fn known_design(game: &Game, owner: usize, slot: usize) -> Option<(ShipDesig
 /// as long as the mouse button is held.
 #[must_use]
 pub fn design_popup(world: &World, owner: usize, slot: usize, pointer: Point) -> Answer {
-    design_popup_with(world, owner, slot, None, pointer)
+    design_note(world, owner, slot, None, false, pointer)
 }
 
 /// [`design_popup`], with the damage the ships of the design have taken, as the tile of a fleet
@@ -587,6 +587,18 @@ pub fn design_popup_with(
     damage: Option<Damage>,
     pointer: Point,
 ) -> Answer {
+    design_note(world, owner, slot, damage, true, pointer)
+}
+
+/// `tells_damage` is whether the note would show damage if there were any.
+fn design_note(
+    world: &World,
+    owner: usize,
+    slot: usize,
+    damage: Option<Damage>,
+    tells_damage: bool,
+    pointer: Point,
+) -> Answer {
     let Some(game) = world.session.as_ref().map(|s| &s.game) else {
         return Answer::Nothing;
     };
@@ -597,13 +609,23 @@ pub fn design_popup_with(
         let exist = game.state.ships_of(game.me, slot);
         (exist, design.built.max(exist))
     });
-    popup(design, whose, damage, counts, pointer)
+    // The original says in the numbers its notes share whether it tells of damage, and whether it
+    // leaves out how many ships there are.
+    let left = [Some(tells_damage), Some(owner != game.me)];
+    popup(design, whose, damage, counts, left, pointer)
 }
 
 /// The pop-up that shows a hull with its slots empty, as the Technology Browser does.
 #[must_use]
 pub fn hull_popup(hull: &Hull, pointer: Point) -> Answer {
-    popup(bare_design(hull), Whose::ListedHull, None, None, pointer)
+    popup(
+        bare_design(hull),
+        Whose::ListedHull,
+        None,
+        None,
+        [Some(false), None],
+        pointer,
+    )
 }
 
 /// The pop-up of a design. `counts` are the ships there are of it, and those ever built.
@@ -612,12 +634,13 @@ fn popup(
     whose: Whose,
     damage: Option<Damage>,
     counts: Option<(u32, u32)>,
+    left: Left,
     pointer: Point,
 ) -> Answer {
     let line = Font::Arial8.height();
     let rows = if whose.is_bare() { 6 } else { 9 };
     let size = Size::new(POPUP_WIDTH, line + 306 + rows * line + 8);
-    Popup::answer(pointer, size, FACE, move |canvas, world| {
+    Popup::leaving(left, pointer, size, FACE, move |canvas, world| {
         let inside = size.width - 2;
         picture(
             canvas,

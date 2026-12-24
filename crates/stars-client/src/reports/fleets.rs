@@ -27,6 +27,14 @@ const UNCERTAIN: u16 = 0x326;
 /// The three sets of transport orders the game knows by name.
 const QUICK_ORDERS: [&str; 3] = ["QuikLoad", "QuikDrop", "WaitLoad"];
 
+/// The columns a press does more in than select the fleet.
+pub const DESTINATION: usize = 3;
+pub const ETA: usize = 4;
+pub const TASK: usize = 5;
+pub const FUEL: usize = 6;
+pub const CARGO: usize = 7;
+pub const COMPOSITION: usize = 8;
+
 /// The words of the fleets listed, in the order of the file.
 pub fn rows(game: &Game) -> Vec<u32> {
     game.own_fleets().map(|f| u32::from(f.word())).collect()

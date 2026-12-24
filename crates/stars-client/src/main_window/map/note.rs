@@ -80,18 +80,28 @@ fn ships(world: &World, game: &Game, fleet: &Fleet, pointer: Point) -> Answer {
     let width = names + counts.max().unwrap_or(0) + 4 * MARGIN;
     let lines = i32::try_from(rows.len()).unwrap_or(0) + 1;
     let size = Size::new(width, lines * LINE + 2 * MARGIN);
-    Popup::answer(pointer, size, HILITE, move |canvas: &mut Canvas, _| {
-        if rows.is_empty() {
-            canvas.text(MARGIN, MARGIN, &none, Font::Arial8Bold, TEXT);
-            return;
-        }
-        let right = width - 2 - MARGIN;
-        canvas.text(MARGIN, MARGIN, &title, Font::Arial8Bold, TEXT);
-        canvas.text_right(right, MARGIN, "#", Font::Arial8Bold, TEXT);
-        for (row, (name, count)) in (1..).zip(&rows) {
-            let top = MARGIN + row * LINE;
-            canvas.text(MARGIN, top, name, Font::Arial8, TEXT);
-            canvas.text_right(right, top, count, Font::Arial8, TEXT);
-        }
-    })
+    // The original measures a column for damage here when the note before left word to tell of
+    // it, and leaves the width of that column behind.
+    let hurt = fleet.stacks.iter().any(|stack| stack.damage_pct != 0);
+    let left = [None, Some(world.note_left[0] && hurt)];
+    Popup::leaving(
+        left,
+        pointer,
+        size,
+        HILITE,
+        move |canvas: &mut Canvas, _| {
+            if rows.is_empty() {
+                canvas.text(MARGIN, MARGIN, &none, Font::Arial8Bold, TEXT);
+                return;
+            }
+            let right = width - 2 - MARGIN;
+            canvas.text(MARGIN, MARGIN, &title, Font::Arial8Bold, TEXT);
+            canvas.text_right(right, MARGIN, "#", Font::Arial8Bold, TEXT);
+            for (row, (name, count)) in (1..).zip(&rows) {
+                let top = MARGIN + row * LINE;
+                canvas.text(MARGIN, top, name, Font::Arial8, TEXT);
+                canvas.text_right(right, top, count, Font::Arial8, TEXT);
+            }
+        },
+    )
 }

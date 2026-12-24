@@ -184,6 +184,15 @@ pub struct World {
     /// Whether a dialog is open that keeps the player from the main window. The original's
     /// dialogs read the keys in a loop of their own, where those of the game do nothing.
     pub in_dialog: bool,
+    /// Whether the production dialog is open, and whether one that moves cargo or ships is. The
+    /// original's reports only beep at a click on a planet's row during the first, and on a fleet's
+    /// during the other.
+    pub producing: bool,
+    pub transferring: bool,
+    /// Whether the notes shown so far left each of two numbers other than nought that all the
+    /// original's notes share. Its report marks a homeworld by them in its note about a mineral,
+    /// which is the one note of the kind that never writes them.
+    pub note_left: [bool; 2],
     /// The sheet the score window showed last, which it opens on again.
     pub score_sheet: crate::dialogs::score::Sheet,
     /// The password typed last. What is under the same one opens without asking again.
@@ -212,6 +221,9 @@ impl World {
             guide: Guide::default(),
             report: None,
             in_dialog: false,
+            producing: false,
+            transferring: false,
+            note_left: [false; 2],
             score_sheet: crate::dialogs::score::Sheet::default(),
             password: String::new(),
             wrong_passwords: 0,

@@ -25,7 +25,7 @@ use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
 use crate::reports;
 use crate::tutorial::Deed;
-use crate::view::{Command, Layout, Object, View};
+use crate::view::{Command, Layout, Object, View, Wanted};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
@@ -191,16 +191,21 @@ fn object(command: Command) -> Object {
     }
 }
 
-/// What the place of a fleet offers it to trade with: the planet, or space as long as no packet
-/// is there.
-fn ground(game: &Game, word: u16) -> Option<Object> {
+/// What the place of a fleet offers it to trade with: the planet, or else space.
+fn place(game: &Game, word: u16) -> Option<Object> {
     let fleet = game.fleet(word)?;
-    if let Some(id) = fleet.orbiting.and_then(|id| i16::try_from(id).ok()) {
-        return Some(Object::Planet(id));
-    }
+    let planet = fleet.orbiting.and_then(|id| i16::try_from(id).ok());
+    Some(planet.map_or(Object::Space(fleet.position), Object::Planet))
+}
+
+/// The same for the tile of the fleet, which offers nothing where a packet is in space.
+fn ground(game: &Game, word: u16) -> Option<Object> {
+    let at = game.fleet(word)?.position;
     let mut packets = game.state.packets.iter();
-    let packet = packets.any(|packet| packet.position == fleet.position);
-    (!packet).then_some(Object::Space(fleet.position))
+    match place(game, word)? {
+        Object::Space(_) if packets.any(|packet| packet.position == at) => None,
+        end => Some(end),
+    }
 }
 
 fn other_object(other: Other) -> Object {
@@ -488,10 +493,42 @@ impl CommandPane {
             (false, Command::Fleet(word)) => ground(game, word),
             (false, Command::Planet(_)) => None,
         };
-        let commanded = object(view.command);
-        let answer = end.map_or(Answer::Nothing, |end| open_cargo(world, commanded, end));
+        self.trade(end, world)
+    }
+
+    /// Opens the cargo dialog between what is commanded and something else.
+    fn trade(&mut self, end: Option<Object>, world: &mut World) -> Answer {
+        let commanded = world.session.as_ref().map(|s| object(s.view.command));
+        let answer = match (commanded, end) {
+            (Some(commanded), Some(end)) => open_cargo(world, commanded, end),
+            _ => Answer::Nothing,
+        };
         if matches!(answer, Answer::Open(_)) {
             self.asked = Some(Asked::Cargo);
+        }
+        answer
+    }
+
+    /// Opens the dialog a report asks for, as the buttons of the tiles do. A dialog of the tiles
+    /// that is open already answers after it.
+    pub fn open_wanted(&mut self, wanted: Wanted, world: &mut World) -> Answer {
+        self.sync(world);
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
+        let below = self.asked.take();
+        let answer = match (wanted, session.view.command) {
+            (Wanted::Production, Command::Planet(id)) => self.change_queue(world, id),
+            (Wanted::Cargo, Command::Fleet(word)) => {
+                let end = place(&session.game, word);
+                self.trade(end, world)
+            }
+            _ => Answer::Nothing,
+        };
+        if self.asked.is_some() {
+            self.below = below;
+        } else {
+            self.asked = below;
         }
         answer
     }
@@ -936,6 +973,7 @@ impl CommandPane {
 
     pub(super) fn answered(&mut self, reply: Reply, world: &mut World) -> Answer {
         let asked = self.asked.take();
+        self.asked = self.below.take();
         let number = match &reply {
             Reply::Number(number) => usize::try_from(*number).ok(),
             _ => None,

@@ -19,7 +19,7 @@ use crate::tutorial::{self, Dialog};
 use crate::view::Object;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::TEXT;
-use crate::win::{Answer, Form, Reply, Window};
+use crate::win::{Answer, Busy, Form, Reply, Window};
 use crate::world::World;
 
 const TOPIC: u32 = 1075;
@@ -346,6 +346,10 @@ impl Window for TransferDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn busy(&self) -> Option<Busy> {
+        Some(Busy::Transfer)
     }
 
     fn place(&self, world: &World) -> Option<Point> {

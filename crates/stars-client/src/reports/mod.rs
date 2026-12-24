@@ -18,16 +18,19 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
-use crate::main_window::object_at;
+use crate::main_window::{
+    industry_note, object_at, open_starbase_note, people_note, report_mineral_note, resources_note,
+    ships_note,
+};
 use crate::part;
 use crate::tutorial::{self, Deed, Dialog};
-use crate::view::{Object, View};
+use crate::view::{Object, View, Wanted};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Frame, Reply, Window};
-use crate::world::{Settings, World};
+use crate::world::{Session, Settings, World};
 
 /// How high the header and each row are: a line of Arial 8 and its rules.
 const ROW: i32 = 18;
@@ -556,35 +559,37 @@ impl ReportWindow {
         self.memory.save(self.kind, world);
     }
 
-    /// What clicking a row does: it selects what the row is about, and more for some columns.
-    fn click(&mut self, row: usize, column: usize, pointer: Point, world: &mut World) -> Answer {
-        let Some(session) = &mut world.session else {
-            return Answer::Nothing;
+    /// What a press on a row does: it selects what the row is about, and more for some columns.
+    /// The rows of planets do nothing while the production dialog is open, nor those of fleets
+    /// while cargo or ships are moved: the original only beeps then.
+    /// `x` is where the press was across the window, `pointer` where it was on the screen.
+    fn click(
+        &mut self,
+        (row, column): (usize, usize),
+        x: i32,
+        pointer: Point,
+        world: &mut World,
+    ) -> Answer {
+        let stopped = match self.kind {
+            Kind::Planets => world.producing,
+            Kind::Fleets | Kind::Others => world.transferring,
+            Kind::Battles => false,
         };
-        let Some(id) = self.rows.get(row).copied() else {
+        let (Some(session), Some(id), false) =
+            (&mut world.session, self.rows.get(row).copied(), stopped)
+        else {
             return Answer::Nothing;
         };
         match self.kind {
             Kind::Planets => {
                 let id = i16::try_from(id).unwrap_or(-1);
                 session.show_planet(id);
-                let game = &session.game;
-                let defended = game.planet(id).is_some_and(|planet| planet.defenses > 0);
-                if defended && column == planets::DEFENSES {
-                    let (category, item) = part::best_defense(game.player());
-                    return part::popup(world, category, item, pointer);
-                }
+                return self.planet_cell(id, column, x, pointer, world);
             }
             Kind::Fleets => {
                 let word = u16::try_from(id).unwrap_or(0);
                 session.show_fleet(word);
-                let going = session.game.fleet(word).filter(|fleet| !stays(fleet));
-                let next = going.and_then(|fleet| fleet.waypoints.get(1));
-                if let Some(next) = next.filter(|_| (3..=5).contains(&column)) {
-                    session.view.waypoint = 1;
-                    session.view.selected = waypoint_object(next);
-                    session.view.reveal = Some(next.position);
-                }
+                return Self::fleet_cell(word, column, pointer, world);
             }
             Kind::Others => {
                 let (game, view) = (&session.game, &mut session.view);
@@ -609,6 +614,70 @@ impl ReportWindow {
             }
         }
         Answer::Nothing
+    }
+
+    /// What a cell of a planet's row opens for as long as the button is held, or for good.
+    fn planet_cell(
+        &self,
+        id: i16,
+        column: usize,
+        x: i32,
+        pointer: Point,
+        world: &mut World,
+    ) -> Answer {
+        if column == planets::PRODUCTION {
+            return ask(Wanted::Production, world);
+        }
+        let world = &*world;
+        let game = world.session.as_ref().map(|session| &session.game);
+        let Some((game, planet)) = game.and_then(|game| Some((game, game.planet(id)?))) else {
+            return Answer::Nothing;
+        };
+        match column {
+            // The dot of a starbase stands in the last pixels of the name.
+            planets::NAME if x > self.widths[planets::NAME] - 8 => {
+                open_starbase_note(world, planet, pointer)
+            }
+            planets::STARBASE => open_starbase_note(world, planet, pointer),
+            planets::POPULATION | planets::VALUE => people_note(world, game, planet, pointer),
+            planets::MINES => industry_note(world, game, planet, false, pointer),
+            planets::FACTORIES => industry_note(world, game, planet, true, pointer),
+            planets::DEFENSES if planet.defenses > 0 => {
+                let (category, item) = part::best_defense(game.player());
+                part::popup(world, category, item, pointer)
+            }
+            planets::MINERALS | planets::MINING_RATE | planets::CONCENTRATIONS => {
+                let mut places = self.places();
+                let left = places
+                    .find(|place| place.0 == column)
+                    .map_or(0, |place| place.1);
+                let kind = third(self.widths[column], x - left);
+                report_mineral_note(world, game, planet, kind, pointer)
+            }
+            planets::RESOURCES => resources_note(world, game, planet, pointer),
+            _ => Answer::Nothing,
+        }
+    }
+
+    /// The same for a fleet's row.
+    fn fleet_cell(word: u16, column: usize, pointer: Point, world: &mut World) -> Answer {
+        match column {
+            fleets::DESTINATION | fleets::ETA | fleets::TASK => {
+                if let Some(session) = &mut world.session {
+                    show_next_waypoint(session, word);
+                }
+                Answer::Nothing
+            }
+            fleets::FUEL | fleets::CARGO => ask(Wanted::Cargo, world),
+            fleets::COMPOSITION => {
+                let game = world.session.as_ref().map(|session| &session.game);
+                let fleet = game.and_then(|game| Some((game, game.fleet(word)?)));
+                fleet.map_or(Answer::Nothing, |(game, fleet)| {
+                    ships_note(world, game, fleet, pointer)
+                })
+            }
+            _ => Answer::Nothing,
+        }
     }
 
     /// Hands the mouse to a bar, and takes up where it went.
@@ -663,6 +732,31 @@ impl ReportWindow {
     }
 }
 
+/// Has the main window show where a fleet goes next, if it goes anywhere: its second waypoint.
+fn show_next_waypoint(session: &mut Session, word: u16) {
+    let (game, view) = (&session.game, &mut session.view);
+    let going = game.fleet(word).filter(|fleet| !stays(fleet));
+    if let Some(next) = going.and_then(|fleet| fleet.waypoints.get(1)) {
+        view.waypoint = 1;
+        view.selected = waypoint_object(next);
+        view.reveal = Some(next.position);
+    }
+}
+
+/// Leaves word for the tiles of the main window, which open the dialog as their own buttons do.
+fn ask(wanted: Wanted, world: &mut World) -> Answer {
+    let Some(session) = &mut world.session else {
+        return Answer::Nothing;
+    };
+    session.view.wanted = Some(wanted);
+    Answer::Wake
+}
+
+/// Which of its three minerals a place in a cell is on, this far from the left of a cell this wide.
+fn third(width: i32, from_left: i32) -> usize {
+    (1..=2).filter(|part| part * width / 3 <= from_left).count()
+}
+
 /// Selects the fleet below or above the one chosen last in the report of others' fleets, while that
 /// report is open.
 pub fn next_of_others(world: &mut World, below: bool) {
@@ -673,7 +767,7 @@ pub fn next_of_others(world: &mut World, below: bool) {
         return;
     };
     if let Some(row) = next_row(world.others_row, below, report.rows.len()) {
-        report.click(row, 0, Point::default(), world);
+        report.click((row, 0), 0, Point::default(), world);
     }
 }
 
@@ -734,7 +828,19 @@ impl Window for ReportWindow {
         Some("report")
     }
 
-    fn passes_keys(&self, _input: &Input) -> bool {
+    /// The original reads its accelerators and a few keys of the map, the messages and the
+    /// waypoints before any window gets them. The letters of the tiles are not among them: they
+    /// are for the main window while that is in use.
+    fn passes_keys(&self, input: &Input) -> bool {
+        let letter = match input.event {
+            Event::Key(Pressed::Char(letter)) | Event::Text(letter) => letter,
+            _ => return true,
+        };
+        let plain = !input.mods.ctrl && !input.mods.alt;
+        !(plain && letter.is_ascii_alphabetic() && !letter.eq_ignore_ascii_case(&'v'))
+    }
+
+    fn beside_dialogs(&self) -> bool {
         true
     }
 
@@ -804,8 +910,9 @@ impl ReportWindow {
         }
         match input.event {
             Event::Tick if world.report != Some(self.kind) => return Answer::Close(Reply::Cancel),
-            Event::Key(Pressed::Escape) => return self.close(world),
-            Event::Key(Pressed::F(3)) => {
+            // Beside a dialog the original reads no keys for its reports.
+            Event::Key(Pressed::Escape) if !world.in_dialog => return self.close(world),
+            Event::Key(Pressed::F(3)) if !world.in_dialog => {
                 let next = self.kind.next();
                 if next == self.kind {
                     return self.close(world);
@@ -836,7 +943,7 @@ impl ReportWindow {
                 match self.hit(input.at) {
                     Some((None, column)) => return self.open_menu(column, input.screen, world),
                     Some((Some(row), column)) => {
-                        return self.click(row, column, input.screen, world);
+                        return self.click((row, column), input.at.x, input.screen, world);
                     }
                     None => {}
                 }
@@ -871,6 +978,16 @@ mod tests {
             "fewer rows than before"
         );
         assert_eq!(next_row(None, true, 0), None);
+    }
+
+    #[test]
+    fn a_cell_of_minerals_is_cut_in_three_by_whole_pixels() {
+        assert_eq!(
+            [-1, 29, 30, 59, 60, 89].map(|x| third(90, x)),
+            [0, 0, 1, 1, 2, 2]
+        );
+        assert_eq!([23, 24, 47, 48, 71].map(|x| third(72, x)), [0, 1, 1, 2, 2]);
+        assert_eq!([25, 26, 51, 52].map(|x| third(78, x)), [0, 1, 1, 2]);
     }
 
     #[test]

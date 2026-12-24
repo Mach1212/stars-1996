@@ -15,8 +15,19 @@ use crate::main_window::resources;
 use crate::view::{Command, View};
 use crate::win::look::TEXT;
 
-/// The column of the defenses.
+/// The columns a press does more in than select the planet.
+pub const NAME: usize = 0;
+pub const STARBASE: usize = 1;
+pub const POPULATION: usize = 2;
+pub const VALUE: usize = 4;
+pub const PRODUCTION: usize = 5;
+pub const MINES: usize = 6;
+pub const FACTORIES: usize = 7;
 pub const DEFENSES: usize = 8;
+pub const MINERALS: usize = 9;
+pub const MINING_RATE: usize = 10;
+pub const CONCENTRATIONS: usize = 11;
+pub const RESOURCES: usize = 12;
 
 /// The widest figures of the Value and Resources columns, which their first figure ends at.
 const FULL_VALUE: u16 = 0x458;

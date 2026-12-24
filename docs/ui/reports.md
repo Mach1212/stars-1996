@@ -318,6 +318,31 @@ Two guards. A planets report **refuses the whole click**, selection
 included, while the production queue is up — `MessageBeep` and nothing else
 — and a fleets report does the same while a transfer dialog is up.
 
+### As 2.60i does it on the screen
+
+* **The press does it**, of either button of the mouse: a pop-up stands with its lower
+  right corner at the pointer for as long as the button is held, and a dialog opens
+  while the button is still down.
+* The dot of a starbase is taken for the **last eight pixels of the name's column**.
+* The dialogs are the **main window's**, as if a tile had opened them, so the report
+  goes on being used beside them. Only the guards above stop it, each its own report:
+  a fleet's row works while the production queue is up, and its Fuel and Cargo open
+  the transfer dialog **over** the queue; a planet's row works while cargo is moved,
+  and its Production opens the queue over that.
+* A report in use beside a dialog hears no keys: Escape and F3 leave it open.
+* With no dialog open, a report in use still leaves the main window its accelerators
+  and the keys `FHandleKey` and `FHandleChar` read before any window does: the function
+  keys, Escape, the digits, `,` `.` `[` `]`, the arrows, Home, End, Backspace, Delete,
+  `+`, `-` and `V`. The letters of the tiles, `Q` for the queue among them, do nothing
+  until the main window is in use again.
+
+Two things go wrong when one dialog lies on the other. The queue's dialog never
+remembers which planet it is about: `FinishProduction` writes to `sel.pl`, so a queue
+that is accepted after a fleet's row was pressed goes to **the planet that fleet is
+at**, and the planet in the dialog's title keeps its old one. And when the upper
+dialog closes, Windows gives the main window back to the player, which can then be
+used though the lower dialog is still open.
+
 While the Others' Fleets report is open, `]` and `[` do the same with the fleet
 below and above the row chosen last, whichever window is in use, and past either
 end with the one at the other. The first `]` takes the first row. The row chosen
@@ -344,6 +369,28 @@ total for a planet nobody has landed on, no concentration for one nobody has
 scanned. The rate row is then left out rather than filled in. The note after the
 concentration is a home world's: `(30)` while it is below thirty, because a home
 world mines as if it were thirty (`MANUAL.PDF` p. 6-5), and `(HW)` above.
+
+**In 2.60i the report forgets to say whether the planet is a home world.** The
+pop-ups share one block of data, `GlobalPD`, and `DrawPopup` writes the note when
+either of the two words at `+6` and `+8` of it is not nought. The tiles and the
+summary pane set them from the planet; `ExecuteReportClick` leaves them as the
+pop-up shown before left them (the release the decompiled sources are of sets them).
+So the report marks **any** planet a home world after most other pop-ups, and none
+after a mineral's pop-up of a tile on a planet that is no home world. What each kind
+leaves in the two words:
+
+| pop-up | `+6` | `+8` |
+|--------|------|------|
+| a mineral, from a tile or the summary pane | the home world's flag; `-1` for a planet not scanned | `0`; `-1` |
+| mines or factories | how many there are | how many can be worked |
+| resources | what research leaves | as it was |
+| a part | where its data is, never nought | the same |
+| a design | whether damage is told of | whether the counts are left out (another player's) |
+| a hull of the Technology Browser | `0` | as it was |
+| a fleet's ships | whether damage is told of (the player's own) | how wide the column of damage is, nought without any |
+| a fleet's ships, from the map's status line | as it was | the same width, measured only when `+6` was left set |
+| gravity, temperature or radiation | the planet's value, `-1` unknown | the least it can be made, `-1` when it cannot |
+| the people of a planet, an owner, a text, the transport orders | as it was | as it was |
 
 Three more are **sentences** rather than tables. `PtDisplayFactoryMineInfo`,
 `PtDisplayResourceInfo` and `PtDisplayPlanetPopInfo` each stream a dozen string
@@ -377,17 +424,19 @@ goes by a key for every cell rather than by a comparison for every column.
 The composition and the classes of others' fleets come from the designs the player
 has seen (`Game::designs_seen`).
 
-A click on a row does less than the table above says. It selects what the row is
-about, and then
+A press on a row does what the table above says, with the pop-ups of the tiles and of
+the summary pane (`planet-pane.md`, `fleet-pane.md`, `mine-survey-pane.md`). The two
+dialogs are opened by the tiles for what the press took command of, as their own
+buttons open them: the report leaves word in the view (`View::wanted`) and wakes the
+main window. The pop-ups keep what they leave in the two words (`World::note_left`),
+and the report's pop-up of a mineral marks a home world by that.
 
-* on **Defense** in the Planets report shows the panel of the best defense;
-* on **Destination**, **ETA** and **Task** in the Fleets report takes hold of
-  waypoint 1;
-* in the Battles report opens the VCR at the second click.
+What differs from 2.60i:
 
-The other pop-ups, the production queue and the cargo transfer are not opened from a
-report. A press on the same figure in a tile or in the summary opens them
-(`planet-pane.md`, `fleet-pane.md`, `mine-survey-pane.md`).
+* Nothing beeps where the original only beeps.
+* The queue's dialog writes to the planet in its title, whatever was pressed since.
+* When the upper of two dialogs closes, the main window stays out of use until the
+  lower one closes too.
 
 ## What the tutorial asks of it
 
