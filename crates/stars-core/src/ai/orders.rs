@@ -13,6 +13,7 @@ pub struct OrderRun {
     fleet_heaps: usize,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
+    fitting_header: u8,
     design_years: [i16; 16],
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
@@ -58,6 +59,7 @@ impl OrderRun {
             fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
             memory_frame: Vec::new(),
             factory_frame: None,
+            fitting_header: 0,
             design_years: [0; 16],
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
@@ -502,6 +504,7 @@ impl PlayerFiles<'_> {
                     })
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
+                let previous_fitting = std::mem::take(&mut run.fitting_header);
                 let merged = !report.ship_transfers.is_empty();
                 // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
                 // name buffer at 14:0143. A nested replacement (17:3aed)
@@ -655,7 +658,12 @@ impl PlayerFiles<'_> {
                         // word at 0xa0e8 holds the low bits of 9:48ae's product.
                         0
                     } else if kind == super::AiPersonality::Automitron && slot < 16 {
+                        // 14:357d saves the design buffer pointer at the
+                        // depth reused by Macinti's ship creation.
+                        run.fitting_header = STACK_POINTER_HIGH;
                         creation
+                    } else if kind == super::AiPersonality::Macinti && slot < 16 && !merged {
+                        previous_fitting
                     } else {
                         inherited
                     };
