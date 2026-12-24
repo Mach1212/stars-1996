@@ -18,6 +18,7 @@ use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
+pub use self::messages::{all_read, pointed_at, read_all};
 use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;

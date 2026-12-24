@@ -14,6 +14,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::{raise, FACE, HILITE, SHADOW, TEXT};
 use crate::win::menu::Item;
@@ -889,6 +890,26 @@ impl Window for BattleWindow {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::Battle, &answer);
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
+        if let (Some(square), Reply::Number(token)) = (self.menu_square.take(), reply) {
+            self.board.focus_square = Some(square);
+            self.board.focus = usize::try_from(token).ok();
+        }
+        Answer::Nothing
+    }
+
+    fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
+        Self::square_at(at).map(|_| pointer::HAND)
+    }
+}
+
+impl BattleWindow {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         if input.event == Event::Tick {
             self.tick(input.now);
         }
@@ -933,18 +954,6 @@ impl Window for BattleWindow {
             },
             _ => Answer::Nothing,
         }
-    }
-
-    fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
-        if let (Some(square), Reply::Number(token)) = (self.menu_square.take(), reply) {
-            self.board.focus_square = Some(square);
-            self.board.focus = usize::try_from(token).ok();
-        }
-        Answer::Nothing
-    }
-
-    fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        Self::square_at(at).map(|_| pointer::HAND)
     }
 }
 

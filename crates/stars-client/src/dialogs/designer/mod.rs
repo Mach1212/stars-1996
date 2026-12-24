@@ -26,7 +26,7 @@ use crate::hull::{
 };
 use crate::input::{Button, Event, Input, Key};
 use crate::part;
-use crate::tutorial::{Deed, DesignerAction, DesignerState, Dialog};
+use crate::tutorial::{Deed, DesignerAction, DesignerList, DesignerState, DesignerView, Dialog};
 use crate::win::form::{plain_item, Item, CANCEL, HELP, OK};
 use crate::win::look::{group_frame, triangle_button, Arrow, Repeat, FACE, HILITE, TEXT};
 use crate::win::message::{Buttons, Icon, MessageBox};
@@ -34,6 +34,8 @@ use crate::win::popup::Popup;
 use crate::win::text::{fill, lines};
 use crate::win::{Act, Answer, Form, Reply, What, Window};
 use crate::world::World;
+
+pub use self::catalog::own_designs;
 
 const TEMPLATE: u16 = 92;
 const PARTS: u16 = 2060;
@@ -1032,35 +1034,31 @@ impl Window for Designer {
 }
 
 impl Designer {
-    /// What the tutorial watches for: whether the designer is up and editing, what it shows, and the
-    /// parts of the design being made.
+    /// What the tutorial watches for: whether the designer is up, what it shows, and the parts of the
+    /// design being made.
     fn tell_tutorial(&self, world: &mut World, closing: bool) {
-        if !world.tutorial.is_running() {
-            return;
-        }
-        let editing = self.editing.is_some();
         if closing {
-            world
-                .tutorial
-                .did(Deed::Closed(Dialog::Designer { editing }));
+            world.tutorial.did(Deed::Closed(Dialog::Designer));
             return;
         }
-        world
-            .tutorial
-            .did(Deed::Opened(Dialog::Designer { editing }));
-        world.tutorial.did(Deed::DesignerShows {
-            starbase: self.starbase,
-            design: self.chosen().unwrap_or(0),
+        let list = match (&self.editing, self.view) {
+            (Some(_), _) => DesignerList::Editing,
+            (None, View::Existing) => DesignerList::Existing,
+            (None, View::Hulls) => DesignerList::Hulls,
+            (None, View::Enemy) => DesignerList::Enemy,
+            (None, View::Components) => DesignerList::Components,
+        };
+        let slots = self.editing.as_ref().map(|editing| {
+            let slots = editing.design.slots.iter();
+            slots.map(|s| (s.category, s.item, s.count)).collect()
         });
-        if let Some(editing) = &self.editing {
-            for (slot, fitted) in editing.design.slots.iter().enumerate() {
-                world.tutorial.did(Deed::SlotFilled {
-                    slot,
-                    item: u16::from(fitted.item),
-                    count: fitted.count,
-                });
-            }
-        }
+        world.tutorial.did(Deed::Opened(Dialog::Designer));
+        world.tutorial.did(Deed::DesignerShows(DesignerView {
+            list,
+            starbase: self.starbase,
+            chosen: self.chosen().unwrap_or(0),
+            slots: slots.unwrap_or_default(),
+        }));
     }
 
     fn answer(&mut self, input: &Input, world: &mut World) -> Answer {

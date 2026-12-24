@@ -200,7 +200,7 @@ impl Window for Browser {
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         let answer = self.answer(input, world);
-        tutorial::watch(world, Dialog::TechnologyBrowser, &answer);
+        tutorial::watch(world, Dialog::Browser, &answer);
         answer
     }
 

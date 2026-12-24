@@ -313,12 +313,12 @@ pub fn next_year(
         if player.control.is_computer() {
             let turn = StarsFile::decode(bytes)?;
             let header = &turn.latest_segment().header;
-            if usize::from(header.player) != i
-                || header.turn != state.turn.unsigned_abs()
-                || header.game_id != state.seed
-            {
+            if usize::from(header.player) != i || header.game_id != state.seed {
                 return Err(HostError::OtherTurn);
             }
+            // The original plays the file of another year as well, and then leaves its orders out,
+            // as it does with a person's. The tutorial comes to its end that way.
+            let current = header.turn == state.turn.unsigned_abs();
             let history = before
                 .histories
                 .get(i)
@@ -339,7 +339,9 @@ pub fn next_year(
                 history.as_ref(),
                 Some(&memory),
             )?);
-            logs.push((i, log));
+            if current {
+                logs.push((i, log));
+            }
         } else if let Some(log) = orders
             .get(i)
             .and_then(Option::as_deref)

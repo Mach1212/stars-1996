@@ -280,6 +280,22 @@ impl View {
         settings.set(LAYOUT, self.layout as u8);
     }
 
+    /// Shows things as another view did, whatever is commanded and selected.
+    pub fn look_like(&mut self, other: &Self) {
+        let look = other.clone();
+        *self = Self {
+            command: self.command,
+            waypoint: self.waypoint,
+            selected: self.selected,
+            aim: self.aim,
+            center: self.center,
+            reveal: self.reveal,
+            message: self.message,
+            filtered_messages: self.filtered_messages,
+            ..look
+        };
+    }
+
     /// Takes command of one of the player's planets or fleets, and selects it on the map.
     pub fn take_command(&mut self, command: Command) {
         // Waypoints are no longer added once a planet is commanded instead of a fleet.

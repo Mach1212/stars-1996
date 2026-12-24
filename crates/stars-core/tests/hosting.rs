@@ -210,6 +210,22 @@ fn orders_have_to_be_for_the_turn() {
     assert!(matches!(late, Err(HostError::OtherTurn)));
 }
 
+/// The original plays such a file as well, and leaves its orders out.
+#[test]
+fn a_computers_file_of_another_year_does_not_stop_the_game() {
+    let resources = Resources::default();
+    let first = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();
+    let year = |files| {
+        let controls = [None; 3];
+        let made = next_year(files, &[], &controls, SEED, &resources, false);
+        made.unwrap()
+    };
+    let (mut second, _) = year(&first);
+    second.turns[2].clone_from(&first.turns[2]);
+    let (_, standing) = year(&second);
+    assert_eq!(standing.turn, 2);
+}
+
 #[test]
 fn a_race_may_not_cost_too_much() {
     let mut race = stock_race(Prt::Joat);

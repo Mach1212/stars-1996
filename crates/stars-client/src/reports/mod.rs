@@ -19,7 +19,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
 use crate::part;
-use crate::tutorial::{self, Dialog};
+use crate::tutorial::{self, Deed, Dialog};
 use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
@@ -57,6 +57,8 @@ const MINERALS: [&str; 4] = ["Ironium", "Boranium", "Germanium", "Colonists"];
 const WINDOW_NAMES: [u16; 4] = [0x0b1, 0x0b2, 0x0b3, 0x0b4];
 const FIELD_NAMES: [u16; 4] = [0x0b5, 0x0b7, 0x0b9, 0x0bb];
 const SORT_NAMES: [u16; 4] = [0x0b6, 0x0b8, 0x0ba, 0x0bc];
+/// The report on the player's fleets as the tutorial has it: by the column after the names, upwards.
+pub const FIRST_COLUMN_UPWARDS: i32 = 0x101;
 /// What a line of a column's menu answers with.
 const SORT_UP: i32 = 1000;
 const SORT_DOWN: i32 = 2000;
@@ -93,12 +95,18 @@ fn index(kind: Kind) -> usize {
     Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
 
+/// The setting that keeps how a report is sorted: the column, and 0x100 for upwards.
+#[must_use]
+pub fn sort_setting(kind: Kind, world: &World) -> String {
+    world.text(SORT_NAMES[index(kind)]).to_string()
+}
+
 impl Memory {
     fn load(kind: Kind, world: &World) -> Self {
         let settings = &world.settings;
         let name = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
         let own = |what: &str| format!("Report{}{what}", kind.setting());
-        let sort: i32 = settings.get(&name(SORT_NAMES)).unwrap_or(0);
+        let sort: i32 = settings.get(&sort_setting(kind, world)).unwrap_or(0);
         let (place, size) = settings
             .window(&name(WINDOW_NAMES))
             .unwrap_or((Point::new(-1, -1), FIRST_SIZE));
@@ -118,7 +126,8 @@ impl Memory {
 
     fn save(&self, kind: Kind, world: &mut World) {
         let names = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
-        let (window, fields, sort) = (names(WINDOW_NAMES), names(FIELD_NAMES), names(SORT_NAMES));
+        let (window, fields) = (names(WINDOW_NAMES), names(FIELD_NAMES));
+        let sort = sort_setting(kind, world);
         let own = |what: &str| format!("Report{}{what}", kind.setting());
         let settings = &mut world.settings;
         settings.keep_window(&window, self.place, self.size);
@@ -648,6 +657,19 @@ fn waypoint_object(waypoint: &stars_core::fleet::Waypoint) -> Object {
     }
 }
 
+impl ReportWindow {
+    fn tell_tutorial(&self, world: &mut World, answer: &Answer) {
+        let number = |at: usize| i16::try_from(at).unwrap_or(0);
+        let memory = &self.memory;
+        world.tutorial.did(Deed::ReportSorted(
+            number(memory.sort),
+            memory.ascending,
+            number(memory.mineral),
+        ));
+        tutorial::watch(world, Dialog::Report, answer);
+    }
+}
+
 impl Window for ReportWindow {
     fn frame(&self) -> Frame {
         Frame::Sizable
@@ -697,23 +719,13 @@ impl Window for ReportWindow {
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         let answer = self.answer(input, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         let answer = self.replied(reply, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 
