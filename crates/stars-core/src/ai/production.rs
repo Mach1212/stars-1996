@@ -259,7 +259,7 @@ fn affordable(resources: i32, unit: i32) -> i32 {
 #[must_use]
 pub fn fill_prod_mines_and_factories(planet: &Planet, race: &Race, ctx: &Context) -> Decision {
     let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race));
-    fill_queue(planet, race, ctx, left)
+    fill_queue(planet, race, ctx, left, &planet.queue)
 }
 
 pub(super) fn remaining(
@@ -282,6 +282,7 @@ pub(super) fn fill_queue(
     race: &Race,
     ctx: &Context,
     left: [i32; COST_PARTS],
+    selected: &[QueueItem],
 ) -> Decision {
     let mut decision = Decision::default();
     if left[3] <= 0 {
@@ -290,8 +291,7 @@ pub(super) fn fill_queue(
 
     // What the queue already holds, so the caps below are not spent twice.
     let queued = |want: u16| -> i32 {
-        planet
-            .queue
+        selected
             .iter()
             .filter(|e| !e.ship && e.item == want)
             .map(|e| e.count)

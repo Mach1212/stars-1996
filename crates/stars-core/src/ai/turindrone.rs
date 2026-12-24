@@ -73,6 +73,8 @@ pub struct Report {
     pub speed_changes: Vec<(u16, u8)>,
     /// Salvage can replace the selected fleet without changing its cached ID.
     pub(crate) stale_selection: Option<u16>,
+    /// Best planet score from the most recent hauler search.
+    pub(crate) hauler_score: u16,
     /// Type 41 retains the ID in a slot after its hauler moves away.
     pub(crate) vacated: Vec<(usize, usize, u16)>,
     /// Transfers whose order or direction cannot be recovered from net cargo.
@@ -99,6 +101,8 @@ pub struct Report {
     pub(crate) new_bases: Vec<(i16, Vec<QueueItem>)>,
     /// The queue submitted before the blocked-item ETA is recalculated.
     pub(crate) blocked: Vec<(i16, Vec<QueueItem>)>,
+    /// Unsubmitted ETA edit on the last selected production queue.
+    pub(super) selected_queue: Option<(i16, Vec<QueueItem>)>,
     /// Stations before Cyber's separate packet pass.
     pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
@@ -2094,8 +2098,7 @@ pub(crate) fn target_freighter(
             && planet.owner != Some(me)
             // 18:1cb0 walks the recorded planets, including a minimal
             // sighting with no known owner or measured environment.
-            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id)
-                || state.players[player].minimal_sightings.contains(&planet.id))
+            && state.players[player].has_planet_record(planet)
             && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
         {
             6500 / distance(at)
@@ -2149,6 +2152,9 @@ pub(crate) fn target_freighter(
         }
     }
 
+    // 18:1fb6 leaves this score in the following Robotoid armada's
+    // order frame, even if the subsequent salvage search changes the target.
+    report.hauler_score = best.map_or(0, |(score, _, _)| score as u16);
     // Salvage: a stationary packet.
     let mut salvage: Option<(u16, Point)> = None;
     let mut took = false;
@@ -3225,9 +3231,11 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         {
             continue;
         }
-        let mines: Vec<_> =
+        // 18:0fac selects this planet before estimating its queue.
+        report.selected_queue = None;
+        let orbital: Vec<_> =
             crate::mining::orbital_mines(&planet, &race, &designs, &state.fleets).collect();
-        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &mines).first;
+        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &orbital).first;
         if due == 1 {
             continue;
         }
@@ -3268,6 +3276,29 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
                 completion: 0,
             },
         );
+        if mines > 0 && report.planet_order.first() == Some(&id) {
+            // 18:1125 compares the original item (now row one) with
+            // mines in front, then with a single auto-alchemy in front.
+            let mut selected = state.planets[index].clone();
+            let next = |p: &crate::Planet| {
+                let eta = eta_with_orbit(p, &who, research_pct, &designs, 1, &orbital).first;
+                if eta == -1 {
+                    700
+                } else {
+                    i64::from(eta)
+                }
+            };
+            let with_mines = next(&selected);
+            selected.queue[0].item = item::AUTO_ALCHEMY;
+            selected.queue[0].count = 1;
+            let with_alchemy = next(&selected);
+            if with_alchemy < due && with_alchemy < with_mines {
+                report.selected_queue = Some((id, selected.queue));
+            } else if due < with_mines {
+                selected.queue.remove(0);
+                report.selected_queue = Some((id, selected.queue));
+            }
+        }
         report.blocked.push((planet.id, planet.queue));
         report.unblocked.push((planet.id, mines));
     }
@@ -3309,11 +3340,27 @@ pub(crate) fn fill_production_queues(
             terraform_steps: crate::terraform::terraform_steps(planet, &race, ctx.tech) - queued,
             ..ctx
         };
-        let decision = crate::ai::production::fill_queue(planet, &race, &ctx, left);
+        let selected = report
+            .selected_queue
+            .take()
+            .filter(|(p, _)| *p == id)
+            .map(|(_, queue)| queue);
+        // Counts use the selected queue (21:1ef9); the alchemy guard
+        // reads the queue on the planet (21:228c), before that edit.
+        let decision = crate::ai::production::fill_queue(
+            planet,
+            &race,
+            &ctx,
+            left,
+            selected.as_deref().unwrap_or(&planet.queue),
+        );
         if !decision.changed() {
             continue;
         }
         report.before_fill.push((id, planet.queue.clone()));
+        if let Some(selected) = selected {
+            state.planets[index].queue = selected;
+        }
         // Reopening production matches queue entries against the inventory.
         // A missing design becomes an empty alchemy entry (26:0734).
         for entry in &mut state.planets[index].queue {
