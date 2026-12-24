@@ -678,9 +678,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 scrap(state, &mut report);
                 continue;
             }
-            if let Some(to) =
-                target_scout(state, player, me, index, &attack_fleets, &mut marks, rng)
-            {
+            if let Some(to) = target_scout(
+                state,
+                player,
+                index,
+                &attack_fleets,
+                &mut marks,
+                &BTreeSet::new(),
+                rng,
+            ) {
                 report.scouted.push((fleet_id, to));
             }
         }
@@ -853,13 +859,14 @@ pub(crate) fn drop_pass(
 pub(crate) fn target_scout(
     state: &mut GameState,
     player: usize,
-    me: i16,
     index: usize,
     attack_fleets: &[u16],
     marks: &mut [Mark],
+    claims: &BTreeSet<u16>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
+    let me = fleet.owner;
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let from = fleet.position;
     let d2 = |a: Point, b: Point| {
@@ -995,9 +1002,8 @@ pub(crate) fn target_scout(
                             .iter()
                             .find(|p| p.homeworld && p.owner == Some(me))
                             .and_then(|p| p.position.map(|at| (p.id, at)));
-                        let from_home = home.and_then(|(h, at)| {
-                            armada_dest(state, player, me, h, at, &BTreeSet::new(), rng)
-                        });
+                        let from_home = home
+                            .and_then(|(h, at)| armada_dest(state, player, me, h, at, claims, rng));
                         match from_home {
                             Some(found) => found,
                             None => {

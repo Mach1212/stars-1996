@@ -1350,6 +1350,13 @@ pub(crate) fn eta_with_orbit(
                 auto,
                 alchemy.take(),
             );
+            // A partial alchemy job finishes before the regular queue
+            // (26:2b22). Its minerals are available this pass (23:0756).
+            if !entry.ship && entry.item == item::ALCHEMY {
+                for mineral in &mut available[..3] {
+                    *mineral += outcome.built;
+                }
+            }
 
             if !auto {
                 let left = QueueItem {

@@ -408,9 +408,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 scrap(state, &mut report);
                 continue;
             }
-            if let Some(to) =
-                target_scout(state, player, me, index, &attack_fleets, &mut marks, rng)
-            {
+            if let Some(to) = target_scout(
+                state,
+                player,
+                index,
+                &attack_fleets,
+                &mut marks,
+                &Default::default(),
+                rng,
+            ) {
                 report.scouted.push((fleet_id, to));
             }
         }

@@ -779,7 +779,7 @@ pub(super) fn turn_with_colony_count(
                         .filter(|p| {
                             valued.planets.contains(&p.id)
                                 && !p.starbase
-                                && !drop_targets.contains(&p.id)
+                                && !drop_targets.contains(&p.id.unsigned_abs())
                         })
                         .filter(|p| {
                             !p.owner
@@ -795,7 +795,9 @@ pub(super) fn turn_with_colony_count(
                         })
                         .min_by_key(|v| v.0);
                     if let Some((_, id, at)) = closest {
-                        drop_targets.insert(id);
+                        // 17:36da marks the armada score too. A scout
+                        // falling back to that search tests this claim.
+                        drop_targets.insert(id.unsigned_abs());
                         let f = &mut state.fleets[index];
                         lay_leg(f, at, id, stars_formats::task::TRANSPORT, 6);
                         let mut items = [stars_formats::ItemAction {
@@ -898,9 +900,15 @@ pub(super) fn turn_with_colony_count(
             report.scrapped.push(fleet_id);
             continue;
         }
-        if let Some(id) =
-            super::automitron::target_scout(state, player, me, index, &attackers, &mut marks, rng)
-        {
+        if let Some(id) = super::automitron::target_scout(
+            state,
+            player,
+            index,
+            &attackers,
+            &mut marks,
+            &drop_targets,
+            rng,
+        ) {
             report.scouted.push((fleet_id, id));
         }
     }
@@ -1508,11 +1516,11 @@ fn first_pass(
                 blow_away(state, report);
                 continue;
             }
-            let at_planet = !has_orders
-                && fleet.waypoints.first().is_some_and(|w| {
-                    w.target_class == grobj::PLANET && w.target == u16::try_from(dest).ok()
-                });
-            if at_planet {
+            let at_planet = fleet.waypoints.first().is_some_and(|w| {
+                w.target_class == grobj::PLANET && w.target == u16::try_from(dest).ok()
+            });
+            let order_index = usize::from(!at_planet);
+            if let Some(order) = state.fleets[index].waypoints.get_mut(order_index) {
                 let mut items = [ItemAction {
                     quantity: 0,
                     action: XferAction::None,
@@ -1521,14 +1529,13 @@ fn first_pass(
                     quantity: 0,
                     action: XferAction::UnloadAll,
                 };
-                let first = &mut state.fleets[index].waypoints[0];
-                // 17:30be builds a fresh order, not a task change on
-                // the arriving leg. The drop takes place at warp zero.
-                first.warp = 0;
-                first.flags = stars_formats::waypoint_flags::VALID_TASK;
-                first.task = task::TRANSPORT;
-                first.transport = Some(TransportTask { items });
-                first.task_data = Vec::new();
+                // 17:313e uses waypoint one if the destination is still
+                // ahead. The speed pass adjusts the fresh zero-warp order.
+                order.warp = 0;
+                order.flags = stars_formats::waypoint_flags::VALID_TASK;
+                order.task = task::TRANSPORT;
+                order.transport = Some(TransportTask { items });
+                order.task_data = Vec::new();
             }
             // `vlpbAiPlanet[+3] |= 0x80`: claimed, so no hauler goes for it
             // this turn.
@@ -2219,7 +2226,12 @@ pub(crate) fn target_freighter(
     // selects its fleet normally (18:2672), but a failed search leaves
     // the previous selection ID pointing at this idle freighter.
     if took && best.is_none() {
-        report.stale_selection = report.hauling.last().map(|&(id, _)| id);
+        report.stale_selection = report
+            .hauling
+            .iter()
+            .chain(&report.scouted)
+            .map(|&(id, _)| id)
+            .max();
     }
     let (_, target, at) = best?;
     report.stale_selection = None;
@@ -2861,6 +2873,9 @@ pub(crate) fn basic_tasks(
                 });
             }
         }
+        if state.planets[index].queue != planet.queue {
+            validate_ship_entries(&mut state.planets[index], &designs);
+        }
     }
 
     // `1090:9776`: not in a tutorial game, and only from the turn the
@@ -3283,7 +3298,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
                 completion: 0,
             },
         );
-        if mines > 0 && report.planet_order.first() == Some(&id) {
+        if mines > 0 {
             // 18:1125 compares the original item (now row one) with
             // mines in front, then with a single auto-alchemy in front.
             let mut selected = state.planets[index].clone();
@@ -3308,6 +3323,25 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         }
         report.blocked.push((planet.id, planet.queue));
         report.unblocked.push((planet.id, mines));
+    }
+}
+
+/// Reopening production matches entries against the inventory. Submit
+/// the corrected copy only when this pass writes the queue (26:0734).
+pub(super) fn validate_ship_entries(
+    planet: &mut crate::Planet,
+    designs: &[crate::design::ShipDesign],
+) {
+    for entry in &mut planet.queue {
+        if entry.ship
+            && designs
+                .get(usize::from(entry.item))
+                .is_none_or(|d| d.hull_id < 0 || d.obsolete)
+        {
+            entry.ship = false;
+            entry.item = crate::production::item::ALCHEMY;
+            entry.count = 0;
+        }
     }
 }
 
@@ -3368,19 +3402,7 @@ pub(crate) fn fill_production_queues(
         if let Some(selected) = selected {
             state.planets[index].queue = selected;
         }
-        // Reopening production matches queue entries against the inventory.
-        // A missing design becomes an empty alchemy entry (26:0734).
-        for entry in &mut state.planets[index].queue {
-            if entry.ship
-                && state.designs[player]
-                    .get(usize::from(entry.item))
-                    .is_none_or(|design| design.hull_id < 0 || design.obsolete)
-            {
-                entry.ship = false;
-                entry.item = crate::production::item::ALCHEMY;
-                entry.count = 0;
-            }
-        }
+        validate_ship_entries(&mut state.planets[index], &state.designs[player]);
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY
