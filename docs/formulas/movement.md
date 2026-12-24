@@ -56,6 +56,16 @@ means the engine runs free at that speed (which is how ramscoops and the low
 warps of ordinary engines are expressed). The `/2000` and the final `/10` are
 the fixed-point scaling of that table.
 
+`EstFuelUse` assigns 99,999 to a missing engine (`10:6490`). Even then
+a stack under 200 kT takes the signed 32-bit multiply before division
+(`10:662f`, `10:6680`–`6690`). A 60 kT freighter with an empty engine slot
+thus appears to need **negative** fuel from 358 to 715 light years, and
+can be routed when its tank would not take it a light year. Heavier
+stacks with a large product take the wide calculation (`10:6665`).
+Warp-ten strain, by contrast, tests just the first slot's item number
+against 7, 9, 14, 15 and 8 (`22:272c`–`279b`), even at count zero. A
+matching number saves the ship and skips its `Random(10)`.
+
 Range, rather than fuel, is obtained by running the same computation over a
 nominal 1000 ly and dividing: `range = fuelOnBoard * 1000 / fuelPer1000`.
 

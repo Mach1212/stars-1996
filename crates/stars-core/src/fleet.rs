@@ -388,7 +388,15 @@ impl Fleet {
             cargo_left -= carried;
             let mass =
                 i64::from(carried) + i64::from(stack.count) * i64::from(design.mass().unwrap_or(0));
-            total += mass * figure * i64::from(distance) / 2000;
+            let product = mass * figure * i64::from(distance);
+            // Below 200 kT 2.60i multiplies in a signed long even with
+            // the 99,999 missing-engine figure (10:662f, 10:6684).
+            let product = if mass < 200 {
+                i64::from(product as i32)
+            } else {
+                product
+            };
+            total += product / 2000;
         }
         total
     }

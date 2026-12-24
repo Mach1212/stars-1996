@@ -420,13 +420,10 @@ fn strain(state: &mut GameState, index: usize, rng: &mut Rng) {
             if stack.count <= 0 {
                 continue;
             }
+            // 2.60i tests the first slot's item, not its count (22:272c).
             let engine = designs
                 .get(usize::from(stack.design))
-                .and_then(|d| {
-                    d.slots
-                        .iter()
-                        .find(|s| s.is(crate::components::slot::ENGINE))
-                })
+                .and_then(|d| d.slots.first())
                 .map(|s| s.item);
             if engine.is_some_and(|e| SAFE_AT_WARP_TEN.contains(&e)) {
                 continue;

@@ -130,7 +130,13 @@ player by `FWriteDataFile`) — are made for every player at the year's end
 (`detect_things`), whether or not a file is written; see `scanning.md`.
 The files take numbers from the same generator: `Random(8)` before the first
 player's look, for the year's `wGen`, and `Random(2000)` after each player's
-and once more at the end, for the salts.
+and once more at the end, for the host. `WriteBOF` (`14:5470`–`548f` in
+2.60i) adds the elapsed milliseconds to each file draw and keeps eleven
+bits. For a seeded turn the reference clock goes from 1 January 1980 at
+start-up to noon on 1 January 1996 (`tools/reference/oracle.c`); its low
+eleven bits are 1,536. The seed substitutes for the clock **only when
+creating a game**. The turn keeps the players' and host's values, so
+writing the files afterwards, in any order, takes no further draws.
 `TurnReport::skipped` names what a caller left out — the
 order files, when none were given, and random events, when the game has
 none — rather than anything the engine cannot do.

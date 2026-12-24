@@ -253,6 +253,30 @@ fn a_written_game_still_generates_turns() {
     );
 }
 
+#[test]
+fn a_generated_turn_uses_the_file_draws_in_player_then_host_order() {
+    let mut state = GameState::new(17);
+    state.random_events = false;
+    for _ in 0..2 {
+        state
+            .players
+            .push(stars_core::Player::new(Race::humanoid()));
+        state.designs.push(Vec::new());
+    }
+    let mut rng = Rng::randomize(77);
+    let mut expected = rng.clone();
+    // No worlds, fleets or random events: only the generation and three file draws.
+    expected.random(8);
+    let salts = [(); 3].map(|()| (1536 + expected.random(2000).unsigned_abs()) % 2048);
+    stars_core::generate_turn(&mut state, &mut rng);
+    let salt = |bytes: Vec<u8>| StarsFile::decode(&bytes).unwrap().header.salt;
+    let host = save::host_file(&state).unwrap();
+    assert_eq!(salt(save::player_file(&state, 1).unwrap()), salts[1]);
+    assert_eq!(salt(save::player_file(&state, 0).unwrap()), salts[0]);
+    assert_eq!(salt(host), salts[2]);
+    assert_eq!(rng, expected);
+}
+
 /// Writing the same game twice gives the same bytes.
 #[test]
 fn writing_is_deterministic() {

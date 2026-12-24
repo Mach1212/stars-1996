@@ -517,6 +517,10 @@ pub struct GameState {
     /// The wizard writes its files before the first load computes mass and
     /// cloak multipliers. A loaded year 2400 game already has those values.
     pub(crate) writing_initial_files: bool,
+    /// The turn writes the players' headers between scans, then the host's.
+    /// Keep their draws so the resulting files can be read out in any order.
+    pub(crate) player_salts: Vec<u16>,
+    pub(crate) host_salt: Option<u16>,
     /// `gd.fGameOverMan`: somebody has won, or only one player is left.
     /// Set by the year's scoring (`UpdatePlayerScores`, `10b8:6258`) and
     /// carried in the file header's game-over bit; the game may be played
@@ -659,6 +663,8 @@ impl GameState {
             levels_at_load: Vec::new(),
             ships_counted: Vec::new(),
             writing_initial_files: false,
+            player_salts: Vec::new(),
+            host_salt: None,
             game_over: false,
             generation: 0,
             minefields_found: std::collections::BTreeMap::new(),

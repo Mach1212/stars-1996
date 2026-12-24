@@ -283,6 +283,12 @@ pub fn apply_cargo_transfer(
 
     let mut wanted = record.quantities;
     let mut moved = [0i32; CARGO_KINDS];
+    // A packet is written back only at the second end of the log
+    // (9:6b52–6bba). The first end works on one copy for both passes.
+    let mut packet = match source {
+        End::Packet(i) => Some(state.packets[i].clone()),
+        _ => None,
+    };
 
     for pass in 0..2 {
         for kind in 0..CARGO_KINDS {
@@ -291,7 +297,10 @@ pub fn apply_cargo_transfer(
                 continue;
             }
             if (pass == 0) == (quantity < 0) {
-                let applied = chg_cargo(state, source, kind, quantity);
+                let applied = match &mut packet {
+                    Some(copy) => change_packet(copy, kind, quantity),
+                    None => chg_cargo(state, source, kind, quantity),
+                };
                 if applied != quantity {
                     wanted[kind] = applied;
                     let missing = [quantity - applied, kind as i32, quantity];
@@ -1347,6 +1356,26 @@ mod tests {
         let moved = apply_cargo_transfer(&mut state, &record, &mut TurnOrders::default());
         assert_eq!(moved[0], -7);
         assert_eq!(state.packets[0].minerals, [7, 0, 3]);
+
+        // Reverse the ends and exchange two minerals in a full packet.
+        // The first withdrawal makes room for the deposit, but only on the copy.
+        state.packets[0].minerals = [7, 0, 23];
+        state.fleets[0].cargo.minerals[1] = 7;
+        let aboard = state.fleets[0].cargo.minerals[0];
+        let reversed = CargoTransferRecord {
+            source: word,
+            source_class: Some(GrobjClass::Thing),
+            destination: 3,
+            destination_class: Some(GrobjClass::Fleet),
+            mode: 0x28,
+            selector: 3,
+            quantities: [-7, 7, 0, 0, 0],
+        };
+        let moved = apply_cargo_transfer(&mut state, &reversed, &mut TurnOrders::default());
+        assert_eq!(moved, reversed.quantities);
+        assert_eq!(state.fleets[0].cargo.minerals[0], aboard + 7);
+        assert_eq!(state.fleets[0].cargo.minerals[1], 0);
+        assert_eq!(state.packets[0].minerals, [7, 0, 23]);
     }
 
     /// A jettison names no destination: the cargo leaves and is gone.
