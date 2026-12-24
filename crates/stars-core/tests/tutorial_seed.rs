@@ -171,6 +171,17 @@ fn other_universes_carry_no_seed() {
     assert!(agreed < 4, "{agreed} of 128 agreed by chance");
 }
 
+#[test]
+fn tutorial_adjusts_both_copies_of_the_environment() {
+    let (config, seed) = stars_core::newgame::tutorial();
+    let made =
+        stars_core::newgame::generate(&config, &mut stars_core::Rng::randomize(seed)).unwrap();
+    for (id, env) in [(5, [81, 54, 92]), (11, [31, 10, 82])] {
+        let planet = &made.state.planets[id];
+        assert_eq!((planet.env, planet.env_orig), (env, Some(env)));
+    }
+}
+
 /// The tutorial's own victory conditions, as `CreateTutorWorld` sets them:
 /// the highest score after a hundred years, and one condition enough — and
 /// they are what the real universe file carries.

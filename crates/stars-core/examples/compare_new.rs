@@ -1,5 +1,6 @@
 //! Compare a new game made with tools/reference/oracle.c.
 //! compare_new folder base seed slots [difficulty]
+//! compare_new folder base tutorial
 //! Slots are the wizard bytes printed by the oracle. Set STARS_EXE for names.
 use stars_core::{
     host, newgame, opponents, presets, Density, NewGame, NewPlayer, Rng, Size, StartDistance,
@@ -57,11 +58,17 @@ fn records(name: &str, original: &[u8], port: &[u8]) -> Result<bool, Failure> {
 
 fn main() -> Result<ExitCode, Failure> {
     let args: Vec<_> = env::args().collect();
-    let [_, folder, base, seed, slots, rest @ ..] = args.as_slice() else {
+    let [_, folder, base, mode, options @ ..] = args.as_slice() else {
         return Err("compare_new folder base seed slots [difficulty]".into());
     };
     let path = |ext: &str| Path::new(folder).join(format!("{base}.{ext}"));
-    let seed = seed.parse()?;
+    let tutorial = mode == "tutorial";
+    let (seed, slots, rest) = if tutorial {
+        (newgame::tutorial().1, "", options)
+    } else {
+        let (slots, rest) = options.split_first().ok_or("missing seats")?;
+        (mode.parse()?, slots.as_str(), rest)
+    };
     let xy = fs::read(path("XY"))?;
     let original = Universe::decode(&xy)?;
     let info = original.game()?;
@@ -171,6 +178,9 @@ fn main() -> Result<ExitCode, Failure> {
         }
     }
     let resources = host::Resources::from_pack(&pack)?;
+    if tutorial {
+        new = newgame::tutorial().0;
+    }
     let files = if rng == Rng::randomize(seed) {
         host::new_game(&new, &emblems, seed, &resources)?
     } else {

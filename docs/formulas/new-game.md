@@ -384,11 +384,15 @@ probing. All of this precedes the first planet draw.
   into `stars.exe`, so whatever it does it does the same way every time.
 
   `crates/stars-core/tests/tutorial_seed.rs` checks a known seed:
-  `CreateTutorWorld` (`1078:5e5e`) calls `Randomize(0x499602d2)`, a constant
+  `CreateTutorWorld` (`15:47f0`) calls `Randomize(0x499602d2)`, a constant
   compiled into the program — and generating from it reproduces
   `fixtures/games/tutorial/tutorial.xy` exactly: 24 planets, same
   coordinates, same names, `0x0c` is Prune and `0x0d` is Stove Top just as
   the tutorial's own pages say.
+
+  Before generating minerals the tutorial lowers all three environment
+  values on planet 5 by five and raises gravity on planet 11 by twenty
+  (`15:1a8e`). Both the current and original values change.
 
   No other fixture can check this, and that is why it went untested. A `.xy`
   stores its settings but **not** its seed: `GenNewGameFromFile`

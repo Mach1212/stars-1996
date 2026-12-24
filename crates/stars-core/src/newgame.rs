@@ -1187,6 +1187,15 @@ fn describe_planets(
         env[1] = 1 + rng.random(90);
         env[1] += rng.random(10);
         env[2] = 1 + rng.random(99);
+        // 15:1a8e changes both the current and original environment
+        // before rolling minerals. These are the tutorial's planet IDs.
+        if config.tutorial_game {
+            match i {
+                5 => env.iter_mut().for_each(|v| *v -= 5),
+                11 => env[0] += 20,
+                _ => {}
+            }
+        }
         for (axis, value) in env.iter().enumerate() {
             planet.env[axis] = *value as i8;
         }
@@ -2112,8 +2121,8 @@ pub fn berserker() -> Race {
 
 /// The tutorial's sample game.
 ///
-/// `CreateTutorWorld` (`1078:5e5e`) does not hand-place anything: it fills in
-/// a `GAME` by hand and then calls `GenerateWorld` like any other new game.
+/// `CreateTutorWorld` (`15:47f0`) supplies fixed settings and a seed to
+/// `GenerateWorld`, which adjusts the environments of planets 5 and 11.
 /// Everything about the tutorial's galaxy therefore comes from these
 /// settings and one seed.
 ///
@@ -2178,7 +2187,8 @@ pub fn tutorial() -> (NewGame, u32) {
                     skill_bits: 0,
                 },
                 name: "Berserker".to_string(),
-                plural_name: "Berserkers".to_string(),
+                // 15:4890 copies only the singular into the AI template.
+                plural_name: String::new(),
                 password: 0,
             },
         ],
