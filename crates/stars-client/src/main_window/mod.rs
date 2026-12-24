@@ -24,6 +24,7 @@ use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
 use crate::tutorial;
+use crate::view::Layout;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -32,6 +33,12 @@ use crate::world::World;
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
 const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+/// The lines of the View menu, by the numbers the original gives them: the toolbar, the first of the
+/// zooms and of the layouts, and the players' colors.
+const SHOW_TOOLBAR: u16 = 179;
+const FIRST_ZOOM: u16 = 3901;
+const FIRST_LAYOUT: u16 = 130;
+const PLAYER_COLORS: u16 = 2445;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -66,10 +73,10 @@ impl MainWindow {
         Self {
             menu: MenuBar::new(menus.collect()),
             panes: Panes::default(),
-            toolbar: Toolbar,
+            toolbar: Toolbar::default(),
             command: CommandPane::new(world),
             messages: MessagesPane,
-            map: MapPane,
+            map: MapPane::default(),
             summary: SummaryPane,
             held: None,
             asked: None,
@@ -92,7 +99,9 @@ impl MainWindow {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
-        let Some(area) = self.panes.places(&session.view).of(part) else {
+        // A key is for the toolbar even while that is hidden.
+        let hidden = matches!(input.event, Event::Key(_)).then(Rect::default);
+        let Some(area) = self.panes.places(&session.view).of(part).or(hidden) else {
             return Answer::Nothing;
         };
         let input = input.relative_to(Point::new(area.left, TOP + area.top));
@@ -155,9 +164,59 @@ impl MainWindow {
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
             TUTORIAL => return tutorial::open(world),
-            _ => None,
+            _ => {
+                self.show(command, world);
+                None
+            }
         };
         window.map_or(Answer::Nothing, Answer::Open)
+    }
+
+    /// The lines of the View menu that change what the main window shows.
+    fn show(&mut self, command: u16, world: &mut World) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let view = &mut session.view;
+        let layouts = [Layout::Large, Layout::Medium, Layout::Small];
+        match command {
+            SHOW_TOOLBAR => view.toolbar = !view.toolbar,
+            PLAYER_COLORS => view.player_colors = !view.player_colors,
+            zoom @ FIRST_ZOOM..=3909 => view.zoom = usize::from(zoom - FIRST_ZOOM),
+            layout @ FIRST_LAYOUT..=132 => {
+                view.layout = layouts[usize::from(layout - FIRST_LAYOUT)]
+            }
+            _ => return,
+        }
+        view.remember(&mut world.settings);
+    }
+
+    /// Puts the check marks of the View menu where the view has them.
+    fn mark_menu(&mut self, world: &World) {
+        let Some(view) = world.session.as_ref().map(|session| &session.view) else {
+            return;
+        };
+        let zoom = FIRST_ZOOM + u16::try_from(view.zoom).unwrap_or(0);
+        let layout = FIRST_LAYOUT + view.layout as u16;
+        let on = |id: u16| match id {
+            SHOW_TOOLBAR => view.toolbar,
+            PLAYER_COLORS => view.player_colors,
+            FIRST_ZOOM..=3909 => id == zoom,
+            FIRST_LAYOUT..=132 => id == layout,
+            _ => false,
+        };
+        fn mark(items: &mut [Item], on: &dyn Fn(u16) -> bool) {
+            for item in items {
+                match item {
+                    Item::Command { id, checked, .. } => *checked = on(*id),
+                    Item::Menu { items, .. } => mark(items, on),
+                    Item::Separator => {}
+                }
+            }
+        }
+        for (_, items) in &mut self.menu.menus {
+            mark(items, &on);
+        }
     }
 }
 
@@ -215,11 +274,15 @@ impl Window for MainWindow {
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
             });
+            self.toolbar.draw_tip(canvas, world);
         }
         self.menu.draw_open(canvas);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        if !self.menu.is_open() {
+            self.mark_menu(world);
+        }
         match self.menu.handle(input, MENU_TOP) {
             Some(Outcome::Chosen(command)) => return self.choose(command, world),
             Some(_) => return Answer::Nothing,

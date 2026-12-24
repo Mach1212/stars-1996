@@ -149,6 +149,7 @@ impl Game {
                     newer.env = planet.env;
                     newer.env_orig = planet.env_orig;
                     newer.min_conc = planet.min_conc;
+                    newer.surface_min = planet.surface_min;
                 }
             } else if state.planets.iter().all(|p| p.id != planet.id) {
                 let last = record.trailing.first_chunk::<2>();
