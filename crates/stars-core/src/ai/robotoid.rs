@@ -964,7 +964,7 @@ fn run(
                 let first = &mut state.fleets[index].waypoints[0];
                 if first.task == stars_formats::task::NONE {
                     first.task = stars_formats::task::LAY_MINES;
-                    first.task_data = vec![5, 0];
+                    first.task_data = vec![5, 0, 5, 0];
                     report.laying.push(fleet_id);
                 }
                 to_tail = false;
@@ -1168,7 +1168,8 @@ fn run(
                 .iter()
                 .find(|e| e.fleets.contains(&fleet_id))
                 .map_or(first_starbase, |e| e.planet);
-            if let Some(to) = target_freighter(state, player, me, index, &worth, home, &valued, rng)
+            if let Some(to) =
+                target_freighter(state, player, me, index, &worth, home, &valued, &mut report)
             {
                 report.hauling.push((fleet_id, to));
             }

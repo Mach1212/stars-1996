@@ -375,7 +375,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 .iter()
                 .find(|e| e.fleets.contains(&fleet_id))
                 .map_or(first_starbase, |e| e.planet);
-            if let Some(to) = target_freighter(state, player, me, index, &worth, home, &valued, rng)
+            if let Some(to) =
+                target_freighter(state, player, me, index, &worth, home, &valued, &mut report)
             {
                 report.hauling.push((fleet_id, to));
             }

@@ -42,6 +42,9 @@ from an owned planet before turn 120. Macinti measures how full a colony
 is against the hull of its starbase. Its haulers unload all three minerals
 and colonists, not fuel.
 
+For speed decisions the computer rounds the radius of a minefield and
+adds ten light years. The boundary itself is outside (`18:5e0e`, `18:12a6`).
+
 The starbase builder takes its fittings and names from the executable.
 It uses the first unused picture for the hull. When all four are taken it
 draws one. It then draws from thirteen names, avoiding names already on
@@ -522,7 +525,8 @@ banks. Those take the orbital-fort branch and measure themselves against
 
 For everyone but Macinti, a design counted as outdated is replaced with
 `latest + (isb % 5)`, one lower for the orbital-fort family. How eagerly
-depends on the design's age: no eagerness for its first ten turns, then half
+depends on the age of the first design in the newest bank (`18:54ef`).
+There is no eagerness for its first ten turns, then half
 the turns elapsed, plus a flat five percent. Failing that, the AI may still
 move sideways to `isb + 2`, but only six times in a hundred and only on a
 planet holding at least 200 of every surface mineral. Cyber does none of this

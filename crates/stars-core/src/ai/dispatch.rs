@@ -103,6 +103,14 @@ pub fn ideal_warp(designs: &[(&ShipDesign, i32)], ignore_scoops: bool) -> u8 {
     warp
 }
 
+// 18:5e0e truncates sqrt(mines) + 10.5, then squares it. Only the
+// player's navigation view gets the extra ten light years.
+fn avoidance_area(mines: i32) -> i64 {
+    let mines = i64::from(mines.max(0));
+    let radius = mines.isqrt();
+    (radius + 10 + i64::from(mines > radius * (radius + 1))).pow(2)
+}
+
 /// The second speed decision, after the personality has assigned a leg
 /// (18:12ba and 11:5650). A change here is a separate waypoint update.
 pub(super) fn leg_warp(
@@ -115,11 +123,11 @@ pub(super) fn leg_warp(
     let player = usize::try_from(fleet.owner).ok()?;
     let race = &state.players[player].race;
     let designs = state.designs.get(player)?;
-    if let Some(field) = state
-        .minefields
-        .iter()
-        .find(|m| m.owner != fleet.owner && m.kind != 2 && m.contains(fleet.position))
-    {
+    if let Some(field) = state.minefields.iter().find(|m| {
+        m.owner != fleet.owner
+            && m.kind != 2
+            && m.distance_squared(fleet.position) < avoidance_area(m.mines)
+    }) {
         let safe = if field.kind == 1 {
             6
         } else {
@@ -224,6 +232,13 @@ pub const CONDITIONAL_HULLS: [u8; 3] = [5, 29, 31];
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mine_avoidance_rounds_the_radius_before_padding() {
+        assert_eq!(super::avoidance_area(908), 1600);
+        assert_eq!(super::avoidance_area(930), 1600);
+        assert_eq!(super::avoidance_area(931), 1681);
+    }
+
     use super::*;
 
     /// Hull classification follows the ranges the two predicates test.
