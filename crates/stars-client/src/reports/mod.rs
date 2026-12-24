@@ -822,9 +822,12 @@ impl Window for ReportWindow {
 
     /// The original paints its first header cell for its icon, 35 by 24 pixels.
     fn draw_icon(&self, canvas: &mut Canvas, area: Rect, world: &World) {
-        let cell = Rect::new(area.left + 2, area.top + 2, area.left + 37, area.top + 26);
-        thin_frame(canvas, cell, false);
-        canvas.clipped(cell, |canvas| {
+        // The window itself, too small for more than the start of its first column's name.
+        let area = Rect::at(area.left, area.top, 36, 36);
+        canvas.fill(area, FACE);
+        let cell = Rect::at(area.left + 2, area.top + 2, SCREEN.width, 19);
+        canvas.clipped(area, |canvas| {
+            thin_frame(canvas, cell, false);
             let title = world.text(self.kind.header(0));
             canvas.text(cell.left + 3, cell.top + 2, title, Font::Arial8Bold, TEXT);
         });

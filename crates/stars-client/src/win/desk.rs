@@ -199,12 +199,10 @@ pub trait Window {
 
 const TITLE: i32 = 18;
 /// An icon's picture is this wide and high; Windows lays icons out in cells this wide along the foot of
-/// the screen, the picture this far above it, its title under the picture and no wider than the cell
-/// less its margins.
+/// the screen, the picture this far above it, its title under the picture and no wider than the cell.
 const ICON: i32 = 32;
 const CELL: i32 = 75;
 const ICON_ABOVE_FOOT: i32 = 72;
-const TITLE_WIDTH: i32 = 71;
 /// Windows writes icon titles in Helv 8, regular, thirteen pixels a line.
 const TITLE_FONT: Font = Font::Arial8;
 const TITLE_LINE: i32 = 13;
@@ -248,8 +246,8 @@ struct Open {
     /// Lies above the windows that do not stay on top: it stays on top itself, or was opened for one
     /// that does, and goes on lying over it when it is raised again.
     on_top: bool,
-    /// Which cell along the foot of the screen it stands in as an icon, while it is one.
-    icon: Option<i32>,
+    /// Where the corner of its picture is as an icon, while it is one.
+    icon: Option<Point>,
 }
 
 /// The system menu of a window, by its number. After Escape the box stays in hand, pressed, until
@@ -280,6 +278,8 @@ enum Held {
     Edge([bool; 4], Point),
     /// A button of the title, and whether the pointer is on it: it is down only then.
     Button(FrameButton, bool),
+    /// An icon, this far from its corner, and whether it has moved: its menu opens only if not.
+    Icon(Point, bool),
 }
 
 /// What a button at the right of a title shows.
@@ -342,14 +342,12 @@ impl Open {
 
     /// Where its picture stands as an icon.
     fn icon_area(&self) -> Option<Rect> {
-        let cell = self.icon?;
-        let left = cell * CELL + (CELL - ICON) / 2;
-        Some(Rect::at(left, SCREEN.height - ICON_ABOVE_FOOT, ICON, ICON))
+        self.icon.map(|spot| Rect::at(spot.x, spot.y, ICON, ICON))
     }
 
     /// The lines of its title under the icon, as Windows breaks them.
     fn icon_title(&self, world: &World) -> Vec<String> {
-        lines(&self.window.title(world), TITLE_FONT, TITLE_WIDTH)
+        lines(&self.window.title(world), TITLE_FONT, CELL)
     }
 
     /// The box its title stands in under the icon, as wide as the widest line and a little more.
@@ -359,13 +357,13 @@ impl Open {
         let widest = lines.iter().map(|line| TITLE_FONT.width(line)).max();
         let count = i32::try_from(lines.len()).unwrap_or(1);
         let middle = picture.left + picture.width() / 2 + 1;
-        let top = picture.bottom + 1;
+        let top = picture.bottom + 4;
         let widest = widest.unwrap_or(0);
         Some(Rect::new(
-            middle - widest / 2 - 2,
+            middle - widest / 2,
             top,
             middle + (widest + 1) / 2 + 2,
-            top + count * TITLE_LINE + 4,
+            top + count * TITLE_LINE,
         ))
     }
 
@@ -806,11 +804,12 @@ impl Desk {
         self.blocker(over).is_none().then_some(over)
     }
 
-    /// The first cell along the foot of the screen with no icon in it.
-    fn free_cell(&self) -> i32 {
-        (0..)
-            .find(|cell| !self.windows.iter().any(|open| open.icon == Some(*cell)))
-            .unwrap_or(0)
+    /// Where the next icon goes: into the first cell along the foot of the screen that has none.
+    fn free_spot(&self) -> Point {
+        let top = SCREEN.height - ICON_ABOVE_FOOT;
+        let mut spots = (0..).map(|cell| Point::new(cell * CELL + (CELL - ICON) / 2, top));
+        let taken = |spot: &Point| self.windows.iter().any(|open| open.icon == Some(*spot));
+        spots.find(|spot| !taken(spot)).unwrap_or_default()
     }
 
     /// Puts away the menu of a window's bar for a press beside it, which is for the window there.
@@ -901,9 +900,9 @@ impl Desk {
 
     /// Makes a window an icon, which leaves the window that opened it in use, as Windows does.
     fn minimize(&mut self, at: usize) {
-        let cell = self.free_cell();
+        let spot = self.free_spot();
         let open = &mut self.windows[at];
-        open.icon = Some(cell);
+        open.icon = Some(spot);
         self.held = None;
         if self.used == at {
             self.used = self.opener(&self.windows[at], at).unwrap_or(0);
@@ -970,7 +969,17 @@ impl Desk {
                     .or_else(|| open.button(FrameButton::System))
             });
             let on_box = box_or_icon.is_some_and(|area| area.contains(input.at));
+            let iconic = owner.is_some_and(|open| open.icon.is_some());
+            let closes = owner.is_some_and(|open| open.window.closes());
             let outcome = match (&mut system.menu, input.event) {
+                // The menu came with the first click of two.
+                (Some(_), Event::Double(Button::Left)) if on_box && iconic => {
+                    Outcome::Chosen(RESTORE)
+                }
+                (Some(_), Event::Double(Button::Left)) if on_box && closes => {
+                    Outcome::Chosen(CLOSE)
+                }
+                (Some(_), _) if input.is_about(Button::Right) || input.is_middle() => Outcome::Open,
                 (Some(menu), Event::Release(_)) if on_box => {
                     menu.rest();
                     Outcome::Open
@@ -1063,8 +1072,9 @@ impl Desk {
         if pointed && !captured {
             at = there;
         }
-        // An icon's press opens its menu and makes it the window in use; a second click opens the
-        // window again. An icon has no keyboard: the keys go to the window below it.
+        // A click on an icon opens its menu and makes it the window in use; a second one opens the
+        // window again, and the held mouse moves the icon. An icon has no keyboard: the keys go to the
+        // window below it.
         if self.windows[at].icon.is_some() && !pointed {
             if let Some(below) = (0..at).rev().find(|i| self.windows[*i].icon.is_none()) {
                 self.tell(below, input, world);
@@ -1074,11 +1084,15 @@ impl Desk {
         if self.windows[at].icon.is_some() {
             if pressed {
                 let before = self.windows.get(self.used).map(|open| open.number);
+                let raised = self.take(at);
+                let at = self.put(raised);
                 self.turn_to(at, before);
+                let picture = self.windows[at].icon_area().unwrap_or_default();
                 if input.event == Event::Double(Button::Left) {
                     self.restore(at);
-                } else {
-                    self.open_system(at, false);
+                } else if input.pressed() {
+                    let from = Point::new(input.at.x - picture.left, input.at.y - picture.top);
+                    self.held = Some(Held::Icon(from, false));
                 }
             }
             return;
@@ -1279,6 +1293,21 @@ impl Desk {
                 if released {
                     let corner = open.corner;
                     open.window.moved(corner, world);
+                }
+            }
+            Held::Icon(from, moved) => {
+                let spot = Point::new(input.at.x - from.x, input.at.y - from.y);
+                let moved = moved || open.icon != Some(spot);
+                if moved {
+                    open.icon = Some(spot);
+                }
+                if !released {
+                    self.held = Some(Held::Icon(from, moved));
+                } else if moved {
+                    // Windows sets it down a pixel further.
+                    open.icon = Some(Point::new(spot.x + 1, spot.y + 1));
+                } else {
+                    self.open_system(at, true);
                 }
             }
             Held::Button(button, _) => {
@@ -1501,8 +1530,8 @@ impl Open {
         canvas.fill(title, if active { ACTIVE } else { DESKTOP });
         let middle = picture.left + picture.width() / 2 + 1;
         for (i, line) in (0..).zip(self.icon_title(world)) {
-            let x = middle - TITLE_FONT.width(&line) / 2;
-            canvas.text(x, title.top + 2 + i * TITLE_LINE, &line, TITLE_FONT, TEXT);
+            let x = middle + 1 - TITLE_FONT.width(&line) / 2;
+            canvas.text(x, title.top + i * TITLE_LINE, &line, TITLE_FONT, TEXT);
         }
     }
 
@@ -2304,7 +2333,7 @@ mod tests {
             .expect("a sizable window has the button");
         let on_it = Point::new(smaller.left + 5, smaller.top + 5);
         click(&mut desk, &mut world, on_it);
-        assert_eq!(desk.windows[1].icon, Some(0));
+        assert!(desk.windows[1].icon.is_some());
         assert_eq!(desk.used, 0, "the main window is in use again");
         let picture = desk.windows[1].icon_area().expect("an icon has a place");
         assert_eq!(
@@ -2316,8 +2345,20 @@ mod tests {
         click(&mut desk, &mut world, on_icon);
         assert!(desk.system.is_some(), "a click on the icon opens its menu");
         desk.handle(&input(Event::Key(Key::Escape), on_icon), &mut world);
-        desk.handle(&input(Event::Double(Button::Left), on_icon), &mut world);
-        desk.handle(&input(Event::Release(Button::Left), on_icon), &mut world);
+        desk.handle(&input(Event::Key(Key::Escape), on_icon), &mut world);
+        let away = Point::new(on_icon.x + 300, on_icon.y - 400);
+        desk.handle(&input(Event::Press(Button::Left), on_icon), &mut world);
+        desk.handle(&input(Event::Move, away), &mut world);
+        desk.handle(&input(Event::Release(Button::Left), away), &mut world);
+        assert!(
+            desk.system.is_none(),
+            "an icon that was moved opens no menu"
+        );
+        let there = Point::new(picture.left + 301, picture.top - 399);
+        assert_eq!(desk.windows[1].icon, Some(there));
+        click(&mut desk, &mut world, away);
+        desk.handle(&input(Event::Double(Button::Left), away), &mut world);
+        desk.handle(&input(Event::Release(Button::Left), away), &mut world);
         assert_eq!(desk.windows[1].icon, None);
         assert_eq!(desk.used, 1);
     }

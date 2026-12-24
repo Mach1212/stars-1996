@@ -298,12 +298,12 @@ the pointer is on it: flat, dark along its top and left, with what it shows a pi
 further right and two lower. The button with the arrow down makes an icon of the
 window at the lower left of the screen, which a second click opens again.
 
-The icon is what Stars! paints for it: the report's first header cell, 35 by 24
-pixels, raised, with the column's name cut off at its edge (*Planet*, *Fleet*, *Locati*).
+The icon is what Stars! paints for it: the window itself, 36 pixels square, with the start
+of the first header cell and of the column's name in it (*Planet*, *Fleet*, *Locati*).
 Windows puts the first icon 21 pixels in from the left and 72 above the foot of the
 screen, the next one 75 further right, and writes the window's title under it in Helv 8,
-wrapped to 71 pixels, on the desktop's gray, or on the colour of an active title while
-the icon is the window in use. A press on the icon opens its system menu (Restore, Move,
+wrapped to 75 pixels, on the desktop's gray, or on the colour of an active title while
+the icon is the window in use. The held mouse moves the icon anywhere. A click on it opens its system menu (Restore, Move,
 Maximize and Close enabled; Size and Minimize gray); a double click opens the window.
 F3 opens it too, turned to the next report.
 

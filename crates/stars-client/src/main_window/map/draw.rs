@@ -923,12 +923,11 @@ fn direction(dx: i32, dy: i32) -> usize {
 
 /// The number of ships at a place, in the small digits of the original, above `y`.
 fn digits(canvas: &mut Canvas, marks: &Marks, x: i32, y: i32, count: (i32, Option<i16>), me: i16) {
-    let (ships, owner) = (count.0.min(999), count.1);
+    let (ships, owner) = (count.0.min(99), count.1);
     let color = owner.filter(|owner| *owner != me);
     let color = color.and_then(|owner| PLAYERS.get(usize::try_from(owner).ok()?));
     let color = color.copied().unwrap_or(Color::WHITE);
     let places: &[(i32, i32)] = match ships {
-        100.. => &[(100, -6), (10, -1), (1, 4)],
         10.. => &[(10, -4), (1, 1)],
         _ => &[(1, -1)],
     };

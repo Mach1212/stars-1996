@@ -61,6 +61,9 @@ pub struct List {
     pub bar_always: bool,
     /// Whether a press below the last item takes that one, where other lists do nothing.
     pub below_is_last: bool,
+    /// What was chosen before the press that is still held: the dialog hears of another choice when
+    /// the button comes up.
+    before: Option<Option<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -338,9 +341,11 @@ impl Form {
         }
     }
 
+    /// What is chosen in a list, as far as the dialog was told: not yet what the held mouse is on.
     #[must_use]
     pub fn selected(&self, id: u16) -> Option<usize> {
-        self.list(id).selected
+        let list = self.list(id);
+        list.before.unwrap_or(list.selected)
     }
 
     /// The list that is dropped down, which then takes the mouse before anything under it.
@@ -667,8 +672,14 @@ impl Form {
         let hit = |c: &Control| c.visible && c.enabled && c.takes(input.at);
         let at = self.controls.iter().position(hit)?;
         let (before, looked) = (self.focus, self.styled());
+        let nowhere = !self.hears_keys();
         self.focus_on(at);
-        self.check_default(before, looked);
+        if nowhere && !self.is_push(at) {
+            // Windows moves the look only from a control that has the keyboard.
+            self.left_default = Some(looked);
+        } else {
+            self.check_default(before, looked);
+        }
         self.held = Some((at, true));
         let id = self.controls[at].id;
         let area = self.controls[at].area;
@@ -683,11 +694,12 @@ impl Form {
                 None
             }
             Kind::List(list) => {
-                let changed = list.press(input, area);
+                list.press(input, area);
                 let on_item = list.item_at(input.at, area).is_some();
                 if input.event == Event::Double(Button::Left) && on_item {
                     // It is done with the press: the list does not follow the mouse after that.
                     self.held = None;
+                    list.before = None;
                     return Some(Act {
                         id,
                         what: What::Double,
@@ -696,10 +708,7 @@ impl Form {
                 if !on_item && !list.scroll.is_held() {
                     self.held = None;
                 }
-                changed.then_some(Act {
-                    id,
-                    what: What::Changed,
-                })
+                None
             }
             Kind::Combo(combo) => {
                 combo.drop_down();
@@ -740,7 +749,11 @@ impl Form {
             }
             Kind::Memo(memo) => memo.follow(input, area.grow(-1, -1)),
             Kind::List(list) => {
-                if list.follow(input, area) {
+                let changed = list.follow(input, area);
+                if input.released() {
+                    self.held = None;
+                }
+                if changed {
                     return act(What::Changed);
                 }
             }
@@ -1259,6 +1272,7 @@ impl List {
         self.scroll.total = i32::try_from(items.len()).unwrap_or(i32::MAX);
         self.scroll.shown = ((height - 2) / self.line.max(1)).clamp(1, self.scroll.total.max(1));
         self.selected = selected.filter(|at| *at < items.len());
+        self.before = None;
         if let Some(marked) = &mut self.marked {
             marked.clear();
             marked.resize(items.len(), false);
@@ -1286,7 +1300,7 @@ impl List {
     fn item_at(&self, at: Point, area: Rect) -> Option<usize> {
         let bar = self.bar(area).is_some_and(|bar| bar.contains(at));
         let line = (at.y - area.top - 1).div_euclid(self.line.max(1));
-        let inside = area.contains(at) && !bar && line >= 0;
+        let inside = area.contains(at) && at.y < area.bottom - 1 && !bar && line >= 0;
         let index = usize::try_from(self.scroll.at + line).ok()?;
         let index = if self.below_is_last {
             index.min(self.items.len().saturating_sub(1))
@@ -1296,22 +1310,22 @@ impl List {
         (inside && index < self.items.len()).then_some(index)
     }
 
-    fn press(&mut self, input: &Input, area: Rect) -> bool {
+    fn press(&mut self, input: &Input, area: Rect) {
         if let Some(bar) = self.bar(area).filter(|bar| bar.contains(input.at)) {
             self.scroll.handle(input, bar);
-            return false;
+            return;
         }
         let Some(index) = self.item_at(input.at, area) else {
-            return false;
+            return;
         };
+        self.before.get_or_insert(self.selected);
+        self.selected = Some(index);
         if let Some(marked) = &mut self.marked {
             marked[index] = !marked[index];
-            self.selected = Some(index);
-            return true;
         }
-        self.selected.replace(index) != Some(index)
     }
 
+    /// Follows the held mouse, and says as the button comes up whether the choice changed.
     fn follow(&mut self, input: &Input, area: Rect) -> bool {
         if self.scroll.is_held() {
             if let Some(bar) = self.bar(area) {
@@ -1319,18 +1333,16 @@ impl List {
             }
             return false;
         }
-        if self.marked.is_some() {
-            return false;
+        if let (None, Some(last)) = (&self.marked, self.items.len().checked_sub(1)) {
+            self.scroll.roll(input, area);
+            // The list follows the height of the pointer wherever that goes.
+            let down = (input.at.y - area.top - 1).div_euclid(self.line.max(1));
+            let line = self.scroll.at + down.clamp(0, (self.scroll.shown - 1).max(0));
+            let index = usize::try_from(line).unwrap_or(0).min(last);
+            self.selected = Some(index);
         }
-        self.scroll.roll(input, area);
-        // While the button is held the list follows the height of the pointer wherever that goes.
-        let Some(last) = self.items.len().checked_sub(1) else {
-            return false;
-        };
-        let down = (input.at.y - area.top - 1).div_euclid(self.line.max(1));
-        let line = self.scroll.at + down.clamp(0, (self.scroll.shown - 1).max(0));
-        let index = usize::try_from(line).unwrap_or(0).min(last);
-        self.selected.replace(index) != Some(index)
+        let before = self.before.take_if(|_| input.released());
+        before.is_some_and(|before| self.marked.is_some() || before != self.selected)
     }
 
     fn key(&mut self, key: Key, height: i32) -> bool {

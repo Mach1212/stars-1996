@@ -162,7 +162,8 @@ the same number again; `LinkFleets` clears it when it rebuilds the rings. The
 NB09 symbols name that bit **`fDone`** — the map borrows one of the turn
 engine's own flags as its "already numbered here" mark.
 
-Two limits: the total is **capped at 999**, and a spot totalling nothing is not
+Two limits: the total is **capped at 99** (`cmp dword [bp-8], 0x63` at `11:3494` in
+2.60i; later releases go to 999), and a spot totalling nothing is not
 written at all — so the ship filters can empty a location of its number while
 ships are still sitting there.
 
@@ -173,14 +174,13 @@ eleventh that the counts never use. Each is blitted through a mask and then
 painted, so the colour comes from the pen, exactly as the fleet arrows are
 drawn.
 
-**The layout is by hand**, five pixels apart, and the three cases do not share
+**The layout is by hand**, five pixels apart, and the two cases do not share
 a left edge:
 
 | ships | digits at, relative to the location's x |
 |---|---|
 | 1–9 | `-1` |
 | 10–99 | `-4`, `+1` |
-| 100–999 | `-6`, `-1`, `+4` |
 
 The top of every digit is **seven pixels above** the `y` the routine was
 handed, and that `y` differs by the mark the fleet under it was given:

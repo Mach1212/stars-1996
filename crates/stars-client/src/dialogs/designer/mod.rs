@@ -125,7 +125,8 @@ impl View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
     Nothing,
-    Part(usize),
+    /// What is chosen in the list of parts.
+    Part,
     Slot(usize),
 }
 
@@ -462,7 +463,6 @@ impl Designer {
             slot,
             copied,
         });
-        self.selection = Selection::Nothing;
         self.fill_parts(game, None);
         self.listed = Listed::Categories;
         self.fill_choice(world, game, 0);
@@ -623,7 +623,7 @@ impl Designer {
             let list = self.form.list_mut(PARTS);
             list.selected = Some(index);
             let part = *self.parts.get(index)?;
-            self.selection = Selection::Part(index);
+            self.selection = Selection::Part;
             if right || self.editing.is_none() {
                 return Some(part::popup(world, part.category, part.item, input.screen));
             }
@@ -808,9 +808,7 @@ impl Designer {
                 Answer::Nothing
             }
             (PARTS, What::Changed) => {
-                if let Some(index) = self.form.selected(PARTS) {
-                    self.selection = Selection::Part(index);
-                }
+                self.selection = Selection::Part;
                 Answer::Nothing
             }
             (NAME, What::Changed) => {
@@ -886,8 +884,9 @@ impl Designer {
         };
         let choice = match self.selection {
             Selection::Nothing => return,
-            Selection::Part(index) => {
-                let Some(part) = self.parts.get(index) else {
+            Selection::Part => {
+                let chosen = self.form.selected(PARTS);
+                let Some(part) = chosen.and_then(|index| self.parts.get(index)) else {
                     return;
                 };
                 Choice::Part {
