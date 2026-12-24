@@ -146,7 +146,8 @@ absorbs it, ships and cargo alike — and in exchange the player gets one of:
        ≥ 108 → 1     ≥ 96 → 2     ≥ 84 → −3     ≥ 72 → −2     ≥ 60 → −1
    ```
 
-   Each level goes three times in four to a field picked at random and
+   For each level 2.60i draws `Random(4)` first (`33:0ef3`), drawing
+   `Random(6)` only on 0, 1 or 2 (`33:0f0d`). The level goes to that field,
    otherwise — and whenever that field is already at the ceiling — to the field
    the player is furthest behind in. The ceiling is 26, or **10 in a shareware
    game** (`PLAYER.fCrippled`).
@@ -155,9 +156,8 @@ absorbs it, ships and cargo alike — and in exchange the player gets one of:
    accumulated research is doubled and the outstanding cost of the next level
    added, which comes to `cost + spent` — so the level always lands and the
    player's part-finished research survives it.
-3. **Nothing**, for a player who has already researched everything: one year in
-   five the Trader finds a part in the hold after all, and the rest of the time
-   it has nothing to give.
+3. **Nothing**, for a player who has already researched everything, if
+   `Random(5)` is zero. The other four results start a part search (`33:0a6e`).
 
 Each Trader trades **once** with each player; `grbitPlr` is what records it, so
 the mask that says who can see it also says who has already been.
@@ -239,6 +239,9 @@ fleets already, the Trader is reported as having tried and failed (message
 
 The new fleet appears where the Trader is, with **full tanks**, and is marked
 `fHereAllTurn` so that nothing this year treats it as having just arrived.
+New plans carry design turn 1 even in year 2511. Armor is calculated for the
+recipient: 7,940, 495 and 1,500 for the three ships respectively, or 6,740,
+495 and 900 with Regenerating Shields.
 
 An **AI player gets nothing at all** and is not told either: the arm returns
 before it reaches any of this.
@@ -268,9 +271,9 @@ before it reaches any of this.
 - **859 Trader records**, every one carrying a single `GrbitTrader` bit or
   nothing: the field is a technology, not a player mask.
 
-Movement itself cannot be checked exactly for wormholes: where one jumps is a
-hundred dice rolls deep, and reproducing it would need the original's random
-stream in the same state.
+With a fixed seed the jump can be checked too. A constructed pair at
+stability 3 after 50 quiet years jumped at seed 15; both the new positions
+and the sequence of random limits matched 2.60i.
 
 Neither trading, in either of its forms, nor traversal can be checked against
 the fixtures directly:

@@ -243,6 +243,31 @@ fn the_trader_gives_technology() {
         .any(|m| m.id == id::TRADER_GAVE_TECH && m.params.get(1) == Some(&10)));
 }
 
+#[test]
+fn a_trader_rolls_for_the_lowest_field_before_picking_a_random_one() {
+    let mut state = a_galaxy();
+    state.random_events = false;
+    let trader = a_trader(Point::new(2000, 2000), 0);
+    let mut fleet = a_fleet(meeting_point(&trader));
+    fleet.cargo.minerals = [2000; 3];
+    state.fleets.push(fleet);
+    state.traders.push(trader);
+    state.players[0].research.levels = [3; 6];
+    // 2.60i, seed 12345: twenty draws before the encounter in the
+    // three-player galaxy, omitted here with its planets and wormholes.
+    let mut rng = Rng::randomize(12345);
+    for _ in 0..20 {
+        rng.next_raw();
+    }
+    let mut maxed = state.clone();
+    maxed.players[0].research.levels = [26; 6];
+    maxed.players[0].trader_parts = part::ALL;
+    let report = generate_turn(&mut maxed, &mut rng.clone());
+    assert_eq!(report.trades, [(1, Gift::Nothing)]);
+    generate_turn(&mut state, &mut rng);
+    assert_eq!(state.players[0].research.levels, [4, 4, 5, 3, 4, 4]);
+}
+
 /// One Trader trades once with each player, and turns away a fleet that has
 /// not brought enough.
 #[test]
@@ -262,8 +287,15 @@ fn the_trader_trades_once_and_wants_paying() {
     empty.cargo.minerals = [10, 10, 10];
     // It arrived this year, so it is told; a fleet already sitting here is not
     // told again.
+    let mut arrival = empty.waypoints[0].clone();
+    arrival.warp = 5;
+    empty.position.x -= 3;
+    empty.waypoints[0].position = empty.position;
+    empty.waypoints.push(arrival);
     empty.warp = Some(5);
-    state.fleets = vec![rich, poor, empty];
+    let mut waiting = a_fleet(at);
+    waiting.id = 4;
+    state.fleets = vec![rich, poor, empty, waiting];
 
     let mut rng = Rng::from_seeds(1, 2);
     let report = generate_turn(&mut state, &mut rng);
@@ -271,6 +303,11 @@ fn the_trader_trades_once_and_wants_paying() {
     assert_eq!(report.trades[0], (1, Gift::Part(part::MINER)));
     assert_eq!(report.trades[1], (2, Gift::AlreadyMet));
     assert_eq!(report.trades[2], (3, Gift::Refused));
+    assert_eq!(
+        report.trades.len(),
+        3,
+        "a waiting fleet gets no repeat refusal"
+    );
     // The second fleet was not taken.
     assert!(!state.fleets[1].stacks.is_empty());
     assert!(state
@@ -286,7 +323,7 @@ fn the_trader_gives_ships_when_it_has_nothing_else() {
 
     let mut given = 0;
     let mut empty_handed = 0;
-    // Whether it finds anything in the hold is a one-in-five roll, so this
+    // Whether it finds nothing in the hold is a one-in-five roll, so this
     // walks a spread of seeds rather than hunting for a lucky one.
     for seed in 1..=25u32 {
         let mut state = a_galaxy();
@@ -321,12 +358,18 @@ fn the_trader_gives_ships_when_it_has_nothing_else() {
                 assert_eq!(gift.stacks[0].count, *ships);
                 assert_eq!(gift.position, at);
                 assert!(gift.cargo.fuel > 0, "the Trader fuels what it gives");
+                assert!(gift.marks.here_all_turn);
 
                 // The design went into a slot of the player's own, leaving the
                 // one they were already using alone.
                 let slot = usize::from(gift.stacks[0].design);
                 assert_eq!(slot, 1);
                 assert_eq!(state.designs[0][slot].name, SHIPS[*design].name);
+                assert_eq!(state.designs[0][slot].designed, 1);
+                assert_eq!(
+                    state.designs[0][slot].stored_armor,
+                    [7940, 495, 1500][*design - MT_LIFEBOAT]
+                );
                 assert_eq!(state.designs[0][0].name, "Scout");
 
                 assert!(state
