@@ -1836,8 +1836,17 @@ pub(crate) fn move_to_nearest_starbase(
         // Already there: the orders shrink to this one, and the new order
         // — which has no task — is written over it.
         fleet.waypoints.truncate(1);
-        fleet.waypoints[0].task = stars_formats::task::NONE;
-        fleet.waypoints[0].transport = None;
+        // 18:26f7 copies the requested order even at the present position.
+        fleet.waypoints[0] = Waypoint {
+            position: at,
+            target: Some(target.unsigned_abs()),
+            target_class: grobj::PLANET,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
+            warp: 4,
+            task: stars_formats::task::NONE,
+            transport: None,
+            task_data: Vec::new(),
+        };
         fleet.warp = None;
         return true;
     }
