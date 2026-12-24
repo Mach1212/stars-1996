@@ -91,6 +91,8 @@ pub enum Check {
     Zip {
         slot: usize,
         goal: [stars_formats::XferAction; 5],
+        /// The text that is its name.
+        name: u16,
     },
     /// Whether the Technology Browser is open (`hwndBrowser`).
     Browser { open: bool },
@@ -2095,7 +2097,7 @@ pub static STEPS: &[Step] = &[
                 0x14c,
                 Check::DesignSlot {
                     slot: 0,
-                    item: 0x103,
+                    item: parts::LONG_HUMP_6,
                     count: 1,
                 },
             ),
@@ -2103,7 +2105,7 @@ pub static STEPS: &[Step] = &[
                 0x14d,
                 Check::DesignSlot {
                     slot: 1,
-                    item: 0x101,
+                    item: parts::RHINO_SCANNER,
                     count: 1,
                 },
             ),
@@ -2601,6 +2603,7 @@ pub static STEPS: &[Step] = &[
                 Check::Zip {
                     slot: 0,
                     goal: UNLOAD_COLONISTS,
+                    name: DROP_COL,
                 },
             ),
             ask(
@@ -2724,7 +2727,7 @@ pub static STEPS: &[Step] = &[
                 0x1c4,
                 Check::DesignSlot {
                     slot: 0,
-                    item: 0x104,
+                    item: parts::DADDY_LONG_LEGS_7,
                     count: 1,
                 },
             ),
@@ -2732,7 +2735,7 @@ pub static STEPS: &[Step] = &[
                 0x1c5,
                 Check::DesignSlot {
                     slot: 2,
-                    item: 0x301,
+                    item: parts::MINE_DISPENSER_50,
                     count: 1,
                 },
             ),
@@ -3757,6 +3760,26 @@ pub fn template(index: usize) -> Option<stars_formats::DefaultQueue> {
             .map(|&(item, count)| stars_formats::DefaultQueueItem { item, count })
             .collect(),
     })
+}
+
+/// The name the page gives the zip order: "DropCol".
+const DROP_COL: u16 = 0x203;
+
+/// The parts the pages ask for, numbered as the engine's component tables number them.
+pub mod parts {
+    pub const LONG_HUMP_6: u16 = 4;
+    pub const DADDY_LONG_LEGS_7: u16 = 5;
+    pub const RADIATING_HYDRO_RAM_SCOOP: u16 = 11;
+    pub const RHINO_SCANNER: u16 = 2;
+    pub const ROBO_MINER: u16 = 3;
+    pub const STARGATE_100_250: u16 = 1;
+    pub const MINE_DISPENSER_50: u16 = 2;
+    pub const COLONIZATION_MODULE: u16 = 1;
+    pub const FUEL_TANK: u16 = 6;
+    pub const BATTLE_COMPUTER: u16 = 6;
+    pub const YAKIMORA_LIGHT_PHASER: u16 = 4;
+    pub const CARBONIC_ARMOR: u16 = 3;
+    pub const BLACK_CAT_BOMB: u16 = 2;
 }
 
 /// "Unload All Colonists": nothing on the four other holds.

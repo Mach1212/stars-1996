@@ -278,9 +278,7 @@ impl Open {
             }
         }
         let text = self.window.title(world);
-        canvas.clipped(writing, |canvas| {
-            canvas.text_in(writing, &text, Font::System, TEXT);
-        });
+        canvas.clipped(writing, |canvas| write_title(canvas, writing, &text));
     }
 }
 
@@ -730,7 +728,13 @@ fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
         canvas.fill(Rect::at(larger.left + 8 - row, 13 - row, width, 1), TEXT);
     }
     let writing = Rect::new(TITLE + 1, 0, smaller.left - 1, TITLE);
-    canvas.text_in(writing, text, Font::System, TEXT);
+    write_title(canvas, writing, text);
+}
+
+/// Two hyphens join to one line in Windows' font of titles.
+fn write_title(canvas: &mut Canvas, area: Rect, title: &str) {
+    let title = title.replace("--", "\u{2013}");
+    canvas.text_in(area, &title, Font::System, TEXT);
 }
 
 #[cfg(test)]

@@ -5,6 +5,9 @@ use stars_formats::help::{Block, HelpFile, Jump, Run};
 use super::layout::{Ink, Layout, Page, Symbol, MARGIN};
 use super::Loaded;
 
+/// The tops of the pieces of one line differ by less than this, the lines by more.
+const SAME_LINE: i32 = 6;
+
 pub struct Complaint {
     pub topic: i32,
     pub title: String,
@@ -121,6 +124,22 @@ pub fn check(file: HelpFile, width: i32) -> Report {
             for hot in &page.hot {
                 if matches!(hot.jump, Jump::Missing) {
                     complain("hotspot to nowhere", format!("at {:?}", hot.area));
+                }
+            }
+            for (line_top, stop) in &page.tabs {
+                let across = page.pieces.iter().find_map(|p| match &p.ink {
+                    Ink::Text { text, look, .. } => {
+                        let on_line = p.area.top >= *line_top && p.area.top < line_top + SAME_LINE;
+                        let right = p.area.left + look.font.width(text.trim_end_matches(' '));
+                        (on_line && p.area.left < *stop && right > *stop).then_some(text.as_str())
+                    }
+                    _ => None,
+                });
+                if let Some(text) = across {
+                    complain(
+                        "text written across a tab",
+                        format!("{text:?} in the {name}"),
+                    );
                 }
             }
         }

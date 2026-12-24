@@ -5,8 +5,10 @@ use stars_formats::{task, XferAction};
 
 use super::pages::{step, topic, Check, Cmp, ANY};
 use super::{Deeds, Dialog, Run};
+use crate::art::Art;
+use crate::dialogs::zip_orders;
 use crate::view::{Command, MapMode, Object, ZOOMS};
-use crate::world::Session;
+use crate::world::{Session, Settings};
 
 /// The complaints the checks raise when the player did a thing wrong rather than not yet.
 const WRONG_DESTINATION: u16 = 0x1e8;
@@ -17,6 +19,7 @@ const QUEUE_WRONG_ITEM: u16 = 0x1e7;
 const QUEUE_WRONG_COUNT: u16 = 0x1ec;
 const QUEUE_WRONG_BOX: u16 = 0x50a;
 const WRONG_TRANSFER: u16 = 0x262;
+const ZIP_WRONG_NAME: u16 = 0x202;
 
 /// What asking a page comes to.
 pub struct Outcome {
@@ -31,6 +34,8 @@ pub struct Outcome {
 /// What a check found out as it failed.
 struct Asked<'a> {
     session: &'a Session,
+    settings: &'a Settings,
+    art: &'a Art,
     deeds: &'a Deeds,
     turn: i16,
     /// Complete Turn stands for the player: what they would look at counts as looked at.
@@ -40,7 +45,13 @@ struct Asked<'a> {
 }
 
 /// Asks the page the run is on whether its task is done in year `turn`.
-pub fn task_done(session: &Session, run: &mut Run, turn: i16) -> Outcome {
+pub fn task_done(
+    session: &Session,
+    settings: &Settings,
+    art: &Art,
+    run: &mut Run,
+    turn: i16,
+) -> Outcome {
     let idt = run.idt;
     let (deeds, seen) = (&run.deeds, &mut run.seen);
     let bold = idt;
@@ -55,6 +66,8 @@ pub fn task_done(session: &Session, run: &mut Run, turn: i16) -> Outcome {
     };
     let mut asked = Asked {
         session,
+        settings,
+        art,
         deeds,
         turn,
         auto: run.auto,
@@ -198,10 +211,7 @@ impl Asked<'_> {
             } => self.transport(*fleet, *order, *id, *warp, goal),
             Check::Template { template } => self.template(*template),
             Check::BattleVcr { open } => self.deeds.is_open(&Dialog::BattleVcr) == *open,
-            Check::Zip { .. } => {
-                self.help = topic::ZIP_ORDERS;
-                self.deeds.is_open(&Dialog::ZipOrders)
-            }
+            Check::Zip { slot, goal, name } => self.zip(*slot, goal, *name),
             Check::Browser { open } => self.deeds.is_open(&Dialog::TechnologyBrowser) == *open,
             Check::ResearchDialog { open } => self.deeds.is_open(&Dialog::Research) == *open,
             Check::ReportOpen => self.deeds.report().is_some(),
@@ -434,6 +444,31 @@ impl Asked<'_> {
                 }
                 return false;
             }
+        }
+        true
+    }
+
+    /// `FCheckZip`: a kept zip order with these actions, under this name.
+    fn zip(&mut self, slot: usize, goal: &[XferAction; 5], name: u16) -> bool {
+        self.help = topic::ZIP_ORDERS;
+        let kept = zip_orders::kept(self.settings);
+        let Some(order) = kept.get(slot).and_then(|o| o.as_ref()) else {
+            if !self.deeds.is_open(&Dialog::ZipOrders) {
+                self.help = topic::TRANSPORT;
+            }
+            return false;
+        };
+        self.help = topic::WAYPOINT_TASK_TILE;
+        let actions = order.orders.items.iter().zip(goal);
+        if actions
+            .clone()
+            .any(|(item, wanted)| item.action != *wanted && item.action != XferAction::None)
+        {
+            return false;
+        }
+        if !order.name.eq_ignore_ascii_case(self.art.string(name)) {
+            self.complaint = Some(ZIP_WRONG_NAME);
+            return false;
         }
         true
     }

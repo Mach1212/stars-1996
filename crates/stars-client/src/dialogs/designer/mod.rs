@@ -24,6 +24,7 @@ use crate::hull::{
     draw_slots, picture, plaque, plaque_corner, properties, slot_areas, Shown, SlotLook, Whose,
 };
 use crate::input::{Button, Event, Input, Key};
+use crate::tutorial::{Deed, DesignerAction, DesignerState, Dialog};
 use crate::win::form::{plain_item, Item, CANCEL, HELP, OK};
 use crate::win::look::{group_frame, triangle_button, Arrow, FACE, HILITE, TEXT};
 use crate::win::message::{Buttons, Icon, MessageBox};
@@ -345,8 +346,37 @@ impl Designer {
         }
     }
 
+    /// What the tutorial is told of the designer before it lets Copy, Edit or Delete go ahead.
+    fn state(&self, game: &Game) -> DesignerState {
+        DesignerState {
+            starbase: self.starbase,
+            hulls: self.view == View::Hulls,
+            chosen: self.chosen().unwrap_or(0),
+            designs: catalog::own_designs(game, false).len(),
+            starbases: catalog::own_designs(game, true).len(),
+        }
+    }
+
+    /// The tutorial's objection to a thing the designer is asked to do, if it has one.
+    fn refused(&self, world: &World, action: DesignerAction) -> Option<Answer> {
+        let game = &world.session.as_ref()?.game;
+        let turn = game.state.turn;
+        let text = world
+            .tutorial
+            .designer_allows(turn, action, &self.state(game))
+            .err()?;
+        Some(
+            MessageBox::new(world.text(text), Buttons::Ok)
+                .with_icon(Icon::Hand)
+                .open(),
+        )
+    }
+
     /// Copies the chosen design or hull into a free slot and goes on to edit it.
     fn copy(&mut self, world: &mut World) -> Answer {
+        if let Some(refused) = self.refused(world, DesignerAction::Copy) {
+            return refused;
+        }
         let Some(game) = world.session.as_ref().map(|s| &s.game) else {
             return Answer::Nothing;
         };
@@ -404,6 +434,9 @@ impl Designer {
 
     /// Opens the chosen design for changes.
     fn edit(&mut self, world: &mut World) -> Answer {
+        if let Some(refused) = self.refused(world, DesignerAction::Edit) {
+            return refused;
+        }
         let Some(game) = world.session.as_ref().map(|s| &s.game) else {
             return Answer::Nothing;
         };
@@ -441,7 +474,8 @@ impl Designer {
         self.show_face(world);
     }
 
-    /// Keeps the design being made, if it has an engine when it needs one.
+    /// Keeps the design being made, if it has an engine when it needs one, and is what the tutorial
+    /// asked for while it runs.
     fn accept(&mut self, world: &mut World) -> Answer {
         let Some(editing) = &mut self.editing else {
             return Answer::Nothing;
@@ -452,7 +486,17 @@ impl Designer {
                 .with_icon(Icon::Hand)
                 .open();
         }
-        editing.design.name = self.form.text(NAME);
+        let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
+        let name = self.form.text(NAME);
+        let asked = world
+            .tutorial
+            .design_accepted(turn, &editing.design, &name, &world.art);
+        if let Err(text) = asked {
+            return MessageBox::new(world.text(text), Buttons::Ok)
+                .with_icon(Icon::Hand)
+                .open();
+        }
+        editing.design.name = name;
         let slot = editing.slot;
         if let Some(session) = &mut world.session {
             Self::give(&mut session.game, slot, Some(&editing.design));
@@ -483,6 +527,9 @@ impl Designer {
 
     /// Takes the chosen design away, after asking when ships of it exist or are being built.
     fn delete(&mut self, world: &mut World) -> Answer {
+        if let Some(refused) = self.refused(world, DesignerAction::Delete) {
+            return refused;
+        }
         let Some(game) = world.session.as_ref().map(|s| &s.game) else {
             return Answer::Nothing;
         };
@@ -727,7 +774,12 @@ impl Designer {
 
     fn act(&mut self, act: Act, world: &mut World) -> Answer {
         match (act.id, act.what) {
-            (CANCEL, _) if self.editing.is_some() => self.leave_editor(world, None),
+            (CANCEL, _) if self.editing.is_some() => {
+                if let Some(refused) = self.refused(world, DesignerAction::CancelEdit) {
+                    return refused;
+                }
+                self.leave_editor(world, None)
+            }
             (CANCEL, _) => Answer::Close(Reply::Ok),
             (OK, _) => self.accept(world),
             (HELP, _) => {
@@ -977,6 +1029,67 @@ impl Window for Designer {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        self.tell_tutorial(world, matches!(answer, Answer::Close(_)));
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        if let Some(slot) = self.asking.take() {
+            if reply == Reply::Yes {
+                self.remove(world, slot);
+            }
+        }
+        Answer::Nothing
+    }
+
+    fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
+        if let Some(drag) = &self.drag {
+            return match self.outcome(drag, at)? {
+                Outcome::Placed | Outcome::Same => None,
+                Outcome::Removed if matches!(drag.carried.from, Source::Slot(_)) => {
+                    Some("trash-can")
+                }
+                Outcome::Removed | Outcome::Refused | Outcome::Nothing => Some("no-way"),
+            };
+        }
+        self.pointer_over(at)
+    }
+}
+
+impl Designer {
+    /// What the tutorial watches for: whether the designer is up and editing, what it shows, and the
+    /// parts of the design being made.
+    fn tell_tutorial(&self, world: &mut World, closing: bool) {
+        if !world.tutorial.is_running() {
+            return;
+        }
+        let editing = self.editing.is_some();
+        if closing {
+            world
+                .tutorial
+                .did(Deed::Closed(Dialog::Designer { editing }));
+            return;
+        }
+        world
+            .tutorial
+            .did(Deed::Opened(Dialog::Designer { editing }));
+        world.tutorial.did(Deed::DesignerShows {
+            starbase: self.starbase,
+            design: self.chosen().unwrap_or(0),
+        });
+        if let Some(editing) = &self.editing {
+            for (slot, fitted) in editing.design.slots.iter().enumerate() {
+                world.tutorial.did(Deed::SlotFilled {
+                    slot,
+                    item: u16::from(fitted.item),
+                    count: fitted.count,
+                });
+            }
+        }
+    }
+
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         if let Some(drag) = &mut self.drag {
             match input.event {
                 Event::Move => drag.at = input.at,
@@ -1025,25 +1138,8 @@ impl Window for Designer {
         }
     }
 
-    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        if let Some(slot) = self.asking.take() {
-            if reply == Reply::Yes {
-                self.remove(world, slot);
-            }
-        }
-        Answer::Nothing
-    }
-
-    fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        if let Some(drag) = &self.drag {
-            return match self.outcome(drag, at)? {
-                Outcome::Placed | Outcome::Same => None,
-                Outcome::Removed if matches!(drag.carried.from, Source::Slot(_)) => {
-                    Some("trash-can")
-                }
-                Outcome::Removed | Outcome::Refused | Outcome::Nothing => Some("no-way"),
-            };
-        }
+    /// The pointer over the parts and the picture's arrows, when nothing is carried.
+    fn pointer_over(&self, at: Point) -> Option<&'static str> {
         if self.editing.is_some() && SPIN.iter().any(|area| area.contains(at)) {
             return Some("hand");
         }

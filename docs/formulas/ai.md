@@ -1066,6 +1066,10 @@ queue and factories at the back. Of those:
 
 #### The starbase history
 
+The original reuses one buffer for computer histories. Unused hauler
+slots in a new entry can still hold earlier players' fleet numbers.
+Only the active slots count.
+
 `vlpbAiData` is the personality's own table, kept in the player's
 history file (`FWriteHistFile`, `1048:d637`): a size word, an entry
 count, and up to 64 entries of twenty bytes — a planet, a hauler count,
@@ -1522,7 +1526,9 @@ nearest own planet under 20,000 people no freighter is bound for within
 freighters bound for it counted at 21,000 each is under 100,000, fewer
 than three bound (`FEnumDropOffStage2`, `10a8:3dfe`); with none it
 unloads where it stands if that is ours and counts the unloading. The
-leg is at the ideal warp.
+leg is at the ideal warp. When the freighter drops colonists on another
+player's planet, the first return leg retains the fleet lookup's pointer
+and register words in its unused task bytes (`18:4510`).
 
 #### `DoCyberPackets` (`10a8:1a78`)
 
