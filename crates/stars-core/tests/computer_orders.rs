@@ -41,6 +41,36 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
 }
 
 #[test]
+fn a_new_owner_overrides_an_older_unoccupied_survey() {
+    let Some(log) = orders("no-random-events", "2425", 7) else {
+        return;
+    };
+    let drop = log.records[1].as_waypoint().unwrap();
+    assert_eq!(
+        (drop.target_id, drop.waypoint_index, drop.warp),
+        (115, 0, 0)
+    );
+    assert_eq!(drop.task_data, [0, 0, 0, 0, 0, 0, 0, 32]);
+    assert_eq!(log.records[3].as_waypoint().unwrap().target_id, 126);
+}
+
+#[test]
+fn robotoid_assigns_a_hauler_after_colony_dispatch() {
+    let Some(log) = orders("no-random-events", "2425", 2) else {
+        return;
+    };
+    let plan = log.records[10].as_fleet_plan().unwrap();
+    assert_eq!((plan.fleet_id, plan.plan), (534, 4));
+    let transfer = log.records[11].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id1, transfer.id2, transfer.quantities),
+        (534, 59, vec![250])
+    );
+    let leg = log.records[12].as_waypoint().unwrap();
+    assert_eq!((leg.fleet_id, leg.target_id, leg.warp), (534, 67, 4));
+}
+
+#[test]
 fn robotoid_resubmits_its_queue_after_dispatching_colonizers() {
     let Some(log) = orders("no-random-events", "2405", 1) else {
         return;

@@ -484,6 +484,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     );
 
     // --- The second fleet pass: every fleet of ours.
+    report.fleet_passes.push(
+        state
+            .fleets
+            .iter()
+            .filter(|f| f.owner == me)
+            .cloned()
+            .collect(),
+    );
     let positions: Vec<(i16, Point)> = state
         .planets
         .iter()
@@ -805,6 +813,7 @@ pub(crate) fn drop_pass(
                 2
             };
             let w = &mut f.waypoints[at];
+            w.warp = 0;
             w.task = stars_formats::task::TRANSPORT;
             w.transport = Some(TransportTask { items });
             w.task_data = Vec::new();

@@ -11,6 +11,7 @@ use stars_formats::{FormatError, StarsFile, Universe};
 pub struct OrderRun {
     rng: Rng,
     factory_frame: Option<FactoryFrame>,
+    design_years: [i16; 16],
 }
 
 /// In 2.60i, two local words in Cyber's factory calculations overlap
@@ -32,6 +33,7 @@ impl OrderRun {
         Self {
             rng: Rng::randomize(seed),
             factory_frame: None,
+            design_years: [0; 16],
         }
     }
 }
@@ -135,6 +137,12 @@ impl PlayerFiles<'_> {
             }
             if world.detail >= slot.detail {
                 *slot = world;
+            } else {
+                // A passing fleet can see a new owner without resurveying
+                // the environment remembered in the history.
+                slot.owner = world.owner;
+                slot.starbase = world.starbase;
+                slot.starbase_design = world.starbase_design;
             }
         }
         state.planets = worlds;
@@ -157,10 +165,20 @@ impl PlayerFiles<'_> {
         } = self.control
         {
             if !state.players[player].dead {
+                // A missing ship design resets the free bit, not the year
+                // in the shared slot. Macinti reads it even when free (20:1fcd).
+                for (slot, year) in state.designs[player].iter_mut().zip(run.design_years) {
+                    if slot.hull_id < 0 {
+                        slot.designed = year;
+                    }
+                }
                 let mut before = state.clone();
                 let mut profile = super::personality::Profile::of(kind);
                 profile.starbases = self.starbases;
                 let report = super::play_one(&mut state, player, &profile, rng);
+                for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
+                    *year = slot.designed;
+                }
                 let me = &state.players[player];
                 let research = (report.research != super::turindrone::PLAN_DONE
                     || before.players[player].research.current_field != me.research.current_field
@@ -259,7 +277,12 @@ impl PlayerFiles<'_> {
                         fleet.waypoints[1].warp = previous;
                     }
                 }
-                let fleet_orders = changes(&before, &state, number);
+                let mut fleet_orders = Vec::new();
+                let mut previous = &before.fleets;
+                for pass in report.fleet_passes.iter().chain([&state.fleets]) {
+                    fleet_orders.extend(changes(previous, pass, number));
+                    previous = pass;
+                }
                 if kind == super::AiPersonality::Cyber {
                     log.records.extend(fleet_orders);
                     log.records.extend(production);
@@ -297,19 +320,11 @@ impl PlayerFiles<'_> {
                         ));
                     }
                     if planet.queue != old.queue {
-                        log.records.push(queue(planet));
+                        write_queue(&mut log, queue(planet));
                     }
                 }
                 for record in final_queues {
-                    // 9:5f42 rewinds one record only when the same planet
-                    // wrote the immediately preceding queue.
-                    if log.records.last().is_some_and(|last| {
-                        last.record_type == record.record_type
-                            && last.data.get(..2) == record.data.get(..2)
-                    }) {
-                        log.records.pop();
-                    }
-                    log.records.push(record);
+                    write_queue(&mut log, record);
                 }
             }
         }
@@ -321,24 +336,40 @@ impl PlayerFiles<'_> {
     }
 }
 
+fn write_queue(log: &mut OrderLog, record: LogRecord) {
+    // 9:5f42 rewinds only an immediately preceding queue for the same planet.
+    if log.records.last().is_some_and(|last| {
+        last.record_type == record.record_type && last.data.get(..2) == record.data.get(..2)
+    }) {
+        log.records.pop();
+    }
+    log.records.push(record);
+}
+
 fn queue(planet: &Planet) -> LogRecord {
     let mut record = save::queue_record(planet);
     record.planet_id = Some(planet.id.unsigned_abs());
     LogRecord::production_queue(&record)
 }
 
-fn changes(before: &GameState, after: &GameState, player: u8) -> Vec<LogRecord> {
+fn changes(
+    before: &[crate::fleet::Fleet],
+    after: &[crate::fleet::Fleet],
+    player: u8,
+) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
-    for fleet in after.fleets.iter().filter(|f| f.owner == owner) {
-        let Some(old) = before
-            .fleets
-            .iter()
-            .find(|f| f.owner == owner && f.id == fleet.id)
-        else {
+    for fleet in after.iter().filter(|f| f.owner == owner) {
+        let Some(old) = before.iter().find(|f| f.owner == owner && f.id == fleet.id) else {
             continue;
         };
         let fleet_id = fleet.word();
+        if old.battle_plan != fleet.battle_plan {
+            records.push(LogRecord::fleet_plan(stars_formats::orders::FleetPlan {
+                fleet_id,
+                plan: fleet.battle_plan,
+            }));
+        }
         if let Some(planet) = old.orbiting {
             let delta = fleet.cargo.colonists - old.cargo.colonists;
             if delta != 0 && fleet.stacks == old.stacks {

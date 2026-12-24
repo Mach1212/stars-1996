@@ -71,6 +71,8 @@ pub struct Report {
     pub scouted: Vec<(u16, i16)>,
     /// Fleet and speed before KeepFleetsMoving changed the first leg.
     pub speed_changes: Vec<(u16, u8)>,
+    /// Fleet orders submitted before a later pass can change them.
+    pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
     pub colonising: Vec<(u16, i16)>,
     /// Ships queued, as `(planet, design slot, count)`.
@@ -1786,12 +1788,17 @@ pub(crate) fn target_freighter(
     let free = (capacity - held).max(0);
     let fill = 100 - free * 100 / capacity;
 
-    // Home's scarcity.
-    let mut order: Vec<usize> = (0..3).collect();
-    order.sort_by_key(|k| home.surface_min[*k]);
-    let scarce = order[0];
-    let least = i64::from(home.surface_min[order[0]]);
-    let next = i64::from(home.surface_min[order[1]]);
+    // 18:1a49 remembers the previous minimum, not the runner-up.
+    let mut scarce = 0;
+    let mut least = 1_000_000_000;
+    let mut next = least;
+    for (index, stock) in home.surface_min.into_iter().enumerate() {
+        if stock < least {
+            next = least;
+            least = stock;
+            scarce = index;
+        }
+    }
     let scarcity = i32::from(least < next >> 1) + i32::from(least < next >> 2);
     let useful = |stock: [i64; 3]| -> i64 {
         if scarcity == 2 {
@@ -1835,6 +1842,10 @@ pub(crate) fn target_freighter(
     };
     let race = state.players[player].race.clone();
     let mut best: Option<(i64, i16, Point)> = None;
+    let kind = match state.players[player].control {
+        super::Control::Computer { personality, .. } => personality,
+        super::Control::Human => None,
+    };
     for planet in &state.planets {
         let Some(at) = planet.position else {
             continue;
@@ -1847,8 +1858,16 @@ pub(crate) fn target_freighter(
             .ok()
             .and_then(|i| worth.get(i).copied())
             .unwrap_or(0);
+        let estimate = planet.pop_guess.unwrap_or(0) / 400;
         let score = if planet.owner.is_none() && worth_here & 0x80 != 0 {
             i64::from(worth_here & 0x7f) * 500 / distance(at)
+        } else if kind == Some(AiPersonality::Robotoid)
+            && at_home
+            && planet.owner != Some(me)
+            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id))
+            && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
+        {
+            6500 / distance(at)
         } else if planet.owner.is_none()
             || (planet.owner != Some(me)
                 && !(valued.planets.contains(&planet.id)
@@ -1951,12 +1970,8 @@ pub(crate) fn target_freighter(
     }
     let (_, target, at) = best?;
 
-    let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
-        .stacks
-        .iter()
-        .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
-        .collect();
-    let warp = ideal_warp(&stacks, false);
+    // 18:20ab sets warp four. The speed pass may adjust it later.
+    let warp = 4;
     if let Some((id, at)) = salvage {
         let fleet = &mut state.fleets[index];
         lay_leg(fleet, at, 0, stars_formats::task::NONE, warp);
@@ -1982,20 +1997,41 @@ pub(crate) fn target_freighter(
     for item in items.iter_mut().take(3) {
         item.action = mineral;
     }
-    // The TurinDrone's colonists.
-    if at_home && home.pop > 1200 && target_owned {
-        let target_pop = target_planet.as_ref().map_or(0, |p| p.pop);
-        if target_pop < home.pop {
-            let room = (capacity - held).max(0);
-            let take = 1000.min(room).min(home.pop);
-            if let Some(h) = state.planets.iter_mut().find(|p| p.id == home.id) {
-                h.pop -= take;
+    if let Some(dest) = target_planet.as_ref().filter(|_| target_owned && !to_home) {
+        let requested = match kind {
+            Some(AiPersonality::TurinDrone)
+                if at_home && home.pop > 1200 && dest.pop < home.pop =>
+            {
+                1000
             }
-            state.fleets[index].cargo.colonists += take;
+            Some(AiPersonality::Robotoid) if at_home && dest.owner != Some(me) => {
+                if home.pop > 900 {
+                    300
+                } else {
+                    100
+                }
+            }
+            Some(AiPersonality::Robotoid)
+                if at_home && dest.pop < 1000 && home.pop > 500 && home.pop > 3 * dest.pop / 2 =>
+            {
+                let percent = match home.pop {
+                    2001.. => 10,
+                    1501.. => 8,
+                    1001.. => 5,
+                    pop => (pop - 400) / 100,
+                };
+                home.pop * percent / 100
+            }
+            _ => 0,
+        };
+        if requested > 0 || kind == Some(AiPersonality::TurinDrone) {
+            items[3].action = XferAction::UnloadAll;
         }
-    }
-    if target_owned && !to_home {
-        items[3].action = XferAction::UnloadAll;
+        let take = requested.min((capacity - held).max(0)).min(home.pop);
+        if let Some(h) = state.planets.iter_mut().find(|p| p.id == home.id) {
+            h.pop -= take;
+        }
+        state.fleets[index].cargo.colonists += take;
     }
     // Home's scarcity shapes the loading.
     if !to_home && scarcity != 0 {
@@ -2005,7 +2041,7 @@ pub(crate) fn target_freighter(
                 item.action = XferAction::FillPercent;
                 item.quantity = if k == scarce { 66 } else { 33 };
             }
-        } else {
+        } else if scarcity == 2 || their_scarce >= free {
             for (k, item) in items.iter_mut().take(3).enumerate() {
                 if k != scarce {
                     item.action = XferAction::None;
@@ -2344,14 +2380,21 @@ pub(crate) fn basic_tasks(
         }
     }
 
-    // QueueAiStarbases: the newest starbase design, by the year it was made.
-    let latest_starbase: Option<u8> = designs
-        .iter()
-        .enumerate()
-        .skip(usize::from(crate::startup::FIRST_STARBASE_SLOT))
-        .filter(|(_, d)| d.hull().is_some() && !d.obsolete)
-        .max_by_key(|(_, d)| d.designed)
-        .and_then(|(i, _)| u8::try_from(i - usize::from(crate::startup::FIRST_STARBASE_SLOT)).ok());
+    // 18:50a0 and 18:50c8 compare the first slots of the two banks.
+    let newest = |base: u8| {
+        let at = usize::from(base) + 16;
+        let first = designs.get(at).map_or(0, |d| d.designed);
+        if designs
+            .get(at + 5)
+            .is_some_and(|d| d.is_starbase() && !d.obsolete && d.designed > first)
+        {
+            base + 5
+        } else {
+            base
+        }
+    };
+    let latest_starbase = newest(0);
+    let latest_fort = newest(1);
     let ctx = crate::ai::production::Context {
         personality: Some(personality),
         research_pct: state.players[player].research_pct,
@@ -2366,11 +2409,31 @@ pub(crate) fn basic_tasks(
         .collect();
     for &index in &owned {
         let planet = &state.planets[index];
+        let cyber = personality == AiPersonality::Cyber;
+        let design = if cyber && planet.min_conc.iter().any(|&v| v <= 15) {
+            latest_fort
+        } else {
+            latest_starbase
+        };
+        let tracked = if cyber {
+            !planet.starbase
+                && planet.pop >= 500
+                && crate::hab::pct_planet_desirability(planet, &race) >= 15
+        } else {
+            state.players[player]
+                .starbase_history
+                .iter()
+                .any(|entry| entry.planet == planet.id)
+        };
         if let Some(slot) = crate::ai::ships::queue_ai_starbase(
             planet,
             &ctx,
-            latest_starbase,
-            crate::ai::ships::PlanetTask::default(),
+            Some(design),
+            crate::ai::ships::PlanetTask {
+                tracked,
+                free: personality == AiPersonality::Robotoid
+                    || crate::hab::pct_planet_desirability(planet, &race) >= 0,
+            },
         ) {
             let id = planet.id;
             state.planets[index]
@@ -2388,7 +2451,15 @@ pub(crate) fn basic_tasks(
         };
         let planet = state.planets[index].clone();
         let hostile = crate::hab::pct_planet_desirability(&planet, &race) < 0;
-        if planet.pop < 60 && !hostile {
+        let robotoid = personality == AiPersonality::Robotoid;
+        let minimum = if robotoid {
+            40
+        } else if hostile {
+            0
+        } else {
+            60
+        };
+        if planet.pop < minimum {
             continue;
         }
         let available = crate::ai::production::resources_available(
@@ -2398,12 +2469,12 @@ pub(crate) fn basic_tasks(
             i16::from(ctx.tech[0]),
         );
         let committed = crate::ai::production::committed(state, player, &planet);
-        if (0..3).any(|k| available[k] < committed[k]) {
+        if personality != AiPersonality::Macinti && (0..3).any(|k| available[k] < committed[k]) {
             continue;
         }
         let mut written = false;
-        if !hostile {
-            if let (Some(latest), Some(current)) = (latest_starbase, planet.starbase_design) {
+        if robotoid || !hostile || personality == AiPersonality::Cyber {
+            if let Some(current) = planet.starbase_design {
                 // `FUpgradeAiStarbase`.
                 let starbase_design = |index: u8| {
                     designs
@@ -2411,8 +2482,8 @@ pub(crate) fn basic_tasks(
                         .filter(|d| d.hull().is_some() && !d.obsolete)
                 };
                 let inputs = crate::ai::ships::UpgradeInputs {
-                    latest,
-                    latest_orbital_fort: latest,
+                    latest: latest_starbase,
+                    latest_orbital_fort: latest_fort,
                     design_turn: i32::from(starbase_design(current).map_or(0, |d| d.designed)),
                     // The sideways move wants a live design two above.
                     sideways_design_free: starbase_design(current + 2).is_some(),
@@ -2451,7 +2522,11 @@ pub(crate) fn basic_tasks(
                 }
             }
         }
-        if !written {
+        if !written && !robotoid {
+            let ctx = crate::ai::production::Context {
+                terraform_steps: crate::terraform::terraform_steps(&planet, &race, ctx.tech),
+                ..ctx
+            };
             let steps = crate::ai::production::queue_ai_terraforming(&planet, &race, &ctx);
             if steps > 0 {
                 state.planets[index].queue.insert(

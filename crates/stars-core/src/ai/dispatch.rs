@@ -164,9 +164,17 @@ pub(super) fn leg_warp(
         ideal_warp(&stacks, true).min(9)
     };
     let mut warp = limit;
-    while warp > cruise
-        && fleet.fuel_use(designs, warp, fuel_distance, race.has_lrt(lrt::IFE)) > fleet.cargo.fuel
-    {
+    while warp > cruise {
+        // 10:6aac takes the larger estimate: one burn for the entire
+        // distance or separately rounded burns for each year's travel.
+        let burn = |span| fleet.fuel_use(designs, warp, span, race.has_lrt(lrt::IFE));
+        let year = i32::from(warp).pow(2);
+        let full = fuel_distance / year;
+        let yearly =
+            i64::from(burn(year)) * i64::from(full) + i64::from(burn(fuel_distance % year));
+        if yearly.max(i64::from(burn(fuel_distance))) <= i64::from(fleet.cargo.fuel) {
+            break;
+        }
         warp -= 1;
     }
     if leg.target_class != crate::fleet::grobj::FLEET {

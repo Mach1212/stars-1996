@@ -1264,7 +1264,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 }
 
 /// `FEnumDropOffStage1` (`10a8:3d00`): the nearest own planet under
-/// 20,000 people that no freighter is bound for, within 170 light years.
+/// 20,000 people that no freighter is bound for, within 400 light years.
 fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> Option<i16> {
     let mut best: Option<(i64, i16)> = None;
     for planet in &state.planets {
@@ -1278,7 +1278,7 @@ fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
             continue;
         }
         let d = d2(at, from);
-        if d >= 28_929 {
+        if d > 160_000 {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {
@@ -1290,7 +1290,7 @@ fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
 
 /// `FEnumDropOffStage2` (`10a8:3dfe`): the nearest own planet that, with
 /// the freighters bound for it counted at 21,000 people each, is under
-/// 100,000, fewer than three bound, within 170 light years.
+/// 100,000, fewer than three bound, within 400 light years.
 fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> Option<i16> {
     let mut best: Option<(i64, i16)> = None;
     for planet in &state.planets {
@@ -1305,7 +1305,7 @@ fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
             continue;
         }
         let d = d2(at, from);
-        if d >= 28_929 {
+        if d > 160_000 {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {
@@ -1463,7 +1463,7 @@ fn cyber_freighter(
         .iter()
         .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
         .collect();
-    let warp = ideal_warp(&stacks, false);
+    let warp = ideal_warp(&stacks, true);
     move_fleet(
         &mut state.fleets[index],
         at,

@@ -1138,6 +1138,8 @@ fn run(
     // --- The haulers, once there is a starbase to work from: every
     // transport with no orders is put on battle plan 4 and sent by
     // `IdTargetFreighter` from its starbase-history planet.
+    let owned_fleets = |s: &GameState| s.fleets.iter().filter(|f| f.owner == me).cloned().collect();
+    report.fleet_passes.push(owned_fleets(state));
     let first_starbase = state
         .planets
         .iter()
@@ -1171,6 +1173,7 @@ fn run(
 
     // --- The last pass: old ships home to be scrapped, war fleets to
     // their targets, the armada ships after the enemy.
+    report.fleet_passes.push(owned_fleets(state));
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {

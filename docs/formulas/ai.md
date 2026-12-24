@@ -22,6 +22,20 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+A current owner replaces the remembered owner even when the new sighting
+has no environment data. An empty ship slot keeps the previous design
+year. Macinti checks this year when choosing cruisers (`20:1fcd`).
+
+Robotoid handles colony fleets before haulers. The latter take battle
+plan 4. Their first leg starts at warp 4. When checking fuel the speed
+pass compares the full trip with the sum of separately rounded yearly
+burns and takes the larger estimate. Cyber freighters look for planets
+up to 400 light years away (`21:27a7`).
+
+Haulers compare the lowest mineral stock with the previous low, not
+the second lowest. If ironium is lowest, even in a tie, they treat it
+as very scarce and collect only ironium (`18:1a49`).
+
 The starbase builder takes its fittings and names from the executable.
 It uses the first unused picture for the hull. When all four are taken it
 draws one. It then draws from thirteen names, avoiding names already on
