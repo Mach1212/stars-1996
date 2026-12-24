@@ -822,6 +822,7 @@ impl PlayerFiles<'_> {
                         && current.obsolete
                         && !report.retired_before_fitting.contains(&slot)
                         && !report.retired_after_merges.contains(&slot)
+                        && !report.failed_refits.iter().any(|&(_, s)| s == slot)
                     {
                         // 19:1407 fits the colony freighter before 19:1449
                         // retires the scout, even if no new scout fits.
@@ -855,8 +856,6 @@ impl PlayerFiles<'_> {
                                 // final production costing (21:20c8), or
                                 // by 28:21ee via 9:4f1d before a deficit.
                                 STACK_POINTER_HIGH
-                            } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
-                                turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
                                 && (fitted_bases || previous_hab != 0 || priced_alchemy)
@@ -994,7 +993,23 @@ impl PlayerFiles<'_> {
                         0
                     };
                 let mut fitted = [false; 32];
-                for (i, &(slot, _)) in report.designed.iter().enumerate() {
+                // 17:3a21 retires the scout before trying the Frigate.
+                // A failed fit still writes that deletion at this depth,
+                // after any bases, research, status checks and splits.
+                let mut failed = report.failed_refits.into_iter().peekable();
+                for i in 0..=report.designed.len() {
+                    while let Some((_, slot)) = failed.next_if(|&(at, _)| at == i) {
+                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: retirement,
+                            design: None,
+                        })?);
+                    }
+                    let Some(&(slot, _)) = report.designed.get(i) else {
+                        break;
+                    };
                     // After station fitting, 17:2551 splits old ships.
                     // The damage balance at 18:5cff pushes zero at
                     // 10:6e51 across the header read by 9:5815.

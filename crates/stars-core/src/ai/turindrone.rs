@@ -114,6 +114,8 @@ pub struct Report {
     /// Slots already retired by the status scan before ship fitting starts.
     pub(crate) retired_before_fitting: Vec<u8>,
     pub(super) retired_after_merges: Vec<u8>,
+    /// Direct deletions with no replacement, in fitting order.
+    pub(super) failed_refits: Vec<(usize, u8)>,
     /// Fleets given the Scrap task, by fleet id.
     pub scrapped: Vec<u16>,
     /// Miners sent to dig, by fleet id, and where.
@@ -1332,13 +1334,13 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         if !wanted || !want.needs {
             continue;
         }
-        if present
+        let retire = present
             && !obsolete
             && direct_retirement(
                 want.slot,
                 state.designs[player][usize::from(want.slot)].hull_id,
-            )
-        {
+            );
+        if retire {
             state.designs[player][usize::from(want.slot)].obsolete = true;
         }
         let who = Builder::player(&state.players[player]);
@@ -1354,6 +1356,11 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
                 .find_map(|f| create_design(want.hull, f, &who)),
         };
         let Some(design) = design else {
+            if retire {
+                report
+                    .failed_refits
+                    .push((report.designed.len(), want.slot));
+            }
             continue;
         };
         install_design(state, player, want.slot, design, rng, report);
