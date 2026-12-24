@@ -190,21 +190,7 @@ fn change(state: &mut GameState, target: Target, kind: usize, delta: i32) -> i32
             *slot += applied;
             applied
         }
-        Target::Packet(i) => {
-            if kind >= COLONISTS {
-                return 0;
-            }
-            let Some(packet) = state.packets.get_mut(i) else {
-                return 0;
-            };
-            let capacity = crate::orders::packet_capacity(packet);
-            let carried: i32 = packet.minerals.iter().map(|m| i32::from(*m)).sum();
-            let free = (capacity - carried).max(0);
-            let held = i32::from(packet.minerals[kind]);
-            let applied = delta.max(-held).min(free);
-            packet.minerals[kind] = i16::try_from(held + applied).unwrap_or(i16::MAX);
-            applied
-        }
+        Target::Packet(i) => crate::orders::change_packet(&mut state.packets[i], kind, delta),
         Target::Space if kind == FUEL => 0,
         Target::Space => delta.max(0),
     }

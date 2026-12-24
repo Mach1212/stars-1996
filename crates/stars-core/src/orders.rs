@@ -70,6 +70,18 @@ pub fn packet_capacity(packet: &crate::packet::Packet) -> i32 {
     i32::from(packet.size) * 10
 }
 
+/// `ChgCargo` (10:3bc5) uses signed room even for an overfull packet.
+/// Trying to unload to one takes the excess out instead.
+pub(crate) fn change_packet(packet: &mut crate::packet::Packet, kind: usize, delta: i32) -> i32 {
+    let room = packet_capacity(packet) - packet.mass();
+    let Some(held) = packet.minerals.get_mut(kind) else {
+        return 0;
+    };
+    let moved = delta.max(-i32::from(*held)).min(room);
+    *held = held.wrapping_add(moved as i16);
+    moved
+}
+
 fn resolve(state: &GameState, class: Option<GrobjClass>, id: u16) -> Option<End> {
     match class? {
         GrobjClass::Planet => {
@@ -118,26 +130,7 @@ fn chg_cargo(state: &mut GameState, end: End, kind: usize, mut delta: i32) -> i3
     }
     match end {
         End::Nowhere => 0,
-        End::Packet(index) => {
-            if kind >= MINERALS {
-                return 0;
-            }
-            let packet = &mut state.packets[index];
-            let current = i32::from(packet.minerals[kind]);
-            if current + delta < 0 {
-                delta = -current;
-            }
-            let free = packet_capacity(packet) - packet.mass();
-            if free < delta {
-                delta = free;
-            }
-            if delta == 0 {
-                return 0;
-            }
-            packet.minerals[kind] =
-                i16::try_from((current + delta).clamp(0, i32::from(i16::MAX))).unwrap_or(0);
-            delta
-        }
+        End::Packet(index) => change_packet(&mut state.packets[index], kind, delta),
         End::Planet(index) | End::Seen(index) => {
             let planet = match end {
                 End::Seen(_) => &mut state.known_planets[index],

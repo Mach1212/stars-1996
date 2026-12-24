@@ -62,6 +62,12 @@ planet's surface, reported as `0x7d`); a **fleet of the player's own** with no
 hold, here all turn at the player's planet, is a tanker, and minerals asked of
 it come off the planet.
 
+`ChgCargo` limits a change to a packet first by what it holds of that
+mineral, then by **signed** room (`10:3b67`–`3bda` in 2.60i). Even a
+positive deposit can thus run backwards: with 139 kT in a 130 kT packet,
+unloading boranium takes 9 kT of boranium out instead. The packet adds
+the low word of the change. Hand transfers use the same limit.
+
 Each item is one of the five kinds with an action and a quantity:
 
 | action | unload pass (1, 3) | load pass (2, 4) |
