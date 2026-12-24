@@ -292,7 +292,8 @@ pub enum Whose {
     Theirs { known_inside: bool },
 }
 
-/// How many ships of a design are hurt, and how badly, in percent.
+/// How many ships of a design are hurt, and how badly: `percent` in 500ths of the armor, as the
+/// game keeps it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Damage {
     pub ships: i32,

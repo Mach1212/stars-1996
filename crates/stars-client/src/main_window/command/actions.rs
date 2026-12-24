@@ -400,13 +400,7 @@ impl CommandPane {
         }
     }
 
-    pub(super) fn press_list(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Answer {
+    pub(super) fn press_list(&mut self, list: List, area: Rect, input: &Input, world: &mut World) {
         let (scroll, look) = self.list_parts(list);
         let bar = list_bar(area, scroll, look.always_bar);
         if let Some(bar) = bar.filter(|bar| bar.contains(input.at)) {
@@ -414,57 +408,53 @@ impl CommandPane {
                 scroll.handle(input, bar);
                 self.held = Some(Held::Scroll(list, area));
             }
-            return Answer::Nothing;
+            return;
         }
         self.focus = Some(Focus::List(list));
         self.held = Some(Held::Items(list, area));
-        let picked = self.pick_item(list, area, input, world);
-        let (Some(design), List::Ships) = (picked, list) else {
+        self.pick_item(list, area, input, world);
+    }
+
+    /// Opens the note about the design chosen in the list of ships. The original does so when a
+    /// press in the list ends and when a key chooses in it, and leaves the note until a mouse
+    /// button is let go the next time. The list gives up the keyboard for it.
+    pub(super) fn open_ship_note(&mut self, world: &World) -> Answer {
+        let chosen = self.ctx(world).and_then(|ctx| {
+            let designs = composition::designs(ctx.fleet()?);
+            designs.get(self.state.ships.0?).copied()
+        });
+        let mut zones = self.zones(world).into_iter();
+        let list = zones.find(|(_, zone)| *zone == Zone::List(List::Ships));
+        let (Some(design), Some((area, _))) = (chosen, list) else {
             return Answer::Nothing;
         };
-        // The note hangs from a spot a little into the list, wherever the mouse is.
+        // It hangs from a spot a little into the list, wherever the mouse is.
         let corner = Point::new(
-            input.screen.x - input.at.x + area.left + 11,
-            input.screen.y - input.at.y + area.top + 11,
+            self.corner.x + area.left + 11,
+            self.corner.y + area.top + 11,
         );
-        let answer = open_design_note(world, design, corner);
+        let answer = open_design_note(world, usize::from(design), corner);
         if matches!(answer, Answer::Open(_)) {
             self.asked = Some(Asked::Note);
+            self.focus = None;
         }
         answer
     }
 
-    /// Chooses the item of a list the pointer is on. For the ships of a fleet it says which
-    /// design that is.
-    pub(super) fn pick_item(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Option<usize> {
-        let session = world.session.as_mut()?;
-        let fleet = match session.view.command {
-            Command::Fleet(word) => session.game.fleet(word),
-            Command::Planet(_) => None,
+    /// Chooses the item of a list the pointer is on.
+    pub(super) fn pick_item(&mut self, list: List, area: Rect, input: &Input, world: &mut World) {
+        let Some(session) = world.session.as_mut() else {
+            return;
         };
         let (scroll, look) = self.list_parts(list);
         let count = scroll.total.max(0).unsigned_abs() as usize;
-        let item = list_item_at(area, scroll, look, count, input.at)?;
+        let Some(item) = list_item_at(area, scroll, look, count, input.at) else {
+            return;
+        };
         match list {
-            List::Waypoints => {
-                session.view.waypoint = item;
-                None
-            }
-            List::Queue => {
-                self.state.queue.0 = item;
-                None
-            }
-            List::Ships => {
-                self.state.ships.0 = Some(item);
-                let design = composition::designs(fleet?).get(item).copied();
-                design.map(usize::from)
-            }
+            List::Waypoints => session.view.waypoint = item,
+            List::Queue => self.state.queue.0 = item,
+            List::Ships => self.state.ships.0 = Some(item),
         }
     }
 
@@ -723,6 +713,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    return self.open_ship_note(world);
                 }
             }
         }
