@@ -201,7 +201,10 @@ impl Menu {
 
     /// Whether a place is on the menu or on one that hangs from it.
     fn contains(&self, at: Point) -> bool {
-        self.area().contains(at) || self.child.as_ref().is_some_and(|c| c.contains(at))
+        // Its shade is a part of its window.
+        let area = self.area();
+        let window = Rect::new(area.left, area.top, area.right + 1, area.bottom + 1);
+        window.contains(at) || self.child.as_ref().is_some_and(|c| c.contains(at))
     }
 
     pub fn handle(&mut self, input: &Input) -> Outcome {

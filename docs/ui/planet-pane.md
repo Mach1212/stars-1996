@@ -245,6 +245,10 @@ cleared queue are the same byte for byte.
 A press of the right button does nothing in these tiles but take the keyboard
 from a list.
 
+A list that is dropped down stays for a press that takes the keyboard from nobody, on the
+toolbar or the text of the messages (`MainWindow::list_stays`). Alt with a letter opens a
+menu over it in 2.60i; here the list goes away first.
+
 The note of the scanner, the defense and the mass driver is the panel of the
 Technology Browser (`technology-browser.md`). Set Dest and Route only say what is waited for
 (`View::aim`); the press on a planet that ends the wait is the map's

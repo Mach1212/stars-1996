@@ -88,6 +88,13 @@ const ABOUT: u16 = 0x63;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
+/// A list of the main window that a press put away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    Percent,
+    Tile(command::Drop),
+}
+
 pub struct MainWindow {
     menu: MenuBar,
     panes: Panes,
@@ -98,9 +105,9 @@ pub struct MainWindow {
     summary: SummaryPane,
     /// Where a button of the mouse was pressed and is still held.
     held: Option<(Part, Button)>,
-    /// The list of percentages went away for a press that takes the keyboard from nobody. In the
-    /// original it stays, so it drops again when the button goes up.
-    list_stays: bool,
+    /// The list of percentages, or one of the tiles, went away for a press that takes the keyboard
+    /// from nobody. In the original it stays, so it drops again when the button goes up.
+    list_stays: Option<Lost>,
     /// What opened the window above this one.
     asked: Option<Part>,
     /// The same for a dialog that one a report asked for lies on. It answers after that one.
@@ -143,7 +150,7 @@ impl MainWindow {
             map: MapPane::default(),
             summary: SummaryPane::default(),
             held: None,
-            list_stays: false,
+            list_stays: None,
             asked: None,
             below: None,
             chosen: None,
@@ -279,7 +286,7 @@ impl MainWindow {
             return Answer::Nothing;
         };
         let on_bar = input.relative_to(Point::new(0, TOP));
-        let list_gone = self.toolbar.lost_list(on_bar.at);
+        let percent = self.toolbar.lost_list(on_bar.at).then_some(Lost::Percent);
         let answer = self.tell(part, input, world);
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
         if pressed && self.pane(part).took_keyboard() {
@@ -287,15 +294,22 @@ impl MainWindow {
                 self.pane(other).blur();
             }
         } else if pressed {
-            self.list_stays = list_gone;
+            let tile = self.command.takes_lost_list().map(Lost::Tile);
+            self.list_stays = percent.or(tile);
         }
         let released = matches!(input.event, Event::Release(_));
-        match answer {
-            Answer::Nothing if released && std::mem::take(&mut self.list_stays) => {
-                self.asked = Some(Part::Toolbar);
-                self.toolbar.drop_again(&on_bar, world)
+        let stays = self.list_stays.filter(|_| released);
+        match (answer, stays) {
+            (Answer::Nothing, Some(lost)) => {
+                self.list_stays = None;
+                let (part, answer) = match lost {
+                    Lost::Percent => (Part::Toolbar, self.toolbar.drop_again(&on_bar, world)),
+                    Lost::Tile(drop) => (Part::Command, self.command.drop_again(drop, world)),
+                };
+                self.asked = Some(part);
+                answer
             }
-            answer => answer,
+            (answer, _) => answer,
         }
     }
 

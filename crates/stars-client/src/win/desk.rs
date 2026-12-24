@@ -1010,9 +1010,9 @@ impl Desk {
         }
         let open = &self.windows[at];
         let inside = open.inside();
-        let menu = open.window.is_modal() && !open.window.activates();
+        let menu = pressed && !open.window.activates();
         let count = self.windows.len();
-        let goes_on = menu && (pressed || open.window.passes_keys(input));
+        let goes_on = open.window.is_modal() && (menu || open.window.passes_keys(input));
         let main_box = open.window.frame() == Frame::Main
             && open
                 .button(FrameButton::System)

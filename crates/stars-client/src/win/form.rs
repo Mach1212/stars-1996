@@ -457,11 +457,12 @@ impl Form {
         self.left_default = Some(vec![self.index(id)]);
     }
 
-    /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled
-    /// under it, where no key does anything until the mouse moves it.
+    /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled or
+    /// hidden under it, where no key does anything until the mouse moves it.
     #[must_use]
     pub fn hears_keys(&self) -> bool {
-        self.focus.is_none_or(|at| self.controls[at].enabled)
+        let usable = |at: usize| self.controls[at].enabled && self.controls[at].visible;
+        self.focus.is_none_or(usable)
     }
 
     /// The controls that belong together, in their order: from one that starts a group to the next
@@ -489,7 +490,18 @@ impl Form {
         }
     }
 
-    fn close_combos(&mut self) {
+    /// Whether the list that is dropped, or its field, takes a press at a place.
+    #[must_use]
+    pub fn drops_over(&self, at: Point) -> bool {
+        self.controls.iter().any(|control| match &control.kind {
+            Kind::Combo(combo) if combo.open => {
+                control.area.contains(at) || combo.drop(control.area).contains(at)
+            }
+            _ => false,
+        })
+    }
+
+    pub fn close_combos(&mut self) {
         for control in &mut self.controls {
             if let Kind::Combo(combo) = &mut control.kind {
                 combo.close();

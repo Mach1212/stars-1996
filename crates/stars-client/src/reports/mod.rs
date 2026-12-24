@@ -838,13 +838,16 @@ impl Window for ReportWindow {
     fn passes_keys(&self, input: &Input) -> bool {
         let letter = match input.event {
             Event::Key(Pressed::Char(letter)) | Event::Text(letter) => letter,
-            Event::Key(Pressed::Enter | Pressed::Tab | Pressed::PageUp | Pressed::PageDown) => {
+            Event::Key(
+                Pressed::Enter | Pressed::Tab | Pressed::PageUp | Pressed::PageDown | Pressed::Alt,
+            ) => {
                 return false;
             }
             _ => return true,
         };
-        let plain = !input.mods.ctrl && !input.mods.alt;
-        !(plain && letter.is_ascii_alphabetic() && !letter.eq_ignore_ascii_case(&'v'))
+        // With Alt they are for the menus of the window in use, and a report has only the one of its box.
+        let of_the_map = !letter.is_ascii_alphabetic() || letter.eq_ignore_ascii_case(&'v');
+        !input.mods.alt && (input.mods.ctrl || of_the_map)
     }
 
     fn beside_dialogs(&self) -> bool {

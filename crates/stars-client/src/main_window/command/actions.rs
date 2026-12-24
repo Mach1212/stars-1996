@@ -849,6 +849,7 @@ impl CommandPane {
             .drop_area(drop, world)
             .is_some_and(|field| field.contains(at));
         if own || !inside {
+            self.lost_list = (!inside).then_some(drop);
             return Answer::Nothing;
         }
         let input = Input {

@@ -94,11 +94,6 @@ impl Window for Popup {
         Some(Point::new(self.pointer.x - width, self.pointer.y - height))
     }
 
-    /// A note takes nothing from the window it is over, which stays in use.
-    fn activates(&self) -> bool {
-        false
-    }
-
     /// Escape goes on to a dialog under the note, which it closes too.
     fn passes_keys(&self, input: &Input) -> bool {
         self.in_dialog && input.event == Event::Key(Key::Escape)
