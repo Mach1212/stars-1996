@@ -1,6 +1,9 @@
 //! Where the planets and the things in space are, and which of them are at a place.
 
+use stars_core::minefield::Minefield;
 use stars_core::movement::Point;
+use stars_core::packet::Packet;
+use stars_core::wormhole::{MysteryTrader, Wormhole};
 
 use crate::game::Game;
 use crate::view::Object;
@@ -17,7 +20,45 @@ pub fn thing_word(kind: u16, owner: i16, id: u16) -> u16 {
     kind << 13 | (u16::try_from(owner).unwrap_or(0) & 0xf) << 9 | id & 0x1ff
 }
 
+/// Something in space that is neither a planet nor a fleet.
+#[derive(Debug, Clone, Copy)]
+pub enum Thing<'a> {
+    Field(&'a Minefield),
+    /// A packet of minerals, or what is left of ships when it lies still.
+    Packet(&'a Packet),
+    Wormhole(&'a Wormhole),
+    Trader(&'a MysteryTrader),
+}
+
 impl Game {
+    /// A minefield, packet, wormhole or trader by its number with its kind and owner.
+    #[must_use]
+    pub fn thing(&self, word: u16) -> Option<Thing<'_>> {
+        let state = &self.state;
+        let (owner, id) = (i16::try_from(word >> 9 & 0xf).ok()?, word & 0x1ff);
+        match word >> 13 {
+            MINEFIELD => {
+                let mut fields = state.minefields.iter();
+                fields
+                    .find(|f| f.id == id && f.owner == owner)
+                    .map(Thing::Field)
+            }
+            PACKET => {
+                let mut packets = state.packets.iter();
+                packets
+                    .find(|p| p.id == id && p.owner == owner)
+                    .map(Thing::Packet)
+            }
+            WORMHOLE => state
+                .wormholes
+                .iter()
+                .find(|w| w.id == id)
+                .map(Thing::Wormhole),
+            TRADER => state.traders.iter().find(|t| t.id == id).map(Thing::Trader),
+            _ => None,
+        }
+    }
+
     /// Where a planet is, whether the player knows anything of it or not.
     #[must_use]
     pub fn planet_position(&self, id: i16) -> Option<Point> {

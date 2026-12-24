@@ -61,7 +61,7 @@ impl MainWindow {
             command: CommandPane,
             messages: MessagesPane::default(),
             map: MapPane,
-            summary: SummaryPane,
+            summary: SummaryPane::default(),
             held: None,
             asked: None,
         }

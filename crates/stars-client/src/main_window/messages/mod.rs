@@ -613,7 +613,7 @@ fn letter(game: &Game, at: usize) -> String {
 }
 
 /// The people of a race as a list names them: "The" before those that have a name.
-fn the_race(game: &Game, player: usize) -> String {
+pub(super) fn the_race(game: &Game, player: usize) -> String {
     let name = game.race_name(player, true);
     let named = game.state.players.get(player);
     if named.is_some_and(|player| !player.name.is_empty()) {
@@ -623,17 +623,20 @@ fn the_race(game: &Game, player: usize) -> String {
     }
 }
 
-/// A text of the original with each `%d`, `%c` and the like replaced by the next of `values`.
-fn fill(pattern: &str, values: &[&str]) -> String {
+/// A text of the original with each `%d`, `%ld`, `%s` or `%c` replaced by the next of `values`.
+pub(super) fn fill(pattern: &str, values: &[&str]) -> String {
     let mut values = values.iter();
     let mut text = String::new();
-    let mut letters = pattern.chars();
+    let mut letters = pattern.chars().peekable();
     while let Some(letter) = letters.next() {
-        if letter == '%' {
+        if letter != '%' {
+            text.push(letter);
+        } else if letters.next_if_eq(&'%').is_some() {
+            text.push('%');
+        } else {
+            letters.next_if_eq(&'l');
             letters.next();
             text.push_str(values.next().copied().unwrap_or(""));
-        } else {
-            text.push(letter);
         }
     }
     text
