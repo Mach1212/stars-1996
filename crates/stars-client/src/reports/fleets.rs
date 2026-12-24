@@ -1,8 +1,8 @@
 //! The Fleet Summary Report: the player's own fleets.
 
-use stars_core::fleet::{Eta, Fleet, Waypoint};
+use stars_core::fleet::{Arrival, Fleet, Waypoint};
 use stars_core::race::lrt;
-use stars_core::stargate::{gate_leg, GateEnd, GateLeg};
+use stars_core::Planet;
 use stars_formats::{task, XferAction};
 
 use super::columns::{Align, At, Cell, Key, MINERAL_INK, NOTHING, OVER, POOR, SELECTED, WAITING};
@@ -117,46 +117,22 @@ fn place_name(game: &Game, waypoint: &Waypoint, art: &Art) -> String {
     game.place_name(object, art)
 }
 
-/// What a leg through the gates comes to, from what the player knows of its ends.
-fn gate(game: &Game, fleet: &Fleet, from: &Waypoint, to: &Waypoint) -> GateLeg {
-    let end = |waypoint: &Waypoint| {
-        let planet = game
-            .planets()
-            .find(|p| p.position == Some(waypoint.position))?;
-        let current = game.seen.get(&planet.id) == Some(&game.state.turn.unsigned_abs());
-        Some((planet, current))
-    };
-    let (src, dst) = (end(from), end(to));
-    let owner = usize::try_from(fleet.owner).unwrap_or(0);
-    let traveler = game
-        .state
-        .players
-        .get(owner)
-        .is_some_and(|p| p.race.prt() == Some(stars_core::race::Prt::It));
-    let end = |planet, current| GateEnd { planet, current };
-    gate_leg(
-        fleet,
-        game.designs(),
-        traveler,
-        src.map(|(p, c)| end(p, c)),
-        dst.map(|(p, c)| end(p, c)),
-    )
-}
-
 /// When the fleet reaches its next waypoint, as the report writes it, and in what ink.
 pub fn eta(game: &Game, fleet: &Fleet, art: &Art) -> (String, Color) {
     if stays(fleet) {
         return (NOTHING.to_string(), TEXT);
     }
-    let (text, ink) = match fleet.eta(1, |from, to| gate(game, fleet, from, to)) {
-        Eta::Years(years) => (
+    let now = game.state.turn.unsigned_abs();
+    let known_empty = |planet: &Planet| game.seen.get(&planet.id) == Some(&now);
+    let (text, ink) = match game.state.arrival(fleet, 1, &known_empty) {
+        Arrival::Years(years) => (
             art.string(YEARS).replacen("%d", &years.to_string(), 1),
             TEXT,
         ),
-        Eta::Never => (art.string(NEVER).to_string(), OVER),
-        Eta::Danger => (art.string(DANGER).to_string(), POOR),
-        Eta::Unload => (art.string(UNLOAD).to_string(), POOR),
-        Eta::Uncertain => (art.string(UNCERTAIN).to_string(), POOR),
+        Arrival::Never => (art.string(NEVER).to_string(), OVER),
+        Arrival::Danger => (art.string(DANGER).to_string(), POOR),
+        Arrival::Unload => (art.string(UNLOAD).to_string(), POOR),
+        Arrival::Uncertain => (art.string(UNCERTAIN).to_string(), POOR),
     };
     let ink = if fuel_short(game, fleet) { OVER } else { ink };
     (text, ink)

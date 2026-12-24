@@ -3,8 +3,12 @@
 use std::collections::BTreeMap;
 
 use crate::art::Art;
+use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
 use crate::gfx::{Point, Size};
+use crate::guide::Guide;
+use crate::online::Online;
+use crate::tutorial::Tutorial;
 use crate::view::View;
 
 /// A game that is open, and what the player looks at in it.
@@ -13,6 +17,17 @@ pub struct Session {
     pub name: String,
     pub game: Game,
     pub view: View,
+    pub origin: Origin,
+}
+
+/// Where a turn came from, and where its orders go.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Origin {
+    /// The player's own files.
+    #[default]
+    Files,
+    /// A game on the server, in this year since 2400.
+    Server { game: String, year: u16 },
 }
 
 /// Something only the browser can do.
@@ -24,27 +39,59 @@ pub enum Wish {
         kind: &'static str,
         bytes: Vec<u8>,
     },
+    SignIn,
+    SignOut,
+    ManageAccount,
+    /// Opens an address in a new tab.
+    Visit(String),
+    /// Puts a text on the clipboard.
+    Copy(String),
+    /// The same with an address of this server, by its path.
+    CopyLink(String),
 }
 
 /// What the player chose and wants to find again, as `STARS.INI` keeps it: texts by their names.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Settings(pub BTreeMap<String, String>);
+pub struct Settings {
+    pub values: BTreeMap<String, String>,
+    changed: bool,
+}
 
 impl Settings {
     #[must_use]
     pub fn get<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
-        self.0.get(name)?.parse().ok()
+        self.values.get(name)?.parse().ok()
     }
 
     pub fn set(&mut self, name: &str, value: impl ToString) {
-        self.0.insert(name.to_string(), value.to_string());
+        let value = value.to_string();
+        if self.values.get(name) != Some(&value) {
+            self.values.insert(name.to_string(), value);
+            self.changed = true;
+        }
+    }
+
+    /// Whether anything was set since this was last asked, for whoever keeps the settings.
+    pub fn changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Where a window was left, kept as `x,y`.
+    #[must_use]
+    pub fn place(&self, name: &str) -> Option<Point> {
+        let (x, y) = self.values.get(name)?.split_once(',')?;
+        Some(Point::new(x.parse().ok()?, y.parse().ok()?))
+    }
+
+    pub fn set_place(&mut self, name: &str, at: Point) {
+        self.set(name, format!("{},{}", at.x, at.y));
     }
 
     /// Where a window was left, and how big, as `STARS.INI` writes a window: a letter and the four
     /// corners in four characters each.
     #[must_use]
     pub fn window(&self, name: &str) -> Option<(Point, Size)> {
-        let text = self.0.get(name)?;
+        let text = self.values.get(name)?;
         if text.len() != 17 {
             return None;
         }
@@ -68,9 +115,19 @@ pub struct World {
     pub art: Art,
     pub session: Option<Session>,
     pub settings: Settings,
+    /// The folder the game's files are in.
+    pub files: Box<dyn Files>,
     pub wishes: Vec<Wish>,
+    pub online: Online,
+    /// The Player's Guide: what its window shows, so that a Help button finds the window that is open.
+    pub guide: Guide,
+    /// The report that is open, so that F3 goes on to the next one from anywhere.
+    pub report: Option<crate::reports::Kind>,
+    pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
+    /// Tells the dice of one visit from those of the next, as the clock may start anew.
+    pub chance: u32,
 }
 
 impl World {
@@ -80,14 +137,26 @@ impl World {
             art,
             session: None,
             settings: Settings::default(),
+            files: Box::new(MemoryFiles::new()),
             wishes: Vec::new(),
+            online: Online::default(),
+            guide: Guide::default(),
+            report: None,
+            tutorial: Tutorial::default(),
             now: 0.0,
+            chance: 0,
         }
     }
 
     pub fn start(&mut self, name: String, game: Game) {
-        let view = View::new(&game);
-        self.session = Some(Session { name, game, view });
+        let mut view = View::new(&game);
+        view.recall(&self.settings);
+        self.session = Some(Session {
+            name,
+            game,
+            view,
+            origin: Origin::default(),
+        });
     }
 
     /// A text of the original by its number.

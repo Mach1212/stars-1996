@@ -502,13 +502,10 @@ impl CargoTransfer {
     #[must_use]
     pub fn decode(data: &[u8], record_type: LogRecordType) -> Option<Self> {
         let (mask_u16, width) = Self::params(record_type)?;
-        if data.len() < 5 {
+        if data.len() < if mask_u16 { 7 } else { 6 } {
             return None;
         }
         let (mask, quantity_start) = if mask_u16 {
-            if data.len() < 7 {
-                return None;
-            }
             (u16::from_le_bytes([data[5], data[6]]), 7usize)
         } else {
             (u16::from(data[5]), 6usize)

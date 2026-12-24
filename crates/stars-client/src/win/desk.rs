@@ -1,6 +1,6 @@
 //! The windows on the screen, one above the other.
 
-use super::look::{raise, without_mark, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
+use super::look::{raise, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
 use crate::world::World;
@@ -10,6 +10,8 @@ use crate::world::World;
 pub enum Frame {
     /// Nothing: a pop-up, or what fills the screen.
     Bare,
+    /// A bar with its title along the top of the screen, which the window fills.
+    Main,
     Dialog,
     /// A frame to change the size with, and buttons to make it as large as it gets.
     Sizable,
@@ -24,6 +26,8 @@ pub enum Reply {
     No,
     Text(String),
     Number(i32),
+    /// The bytes of a file.
+    File(Vec<u8>),
 }
 
 /// What comes of something the player did in a window.
@@ -55,6 +59,11 @@ pub trait Window {
         true
     }
 
+    /// Whether the window it was opened from looks inactive then. Only menus and lists leave it as it is.
+    fn activates(&self) -> bool {
+        true
+    }
+
     /// The smallest its frame may be made.
     fn least(&self) -> Size {
         Size::new(120, 80)
@@ -64,6 +73,12 @@ pub trait Window {
     /// before.
     fn only_one(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
+    /// original's menu work over its reports.
+    fn passes_keys(&self) -> bool {
+        false
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World);
@@ -91,9 +106,10 @@ const TITLE: i32 = 18;
 
 impl Frame {
     /// How much it adds at the left and right, at the top, and below.
-    const fn margins(self) -> (i32, i32, i32) {
+    #[must_use]
+    pub const fn margins(self) -> (i32, i32, i32) {
         match self {
-            Self::Bare => (0, 0, 0),
+            Self::Bare | Self::Main => (0, 0, 0),
             Self::Dialog => (5, TITLE + 6, 5),
             Self::Sizable => (4, TITLE + 5, 4),
         }
@@ -130,6 +146,8 @@ enum FrameButton {
 pub struct Desk {
     windows: Vec<Open>,
     held: Option<Held>,
+    /// Whether the lowest one was pressed last, and not those that lie on it.
+    lowest_used: bool,
 }
 
 impl Open {
@@ -165,7 +183,7 @@ impl Open {
         let title = self.title();
         let (left, right) = (title.left, title.right);
         match (button, self.window.frame()) {
-            (_, Frame::Bare) => None,
+            (_, Frame::Bare | Frame::Main) => None,
             (FrameButton::System, Frame::Dialog) => {
                 Some(Rect::at(left + 1, title.top, TITLE, TITLE))
             }
@@ -185,6 +203,7 @@ impl Open {
         let (area, inside, title) = (self.area(), self.inside(), self.title());
         match self.window.frame() {
             Frame::Bare => return,
+            Frame::Main => return main_title(canvas, &self.window.title(world), active),
             Frame::Dialog => {
                 canvas.fill(area, bar);
                 canvas.frame(area, TEXT);
@@ -249,7 +268,7 @@ impl Open {
                 }
             }
         }
-        let text = without_mark(&self.window.title(world));
+        let text = self.window.title(world);
         canvas.clipped(writing, |canvas| {
             canvas.text_in(writing, &text, Font::System, TEXT);
         });
@@ -305,7 +324,29 @@ impl Desk {
             corner.y.min(SCREEN.height - area.height()).max(0),
         );
         self.held = None;
+        self.lowest_used &= open.window.is_modal();
         self.windows.push(open);
+    }
+
+    /// The window whose title shows that it is in use.
+    fn active(&self) -> usize {
+        let mut above = self.windows.iter().skip(1);
+        let covered = above.any(|open| open.window.activates() && open.window.is_modal());
+        if self.lowest_used && !covered {
+            return 0;
+        }
+        let last = self
+            .windows
+            .iter()
+            .rposition(|open| open.window.activates());
+        last.unwrap_or(0)
+    }
+
+    /// The window that the keyboard belongs to.
+    fn listening(&self) -> Option<usize> {
+        let top = self.windows.len().checked_sub(1)?;
+        let modal = self.windows[top].window.is_modal();
+        Some(if modal { top } else { self.active() })
     }
 
     #[must_use]
@@ -326,9 +367,10 @@ impl Desk {
 
     pub fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         let top = self.windows.len().saturating_sub(1);
+        let active = self.active();
         for (i, open) in self.windows.iter_mut().enumerate() {
             let held = self.held.filter(|_| i == top);
-            open.draw_frame(canvas, world, i == top, held);
+            open.draw_frame(canvas, world, i == active, held);
             canvas.within(open.inside(), |canvas| open.window.draw(canvas, world));
         }
     }
@@ -356,21 +398,29 @@ impl Desk {
             self.go_on(held, input, world);
             return;
         }
-        let Some(top) = self.windows.len().checked_sub(1) else {
+        if input.event == Event::Tick {
+            self.tick(input, world);
+            return;
+        }
+        let (Some(top), Some(mut at)) = (self.windows.len().checked_sub(1), self.listening())
+        else {
             return;
         };
         let pointed = matches!(
             input.event,
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
         );
-        let mut at = top;
+        let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
         if pointed && !self.windows[top].window.is_modal() {
             let over = |open: &Open| open.area().contains(input.at);
             at = self.windows.iter().rposition(over).unwrap_or(top);
+            if pressed {
+                self.lowest_used = at == 0;
+            }
         }
-        let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
         // What fills the screen stays below the windows that lie on it.
-        let sits_below = self.windows[at].window.frame() == Frame::Bare;
+        let frame = self.windows[at].window.frame();
+        let sits_below = matches!(frame, Frame::Bare | Frame::Main);
         if pressed && at != top && !sits_below {
             let raised = self.windows.remove(at);
             self.windows.push(raised);
@@ -382,17 +432,28 @@ impl Desk {
             if pressed {
                 self.held = Some(Held::Inside);
             }
-            // A key a window has no use for goes on down to the ones it lies on.
             let key = matches!(input.event, Event::Key(_) | Event::Text(_));
             let mut at = at;
             while !self.tell(at, input, world) && key && at > 0 {
-                if self.windows[at].window.is_modal() {
+                let open = &self.windows[at].window;
+                if open.is_modal() || !open.passes_keys() {
                     break;
                 }
                 at -= 1;
             }
         } else if input.pressed() {
             self.press_frame(at, input, world);
+        }
+    }
+
+    /// Tells all windows that time goes by, down to one that keeps the player from those below.
+    fn tick(&mut self, input: &Input, world: &mut World) {
+        for at in (0..self.windows.len()).rev() {
+            let (count, modal) = (self.windows.len(), self.windows[at].window.is_modal());
+            self.tell(at, input, world);
+            if modal || self.windows.len() != count {
+                return;
+            }
         }
     }
 
@@ -473,13 +534,7 @@ impl Desk {
         let open = &mut self.windows[at];
         match held {
             Held::Inside => {
-                let bare = |open: &Open| open.window.frame() == Frame::Bare;
-                let at = if self.windows[at].window.is_modal() || at == 0 {
-                    at
-                } else {
-                    let over = |open: &Open| open.area().contains(input.at) || bare(open);
-                    self.windows.iter().rposition(over).unwrap_or(at)
-                };
+                let at = self.listening().unwrap_or(at);
                 self.tell(at, input, world);
             }
             Held::Title(from) => {
@@ -591,7 +646,7 @@ impl Open {
 }
 
 /// The bar of a window that fills the screen, with its title and the buttons beside it.
-pub fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
+fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
     let bar = Rect::at(0, 0, SCREEN.width, TITLE);
     canvas.fill(bar, if active { ACTIVE } else { HILITE });
     canvas.fill(Rect::at(0, TITLE, SCREEN.width, 1), TEXT);
@@ -616,4 +671,99 @@ pub fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
     }
     let writing = Rect::new(TITLE + 1, 0, smaller.left - 1, TITLE);
     canvas.text_in(writing, text, Font::System, TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use stars_formats::resources::pack::Pack;
+
+    use super::*;
+    use crate::art::Art;
+    use crate::input::Mods;
+
+    /// Writes down what it is told.
+    struct Note {
+        name: &'static str,
+        modal: bool,
+        heard: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Window for Note {
+        fn frame(&self) -> Frame {
+            if self.name == "main" {
+                Frame::Main
+            } else {
+                Frame::Dialog
+            }
+        }
+
+        fn title(&self, _world: &World) -> String {
+            self.name.to_string()
+        }
+
+        fn size(&self) -> Size {
+            if self.name == "main" {
+                SCREEN
+            } else {
+                Size::new(200, 100)
+            }
+        }
+
+        fn is_modal(&self) -> bool {
+            self.modal
+        }
+
+        fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
+
+        fn handle(&mut self, _input: &Input, _world: &mut World) -> Answer {
+            self.heard.borrow_mut().push(self.name);
+            Answer::Nothing
+        }
+    }
+
+    #[test]
+    fn the_window_pressed_last_gets_the_keys_and_all_get_the_time() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let open = |desk: &mut Desk, world: &World, name, modal| {
+            let heard = Rc::clone(&heard);
+            desk.open(Box::new(Note { name, modal, heard }), world);
+        };
+        let tell = |desk: &mut Desk, world: &mut World, event, at| {
+            heard.borrow_mut().clear();
+            let input = Input {
+                event,
+                at,
+                screen: at,
+                mods: Mods::default(),
+                now: 0.0,
+            };
+            desk.handle(&input, world);
+            heard.borrow().join(" ")
+        };
+        let (corner, middle) = (Point::new(5, 300), Point::new(512, 384));
+        let key = Event::Key(Key::F(4));
+        open(&mut desk, &world, "main", false);
+        open(&mut desk, &world, "tutor", false);
+        assert_eq!(tell(&mut desk, &mut world, key, corner), "tutor");
+        assert_eq!(
+            tell(&mut desk, &mut world, Event::Tick, corner),
+            "tutor main"
+        );
+        tell(&mut desk, &mut world, Event::Press(Button::Left), corner);
+        tell(&mut desk, &mut world, Event::Release(Button::Left), corner);
+        assert_eq!(tell(&mut desk, &mut world, key, corner), "main");
+        assert_eq!(desk.active(), 0);
+        open(&mut desk, &world, "dialog", true);
+        assert_eq!(desk.active(), 2);
+        assert_eq!(tell(&mut desk, &mut world, Event::Tick, corner), "dialog");
+        desk.keep(2);
+        assert_eq!(desk.active(), 0, "back to where the dialog came from");
+        tell(&mut desk, &mut world, Event::Press(Button::Left), middle);
+        assert_eq!(desk.active(), 1);
+    }
 }

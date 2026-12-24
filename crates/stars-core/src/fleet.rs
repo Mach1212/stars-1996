@@ -96,20 +96,6 @@ pub struct Waypoint {
     pub task_data: Vec<u8>,
 }
 
-/// When a fleet gets to a waypoint, or why it does not: see [`Fleet::eta`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Eta {
-    Years(i32),
-    /// Warp 0, or gates it cannot use.
-    Never,
-    /// A jump that would damage some of its ships.
-    Danger,
-    /// A jump it has to empty its hold for.
-    Unload,
-    /// A jump to another's gate.
-    Uncertain,
-}
-
 /// Which way a fleet was flying, and how fast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Heading {
@@ -339,44 +325,6 @@ impl Fleet {
         (next.warp > 0).then_some((next.position, next.warp))
     }
 
-    /// How long the way to waypoint `waypoint` takes, as the screens foretell it (`CchGetETA`):
-    /// a leg at warp `w` covers `w²` light years a year, rounded up to whole years, and a leg
-    /// through the gates is what `gate` says of its two ends.
-    #[must_use]
-    pub fn eta(
-        &self,
-        waypoint: usize,
-        gate: impl Fn(&Waypoint, &Waypoint) -> crate::stargate::GateLeg,
-    ) -> Eta {
-        use crate::stargate::GateLeg;
-        let mut years = 0;
-        for legs in self.waypoints.windows(2).take(waypoint) {
-            let (from, to) = (&legs[0], &legs[1]);
-            #[allow(clippy::cast_possible_truncation)]
-            let distance = crate::movement::distance(from.position, to.position) as i32;
-            let speed = if to.warp < crate::stargate::WARP {
-                i32::from(to.warp).pow(2)
-            } else {
-                match gate(from, to) {
-                    GateLeg::Never => return Eta::Never,
-                    GateLeg::Uncertain => return Eta::Uncertain,
-                    GateLeg::Jump { danger: true, .. } => return Eta::Danger,
-                    GateLeg::Jump { unload: true, .. } => return Eta::Unload,
-                    GateLeg::Jump { .. } => 8000,
-                }
-            };
-            if speed == 0 {
-                return Eta::Never;
-            }
-            years += if speed >= distance {
-                1
-            } else {
-                (distance + speed - 1) / speed
-            };
-        }
-        Eta::Years(years)
-    }
-
     /// Fuel the fleet burns covering `distance` light years at `warp`.
     ///
     /// Source: `EstFuelUse` (`1050:9fe4`). The subtlety is the cargo: it is
@@ -458,6 +406,58 @@ impl Fleet {
         }
     }
 
+    /// What the fleet's ramscoops gather for each light year flown at `warp`
+    /// (`LCalcFuelGainFromRamScoops`, `1038:56b8`).
+    ///
+    /// Per ship whose engine burns nothing at this warp: the engine count,
+    /// plus twice it when the next warp is free too, three times for the one
+    /// after and four for the one after that — the more headroom the scoop
+    /// has, the more it gathers. Nothing above warp 8.
+    #[must_use]
+    pub fn ramscoop_rate(&self, designs: &[ShipDesign], warp: u8) -> i64 {
+        if warp > 8 {
+            return 0;
+        }
+        let mut per_ly: i64 = 0;
+        for stack in self.stacks.iter().filter(|s| s.count > 0) {
+            let Some(design) = designs.get(usize::from(stack.design)) else {
+                continue;
+            };
+            let Some(slot) = design
+                .slots
+                .iter()
+                .find(|s| s.is(crate::components::slot::ENGINE))
+            else {
+                continue;
+            };
+            let Some(engine) = crate::components::ENGINES.get(usize::from(slot.item)) else {
+                continue;
+            };
+            let free = |w: u8| {
+                engine
+                    .fuel_used
+                    .get(usize::from(w))
+                    .is_some_and(|f| *f == 0)
+            };
+            let engines = i64::from(slot.count);
+            let mut share = 0i64;
+            if free(warp) {
+                share += engines;
+                if free(warp + 1) {
+                    share += engines * 2;
+                    if free(warp + 2) {
+                        share += engines * 3;
+                        if warp < 8 && free(warp + 3) {
+                            share += engines * 4;
+                        }
+                    }
+                }
+            }
+            per_ly += share * i64::from(stack.count);
+        }
+        per_ly
+    }
+
     /// Whether any ship in the fleet carries a weapon.
     #[must_use]
     pub fn is_armed(&self, designs: &[ShipDesign]) -> bool {
@@ -527,7 +527,139 @@ pub fn primary_design(fleet: &Fleet, designs: &[crate::design::ShipDesign]) -> O
     best.map(|design| Primary { design, distinct })
 }
 
+/// What a player is told of the time a fleet takes to a waypoint (`CchGetETA`,
+/// `1038:8a4e`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrival {
+    /// After so many years.
+    Years(i32),
+    /// A leg is flown at warp 0, or by a stargate that is not there.
+    Never,
+    /// A stargate on the way would damage the ships.
+    Danger,
+    /// A stargate on the way takes no cargo.
+    Unload,
+    /// A stargate on the way is somebody else's, or cannot be seen.
+    Uncertain,
+}
+
 impl crate::GameState {
+    /// The designs of a fleet's owner.
+    fn designs_of(&self, fleet: &Fleet) -> &[ShipDesign] {
+        let owner = usize::try_from(fleet.owner).ok();
+        let designs = owner.and_then(|owner| self.designs.get(owner));
+        designs.map_or(&[], Vec::as_slice)
+    }
+
+    /// The most fuel a fleet has used at any moment on its way to one of its
+    /// waypoints (`LFuelUseToWaypoint`, `1038:5d4a`), which is what it needs in
+    /// its tanks to get there. It fills up at its owner's starbases that have a
+    /// dock, a leg of several years is paid year by year, and what ramscoops
+    /// and fuel transports make in the years between is taken off.
+    #[must_use]
+    pub fn fuel_to_waypoint(&self, fleet: &Fleet, waypoint: usize) -> i32 {
+        let designs = self.designs_of(fleet);
+        let owner = usize::try_from(fleet.owner).ok();
+        let race = owner
+            .and_then(|owner| self.players.get(owner))
+            .map(|p| &p.race);
+        let efficient = race.is_some_and(|race| race.has_lrt(crate::race::lrt::IFE));
+        let transports: i32 = fleet
+            .stacks
+            .iter()
+            .filter(|s| {
+                let design = designs.get(usize::from(s.design));
+                design.is_some_and(ShipDesign::is_fuel_transport)
+            })
+            .map(|s| s.count * 200)
+            .sum();
+        let (mut most, mut used) = (0i64, 0i64);
+        for leg in fleet.waypoints.windows(2).take(waypoint) {
+            let (from, to) = (&leg[0], &leg[1]);
+            let warp = i32::from(to.warp);
+            let use_over =
+                |distance: i32| i64::from(fleet.fuel_use(designs, to.warp, distance, efficient));
+            let mut fuel = 0;
+            if (1..=10).contains(&warp) {
+                let apart = crate::movement::distance(from.position, to.position);
+                #[allow(clippy::cast_possible_truncation)]
+                let (whole, flown) = ((apart + 0.99999) as i32, (apart + 0.9999) as i32);
+                #[allow(clippy::cast_possible_truncation)]
+                let years = ((apart + 0.99999) / f64::from(warp * warp) + 0.9999) as i32;
+                fuel = use_over(flown);
+                if years > 1 {
+                    let a_year = use_over(warp * warp);
+                    let by_years =
+                        a_year * i64::from(years - 1) + use_over(whole - warp * warp * (years - 1));
+                    fuel = fuel.max(by_years);
+                    let made = fleet.ramscoop_rate(designs, to.warp) * i64::from(warp * warp)
+                        + i64::from(transports);
+                    if made > 0 && a_year <= made {
+                        fuel = a_year;
+                    } else if made > 0 {
+                        fuel = fuel.min((a_year - made) * i64::from(years - 1) + a_year);
+                    }
+                }
+            }
+            used += fuel;
+            most = most.max(used);
+            let planet = (to.target_class == grobj::PLANET)
+                .then_some(to.target)
+                .flatten()
+                .and_then(|id| self.planets.iter().find(|p| u16::try_from(p.id) == Ok(id)));
+            let dock = planet
+                .filter(|p| p.owner == Some(fleet.owner))
+                .and_then(|p| {
+                    let hull = crate::production::starbase_hull(p, designs)?;
+                    crate::components::hull(hull)
+                });
+            if dock.is_some_and(|hull| hull.cargo_max != 0) {
+                used = 0;
+            }
+        }
+        i32::try_from(most).unwrap_or(i32::MAX)
+    }
+
+    /// How long a fleet takes to one of its waypoints. `known_empty` says of a
+    /// planet nobody owns whether the player has seen that this year, which
+    /// rules a stargate out there.
+    #[must_use]
+    pub fn arrival(
+        &self,
+        fleet: &Fleet,
+        waypoint: usize,
+        known_empty: &dyn Fn(&crate::Planet) -> bool,
+    ) -> Arrival {
+        use crate::stargate::{gate_leg, GateLeg};
+        let mut years = 0;
+        for leg in fleet.waypoints.windows(2).take(waypoint) {
+            let (from, to) = (leg[0].position, leg[1].position);
+            #[allow(clippy::cast_possible_truncation)]
+            let apart = crate::movement::distance(from, to) as i32;
+            let warp = i32::from(leg[1].warp);
+            let a_year = if warp <= 10 {
+                warp * warp
+            } else {
+                match gate_leg(self, fleet, from, to, known_empty) {
+                    GateLeg::Never => 0,
+                    GateLeg::Safe => 8000,
+                    GateLeg::Danger => return Arrival::Danger,
+                    GateLeg::Unload => return Arrival::Unload,
+                    GateLeg::Uncertain => return Arrival::Uncertain,
+                }
+            };
+            if a_year == 0 {
+                return Arrival::Never;
+            }
+            years += if a_year >= apart {
+                1
+            } else {
+                (apart + a_year - 1) / a_year
+            };
+        }
+        Arrival::Years(years)
+    }
+
     /// How a message names a fleet that is about to be gone.
     pub(crate) fn fleet_name_word(&self, index: usize) -> i16 {
         let fleet = &self.fleets[index];

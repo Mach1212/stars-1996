@@ -1,5 +1,7 @@
 //! Pictures.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::{Color, Rect, Size};
 
 /// A picture, four bytes a pixel: red, green, blue and how much of it covers what is below.
@@ -7,14 +9,38 @@ use super::{Color, Rect, Size};
 pub struct Image {
     pub size: Size,
     pixels: Vec<[u8; 4]>,
+    id: Id,
 }
+
+/// Tells pictures apart without looking at them. It does not count when two are compared.
+#[derive(Debug, Clone, Copy)]
+struct Id(u64);
+
+impl Id {
+    fn new() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for Id {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Id {}
 
 impl Image {
     /// `None` when there are not as many pixels as the size says.
     #[must_use]
     pub fn new(size: Size, pixels: Vec<[u8; 4]>) -> Option<Self> {
         let count = usize::try_from(size.width).ok()? * usize::try_from(size.height).ok()?;
-        (count == pixels.len()).then_some(Self { size, pixels })
+        (count == pixels.len()).then(|| Self {
+            size,
+            pixels,
+            id: Id::new(),
+        })
     }
 
     #[must_use]
@@ -30,7 +56,13 @@ impl Image {
                 pixel[3] = 0;
             }
         }
+        self.id = Id::new();
         self
+    }
+
+    #[must_use]
+    pub(super) const fn id(&self) -> u64 {
+        self.id.0
     }
 
     #[allow(clippy::cast_sign_loss)]

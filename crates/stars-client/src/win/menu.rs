@@ -90,17 +90,8 @@ impl Menu {
         let labels = self.items.iter().map(|item| width(item.label()));
         let shortcuts = self.items.iter().map(|item| width(item.shortcut()));
         let shortcuts = shortcuts.max().unwrap_or(0);
-        let opens = self
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::Menu { .. }));
-        // Shortcuts have a gap before them; without any, a menu that opens others leaves room
-        // for their arrows.
-        let gap = match (shortcuts > 0, opens) {
-            (true, _) => 8,
-            (false, true) => 11,
-            (false, false) => 0,
-        };
+        // Only a menu that names keys leaves room between the two columns.
+        let gap = if shortcuts > 0 { 8 } else { 0 };
         let left = INDENT + labels.max().unwrap_or(0) + gap;
         (left, left + shortcuts)
     }
@@ -143,12 +134,12 @@ impl Menu {
                 _ => (true, false),
             };
             let color = if enabled { TEXT } else { SHADOW };
-            let at = Point::new(area.left + INDENT, place.top + 1);
+            let at = Point::new(area.left + INDENT, place.top);
             marked_text(canvas, at, item.label(), Font::System, color);
             canvas.text(shortcuts, at.y, item.shortcut(), Font::System, color);
             if checked {
-                let (x, y) = (area.left + 5, place.top + 4);
-                let tick = [(0, 5), (2, 5), (4, 8), (8, 0), (9, 0), (5, 11), (3, 11)];
+                let (x, y) = (area.left + 5, place.top + 3);
+                let tick = [(0, 5), (1, 5), (3, 8), (7, 0), (8, 1), (4, 9), (3, 9)];
                 let tick = tick.map(|(dx, dy)| Point::new(x + dx, y + dy));
                 canvas.fill_polygon(&tick, color);
             }
@@ -173,6 +164,17 @@ impl Menu {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
+            let on_line = own.is_some_and(|(i, _)| self.selected == Some(i));
+            let below = self.child.as_ref().is_some_and(|c| c.contains(input.at));
+            let by_mouse = !matches!(input.event, Event::Key(_));
+            if on_line && !below && by_mouse {
+                // Letting the mouse go on the line a menu hangs from goes to that menu's first line.
+                let child = self.child.as_mut().filter(|child| child.selected.is_none());
+                if let Some(child) = child.filter(|_| matches!(input.event, Event::Release(_))) {
+                    child.key(Key::Down);
+                }
+                return Outcome::Open;
+            }
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
                 // A button on the line that opened the child leaves it open.
@@ -231,7 +233,7 @@ impl Menu {
                 .find(|(at, _)| *at == i)
                 .map(|(_, place)| place);
             let place = place.unwrap_or_default();
-            let corner = Point::new(self.area().right - 3, place.top - 1);
+            let corner = Point::new(self.area().right - 8, place.top - 1);
             let mut child = Self::open(items.clone(), corner);
             // Where there is no room at the right, the child opens at the left instead.
             let width = child.area().width();
@@ -332,7 +334,7 @@ impl MenuBar {
             if self.open.as_ref().is_some_and(|(open, _)| *open == i) {
                 canvas.fill(place, ACTIVE);
             }
-            let at = Point::new(place.left + TITLE_MARGIN, top + 1);
+            let at = Point::new(place.left + TITLE_MARGIN, top);
             marked_text(canvas, at, &self.menus[i].0, Font::System, TEXT);
         }
     }

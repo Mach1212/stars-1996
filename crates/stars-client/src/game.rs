@@ -7,9 +7,9 @@ use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
-    battle_records_in_with, order_log, ActionLayout, BattleRecord, CargoTransfer, DesignRecord,
-    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
-    Result, StarsFile, Universe,
+    battle_records_in_with, order_log, ActionLayout, BattleRecord, DesignRecord, FileHeader,
+    FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage, Result,
+    StarsFile, Universe,
 };
 
 /// The files of a player's turn.
@@ -45,6 +45,7 @@ pub struct Game {
     /// Whether there are orders that are not in a file yet.
     pub changed: bool,
     pub submitted: bool,
+    history: StarsFile,
 }
 
 impl Game {
@@ -67,7 +68,10 @@ impl Game {
         let layout = ActionLayout::for_version(header.version_major, header.version_minor);
         let battles = battle_records_in_with(turn.segment_blocks(turn.latest_segment()), layout);
         let planets = state.planets.iter().chain(&state.known_planets);
+        let old = files.history.map(StarsFile::decode).transpose()?;
+        let history = stars_core::history::build(&universe, &turn, old.as_ref(), None)?;
         let mut game = Self {
+            history: StarsFile::decode(&history)?,
             me: usize::from(header.player),
             seen: planets.map(|p| (p.id, now)).collect(),
             designs_seen: BTreeMap::new(),
@@ -81,24 +85,16 @@ impl Game {
             changed: false,
             submitted: false,
         };
-        let history = files.history.map(StarsFile::decode).transpose()?;
-        let mut seen = Vec::new();
-        if let Some(history) = &history {
-            seen = game.recall(&mut state, history);
-        }
-        let told: Vec<_> = history.iter().chain([&turn]).collect();
+        game.recall(&mut state);
         name_players(
             &mut state,
             usize::try_from(game.info.players).unwrap_or(0),
-            &told,
+            &[&game.history, &turn],
         );
         state.read_scores(&turn);
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
-        for (owner, slot, record) in seen.into_iter().chain(report.designs_seen) {
-            game.see_design(owner, slot, record);
-        }
         if let Some(orders) = files.orders {
             let orders = StarsFile::decode(orders)?;
             let of = &orders.latest_segment().header;
@@ -110,15 +106,15 @@ impl Game {
         Ok(game)
     }
 
-    /// Adds what the player knew before this turn, and gives back the designs of others it only
-    /// saw from afar.
-    fn recall(
-        &mut self,
-        state: &mut GameState,
-        history: &StarsFile,
-    ) -> Vec<(usize, usize, DesignRecord)> {
+    /// Adds what the player knew before this turn.
+    fn recall(&mut self, state: &mut GameState) {
+        let history = &self.history;
         let (old, report) = GameState::from_file(history);
         state.read_scores(history);
+        for (owner, slot, record) in report.designs_seen {
+            self.designs_seen.insert((owner, slot), record);
+        }
+        // Others' designs once seen inside stay known inside.
         for (owner, designs) in old
             .designs
             .iter()
@@ -126,23 +122,20 @@ impl Game {
             .filter(|(o, _)| *o != self.me)
         {
             for (slot, design) in designs.iter().enumerate().filter(|(_, d)| d.hull_id >= 0) {
-                let known = state.designs.get(owner).and_then(|d| d.get(slot));
-                if known.is_some_and(|d| d.hull_id >= 0) {
-                    continue;
-                }
                 if state.designs.len() <= owner {
                     state.designs.resize_with(owner + 1, Vec::new);
                 }
-                if state.designs[owner].len() <= slot {
-                    state.designs[owner].resize_with(slot + 1, ShipDesign::none);
+                let known = &mut state.designs[owner];
+                if known.len() <= slot {
+                    known.resize_with(slot + 1, ShipDesign::none);
                 }
-                state.designs[owner][slot] = design.clone();
+                if known[slot].hull_id < 0 {
+                    known[slot] = design.clone();
+                }
             }
         }
-        if let Some(player) = old.players.get(self.me) {
-            if let Some(me) = state.players.get_mut(self.me) {
-                me.message_filter = player.message_filter;
-            }
+        if let Some(me) = state.players.get_mut(self.me) {
+            me.message_filter = stars_formats::message_filter(history).unwrap_or_default();
         }
         let blocks = history.segment_blocks(history.latest_segment());
         for record in stars_formats::planet_records_in(blocks) {
@@ -161,6 +154,7 @@ impl Game {
                     newer.env = planet.env;
                     newer.env_orig = planet.env_orig;
                     newer.min_conc = planet.min_conc;
+                    newer.surface_min = planet.surface_min;
                 }
             } else if state.planets.iter().all(|p| p.id != planet.id) {
                 let last = record.trailing.first_chunk::<2>();
@@ -169,26 +163,27 @@ impl Game {
                 state.known_planets.push(planet);
             }
         }
-        report.designs_seen
     }
 
-    /// Keeps what a record says of another's design: a full design known already stays unless the
-    /// record shows the slot holds another design now.
-    fn see_design(&mut self, owner: usize, slot: usize, record: DesignRecord) {
-        let full = self
-            .state
-            .designs
-            .get_mut(owner)
-            .and_then(|d| d.get_mut(slot))
-            .filter(|d| d.hull_id >= 0);
-        if let Some(full) = full {
-            let same = full.hull_id == i16::from(record.hull_id) && full.picture == record.pic;
-            if same && !record.full_design {
-                return;
+    /// Save the player's observations and current filter, without AI memory.
+    ///
+    /// # Errors
+    /// If a record cannot be encoded.
+    pub fn history_file(&self) -> Result<Vec<u8>> {
+        let segment = self.history.latest_segment();
+        let mut body: Vec<_> = self
+            .history
+            .segment_blocks(segment)
+            .iter()
+            .filter(|b| !matches!(b.type_id, 0 | 8))
+            .cloned()
+            .collect();
+        for block in &mut body {
+            if block.type_id == stars_formats::MESSAGE_FILTER_BLOCK {
+                block.data = self.player().message_filter.history_bytes();
             }
-            *full = ShipDesign::none();
         }
-        self.designs_seen.insert((owner, slot), record);
+        StarsFile::build(&segment.header, &body, Vec::new())
     }
 
     /// Takes up the orders given before the turn was put away.
@@ -236,10 +231,6 @@ impl Game {
             };
         if anew {
             self.log.pop();
-        } else if let Some(sum) = both_transfers(last, &order) {
-            self.log.pop();
-            self.log.extend(sum);
-            return;
         }
         self.log.push(order);
     }
@@ -342,39 +333,6 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
     }
 }
 
-/// Two transfers between the same two, one after the other, as one, or as none when they cancel out.
-fn both_transfers(first: &LogRecord, second: &LogRecord) -> Option<Option<LogRecord>> {
-    use LogRecordType::{CargoXfer16, CargoXfer32, CargoXfer8};
-    let cargo = |r: &LogRecord| match r.record_type {
-        CargoXfer8 | CargoXfer16 | CargoXfer32 => r.as_cargo_transfer(),
-        _ => None,
-    };
-    let (first, second) = (cargo(first)?, cargo(second)?);
-    let ends = |t: &CargoTransfer| (t.id1, t.id2, t.grobj1, t.grobj2);
-    if ends(&first) != ends(&second) {
-        return None;
-    }
-    let mut sums = [0i32; 5];
-    for transfer in [&first, &second] {
-        let kinds = (0..sums.len()).filter(|kind| transfer.items_mask & (1 << kind) != 0);
-        for (kind, quantity) in kinds.zip(&transfer.quantities) {
-            sums[kind] += quantity;
-        }
-    }
-    let moved = (0..sums.len()).filter(|kind| sums[*kind] != 0);
-    let items_mask = moved.clone().fold(0, |mask, kind| mask | 1 << kind);
-    if items_mask == 0 {
-        return Some(None);
-    }
-    let sum = CargoTransfer {
-        items_mask,
-        quantities: moved.map(|kind| sums[kind]).collect(),
-        quantity_bytes: Vec::new(),
-        ..first
-    };
-    Some(Some(LogRecord::cargo(&sum)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +353,25 @@ mod tests {
             orders,
         };
         Game::open(&files).unwrap()
+    }
+
+    #[test]
+    fn history_recalls_the_filter_without_a_player_record_for_me() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        game.state.players[game.me].message_filter.set(380, true);
+        let history = game.history_file().unwrap();
+        let read = |name| std::fs::read(folder.join(name)).unwrap();
+        let again = Game::open(&TurnFiles {
+            universe: &read("Game.xy"),
+            turn: &read("Game.m1"),
+            history: Some(&history),
+            orders: None,
+        })
+        .unwrap();
+        assert!(again.player().message_filter.hidden(380));
+        assert_eq!(again.seen, game.seen);
+        assert_eq!(again.state.timeline, game.state.timeline);
     }
 
     #[test]
@@ -424,24 +401,5 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
-    }
-
-    #[test]
-    fn transfers_between_the_same_two_add_up() {
-        let transfer = |quantities: &[i32], items_mask| {
-            LogRecord::cargo(&CargoTransfer {
-                id1: 3,
-                id2: 7,
-                grobj1: 2,
-                grobj2: 1,
-                items_mask,
-                quantities: quantities.to_vec(),
-                quantity_bytes: Vec::new(),
-            })
-        };
-        let sum = both_transfers(&transfer(&[100, 5], 0b11), &transfer(&[60, -5], 0b11));
-        assert_eq!(sum, Some(Some(transfer(&[160], 0b1))));
-        let sum = both_transfers(&transfer(&[9], 0b1), &transfer(&[-9], 0b1));
-        assert_eq!(sum, Some(None));
     }
 }

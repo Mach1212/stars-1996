@@ -408,6 +408,14 @@ pub fn battle_speed_of(
     war_monger: bool,
     cargo_share: i32,
 ) -> u8 {
+    let mass = design.mass().unwrap_or(0) + cargo_share.max(0);
+    battle_speed_at_mass(design, war_monger, mass)
+}
+
+/// [`battle_speed_of`] for a ship of a given mass, which the designer takes as the stored one:
+/// nothing for a design seen on another player's ship.
+#[must_use]
+pub fn battle_speed_at_mass(design: &crate::design::ShipDesign, war_monger: bool, mass: i32) -> u8 {
     use crate::components::slot;
     let mut engine: Option<(usize, i32)> = None;
     let mut halves = 0i32;
@@ -454,7 +462,6 @@ pub fn battle_speed_of(
     if war_monger {
         speed += 2;
     }
-    let mass = design.mass().unwrap_or(0) + cargo_share.max(0);
     speed -= mass / 70 / engines.max(1);
     u8::try_from(speed.clamp(0, 8)).unwrap_or(0)
 }

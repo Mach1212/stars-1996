@@ -21,6 +21,8 @@ pub struct Scroll {
     pub at: i32,
     pub shown: i32,
     pub total: i32,
+    /// How far an arrow moves it, where that is more than one.
+    pub line: i32,
     held: Option<Held>,
     again: f64,
 }
@@ -124,10 +126,10 @@ impl Scroll {
     }
 
     fn step(&mut self) {
-        let page = (self.shown - 1).max(1);
+        let (line, page) = (self.line.max(1), (self.shown - 1).max(1));
         match self.held {
-            Some(Held::Back) => self.go(self.at - 1),
-            Some(Held::Forth) => self.go(self.at + 1),
+            Some(Held::Back) => self.go(self.at - line),
+            Some(Held::Forth) => self.go(self.at + line),
             Some(Held::PageBack) => self.go(self.at - page),
             Some(Held::PageForth) => self.go(self.at + page),
             Some(Held::Thumb(_)) | None => {}

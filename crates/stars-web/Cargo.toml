@@ -1,0 +1,20 @@
+[package]
+name = "stars-web"
+description = "The client as WebAssembly, for the page in web/"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+serde_json.workspace = true
+stars-client.workspace = true
+stars-formats.workspace = true
+wasm-bindgen = "=0.2.130"

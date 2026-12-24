@@ -1,5 +1,6 @@
 //! The window the game is played in.
 
+mod circle;
 mod command;
 mod layout;
 mod map;
@@ -10,6 +11,7 @@ mod toolbar;
 
 use stars_formats::resources::window::MenuItem;
 
+use self::circle::Circle;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
@@ -17,11 +19,15 @@ use self::messages::MessagesPane;
 use self::pane::Pane;
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
+use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
+use crate::guide;
 use crate::input::{Button, Event, Input, Key};
+use crate::multiplayer::play::Play;
 use crate::reports;
-use crate::win::desk::main_title;
+use crate::tutorial;
+use crate::view::Layout;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -30,6 +36,19 @@ use crate::world::World;
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
 const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+/// The lines of the View menu, by the numbers the original gives them: the toolbar, the first of the
+/// zooms and of the layouts, and the players' colors.
+const SHOW_TOOLBAR: u16 = 179;
+const FIRST_ZOOM: u16 = 3901;
+const FIRST_LAYOUT: u16 = 130;
+const PLAYER_COLORS: u16 = 2445;
+
+/// The lines of the Help menu.
+const INTRODUCTION: u16 = 0x9c2;
+const PLAYERS_GUIDE: u16 = 0x101;
+const TUTORIAL: u16 = 0x9c5;
+/// The topic of the guide the Introduction opens.
+const WELCOME: u32 = 0x1195;
 
 pub struct MainWindow {
     menu: MenuBar,
@@ -43,6 +62,8 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    play: Play,
+    circle: Circle,
 }
 
 impl MainWindow {
@@ -56,13 +77,15 @@ impl MainWindow {
         Self {
             menu: MenuBar::new(menus.collect()),
             panes: Panes::default(),
-            toolbar: Toolbar,
-            command: CommandPane,
+            toolbar: Toolbar::default(),
+            command: CommandPane::new(world),
             messages: MessagesPane,
-            map: MapPane,
+            map: MapPane::default(),
             summary: SummaryPane,
             held: None,
             asked: None,
+            play: Play::default(),
+            circle: Circle::default(),
         }
     }
 
@@ -81,7 +104,9 @@ impl MainWindow {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
-        let Some(area) = self.panes.places(&session.view).of(part) else {
+        // A key is for the toolbar even while that is hidden.
+        let hidden = matches!(input.event, Event::Key(_)).then(Rect::default);
+        let Some(area) = self.panes.places(&session.view).of(part).or(hidden) else {
             return Answer::Nothing;
         };
         let input = input.relative_to(Point::new(area.left, TOP + area.top));
@@ -106,6 +131,9 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
+                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                    self.pane(other).blur();
+                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
@@ -117,6 +145,13 @@ impl MainWindow {
 
     /// Hands a key or the time to one pane after the other, until one answers.
     fn everyone(&mut self, input: &Input, world: &mut World) -> Answer {
+        let typing = matches!(input.event, Event::Key(_) | Event::Text(_));
+        let writer = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).has_keyboard());
+        if let (true, Some(part)) = (typing, writer) {
+            return self.tell(part, input, world);
+        }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);
             if !matches!(answer, Answer::Nothing) {
@@ -128,14 +163,90 @@ impl MainWindow {
 
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
+        if Circle::takes(command) {
+            return self.circle.choose(command, world, &mut self.play);
+        }
         let window: Option<Box<dyn Window>> = match command {
+            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            INTRODUCTION => return guide::open(world, Some(WELCOME)),
+            PLAYERS_GUIDE => return guide::open(world, None),
+            TUTORIAL => return tutorial::open(world),
             command => match reports::Kind::of_command(command) {
+                // The report that is open closes; the window hears that at its next tick.
+                Some(kind) if world.report == Some(kind) => {
+                    world.report = None;
+                    None
+                }
                 Some(kind) => reports::ReportWindow::new(world, kind).map(|w| Box::new(w) as _),
-                None => None,
+                None => {
+                    self.show(command, world);
+                    None
+                }
             },
         };
         window.map_or(Answer::Nothing, Answer::Open)
+    }
+
+    /// The lines of the View menu that change what the main window shows.
+    fn show(&mut self, command: u16, world: &mut World) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let view = &mut session.view;
+        let layouts = [Layout::Large, Layout::Medium, Layout::Small];
+        match command {
+            SHOW_TOOLBAR => view.toolbar = !view.toolbar,
+            PLAYER_COLORS => view.player_colors = !view.player_colors,
+            zoom @ FIRST_ZOOM..=3909 => view.zoom = usize::from(zoom - FIRST_ZOOM),
+            layout @ FIRST_LAYOUT..=132 => {
+                view.layout = layouts[usize::from(layout - FIRST_LAYOUT)]
+            }
+            _ => return,
+        }
+        view.remember(&mut world.settings);
+    }
+
+    /// Puts the check marks of the View menu where the view has them.
+    fn mark_menu(&mut self, world: &World) {
+        let Some(view) = world.session.as_ref().map(|session| &session.view) else {
+            return;
+        };
+        let zoom = FIRST_ZOOM + u16::try_from(view.zoom).unwrap_or(0);
+        let layout = FIRST_LAYOUT + view.layout as u16;
+        let on = |id: u16| match id {
+            SHOW_TOOLBAR => view.toolbar,
+            PLAYER_COLORS => view.player_colors,
+            FIRST_ZOOM..=3909 => id == zoom,
+            FIRST_LAYOUT..=132 => id == layout,
+            _ => reports::Kind::of_command(id).is_some_and(|kind| world.report == Some(kind)),
+        };
+        fn mark(items: &mut [Item], on: &dyn Fn(u16) -> bool) {
+            for item in items {
+                match item {
+                    Item::Command { id, checked, .. } => *checked = on(*id),
+                    Item::Menu { items, .. } => mark(items, on),
+                    Item::Separator => {}
+                }
+            }
+        }
+        for (_, items) in &mut self.menu.menus {
+            mark(items, &on);
+        }
+    }
+
+    /// The Turn menu's Generate is for the player who hosts the game alone.
+    fn enable_generate(&mut self, world: &World) {
+        let single = crate::files::is_single_player(world);
+        for (_, items) in &mut self.menu.menus {
+            for item in items {
+                if let Item::Command { id, enabled, .. } = item {
+                    if *id == circle::GENERATE {
+                        *enabled = single;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -157,7 +268,7 @@ fn item(item: &MenuItem) -> Item {
 
 impl Window for MainWindow {
     fn frame(&self) -> Frame {
-        Frame::Bare
+        Frame::Main
     }
 
     fn title(&self, world: &World) -> String {
@@ -179,8 +290,8 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        canvas.fill(Rect::at(0, 0, SCREEN.width, SCREEN.height), FACE);
-        main_title(canvas, &self.title(world), true);
+        self.enable_generate(world);
+        canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
         if let Some(session) = &world.session {
             let places = self.panes.places(&session.view);
@@ -194,26 +305,52 @@ impl Window for MainWindow {
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
             });
+            self.toolbar.draw_tip(canvas, world);
         }
         self.menu.draw_open(canvas);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        if !self.menu.is_open() {
+            self.mark_menu(world);
+        }
         match self.menu.handle(input, MENU_TOP) {
             Some(Outcome::Chosen(command)) => return self.choose(command, world),
             Some(_) => return Answer::Nothing,
             None => {}
         }
+        if let Some(command) = Circle::shortcut(input) {
+            return self.choose(command, world);
+        }
         match input.event {
-            Event::Key(Key::F(3)) => self.choose(reports::Kind::Planets.command(), world),
+            Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
+            Event::Key(Key::F(3)) => {
+                let kind = world
+                    .report
+                    .map_or(reports::Kind::Planets, reports::Kind::next);
+                self.choose(kind.command(), world)
+            }
+            Event::Key(Key::F(4)) => self.choose(0x7d, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
-            Event::Key(_) | Event::Text(_) | Event::Tick => self.everyone(input, world),
+            Event::Tick => {
+                for answer in [self.play.tick(world), tutorial::tick(world)] {
+                    if !matches!(answer, Answer::Nothing) {
+                        return answer;
+                    }
+                }
+                self.everyone(input, world)
+            }
+            Event::Key(_) | Event::Text(_) => self.everyone(input, world),
             _ => self.mouse(input, world),
         }
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
+            return answer;
+        }
         let Some(part) = self.asked.take() else {
+            self.play.reply(&reply, world);
             return Answer::Nothing;
         };
         let answer = self.pane(part).reply(reply, world);

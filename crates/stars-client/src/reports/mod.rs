@@ -183,7 +183,8 @@ pub struct ReportWindow {
 impl ReportWindow {
     /// Nothing when no game is open.
     #[must_use]
-    pub fn new(world: &World, kind: Kind) -> Option<Self> {
+    pub fn new(world: &mut World, kind: Kind) -> Option<Self> {
+        world.report = Some(kind);
         let session = world.session.as_ref()?;
         let text = |id: u16| world.text(id).to_string();
         let widths = (0..kind.columns())
@@ -619,6 +620,7 @@ impl ReportWindow {
 
     fn close(&mut self, world: &mut World) -> Answer {
         self.memory.save(self.kind, world);
+        world.report = None;
         Answer::Close(Reply::Cancel)
     }
 }
@@ -655,6 +657,14 @@ impl Window for ReportWindow {
         Some("report")
     }
 
+    fn passes_keys(&self) -> bool {
+        true
+    }
+
+    fn activates(&self) -> bool {
+        false
+    }
+
     fn place(&self, _world: &World) -> Option<Point> {
         let place = self.memory.place;
         (place != Point::new(-1, -1)).then_some(place)
@@ -680,20 +690,27 @@ impl Window for ReportWindow {
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         if let Some(bar) = self.held {
             self.scroll(bar, input);
+            if input.released() {
+                self.memory.save(self.kind, world);
+            }
             return Answer::Nothing;
         }
         match input.event {
+            Event::Tick if world.report != Some(self.kind) => return Answer::Close(Reply::Cancel),
             Event::Key(Pressed::Escape) => return self.close(world),
             Event::Key(Pressed::F(3)) => {
-                self.memory.save(self.kind, world);
                 let next = self.kind.next();
                 if next == self.kind {
-                    return Answer::Close(Reply::Cancel);
+                    return self.close(world);
                 }
+                self.memory.save(self.kind, world);
                 let window = ReportWindow::new(world, next);
                 return window.map_or(Answer::Nothing, |w| Answer::Replace(Box::new(w)));
             }
-            Event::Wheel(notches) => self.wheel(notches, input.mods.shift),
+            Event::Wheel(notches) => {
+                self.wheel(notches, input.mods.shift);
+                self.memory.save(self.kind, world);
+            }
             Event::Press(button) | Event::Double(button) => {
                 let bars = [
                     (Bar::Rows, self.shows_rows_bar()),

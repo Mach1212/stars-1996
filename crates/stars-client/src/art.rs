@@ -57,6 +57,12 @@ impl Art {
         image
     }
 
+    /// Shows another picture in the place of one.
+    pub fn replace(&self, name: Name, picture: &resources::Image) {
+        let image = Rc::new(convert(picture));
+        self.images.borrow_mut().insert(name, image);
+    }
+
     /// Draws one picture of a sheet of them.
     pub fn draw(&self, canvas: &mut Canvas, cell: Cell, to: Rect) {
         let [x, y, width, height] =

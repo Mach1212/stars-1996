@@ -117,91 +117,92 @@ pub fn is_safe_leg(
     })
 }
 
-/// What a leg ordered at [`WARP`] comes to, as the player's screens foretell it
-/// (`FCanFleetUseStargates`).
+/// What a player can tell of a leg their fleet is to take by stargate
+/// (`FCanFleetUseStargates`, `1038:75e2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateLeg {
-    /// There are no gates to go through: the fleet never arrives.
+    /// There is no gate to take, or the jump would be refused.
     Never,
-    /// The gate at the far end is somebody else's, whose limits the player cannot see.
+    Safe,
+    /// The ships of some design would be damaged.
+    Danger,
+    /// The ships would get through unharmed, but not with what they carry.
+    Unload,
+    /// An end of the leg is somebody else's planet, whose gate the player
+    /// cannot judge.
     Uncertain,
-    /// Through the gates: with `danger` when some design would be damaged, and `unload` when the
-    /// hold has to be emptied first.
-    Jump { danger: bool, unload: bool },
 }
 
-/// One end of a leg: the planet there, and whether its report is of this very year, which is when
-/// another's lack of a gate is known for sure.
-#[derive(Debug, Clone, Copy)]
-pub struct GateEnd<'a> {
-    pub planet: &'a Planet,
-    pub current: bool,
-}
-
-/// What a leg from `src` to `dst` through the gates comes to for `fleet`, whose owner is an
-/// Interstellar Traveler when `interstellar_traveler`.
+/// Judges a leg by stargate from one place to another. `known_empty` says of a
+/// planet nobody owns whether the player has seen that this year.
 #[must_use]
 pub fn gate_leg(
+    state: &crate::GameState,
     fleet: &Fleet,
-    designs: &[ShipDesign],
-    interstellar_traveler: bool,
-    src: Option<GateEnd<'_>>,
-    dst: Option<GateEnd<'_>>,
+    from: crate::movement::Point,
+    to: crate::movement::Point,
+    known_empty: &dyn Fn(&Planet) -> bool,
 ) -> GateLeg {
-    let Some(dst) = dst else {
+    let owner = usize::try_from(fleet.owner).ok();
+    let designs = owner.and_then(|owner| state.designs.get(owner));
+    let designs = designs.map_or(&[][..], Vec::as_slice);
+    let planet_at = |at| {
+        let mut planets = state.planets.iter().chain(&state.known_planets);
+        planets.find(|p| p.position == Some(at))
+    };
+    let empty = |p: &Planet| p.owner.is_none() && known_empty(p);
+    let Some(target) = planet_at(to) else {
         return GateLeg::Never;
     };
-    let own = |end: GateEnd<'_>| end.planet.owner == Some(fleet.owner);
-    let known_bare = |end: GateEnd<'_>| end.planet.owner.is_none() && end.current;
-    let uncertain = !own(dst);
-    if uncertain && known_bare(dst) {
+    let uncertain = target.owner != Some(fleet.owner);
+    if uncertain && empty(target) {
         return GateLeg::Never;
     }
-    let to = if uncertain {
-        None
-    } else {
-        match gate_of(dst.planet, designs) {
-            Some(gate) => Some(gate),
-            None => return GateLeg::Never,
-        }
-    };
-    let own_gate = src
-        .filter(|end| own(*end))
-        .and_then(|end| gate_of(end.planet, designs));
-    let from = match own_gate {
+    let there = gate_of(target, designs).filter(|_| !uncertain);
+    if !uncertain && there.is_none() {
+        return GateLeg::Never;
+    }
+    let source = planet_at(from);
+    let own_gate = source
+        .filter(|p| p.owner == Some(fleet.owner))
+        .and_then(|p| gate_of(p, designs));
+    let here = match own_gate {
         Some(gate) => Some(gate),
-        None if can_jumpgate(fleet, designs) => to,
+        None if can_jumpgate(fleet, designs) => there,
         None => {
-            let unsure = src.is_some_and(|end| !known_bare(end) && !own(end));
-            return if unsure {
+            let foreign = source.is_some_and(|p| !empty(p) && p.owner != Some(fleet.owner));
+            return if foreign {
                 GateLeg::Uncertain
             } else {
                 GateLeg::Never
             };
         }
     };
-    let (Some(from), Some(to)) = (from, to) else {
+    let (Some(here), Some(there)) = (here, there) else {
         return GateLeg::Uncertain;
     };
-    let held = fleet.cargo.minerals.iter().any(|m| *m > 0) || fleet.cargo.colonists > 0;
-    let unload = !interstellar_traveler && held;
-    let (Some(a), Some(b)) = (src.and_then(|end| end.planet.position), dst.planet.position) else {
-        return GateLeg::Never;
-    };
+    let traveler = owner.and_then(|owner| state.players.get(owner));
+    let traveler = traveler.is_some_and(|p| p.race.prt() == Some(crate::race::Prt::It));
+    let laden = fleet.cargo.minerals.iter().any(|m| *m > 0) || fleet.cargo.colonists > 0;
     #[allow(clippy::cast_possible_truncation)]
-    let span = crate::movement::distance(a, b) as i32;
+    let span = crate::movement::distance(from, to) as i32;
     let mut danger = false;
     for stack in fleet.stacks.iter().filter(|s| s.count != 0) {
-        let mass = designs
-            .get(usize::from(stack.design))
-            .and_then(ShipDesign::mass)
-            .unwrap_or(0);
-        match verdict(from, to, span, mass) {
-            Verdict::Damage(damage) => danger |= damage > 0,
+        let design = designs.get(usize::from(stack.design));
+        let mass = design.and_then(ShipDesign::mass).unwrap_or(0);
+        match verdict(here, there, span, mass) {
+            Verdict::Damage(0) => {}
+            Verdict::Damage(_) => danger = true,
             Verdict::TooFar | Verdict::TooMassive | Verdict::Lost => return GateLeg::Never,
         }
     }
-    GateLeg::Jump { danger, unload }
+    if danger {
+        GateLeg::Danger
+    } else if laden && !traveler {
+        GateLeg::Unload
+    } else {
+        GateLeg::Safe
+    }
 }
 
 /// What a jump does to ships of one mass (`MdCalcStargateDamage`).
