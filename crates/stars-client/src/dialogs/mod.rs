@@ -10,6 +10,7 @@ pub mod host;
 pub mod merge;
 pub mod password;
 pub mod production;
+pub mod progress;
 pub mod relations;
 pub mod rename;
 pub mod research;

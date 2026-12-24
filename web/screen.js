@@ -71,8 +71,8 @@ export class Screen {
     const known = this.cursors.get(name);
     if (known) return known;
     const cursor = this.app.cursor(name);
-    // A pointer the original leaves to Windows has no picture: the beam over a text is one.
-    let style = name === "text" ? "text" : "default";
+    // A pointer the original leaves to Windows has no picture: the beam over a text, the hourglass.
+    let style = ["text", "wait"].includes(name) ? name : "default";
     if (cursor) {
       const { width, height, pixels, hot_x, hot_y } = cursor;
       const scale = this.canvas.clientWidth / 1024;
@@ -177,12 +177,11 @@ export class Screen {
   }
 
   /**
-   * Keys that stay the browser's: full screen, the developer's tools, reloading and pasting.
+   * Keys that stay the browser's: full screen, reloading and pasting.
    * @param {KeyboardEvent} event
    */
   isForBrowser(event) {
     const command = event.ctrlKey || event.metaKey;
-    const own = ["F11", "F12"].includes(event.key);
-    return own || (command && ["r", "v"].includes(event.key.toLowerCase()));
+    return event.key === "F11" || (command && ["r", "v"].includes(event.key.toLowerCase()));
   }
 }

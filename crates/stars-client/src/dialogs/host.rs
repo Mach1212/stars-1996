@@ -6,6 +6,7 @@ use stars_formats::resources::Name;
 use stars_formats::{password, FileType, StarsFile, Universe};
 
 use super::password::{NewPasswordDialog, PasswordDialog, IN_MAIN_WINDOW};
+use super::progress::{self, Progress};
 use crate::files::{next_year, orders_in, set_host_password};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
@@ -13,7 +14,7 @@ use crate::input::{Event, Input};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{diamond, FACE, TEXT};
 use crate::win::menu::{Item, Menu};
-use crate::win::message::{Buttons, Icon, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -37,7 +38,6 @@ const ARE: u16 = 0x2ec;
 const DEAD: u16 = 0x2bb;
 const HUMAN_CONTROLLED: u16 = 0x209;
 const SURE_TO_GENERATE: u16 = 0x264;
-const FORCE_GENERATE: u16 = 0x520;
 /// `%d seconds`, `%d:%02d`, `%d:%02d:%02d`, `%d days, %d:%02d:%02d`.
 const SECONDS: u16 = 0x2e4;
 /// Where the dialog was left.
@@ -90,6 +90,8 @@ enum Asked {
     Menu(usize),
     /// Whether to generate while players are out, and then how many years.
     Generate(u32),
+    /// Several years, which show how far they are.
+    Years,
     /// The password the host file is under, at the dialog's corner, and then a new one.
     OldPassword(Point),
     NewPassword,
@@ -212,12 +214,20 @@ impl HostDialog {
     }
 
     fn generate(&mut self, years: u32, world: &mut World) -> Answer {
-        for _ in 0..years {
-            if let Err(message) = next_year(world, &self.base.clone(), &self.controls) {
-                return MessageBox::stop(message);
-            }
-            self.turn += 1;
+        if years > 1 {
+            self.asked = Some(Asked::Years);
+            let (turn, controls) = (self.turn.into(), self.controls.clone());
+            let progress = Progress::new(world, &self.base, turn, years, controls);
+            return Answer::Open(Box::new(progress));
         }
+        if let Err(message) = next_year(world, &self.base, &self.controls) {
+            return MessageBox::stop(message);
+        }
+        self.renew(world)
+    }
+
+    /// Reads the files anew after years were generated.
+    fn renew(&mut self, world: &mut World) -> Answer {
         self.controls.fill(None);
         match HostDialog::new(world, &self.base) {
             Ok(fresh) => {
@@ -424,10 +434,7 @@ impl Window for HostDialog {
                 };
                 if years > 1 {
                     self.asked = Some(Asked::Generate(years));
-                    let text = world
-                        .text(FORCE_GENERATE)
-                        .replacen("%d", &years.to_string(), 1);
-                    return MessageBox::new(Icon::Exclamation, text, Buttons::YesNo).open();
+                    return progress::question(world, years);
                 }
                 if self.outstanding() > 0 {
                     self.asked = Some(Asked::Generate(1));
@@ -465,6 +472,8 @@ impl Window for HostDialog {
                 Answer::Nothing
             }
             (Some(Asked::Generate(years)), Reply::Yes) => self.generate(years, world),
+            (Some(Asked::Years), Reply::Text(message)) => MessageBox::stop(message),
+            (Some(Asked::Years), _) => self.renew(world),
             (Some(Asked::OldPassword(corner)), Reply::Ok) => {
                 self.asked = Some(Asked::NewPassword);
                 Answer::Open(Box::new(NewPasswordDialog::new(world, Some(corner))))

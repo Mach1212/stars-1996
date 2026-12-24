@@ -73,6 +73,18 @@ instead of hitting F9, select Generate from the Turn menu."*
 then too, and in a **single-player** game, where there is nobody to wait
 for.
 
+**Several years in a row** have no item, only keys (accelerator table 116): **F12**
+generates 10, **Ctrl+F12** 100 and **Shift+F12** 1,000 (`4:31f0` in 2.60i), after *"Are
+you sure you want to force generate %d turns in a row?"*. Holding down Shift and Ctrl
+together ends the run after the year in hand. Only a single-player game can do it; in
+any other the keys do what `&Generate` does. Nobody plays the years in between, so the
+new turn opens with the note on how many years were read (`message-pane.md`).
+
+**Stars! Progress** (dialog 393) is on the screen meanwhile, in the middle, with
+`Generating data for the Year %d` and a gauge of blue blocks, each a pixel short of a
+square. Its frame has no box for a menu, and the player cannot close it. The tutorial,
+whose years are made already, lets the gauge fill for half a second.
+
 What `&Wait for New` does (`CommandHandler`, `1020:2f7a`, the `0x6a` arm):
 if the player's `.mN` on disk already carries a later year (`FNewTurnAvail`)
 the new turn is opened — after an OK/Cancel word when the open one has
@@ -253,8 +265,7 @@ gates are the interesting part:
   (`[Files] Turn`), so a newer year starts at the first message. The stored
   number is one-based, which is how `0` means nothing was stored.
 
-The client keeps the selection and the game id, falls back to the home world, and
-does not restore the message.
+The client keeps all of it, and falls back to the home world.
 
 The **four typefaces** come from `[Fonts]`, under `Arial`, `ArialBold`,
 `ArialItalic` and `ArialBoldItalic`. `FCreateFonts` (`1000:0a90`) fills any
@@ -287,6 +298,8 @@ What is gray follows the table above (`gray_menu`). What differs:
 * **Generate** hands the turn in and generates the year in a single-player game. In a
   game with others it only hands the turn in, as **Wait for New** does.
 * **Wait for New** does not watch for the next turn in a game of files.
+* The gauge of **Stars! Progress** goes by the years of a run, not by the steps of each
+  year, which take a moment. It fills for a quarter of a second at least, to be seen.
 * **Close** and **Exit** both ask whether to save, and then go to the title screen,
   as there is nothing to quit to in a browser.
 * **Print Map** gives a PDF (`print-map.md`), and **Dump to Text File** gives the

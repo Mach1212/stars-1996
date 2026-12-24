@@ -7,11 +7,11 @@ use stars_formats::{password, LogRecord, PasswordChange};
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::{NewPasswordDialog, PasswordDialog, IN_MAIN_WINDOW};
+use crate::dialogs::progress::{self, Progress};
 use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{
-    begin_tutorial, cant_open, file_exists, is_race, is_single_player, next_year, open_base,
-    open_file, path_of, recent_files, save_turn, split, tutorial_exists, years_read, Opened,
-    TUTORIAL_AGAIN,
+    begin_tutorial, cant_open, file_exists, is_race, is_single_player, open_base, open_file,
+    path_of, recent_files, save_turn, split, tutorial_exists, years_read, Opened, TUTORIAL_AGAIN,
 };
 use crate::gfx::Point;
 use crate::input::{Event, Input, Key};
@@ -37,6 +37,10 @@ pub const RECENT: RangeInclusive<u16> = 4300..=4308;
 pub const VIEW_RACE: u16 = 156;
 pub const GAME_PARAMETERS: u16 = 158;
 pub const GENERATE: u16 = 105;
+/// So many years in a row, which only keys do: F12, and with Ctrl and Shift.
+const TEN_YEARS: u16 = 21000;
+const HUNDRED_YEARS: u16 = 21001;
+const THOUSAND_YEARS: u16 = 21002;
 pub const WAIT_FOR_NEW: u16 = 106;
 pub const CHANGE_PASSWORD: u16 = 270;
 /// Help > Tutorial, which leaves the open game for the tutorial's.
@@ -61,6 +65,10 @@ enum Asked {
     /// Whether to destroy the tutorial's game that was played before.
     TutorialAgain,
     Saving(Then),
+    /// Whether to generate so many years in a row.
+    Force(u32),
+    /// The years of the game whose turn is this file.
+    Years(String),
     /// The first turn of a new game.
     New,
     File,
@@ -99,6 +107,12 @@ impl Circle {
         match input.event {
             Event::Key(Key::F(8)) => Some(VIEW_RACE),
             Event::Key(Key::F(9)) => Some(GENERATE),
+            Event::Key(Key::F(12)) => match (input.mods.ctrl, input.mods.shift) {
+                (false, false) => Some(TEN_YEARS),
+                (true, false) => Some(HUNDRED_YEARS),
+                (false, true) => Some(THOUSAND_YEARS),
+                (true, true) => None,
+            },
             Event::Key(Key::Char(letter)) if input.mods.ctrl => match letter {
                 'n' => Some(NEW),
                 'o' => Some(OPEN),
@@ -124,6 +138,9 @@ impl Circle {
             VIEW_RACE,
             GAME_PARAMETERS,
             GENERATE,
+            TEN_YEARS,
+            HUNDRED_YEARS,
+            THOUSAND_YEARS,
             WAIT_FOR_NEW,
             CHANGE_PASSWORD,
             TUTORIAL,
@@ -178,10 +195,21 @@ impl Circle {
                 }
                 None => Answer::Nothing,
             },
-            GENERATE if is_single_player(world) => self.generate(world, play),
+            GENERATE if is_single_player(world) => self.generate(1, world, play),
+            TEN_YEARS | HUNDRED_YEARS | THOUSAND_YEARS if is_single_player(world) => {
+                let years = match command {
+                    TEN_YEARS => 10,
+                    HUNDRED_YEARS => 100,
+                    _ => 1000,
+                };
+                self.asked = Some(Asked::Force(years));
+                progress::question(world, years)
+            }
             // With others in the game both hand the turn in. The original then waits as an icon until
             // the host has the next one ready.
-            GENERATE | WAIT_FOR_NEW => Self::save(world, play, true),
+            GENERATE | TEN_YEARS | HUNDRED_YEARS | THOUSAND_YEARS | WAIT_FOR_NEW => {
+                Self::save(world, play, true)
+            }
             CHANGE_PASSWORD => self.change_password(world),
             TUTORIAL => self.ask_saving(Then::Tutorial, world),
             recent => {
@@ -213,28 +241,37 @@ impl Circle {
         }
     }
 
-    /// The next year of a game the player hosts alone: the orders are written, the year generated,
-    /// and the new turn opened.
-    fn generate(&mut self, world: &mut World, play: &mut Play) -> Answer {
+    /// The next years of a game the player hosts alone: the orders are written, the years generated,
+    /// and the new turn opened. The tutorial has its years made already.
+    fn generate(&mut self, years: u32, world: &mut World, play: &mut Play) -> Answer {
         if let Err(text) = world.tutorial.may_generate() {
             return MessageBox::stop(world.text(text));
         }
         let (Some(base), Some(session)) = (open_base(world), &world.session) else {
             return Answer::Nothing;
         };
-        let (name, players) = (session.name.clone(), session.game.state.players.len());
+        let state = &session.game.state;
+        let (name, turn, players) = (session.name.clone(), state.turn, state.players.len());
         if let Answer::Open(window) = Self::save(world, play, true) {
             return Answer::Open(window);
         }
+        let years = if tutorial::game::next(world).is_some() {
+            0
+        } else {
+            years
+        };
+        self.asked = Some(Asked::Years(name));
+        let progress = Progress::new(world, &base, turn.into(), years, vec![None; players]);
+        Answer::Open(Box::new(progress))
+    }
+
+    /// Opens the turn of the years that were generated.
+    fn new_turn(&mut self, file: String, world: &mut World) -> Answer {
         match tutorial::game::next_year(world) {
-            Ok(true) => return Answer::Nothing,
-            Ok(false) => {}
-            Err(message) => return MessageBox::stop(message),
+            Ok(true) => Answer::Nothing,
+            Ok(false) => self.open(file, world),
+            Err(message) => MessageBox::stop(message),
         }
-        if let Err(message) = next_year(world, &base, &vec![None; players]) {
-            return MessageBox::stop(message);
-        }
-        self.open(name, world)
     }
 
     /// Begins the tutorial afresh, or goes on with the one played before: opening its game starts
@@ -328,6 +365,9 @@ impl Circle {
                 Ok(()) => self.go_on(then, world),
                 Err(message) => MessageBox::stop(message),
             },
+            (Asked::Force(years), Reply::Yes) => self.generate(years, world, play),
+            (Asked::Years(_), Reply::Text(why)) => MessageBox::stop(why.clone()),
+            (Asked::Years(file), _) => self.new_turn(file, world),
             (Asked::File, Reply::Text(file)) if !is_race(file) => {
                 self.ask_saving(Then::Open(file.clone()), world)
             }

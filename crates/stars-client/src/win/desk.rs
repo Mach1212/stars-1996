@@ -13,6 +13,8 @@ pub enum Frame {
     /// A bar with its title along the top of the screen, which the window fills.
     Main,
     Dialog,
+    /// That of a dialog without the box for its menu: the player cannot close it.
+    Fixed,
     /// A frame to change the size with, and buttons to make it as large as it gets.
     Sizable,
 }
@@ -136,7 +138,7 @@ impl Frame {
     pub const fn margins(self) -> (i32, i32, i32) {
         match self {
             Self::Bare | Self::Main => (0, 0, 0),
-            Self::Dialog => (5, TITLE + 6, 5),
+            Self::Dialog | Self::Fixed => (5, TITLE + 6, 5),
             Self::Sizable => (4, TITLE + 5, 4),
         }
     }
@@ -221,7 +223,7 @@ impl Open {
         let title = self.title();
         let (left, right) = (title.left, title.right);
         match (button, self.window.frame()) {
-            (_, Frame::Bare | Frame::Main) => None,
+            (_, Frame::Bare | Frame::Main | Frame::Fixed) => None,
             (FrameButton::System, Frame::Dialog) => {
                 Some(Rect::at(left + 1, title.top, TITLE, TITLE))
             }
@@ -242,7 +244,7 @@ impl Open {
         match self.window.frame() {
             Frame::Bare => return,
             Frame::Main => return main_title(canvas, &self.window.title(world), active),
-            Frame::Dialog => {
+            Frame::Dialog | Frame::Fixed => {
                 canvas.fill(area, bar);
                 canvas.frame(area, TEXT);
                 canvas.fill(
@@ -309,7 +311,7 @@ impl Open {
         // The last pixel before a dialog's frame is its light line, which Windows leaves out when
         // it centers the title.
         let mut middle = writing;
-        if self.window.frame() == Frame::Dialog {
+        if matches!(self.window.frame(), Frame::Dialog | Frame::Fixed) {
             middle.right -= 1;
         }
         let text = self.window.title(world);
