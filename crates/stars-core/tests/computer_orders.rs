@@ -63,6 +63,36 @@ fn macinti_diverts_the_colonizer_and_loads_a_separate_hauler() {
 }
 
 #[test]
+fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 4) else {
+        return;
+    };
+    let lay = log.records[12].as_waypoint().unwrap();
+    assert_eq!(lay.task_data, [5, 0, 5]);
+}
+
+#[test]
+fn salvage_selection_does_not_respeed_the_previous_hauler() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 1) else {
+        return;
+    };
+    let updates: Vec<_> = log
+        .records
+        .iter()
+        .filter(|r| r.record_type == stars_formats::LogRecordType::FleetOrderUpdate)
+        .map(|r| r.data[0])
+        .collect();
+    assert_eq!(updates, [23]);
+    assert_eq!(log.records.len(), 12);
+}
+
+#[test]
 fn turindrone_turns_off_research_at_a_small_colony() {
     let Some(log) = orders("all-computer-players", "2425", 1) else {
         return;

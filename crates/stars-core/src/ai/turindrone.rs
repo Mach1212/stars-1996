@@ -71,6 +71,8 @@ pub struct Report {
     pub scouted: Vec<(u16, i16)>,
     /// Fleet and speed before KeepFleetsMoving changed the first leg.
     pub speed_changes: Vec<(u16, u8)>,
+    /// Salvage can replace the selected fleet without changing its cached ID.
+    pub(crate) stale_selection: Option<u16>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
@@ -706,7 +708,7 @@ pub fn turn_as(
                 .find(|e| e.fleets.contains(&fleet_id))
                 .map_or(first_starbase, |e| e.planet);
             if let Some(target) =
-                target_freighter(state, player, me, index, &worth, home, &valued, rng)
+                target_freighter(state, player, me, index, &worth, home, &valued, &mut report)
             {
                 report.hauling.push((fleet_id, target));
             }
@@ -1776,11 +1778,10 @@ pub(crate) fn target_freighter(
     worth: &[u8],
     home: i16,
     valued: &Valued,
-    rng: &mut Rng,
+    report: &mut Report,
 ) -> Option<i16> {
     use stars_formats::{ItemAction, TransportTask, XferAction};
 
-    let _ = rng;
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let home = state.planets.iter().find(|p| p.id == home)?.clone();
     let fleet = state.fleets[index].clone();
@@ -1974,7 +1975,14 @@ pub(crate) fn target_freighter(
         best = Some((25_000, home.id, home.position?));
         salvage = None;
     }
+    // 18:24cc reads into the selection buffer directly. A subsequent move
+    // selects its fleet normally (18:2672), but a failed search leaves
+    // the previous selection ID pointing at this idle freighter.
+    if took && best.is_none() {
+        report.stale_selection = report.hauling.last().map(|&(id, _)| id);
+    }
     let (_, target, at) = best?;
+    report.stale_selection = None;
 
     // 18:20ab sets warp four. The speed pass may adjust it later.
     let warp = 4;
@@ -2376,6 +2384,10 @@ pub(crate) fn basic_tasks(
         let Some(warp) = super::dispatch::leg_warp(state, fleet, rng) else {
             continue;
         };
+        // 9:2aa4 reuses the buffer when the requested ID is already selected.
+        if report.stale_selection.take() == Some(fleet.id) {
+            continue;
+        }
         if warp != fleet.waypoints[1].warp {
             report
                 .speed_changes
@@ -2487,10 +2499,15 @@ pub(crate) fn basic_tasks(
                         .get(usize::from(crate::startup::FIRST_STARBASE_SLOT) + usize::from(index))
                         .filter(|d| d.hull().is_some() && !d.obsolete)
                 };
+                let bank = if crate::ai::ships::is_orbital_fort_family(current) {
+                    latest_fort
+                } else {
+                    latest_starbase
+                };
                 let inputs = crate::ai::ships::UpgradeInputs {
                     latest: latest_starbase,
                     latest_orbital_fort: latest_fort,
-                    design_turn: i32::from(starbase_design(current).map_or(0, |d| d.designed)),
+                    design_turn: i32::from(starbase_design(bank).map_or(0, |d| d.designed)),
                     // The sideways move wants a live design two above.
                     sideways_design_free: starbase_design(current + 2).is_some(),
                     recycle: state.players[player].mac_starbase_recycle,
