@@ -620,6 +620,19 @@ taking any more, since everything else would be under it. All of that is an
 optimisation over opaque fills: the picture it produces is the picture you get
 by drawing every circle.
 
+**When the original is compared, large circles may be missing, and that is not
+the game.** Windows 3.1 leaves ellipses to a display driver that says it draws
+them, and the S3 Trio64V driver of the reference setup does (`dpCurves` is
+`0xa9`: circles, ellipses, interiors). Its routine goes wrong on circles about
+1300 pixels across and more, which is a scanner of 440 light years at 150%, and
+leaves parts of them out. Of a circle 1320 or 1760 pixels across that covered
+all of what was painted, and so was drawn alone, nothing came from the 328th
+row below its top on: the scanner shows whole black rectangles then, where it
+painted a part of itself after a scroll or around a selection. Of circles drawn
+together with others, wedges were missing. Circles up to 1100 pixels across
+were seen whole. 2.60i asks for the full circle in every case, and this map
+draws it.
+
 ### Minefields
 
 `grbitScan & 0x40` puts them up, and `DrawScanner` draws each as a circle whose
