@@ -33,11 +33,22 @@ const NEW_TOPIC: u32 = 1084;
 const LIMIT: usize = 15;
 const NEW_LIMIT: usize = 16;
 
+/// How long the original waits before it says that a password is wrong, in milliseconds, after so
+/// many wrong ones since the program started.
+fn pause(failures: u32) -> f64 {
+    match failures {
+        0..=9 => 1000.0,
+        10..=99 => 5000.0,
+        _ => 10000.0,
+    }
+}
+
 /// Asks for the password that folds to a salt. It replies [`Reply::Ok`] once it was typed.
 pub struct PasswordDialog {
     form: Form,
     salt: u32,
-    told: bool,
+    /// What was typed is wrong, and from when on that is said. Until then nothing is heard.
+    wrong_from: Option<f64>,
     owner: Point,
 }
 
@@ -67,7 +78,7 @@ impl PasswordDialog {
         Self {
             form,
             salt,
-            told: false,
+            wrong_from: None,
             owner,
         }
     }
@@ -92,6 +103,12 @@ impl Window for PasswordDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        if let Some(from) = self.wrong_from {
+            if input.now < from {
+                return Answer::Nothing;
+            }
+            return MessageBox::stop(world.text(WRONG_PASSWORD));
+        }
         let Some(Act { id, .. }) = self.form.handle(input) else {
             return Answer::Nothing;
         };
@@ -102,8 +119,9 @@ impl Window for PasswordDialog {
                     world.password = typed;
                     return Answer::Close(Reply::Ok);
                 }
-                self.told = true;
-                MessageBox::stop(world.text(WRONG_PASSWORD))
+                world.wrong_passwords += 1;
+                self.wrong_from = Some(input.now + pause(world.wrong_passwords));
+                Answer::Nothing
             }
             CANCEL => Answer::Close(Reply::Cancel),
             HELP => guide::open(world, Some(ASK_TOPIC)),
@@ -112,7 +130,8 @@ impl Window for PasswordDialog {
     }
 
     fn reply(&mut self, _reply: Reply, _world: &mut World) -> Answer {
-        if std::mem::take(&mut self.told) {
+        // The box that says so was closed.
+        if self.wrong_from.take().is_some() {
             self.form.focus(FIELD);
         }
         Answer::Nothing

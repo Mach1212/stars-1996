@@ -137,7 +137,6 @@ host's new password is written into the `.hst` at once
 
 What differs from the original:
 
-* there is no wait after a wrong password;
 * `DefaultPassword` is not read, and there is no batch mode.
 
 The **Help** buttons ask for `0x43c` (`NewPasswordDlg`, `1040:5f65`) and `0x441`

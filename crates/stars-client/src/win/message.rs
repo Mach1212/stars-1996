@@ -4,7 +4,7 @@
 use super::desk::{Answer, Frame, Reply, Window};
 use super::look::{mark, push_button, State, HILITE, TEXT};
 use super::text::lines;
-use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
+use crate::gfx::{Canvas, Color, Font, Path, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::world::World;
 
@@ -44,6 +44,27 @@ const HOOK: [(i32, i32); 16] = [
     (17, 9),
     (15, 9),
     (15, 12),
+];
+
+/// The strokes of the word on the stop sign, letter by letter, in the icon.
+const STOP: [Rect; 17] = [
+    Rect::at(7, 10, 2, 1),
+    Rect::at(6, 11, 1, 4),
+    Rect::at(9, 11, 1, 2),
+    Rect::at(7, 15, 2, 1),
+    Rect::at(9, 16, 1, 5),
+    Rect::at(6, 18, 1, 3),
+    Rect::at(7, 21, 2, 1),
+    Rect::at(11, 10, 5, 1),
+    Rect::at(13, 11, 1, 11),
+    Rect::at(18, 10, 2, 1),
+    Rect::at(17, 11, 1, 10),
+    Rect::at(20, 11, 1, 10),
+    Rect::at(18, 21, 2, 1),
+    Rect::at(23, 10, 3, 1),
+    Rect::at(23, 11, 1, 11),
+    Rect::at(26, 11, 1, 4),
+    Rect::at(24, 15, 2, 1),
 ];
 
 /// The dot below a question mark and an exclamation mark, in the icon.
@@ -261,28 +282,28 @@ impl Window for MessageBox {
 fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
     match icon {
         Icon::Hand => {
-            let Rect {
-                left,
-                top,
-                right,
-                bottom,
-            } = area;
-            let corner = 9;
-            let points = [
-                Point::new(left + corner, top),
-                Point::new(right - 1 - corner, top),
-                Point::new(right - 1, top + corner),
-                Point::new(right - 1, bottom - 1 - corner),
-                Point::new(right - 1 - corner, bottom - 1),
-                Point::new(left + corner, bottom - 1),
-                Point::new(left, bottom - 1 - corner),
-                Point::new(left, top + corner),
+            #[allow(clippy::cast_precision_loss)]
+            let at = |x: i16, y: i16| {
+                (
+                    area.left as f32 + f32::from(x),
+                    area.top as f32 + f32::from(y),
+                )
+            };
+            let corners = [
+                (9, 1),
+                (23, 1),
+                (31, 9),
+                (31, 23),
+                (23, 31),
+                (9, 31),
+                (1, 23),
+                (1, 9),
             ];
-            canvas.fill_polygon(&points, Color(128, 0, 0));
-            let label = "STOP";
-            let font = Font::Arial8Bold;
-            let x = area.left + (area.width() - font.width(label)) / 2;
-            canvas.text(x, area.top + 9, label, font, HILITE);
+            let sign = corners.map(|(x, y)| at(x, y)).to_vec();
+            canvas.fill_path(&Path::new(vec![sign]), Color(128, 0, 0));
+            for stroke in STOP {
+                canvas.fill(stroke.shift(area.left, area.top), HILITE);
+            }
         }
         Icon::Question => {
             disk(canvas, area, Color(0, 128, 0));
