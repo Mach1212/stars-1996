@@ -45,6 +45,7 @@ pub struct Game {
     /// Whether there are orders that are not in a file yet.
     pub changed: bool,
     pub submitted: bool,
+    history: StarsFile,
 }
 
 impl Game {
@@ -67,7 +68,10 @@ impl Game {
         let layout = ActionLayout::for_version(header.version_major, header.version_minor);
         let battles = battle_records_in_with(turn.segment_blocks(turn.latest_segment()), layout);
         let planets = state.planets.iter().chain(&state.known_planets);
+        let old = files.history.map(StarsFile::decode).transpose()?;
+        let history = stars_core::history::build(&universe, &turn, old.as_ref(), None)?;
         let mut game = Self {
+            history: StarsFile::decode(&history)?,
             me: usize::from(header.player),
             seen: planets.map(|p| (p.id, now)).collect(),
             designs_seen: BTreeMap::new(),
@@ -81,20 +85,13 @@ impl Game {
             changed: false,
             submitted: false,
         };
-        let history = files.history.map(StarsFile::decode).transpose()?;
-        if let Some(history) = &history {
-            game.recall(&mut state, history);
-        }
-        let told: Vec<_> = history.iter().chain([&turn]).collect();
+        game.recall(&mut state);
         name_players(
             &mut state,
             usize::try_from(game.info.players).unwrap_or(0),
-            &told,
+            &[&game.history, &turn],
         );
         state.read_scores(&turn);
-        for (owner, slot, record) in report.designs_seen {
-            game.designs_seen.insert((owner, slot), record);
-        }
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
@@ -105,16 +102,23 @@ impl Game {
     }
 
     /// Adds what the player knew before this turn.
-    fn recall(&mut self, state: &mut GameState, history: &StarsFile) {
+    fn recall(&mut self, state: &mut GameState) {
+        let history = &self.history;
         let (old, report) = GameState::from_file(history);
         state.read_scores(history);
         for (owner, slot, record) in report.designs_seen {
             self.designs_seen.insert((owner, slot), record);
         }
-        if let Some(player) = old.players.get(self.me) {
-            if let Some(me) = state.players.get_mut(self.me) {
-                me.message_filter = player.message_filter;
+        for (owner, designs) in old.designs.into_iter().enumerate() {
+            if owner != self.me && !designs.is_empty() {
+                if state.designs.len() <= owner {
+                    state.designs.resize_with(owner + 1, Vec::new);
+                }
+                state.designs[owner] = designs;
             }
+        }
+        if let Some(me) = state.players.get_mut(self.me) {
+            me.message_filter = stars_formats::message_filter(history).unwrap_or_default();
         }
         let blocks = history.segment_blocks(history.latest_segment());
         for record in stars_formats::planet_records_in(blocks) {
@@ -141,6 +145,27 @@ impl Game {
                 state.known_planets.push(planet);
             }
         }
+    }
+
+    /// Save the player's observations and current filter, without AI memory.
+    ///
+    /// # Errors
+    /// If a record cannot be encoded.
+    pub fn history_file(&self) -> Result<Vec<u8>> {
+        let segment = self.history.latest_segment();
+        let mut body: Vec<_> = self
+            .history
+            .segment_blocks(segment)
+            .iter()
+            .filter(|b| !matches!(b.type_id, 0 | 8))
+            .cloned()
+            .collect();
+        for block in &mut body {
+            if block.type_id == stars_formats::MESSAGE_FILTER_BLOCK {
+                block.data = self.player().message_filter.history_bytes();
+            }
+        }
+        StarsFile::build(&segment.header, &body, Vec::new())
     }
 
     /// Takes up the orders given before the turn was put away.
@@ -347,6 +372,25 @@ mod tests {
             orders,
         };
         Game::open(&files).unwrap()
+    }
+
+    #[test]
+    fn history_recalls_the_filter_without_a_player_record_for_me() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        game.state.players[game.me].message_filter.set(380, true);
+        let history = game.history_file().unwrap();
+        let read = |name| std::fs::read(folder.join(name)).unwrap();
+        let again = Game::open(&TurnFiles {
+            universe: &read("Game.xy"),
+            turn: &read("Game.m1"),
+            history: Some(&history),
+            orders: None,
+        })
+        .unwrap();
+        assert!(again.player().message_filter.hidden(380));
+        assert_eq!(again.seen, game.seen);
+        assert_eq!(again.state.timeline, game.state.timeline);
     }
 
     #[test]

@@ -770,7 +770,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             continue;
         };
         let w = &mut state.players[player].cyber_words[id];
-        if *w & lasting::COOLDOWN != 0 {
+        // 21:03ba walks the player's planet records, not the XY positions.
+        if (planet.owner.is_some() || explored.contains(&planet.id)) && *w & lasting::COOLDOWN != 0
+        {
             let down = (*w - 0x20) & lasting::COOLDOWN;
             *w = (*w & !lasting::COOLDOWN) | down;
         }

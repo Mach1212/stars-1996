@@ -99,14 +99,14 @@ impl PlayerFiles<'_> {
                 }
                 known.push(planet);
             }
-            if let Some(block) = history.blocks.iter().find(|b| b.type_id == 41) {
+            let bytes = crate::history::memory(history);
+            if !bytes.is_empty() {
                 match self.control {
                     Control::Computer {
                         personality: Some(super::AiPersonality::Cyber),
                         ..
                     } => {
-                        me.cyber_words = block
-                            .data
+                        me.cyber_words = bytes
                             .as_chunks::<2>()
                             .0
                             .iter()
@@ -119,7 +119,7 @@ impl PlayerFiles<'_> {
                         ..
                     }
                     | Control::Human => {}
-                    Control::Computer { .. } => me.starbase_history = history_entries(&block.data),
+                    Control::Computer { .. } => me.starbase_history = history_entries(&bytes),
                 }
             }
         }
@@ -154,6 +154,17 @@ impl PlayerFiles<'_> {
     /// The log currently captures research, designs, waypoints and final queues;
     /// intermediate changes and transfers are not reconstructed by a state diff.
     pub fn orders(&self, run: &mut OrderRun) -> Result<OrderLog, FormatError> {
+        self.play(run).map(|(log, _)| log)
+    }
+
+    /// Give orders and retain the private memory written after them.
+    ///
+    /// # Errors
+    /// The player's files and the resulting orders must be valid.
+    pub fn play(
+        &self,
+        run: &mut OrderRun,
+    ) -> Result<(OrderLog, crate::history::Memory), FormatError> {
         let rng = &mut run.rng;
         let number = self.turn.latest_segment().header.player;
         let player = usize::from(number);
@@ -337,8 +348,71 @@ impl PlayerFiles<'_> {
         // Random parts of the .X and .H headers (14:5478, called from
         // 9:7da0 and 9:80ec). Both advance the simulation stream.
         rng.random(2000);
-        rng.random(2000);
-        Ok(log)
+        // 14:547d adds GetTickCount. Use the reference clock (noon).
+        const NOON_MS: u32 = 12 * 60 * 60 * 1000;
+        let salt =
+            rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
+        let bytes = self.remember(&state.players[player], number);
+        let fleets = u16::try_from(
+            state
+                .fleets
+                .iter()
+                .filter(|f| f.owner == i16::from(number) && !f.is_empty())
+                .count(),
+        )
+        .unwrap_or_default();
+        Ok((
+            log,
+            crate::history::Memory {
+                bytes,
+                salt,
+                fleets,
+            },
+        ))
+    }
+
+    fn remember(&self, me: &crate::Player, number: u8) -> Vec<u8> {
+        let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
+        match self.control {
+            Control::Human
+            | Control::Computer {
+                personality: Some(super::AiPersonality::Macinti),
+                ..
+            } => return Vec::new(),
+            Control::Computer {
+                personality: Some(super::AiPersonality::Cyber),
+                ..
+            } => {
+                bytes = vec![0; 2];
+                bytes.extend(me.cyber_words.iter().flat_map(|w| w.to_le_bytes()));
+            }
+            Control::Computer { .. } => {
+                if self.turn.latest_segment().header.turn < 20 {
+                    return bytes;
+                }
+                let count = me.starbase_history.len().min(64);
+                bytes.resize(4 + 20 * count, 0);
+                bytes[2..4].copy_from_slice(&u16::try_from(count).unwrap_or(0).to_le_bytes());
+                for (entry, row) in me
+                    .starbase_history
+                    .iter()
+                    .zip(bytes[4..].as_chunks_mut::<20>().0)
+                {
+                    row[..2].copy_from_slice(&entry.planet.to_le_bytes());
+                    row[2..4].copy_from_slice(
+                        &u16::try_from(entry.fleets.len().min(8))
+                            .unwrap_or(0)
+                            .to_le_bytes(),
+                    );
+                    for (id, dest) in entry.fleets.iter().zip(row[4..].as_chunks_mut::<2>().0) {
+                        dest.copy_from_slice(&(id | (u16::from(number) << 9)).to_le_bytes());
+                    }
+                }
+            }
+        }
+        let size = u16::try_from(bytes.len()).unwrap_or_default();
+        bytes[..2].copy_from_slice(&size.to_le_bytes());
+        bytes
     }
 }
 
