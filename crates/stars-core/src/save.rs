@@ -1081,7 +1081,8 @@ fn push_fleet_seen(
     record.delta_y = Some(heading.map_or(0, |h| biased(h.dy)));
     record.warp = Some(heading.map_or(0, |h| h.warp & 0xf));
     let pursued = state.targeted.contains(&(fleet.owner, fleet.id));
-    record.warp_high = u8::from(scanned) | u8::from(pursued) << 2;
+    record.warp_high =
+        u8::from(scanned) | u8::from(pursued) << 2 | u8::from(fleet.marks.skipped) << 3;
     record.mass = Some(if state.writing_initial_files {
         0
     } else {

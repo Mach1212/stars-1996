@@ -39,7 +39,7 @@ that is gone says nothing. Neither does a Route, nor a Lay Minefield whose
 years have run out.
 
 A fleet that was kept out of a battle for want of room (`combat.md`, *Who
-fights*) performs no task for the rest of the year.
+fights*) performs no arrival task. This mark is distinct from having bombed.
 
 ## Transport (1)
 

@@ -162,6 +162,39 @@ fn a_negative_armed_stack_can_start_a_battle() {
     assert_eq!(fight.present, 0b11);
 }
 
+#[test]
+fn a_fleet_left_off_the_board_is_skipped_but_has_not_bombed() {
+    let mut state = tutorial_world();
+    let mut armed = state.fleets[armed_fleet(&state, 0)].clone();
+    armed.position = stars_core::movement::Point::new(1300, 1300);
+    armed.orbiting = None;
+    for plan in &mut state.players[0].battle_plans {
+        plan.attack_who = combat::attack_who::EVERYONE;
+    }
+    let mut scouts = armed.clone();
+    scouts.owner = 1;
+    scouts.stacks.clear();
+    let scout = state.designs[1][0].clone();
+    state.designs[1][..16].fill(scout);
+    for design in 0..16 {
+        scouts.stack_mut(design).count = 1;
+    }
+    state.fleets = vec![armed];
+    for id in 0..16 {
+        scouts.id = id;
+        state.fleets.push(scouts.clone());
+    }
+
+    combat::do_battles(&mut state, &mut stars_core::Rng::randomize(9));
+    let skipped: Vec<_> = state.fleets.iter().filter(|f| f.marks.skipped).collect();
+    assert_eq!(skipped.len(), 1);
+    assert!(!skipped[0].marks.bombed);
+    assert!(!state
+        .messages
+        .iter()
+        .any(|m| m.id == stars_core::message::id::NO_ROOM_IN_BATTLE));
+}
+
 /// A starbase stands on the board of a battle over its planet even when its
 /// owner is a friend of both sides, unless they have a fleet there: then they
 /// are asked, and keep out of it with everything.

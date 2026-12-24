@@ -1618,6 +1618,11 @@ fn send_messages(
         }
     }
 
+    // The two-player reports and a fallen AR station jump past the
+    // no-room notice (30:6b94 and 30:6466). Only a melee reaches it.
+    if races == 2 || gone.is_some() {
+        return;
+    }
     let mut told = 0u16;
     for &index in &encounter.skipped {
         let fleet = &state.fleets[index];
@@ -1707,10 +1712,12 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         let Some(encounter) = who_fights(state, &fleets, planet) else {
             continue;
         };
-        // Those kept out of a battle do not bomb after it either.
+        // CplrBattle sets both marks (30:20b6). DoBattles clears the
+        // bombing mark as it reaches each later fleet (30:2503).
         for &fleet in &encounter.skipped {
             let marks = &mut state.fleets[fleet].marks;
-            (marks.bombed, marks.skipped) = (true, true);
+            marks.skipped = true;
+            marks.bombed = fleet == fleets[0];
         }
         let mut salvage = None;
         let dumped = dump_cargo(state, &encounter, &mut salvage, rng);

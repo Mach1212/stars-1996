@@ -824,9 +824,18 @@ The board holds **255 tokens**, the starbase's among them. If the fleets of the
 players in the battle bring more, each player gets an equal share of the 255,
 and a fleet that would take its owner over that share is put aside. Those put
 aside are then gone through once more in order, and each is let in if the board
-still has room for it. A fleet left out (`FLEET.fSkipped`) does nothing for the
-rest of the year: it does not fight, dump its cargo or bomb, and performs no
-task.
+still has room for it. A fleet left out (`FLEET.fSkipped`) does not fight,
+dump its cargo or perform an arrival task. 2.60i marks it as having bombed
+too (`30:20b6`), but the outer loop clears that mark on every fleet it
+visits (`30:2503`). Only the fleet that opened the battle has already had
+its turn in that loop. The skip mark itself is bit 7 at fleet offset `76`
+hex (`30:20bc`), so it survives in the heading copied to another player's
+partial fleet record (`14:4e37`), even for a stationary fleet.
+
+The no-room notice (`0x180`, `30:6d9d`) is **not** sent in a two-player
+battle. Its reports jump past the check for skipped fleets (`30:6667`,
+`30:6b68`–`6b94`), as does the report of an Alternate Reality station
+lost (`30:6466`). A melee reaches the check (`30:6d34`).
 
 ### The tokens — `InitializeBoard` (`10f0:45b4`)
 
