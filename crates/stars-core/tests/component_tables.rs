@@ -207,6 +207,10 @@ fn the_best_planetary_scanner_advances_with_electronics() {
     race.lrt_bits |= 1 << lrt::NO_ADV_SCANNER;
     let scoper = best_planetary_scanner(&race, &[26; 6]).expect("a Scoper");
     assert_eq!(scoper.name, "Scoper 280");
+
+    // Alternate Reality scans by population, even at maximum tech.
+    race.attrs[stars_core::race::RaceStat::MajorAdv as usize] = stars_core::race::Prt::Ar as i16;
+    assert!(best_planetary_scanner(&race, &[26; 6]).is_none());
 }
 
 /// Every component's picture lands on a cell that is really in the sheet it

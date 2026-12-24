@@ -197,10 +197,7 @@ impl crate::GameState {
     /// move in (`LpthNew`). Returns where that is, or nothing if there is no
     /// room for it.
     pub(crate) fn add_packet(&mut self, packet: Packet) -> Option<usize> {
-        let id = self.free_number(|id| {
-            let mut packets = self.packets.iter();
-            packets.any(|p| (p.owner, p.id) == (packet.owner, id))
-        })?;
+        let id = self.free_number(crate::orders::packet_word(packet.owner, 0))?;
         let index = self
             .packets
             .partition_point(|p| (p.owner, p.id) < (packet.owner, id));

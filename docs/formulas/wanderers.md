@@ -159,6 +159,11 @@ absorbs it, ships and cargo alike — and in exchange the player gets one of:
 Each Trader trades **once** with each player; `grbitPlr` is what records it, so
 the mask that says who can see it also says who has already been.
 
+After each visit 2.60i reads the fleet count again (`33:0871`). A new
+ship fleet sorts into the list by owner and number, so the last customer
+can now be past the old end. If the gift sorts before the fleet just
+taken, the original steps past that spent fleet (`33:0c91`–`0c96`).
+
 When the part drawn is one the player already holds, the Trader draws again, up
 to twenty-five times. If all twenty-five come back held, the result is
 `grbitTraderLifeboat` — which is not a part at all but a **ship**.
@@ -203,7 +208,9 @@ Two details of the original are worth recording rather than copying:
   **fleet pointer left over from the loop above**, not the planet's owner. It is
   harmless because `fCrippled` describes the game file rather than the player
   and is the same for everybody in a game, but it is a stale variable, and this
-  engine reads the planet owner's flag instead.
+  engine reads the planet owner's flag instead. With **no fleets** there
+  is no such pointer: after fifty unsuccessful part draws the original
+  can stop at `33:1090` with interrupt 0xd, without writing a turn.
 
 ### The ships
 
