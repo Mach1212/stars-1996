@@ -1,5 +1,7 @@
 //! Shapes that are drawn in great numbers, put straight onto the pixels.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use super::{Canvas, Color, Image, Mix, Paint, Point, Rect, Size};
 
 /// A circle around the middle of a pixel that reaches `radius` pixels to every side of it, as Windows'
@@ -16,6 +18,8 @@ pub struct Stamp {
     size: Size,
     pixels: Vec<[u8; 4]>,
     scale: f32,
+    /// Tells it from every other one that looks different.
+    id: u64,
 }
 
 /// A round shape in real pixels: the middle and the radius.
@@ -131,6 +135,22 @@ impl Canvas {
             (shown && disc.radius >= 0).then_some((x, y, radius))
         };
         let mut rounds: Vec<Round> = discs.iter().filter_map(round).collect();
+        if self.listed.is_some() {
+            let around = rounds.iter().map(|(x, y, radius)| {
+                Rect::new(
+                    (x - radius).floor() as i32,
+                    (y - radius).floor() as i32,
+                    (x + radius).ceil() as i32,
+                    (y + radius).ceil() as i32,
+                )
+            });
+            if let Some(all) = around.reduce(Rect::around) {
+                let bits = |(x, y, radius): &Round| [x.to_bits(), y.to_bits(), radius.to_bits()];
+                let what: Vec<_> = rounds.iter().map(bits).collect();
+                self.lists((what, paint), all);
+            }
+            return;
+        }
         rounds.sort_by(|a, b| (a.1 - a.2).total_cmp(&(b.1 - b.2)));
         let Some(first) = rounds.first() else { return };
         let top = ((first.1 - first.2).floor() as i32).max(clip.top);
@@ -178,6 +198,18 @@ impl Canvas {
         let real =
             |(x, y): (f32, f32)| ((x + origin.x as f32) * scale, (y + origin.y as f32) * scale);
         let (from, to) = (real(from), real(to));
+        if self.listed.is_some() {
+            let reach = scale.ceil();
+            let around = Rect::new(
+                (from.0.min(to.0) - reach).floor() as i32,
+                (from.1.min(to.1) - reach).floor() as i32,
+                (from.0.max(to.0) + reach).ceil() as i32,
+                (from.1.max(to.1) + reach).ceil() as i32,
+            );
+            let ends = [from.0, from.1, to.0, to.1].map(f32::to_bits);
+            self.lists((ends, color), around);
+            return;
+        }
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let length = dx.hypot(dy);
         let (ux, uy) = if length > 0.0 {
@@ -240,10 +272,14 @@ impl Canvas {
             let (Color(r, g, b), share) = image.smooth(from, u, v);
             [r, g, b, (share * 255.0).round() as u8]
         };
+        let pixels: Vec<[u8; 4]> = spots.map(pixel).collect();
+        let mut hasher = DefaultHasher::new();
+        (size.width, &pixels).hash(&mut hasher);
         Stamp {
             size,
-            pixels: spots.map(pixel).collect(),
+            pixels,
             scale: self.scale,
+            id: hasher.finish(),
         }
     }
 
@@ -258,7 +294,7 @@ impl Canvas {
         let corner = Point::new(real(at.x, self.origin.x), real(at.y, self.origin.y));
         let area = Rect::at(corner.x, corner.y, stamp.size.width, stamp.size.height);
         let shown = area.intersect(self.clip);
-        if shown.is_empty() {
+        if shown.is_empty() || self.lists((stamp.id, tint), area) {
             return;
         }
         let rows = stamp

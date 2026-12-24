@@ -7,7 +7,7 @@ use super::Color;
 /// The original's screen has 256 colors, of which the map uses the sixteen of VGA. There Windows puts
 /// the numbers of two colors together bit by bit, and those sixteen have a bit each for red, green,
 /// blue and brightness: a green line that is XORed onto a blue one comes out dark cyan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Mix {
     /// The color replaces the other.
     #[default]

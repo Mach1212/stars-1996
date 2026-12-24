@@ -1,0 +1,40 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #000;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+/* The largest 4:3 frame that fits. */
+#screen {
+  grid-area: 1 / 1;
+  width: min(100vw, 100vh * 4 / 3);
+  width: min(100dvw, 100dvh * 4 / 3);
+  aspect-ratio: 4 / 3;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+#notice {
+  grid-area: 1 / 1;
+  z-index: 1;
+  margin: 0;
+  padding: 1em 1.5em;
+  max-width: 30em;
+  font: bold 1rem / 1.4 Arial, Helvetica, sans-serif;
+  color: #000;
+  background: #c0c0c0;
+  border: 2px solid;
+  border-color: #fff #808080 #808080 #fff;
+}
+
+#notice:empty {
+  display: none;
+}

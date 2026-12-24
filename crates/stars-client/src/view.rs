@@ -83,6 +83,15 @@ pub enum Layout {
     Small,
 }
 
+/// What the next press on a planet of the map sets for the commanded planet, instead of selecting it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim {
+    /// Where its mass driver throws packets.
+    MassDriver,
+    /// Where ships built there are sent.
+    Route,
+}
+
 /// The percentages the map can be shown at.
 pub const ZOOMS: [i32; 9] = [25, 38, 50, 75, 100, 125, 150, 200, 400];
 
@@ -93,6 +102,8 @@ pub struct View {
     pub waypoint: usize,
     /// What is selected on the map.
     pub selected: Object,
+    /// What the buttons of the commanded planet's tiles wait for the map to tell.
+    pub aim: Option<Aim>,
     pub mode: MapMode,
     /// An index into [`ZOOMS`].
     pub zoom: usize,
@@ -146,6 +157,7 @@ impl View {
             command,
             waypoint: 0,
             selected,
+            aim: None,
             mode: MapMode::default(),
             zoom: 4,
             center: Point::new(1400, 1400),
@@ -260,6 +272,7 @@ impl View {
     pub fn take_command(&mut self, command: Command) {
         self.command = command;
         self.waypoint = 0;
+        self.aim = None;
         self.selected = match command {
             Command::Planet(id) => Object::Planet(id),
             Command::Fleet(word) => Object::Fleet(word),

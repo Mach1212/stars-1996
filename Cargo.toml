@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/stars-client", "crates/stars-core", "crates/stars-formats"]
+members = ["crates/stars-client", "crates/stars-core", "crates/stars-formats", "crates/stars-protocol", "crates/stars-server", "crates/stars-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ authors = ["Maciej Pruchnik", "Stars-re contributors"]
 stars-client = { path = "crates/stars-client" }
 stars-core = { path = "crates/stars-core" }
 stars-formats = { path = "crates/stars-formats" }
+stars-protocol = { path = "crates/stars-protocol" }
 serde_json = "1"
 thiserror = "1"
 
@@ -23,3 +24,7 @@ lto = "thin"
 [profile.test]
 opt-level = 2
 debug = "line-tables-only"
+
+# Only our own code is worth the time.
+[profile.test.package."*"]
+opt-level = 0

@@ -163,19 +163,18 @@ impl Menu {
     pub fn handle(&mut self, input: &Input) -> Outcome {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
-            let clicked = matches!(
-                input.event,
-                Event::Press(_) | Event::Double(_) | Event::Release(_)
-            );
-            // A click on the line a menu hangs from leaves both open, and goes to that menu's first line.
-            if clicked && own.is_some_and(|(i, _)| self.selected == Some(i)) {
+            let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
+            let on_line = own.is_some_and(|(i, _)| self.selected == Some(i));
+            let below = self.child.as_ref().is_some_and(|c| c.contains(input.at));
+            let by_mouse = !matches!(input.event, Event::Key(_));
+            if on_line && !below && by_mouse {
+                // Letting the mouse go on the line a menu hangs from goes to that menu's first line.
                 let child = self.child.as_mut().filter(|child| child.selected.is_none());
                 if let Some(child) = child.filter(|_| matches!(input.event, Event::Release(_))) {
                     child.key(Key::Down);
                 }
                 return Outcome::Open;
             }
-            let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
                 let back = Event::Key(Key::Left);

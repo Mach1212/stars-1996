@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -107,15 +107,40 @@ pub fn game_button_blank(canvas: &mut Canvas, area: Rect, down: bool) {
     if down {
         canvas.fill(inner, FACE);
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.right, inner.top + 1),
+            Rect::new(inner.left, inner.top, inner.right - 1, inner.top + 1),
             SHADOW,
         );
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom),
+            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom - 1),
             SHADOW,
         );
     } else {
         raise(canvas, inner, 1, if deep { 2 } else { 1 });
+    }
+}
+
+/// A button of the game's own windows with an arrow to the left or the right on it.
+pub fn game_arrow(canvas: &mut Canvas, area: Rect, arrow: Arrow, state: State) {
+    // How high the arrow is in each of its seven columns, from its shaft to its point.
+    const COLUMNS: [i32; 7] = [3, 3, 3, 7, 5, 3, 1];
+    game_button_blank(canvas, area, state.down);
+    let shift = i32::from(state.down);
+    let corner = Point::new(
+        area.left + (area.width() - 6) / 2 + shift,
+        area.top + (area.height() - 6) / 2 + shift,
+    );
+    let mut draw = |by: i32, color: Color| {
+        for (i, high) in (0..).zip(COLUMNS) {
+            let column = if arrow == Arrow::Left { 6 - i } else { i };
+            let from = Point::new(corner.x + column + by, corner.y + (7 - high) / 2 + by);
+            canvas.fill(Rect::at(from.x, from.y, 1, high), color);
+        }
+    };
+    if state.disabled {
+        draw(0, HILITE);
+        draw(-1, SHADOW);
+    } else {
+        draw(0, TEXT);
     }
 }
 
@@ -188,9 +213,18 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
         area.left + 4 + shift,
         area.top + (area.height() - high) / 2 - 1 + shift,
     );
+    if disabled {
+        // One that cannot be used is carved in: the dark arrow stands a pixel up and left of a light one.
+        draw_arrow(canvas, Point::new(x, y), arrow, HILITE);
+        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW);
+    } else {
+        draw_arrow(canvas, Point::new(x, y), arrow, TEXT);
+    }
+}
+
+fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: Color) {
     // Widths of the arrow's rows from its point on, in a square of 7 pixels.
     let rows: &[i32] = &[1, 3, 5, 7, 3, 3, 3];
-    let color = if disabled { SHADOW } else { TEXT };
     for (i, width) in rows.iter().enumerate() {
         let i = i32::try_from(i).unwrap_or(0);
         let from = (7 - width) / 2;
@@ -244,7 +278,14 @@ pub fn without_mark(label: &str) -> String {
 }
 
 /// Writes a label with the letter underlined that `&` marks, and says how wide it is.
-pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, color: Color) -> i32 {
+pub fn marked_text(
+    canvas: &mut Canvas,
+    at: Point,
+    label: &str,
+    font: Font,
+    paint: impl Into<Paint>,
+) -> i32 {
+    let color = paint.into();
     let mut x = at.x;
     let mut letters = label.chars();
     while let Some(letter) = letters.next() {

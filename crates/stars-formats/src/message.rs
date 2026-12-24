@@ -191,13 +191,7 @@ pub mod filter {
     /// The block type id of the message filter.
     pub const MESSAGE_FILTER_BLOCK: u8 = 33;
 
-    /// How many bytes the record holds — 360 message ids' worth.
-    ///
-    /// Every one of the 3,204 filter records in the fixtures is exactly this
-    /// long. Note that the message-id space runs past it: ids from 360 up (the
-    /// [`crate::message::PARAMETER_COUNT`] table has 387 entries) cannot be
-    /// filtered at all, and none of the ids the game groups for filtering comes
-    /// anywhere near the end.
+    /// The common prefix of the fixture and 2.60i filters.
     pub const MESSAGE_FILTER_LEN: usize = 45;
 
     /// Which messages a player has silenced.
@@ -205,6 +199,7 @@ pub mod filter {
     pub struct MessageFilter {
         /// One bit per message id, lowest id in the low bit of byte 0.
         pub bits: [u8; MESSAGE_FILTER_LEN],
+        extra: [u8; 4],
     }
 
     impl Default for MessageFilter {
@@ -220,6 +215,7 @@ pub mod filter {
         pub const fn new() -> Self {
             Self {
                 bits: [0; MESSAGE_FILTER_LEN],
+                extra: [0; 4],
             }
         }
 
@@ -231,6 +227,7 @@ pub mod filter {
             let index = usize::from(id) / 8;
             self.bits
                 .get(index)
+                .or_else(|| self.extra.get(index - MESSAGE_FILTER_LEN))
                 .is_some_and(|byte| byte & (1 << (id % 8)) != 0)
         }
 
@@ -241,7 +238,11 @@ pub mod filter {
         /// of wordings the id belongs to.
         pub fn set(&mut self, id: u16, hidden: bool) {
             let index = usize::from(id) / 8;
-            if let Some(byte) = self.bits.get_mut(index) {
+            if let Some(byte) = self
+                .bits
+                .get_mut(index)
+                .or_else(|| self.extra.get_mut(index - MESSAGE_FILTER_LEN))
+            {
                 let mask = 1 << (id % 8);
                 if hidden {
                     *byte |= mask;
@@ -254,7 +255,7 @@ pub mod filter {
         /// Whether anything at all is filtered.
         #[must_use]
         pub fn is_empty(&self) -> bool {
-            self.bits.iter().all(|b| *b == 0)
+            self.bits.iter().chain(&self.extra).all(|b| *b == 0)
         }
 
         /// Decode a record payload. Shorter payloads are padded with zeroes and
@@ -265,10 +266,20 @@ pub mod filter {
             let mut bits = [0u8; MESSAGE_FILTER_LEN];
             let n = data.len().min(MESSAGE_FILTER_LEN);
             bits[..n].copy_from_slice(&data[..n]);
-            Self { bits }
+            let mut extra = [0; 4];
+            for (to, from) in extra.iter_mut().zip(data.iter().skip(MESSAGE_FILTER_LEN)) {
+                *to = *from;
+            }
+            Self { bits, extra }
         }
 
-        /// The record payload, always [`MESSAGE_FILTER_LEN`] bytes.
+        /// The 49-byte filter in a 2.60i history.
+        #[must_use]
+        pub fn history_bytes(&self) -> Vec<u8> {
+            self.bits.iter().chain(&self.extra).copied().collect()
+        }
+
+        /// The shorter fixture format.
         #[must_use]
         pub fn encode(&self) -> [u8; MESSAGE_FILTER_LEN] {
             self.bits
