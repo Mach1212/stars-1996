@@ -1092,6 +1092,9 @@ pub enum Run {
         text: String,
         /// The hotspot it is part of, if any.
         jump: Option<Jump>,
+        /// Whether the viewer marks the hotspot, green and underlined; the
+        /// `0xe6`/`0xe7` kind leaves the text as the author set it.
+        marked: bool,
     },
     /// A picture from the file's own store.
     Picture {
@@ -1228,7 +1231,8 @@ fn read_paragraphs(
     let mut runs: Vec<Run> = Vec::new();
     let mut font = 0u16;
     let mut jump: Option<Jump> = None;
-    let push_text = |runs: &mut Vec<Run>, s: String, font: u16, jump: &Option<Jump>| {
+    let mut marked = true;
+    let push_text = |runs: &mut Vec<Run>, s: String, font: u16, jump: &Option<Jump>, marked| {
         if s.is_empty() {
             return;
         }
@@ -1236,9 +1240,10 @@ fn read_paragraphs(
             font: f,
             text,
             jump: j,
+            marked: m,
         }) = runs.last_mut()
         {
-            if *f == font && *j == *jump {
+            if *f == font && *j == *jump && *m == marked {
                 text.push_str(&s);
                 return;
             }
@@ -1247,11 +1252,12 @@ fn read_paragraphs(
             font,
             text: s,
             jump: jump.clone(),
+            marked,
         });
     };
     loop {
         let s = text.next();
-        push_text(&mut runs, s, font, &jump);
+        push_text(&mut runs, s, font, &jump, marked);
         let command = c.u8()?;
         match command {
             0xff => break,
@@ -1293,8 +1299,8 @@ fn read_paragraphs(
                 }
                 c.at = start + size;
             }
-            0x89 => jump = None,
-            0x8b => push_text(&mut runs, "\u{a0}".to_string(), font, &jump),
+            0x89 => (jump, marked) = (None, true),
+            0x8b => push_text(&mut runs, "\u{a0}".to_string(), font, &jump, marked),
             0x8c => {}
             0xc8 | 0xcc => {
                 let len = usize::try_from(c.i16()?).map_err(|_| bad("macro length"))?;
@@ -1304,6 +1310,7 @@ fn read_paragraphs(
             }
             0xe0 | 0xe1 => {
                 let target = c.i32()?;
+                marked = true;
                 jump = Some(if command == 0xe0 {
                     Jump::Popup(target)
                 } else {
@@ -1312,6 +1319,7 @@ fn read_paragraphs(
             }
             0xe2 | 0xe3 | 0xe6 | 0xe7 => {
                 let hash = c.u32()?;
+                marked = command < 0xe6;
                 jump = Some(match (file.topic_for_hash(hash), command & 1) {
                     (Some(t), 0) => Jump::Popup(t),
                     (Some(t), _) => Jump::Topic(t),
@@ -1324,6 +1332,7 @@ fn read_paragraphs(
                 let mut inner = Cursor::new(raw, 0);
                 let kind = inner.u8()?;
                 let target = inner.i32()?;
+                marked = command < 0xee;
                 // Types 4 and 6 name another file, which this project does
                 // not open; 0 and 1 stay in this one.
                 jump = Some(match (kind, command) {
