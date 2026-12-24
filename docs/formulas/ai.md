@@ -1213,11 +1213,19 @@ of the mode word (`Control::skill_bits`). In order:
    colonisable planet, or is scrapped where it sits when there is none.
 10. **The haulers**, once an own starbase exists: every transport with
     no leg is put on battle plan 4 and sent by `IdTargetFreighter` from
-    its starbase-history planet.
+    its starbase-history planet. Both passes count armed Meta Morphs
+    with at least 500 kT capacity as transports (`18:2e90`, `18:32ac`).
 11. **The last pass**: a fleet whose ships are all old is scrapped at an
     own planet (one roll in five at one without a starbase), or sent to
-    the nearest starbase. A fleet with ships in 2–10 goes to
-    `IdTargetArmada`. An attack fleet not chasing a fleet, with over
+    the nearest starbase. In deep space it keeps an existing planet leg.
+    A fleet with ships in 2–10 goes to `IdTargetArmada` (`17:1b70`).
+    Slots 2–5 count once, 6–7 twice. Bombers are in 9–10.
+    At a base the fleet needs the first and third potencies to launch.
+    Away it needs the second and fourth to stay out. Skilled players
+    may attack short of bombers (`17:1d64`, `17:1f94`).
+    Claims affect the attack score, not the mineral score. A claimed
+    target keeps the high bit when it passes the one-in-four roll.
+    An attack fleet not chasing a fleet, with over
     seventy armada fleets about (fifty from turn 121), or over sixty
     (forty) one roll in three, joins a buddy by `FFindBuddyAndJoinUp(14,
     15, 36, 72)` (`1090:9d18`: the nearest other own fleet with 14/15
