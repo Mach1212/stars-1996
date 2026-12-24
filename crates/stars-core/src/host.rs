@@ -283,7 +283,9 @@ pub fn check_orders(turn: &[u8], orders: &[u8]) -> Result<OrderLog> {
 /// Generates a year.
 ///
 /// `orders` are the players' `.x` files. `controls` says for each player who gives the orders now, for
-/// those that a computer player takes over.
+/// those that a computer player takes over. `tutorial` is whether the tutorial runs
+/// ([`GameState::tutorial`]): the host of the original is the same program, and prices factories as
+/// the tutorial does while it runs.
 ///
 /// # Errors
 /// When a file of the game cannot be read or written. Orders that are not good are left out.
@@ -293,8 +295,10 @@ pub fn next_year(
     controls: &[Option<Control>],
     seed: u32,
     resources: &Resources,
+    tutorial: bool,
 ) -> Result<(GameFiles, Standing)> {
     let (mut state, _) = GameState::from_file(&StarsFile::decode(&before.host)?);
+    state.tutorial = tutorial;
     let universe = Universe::decode(&before.universe)?;
     state.apply_universe(&universe);
     let mut run = ai::orders::OrderRun::with_host_fleets(seed, state.fleets.len());

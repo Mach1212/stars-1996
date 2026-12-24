@@ -80,12 +80,13 @@ fn best_value(game: &Game, planet: &Planet) -> i16 {
     stars_core::ai::colonise::pct_planet_opt_value(planet, race, reach)
 }
 
-/// The share of the planet's people bombs would not reach, as the original's `float` has it.
+/// The share of the planet's people bombs would not reach. In the original what bombs do reach is
+/// a `float` already, which decides the last digit.
 fn coverage(game: &Game, planet: &Planet) -> f32 {
     let (survive, _) = stars_core::bombing::pct_survive(planet, &game.player().race, tech(game));
     #[allow(clippy::cast_possible_truncation)]
-    let coverage = (1.0 - survive) as f32;
-    coverage
+    let survive = survive as f32;
+    1.0 - survive
 }
 
 /// The coverage written in hundredths of a percent, the way the original writes a `float`: the

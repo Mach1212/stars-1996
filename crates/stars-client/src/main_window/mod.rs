@@ -15,7 +15,6 @@ use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
 use self::command::CommandPane;
-pub use self::command::{aim_at, aim_for};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
@@ -23,6 +22,7 @@ use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
+use crate::dialogs::battle_plans::BattlePlansDialog;
 use crate::dialogs::browser;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::find::FindDialog;
@@ -256,6 +256,7 @@ impl MainWindow {
         let window: Option<Box<dyn Window>> = match command {
             RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
+            0x7db | 0x7dc => BattlePlansDialog::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             FIND => FindDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
@@ -429,6 +430,7 @@ impl Window for MainWindow {
             }
             Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
             Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
+            Event::Key(Key::F(6)) => self.choose(0x7dc, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Key(Key::Char('f')) if input.mods.ctrl => self.choose(FIND, world),
             Event::Tick => {

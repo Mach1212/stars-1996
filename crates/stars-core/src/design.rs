@@ -131,6 +131,14 @@ impl ShipDesign {
         hull(self.hull_id)
     }
 
+    /// ReadShDef (14:00c7) resolves relative opening pictures when
+    /// the host or computer player opens the plans for play.
+    pub(crate) fn resolve_picture(&mut self) {
+        if let Some(first) = self.hull().and_then(|h| u8::try_from(h.picture).ok()) {
+            self.picture = first | (self.picture & 3);
+        }
+    }
+
     /// Whether this is a starbase design.
     #[must_use]
     pub fn is_starbase(&self) -> bool {

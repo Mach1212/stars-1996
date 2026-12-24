@@ -28,25 +28,25 @@ const RELATIONS: [Color; 3] = [Color::BLUE, Color::YELLOW, Color::RED];
 const DETONATING: Color = Color(255, 0, 255);
 /// The selected minefield, and the mystery traders.
 const CYAN: Color = Color(0, 255, 255);
-/// The colors the players have in the score sheet's history, and here where names and counts take
-/// their owners' colors.
-pub const PLAYERS: [Color; 16] = [
-    Color(240, 240, 63),
+/// The colors names and counts take from their owners. The original asks for sixteen different ones,
+/// and its screen of 256 colors shows the nearest solid ones, so that some players share theirs.
+const PLAYERS: [Color; 16] = [
+    Color::YELLOW,
     Color::RED,
     Color::GREEN,
     Color::BLUE,
     Color::YELLOW,
     Color(255, 0, 255),
-    Color(0, 255, 255),
+    CYAN,
     Color::DARK_RED,
     Color::DARK_GREEN,
     Color::DARK_BLUE,
-    Color(127, 127, 127),
-    Color(57, 200, 103),
-    Color(255, 127, 35),
-    Color(35, 127, 255),
+    Color::GRAY,
+    Color(0, 127, 127),
+    Color::RED,
+    Color::BLUE,
     Color::DARK_YELLOW,
-    Color(96, 96, 96),
+    Color::GRAY,
 ];
 const MINERALS: [Color; 3] = [Color::BLUE, Color::DARK_GREEN, Color::YELLOW];
 /// The bars of minerals beside a planet at full size and below it: how far left and up they start, how
@@ -191,19 +191,18 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
-    /// The circle the original draws for something that reaches `range` light years around a place.
-    fn disc(&self, at: Place, range: i32) -> Option<Disc> {
+    /// The circle the original draws for something that reaches `range` light years around a place. The
+    /// pen it draws the edge of a scanner's circle with makes that a pixel wider and higher than a
+    /// minefield, which has none.
+    fn disc(&self, at: Place, range: i32, pen: i32) -> Option<Disc> {
         let frame = &self.sight.frame;
         let zoom = self.sight.view.zoom;
         let x = i32::from(at.x) - frame.corner.x;
         let y = frame.universe + 2 * EDGE - i32::from(at.y) - frame.corner.y;
         let (left, right) = (to_pixels(zoom, x - range), to_pixels(zoom, x + range));
         let (top, bottom) = (to_pixels(zoom, y - range), to_pixels(zoom, y + range));
-        let radius = (right - left) >> 1;
-        (right > left && bottom > top).then_some(Disc {
-            center: Point::new(left + radius, top + radius),
-            radius,
-        })
+        let size = ((right - left) & !1) + pen;
+        (right > left && bottom > top).then_some(Disc(Rect::at(left, top, size, size)))
     }
 
     /// A scanner's range as the toolbar's percentage has it.
@@ -235,7 +234,7 @@ impl<'a> Painter<'a, '_> {
                 .map(|(at, range)| (*at, range.normal)),
         );
         let discs: Vec<Disc> = far
-            .filter_map(|(at, range)| self.disc(at, self.reach(range)))
+            .filter_map(|(at, range)| self.disc(at, self.reach(range), 1))
             .collect();
         self.canvas.fill_discs(&discs, Color::DARK_RED);
         // A planet sees through others half as far as it sees, whatever its scanner says.
@@ -252,7 +251,7 @@ impl<'a> Painter<'a, '_> {
         let packets = packets.filter(|p| p.warp != 0);
         let near = near.chain(packets.map(|p| (p.position, self.reach(p.range()))));
         let discs: Vec<Disc> = near
-            .filter_map(|(at, range)| self.disc(at, range))
+            .filter_map(|(at, range)| self.disc(at, range, 1))
             .collect();
         self.canvas.fill_discs(&discs, Color::DARK_YELLOW);
         if self.sight.view.mode != MapMode::NoPlayers {
@@ -335,11 +334,16 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
-    /// Where the patterns of minefields start: they stay on the universe as it is scrolled.
+    /// Where the patterns of minefields start: they stay on the universe as it is scrolled. Windows
+    /// 3.1 counts that from the screen's corner, the canvas from the pane's.
     fn pattern_origin(&self) -> (u32, u32) {
         let (zoom, frame) = (self.sight.view.zoom, &self.sight.frame);
-        let start = |corner: i32| (to_pixels(zoom, 4 * EDGE - corner) & 7).unsigned_abs();
-        (start(frame.corner.x), start(frame.corner.y))
+        let pane = self.canvas.origin();
+        let start = |corner: i32, pane: i32| {
+            let on_screen = to_pixels(zoom, 4 * EDGE - corner);
+            (on_screen - pane).rem_euclid(8).unsigned_abs()
+        };
+        (start(frame.corner.x, pane.x), start(frame.corner.y, pane.y))
     }
 
     /// The small square in the middle of a minefield, unless a planet is there.
@@ -369,12 +373,11 @@ impl<'a> Painter<'a, '_> {
         origin: (u32, u32),
     ) {
         let discs: Vec<Disc> = fields
-            .filter_map(|(at, mines)| self.disc(at, f64::from(mines.max(0)).sqrt() as i32))
+            .filter_map(|(at, mines)| self.disc(at, f64::from(mines.max(0)).sqrt() as i32, 0))
             .collect();
         if discs.is_empty() {
             return;
         }
-        // The pattern is laid from the screen's corner, and the pane's own corner shifts it.
         let rows = FIELDS[usize::from(kind).min(2)];
         let mut shifted = [0; 8];
         for (y, row) in rows.iter().enumerate() {
@@ -687,14 +690,12 @@ impl<'a> Painter<'a, '_> {
             -value / 5 + 2
         };
         let radius = radius.min(10);
-        self.canvas
-            .fill_discs(&[Disc { center: at, radius }], outer);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], outer);
         let radius = match radius - 2 {
             small @ ..=2 => (small + 1).max(1),
             radius => radius,
         };
-        self.canvas
-            .fill_discs(&[Disc { center: at, radius }], inner);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], inner);
         let Some(owner) = planet.owner else { return };
         self.canvas
             .fill(Rect::at(at.x - 1, at.y - 20, 9, 8), Color::BLACK);
@@ -728,10 +729,10 @@ impl<'a> Painter<'a, '_> {
             Whose::Friends => (Color::DARK_YELLOW, Color::YELLOW),
             Whose::Others => (Color::RED, Color::RED),
         };
-        let disc = |radius| Disc { center: at, radius };
-        self.canvas.fill_discs(&[disc(radius)], edge);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], edge);
         if radius > 0 && edge != inside {
-            self.canvas.fill_discs(&[disc(radius - 1)], inside);
+            let within = Disc::around(at, radius - 1);
+            self.canvas.fill_discs(&[within], inside);
         }
     }
 

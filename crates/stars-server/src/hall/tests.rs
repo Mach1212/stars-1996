@@ -225,6 +225,25 @@ fn a_game_ends_with_a_winner_and_can_go_on() {
 }
 
 #[test]
+fn whoever_is_done_with_a_finished_game_puts_it_away() {
+    let mut hall = hall();
+    let game = running(&mut hall);
+    let made = Made {
+        year: 1,
+        dead: Vec::new(),
+        winners: vec![1],
+    };
+    hall.year_made(&game, &made, NOW);
+    assert_eq!(hall.stats(NOW).years_today, 1);
+    does(&mut hall, "ben", Ask::Leave { game: game.clone() });
+    assert!(hall.lobby("ben").unwrap().games.is_empty());
+    let seen = hall.lobby("ada").unwrap().games.remove(0);
+    assert!(matches!(&seen.seats[1].sitter, Shown::Person(person) if person.name == "Ben"));
+    does(&mut hall, "ada", Ask::PlayOn { game: game.clone() });
+    assert!(hall.games[&game].seats[1].taken_over);
+}
+
+#[test]
 fn nobody_is_told_twice_of_a_game_they_do_not_open() {
     let mut hall = hall();
     let game = running(&mut hall);

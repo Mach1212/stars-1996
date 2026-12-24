@@ -2,7 +2,7 @@
 
 use stars_core::components::slot;
 use stars_core::fleet::{grobj, Fleet, Waypoint};
-use stars_core::minefield::mines_laid;
+use stars_core::minefield::{mines_laid, MINE_KINDS};
 use stars_core::mining::{minerals_mined, remote_mines};
 use stars_formats::{task, TransportTask, XferAction, CARGO_ORDER};
 
@@ -177,10 +177,14 @@ fn note(ctx: &Ctx, fleet: &Fleet, waypoint: &Waypoint) -> Option<(String, bool)>
         task::COLONIZE if !can_colonize(ctx, fleet) => (text(NO_MODULE), true),
         task::COLONIZE if fleet.cargo.colonists == 0 => (text(LOAD_COLONISTS), true),
         task::COLONIZE => (text(SETTLES), false),
-        task::LAY_MINES => match mines_laid(fleet, ctx.game.designs(), u8::MAX) {
-            0 => (text(NO_PODS), true),
-            mines => (fill(ctx.text(LAYS), &[&mines]), true),
-        },
+        task::LAY_MINES => {
+            let kinds = (0..MINE_KINDS).filter_map(|kind| u8::try_from(kind).ok());
+            let laid = kinds.map(|kind| mines_laid(fleet, ctx.game.designs(), kind));
+            match laid.sum() {
+                0 => (text(NO_PODS), true),
+                mines => (fill(ctx.text(LAYS), &[&mines]), true),
+            }
+        }
         _ => return None,
     })
 }
