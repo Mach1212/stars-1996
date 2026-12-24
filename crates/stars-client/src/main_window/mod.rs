@@ -9,6 +9,7 @@ pub mod pane;
 mod summary;
 mod toolbar;
 
+use stars_core::browser::Place;
 use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
@@ -22,6 +23,7 @@ use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
+use crate::dialogs::browser;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::find::FindDialog;
 use crate::dialogs::relations::RelationsDialog;
@@ -68,6 +70,7 @@ const FIND: u16 = 4200;
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
+const TECHNOLOGY_BROWSER: u16 = 0x100;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -174,7 +177,7 @@ impl MainWindow {
                 let window = BattleWindow::new(world, battle);
                 window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
             }
-            Request::Part(..) => Answer::Nothing,
+            Request::Part(category, item) => browser::show(world, Place::at(category, item)),
             Request::PointOut => self.point_out(world),
         }
     }
@@ -261,6 +264,7 @@ impl MainWindow {
             DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
+            TECHNOLOGY_BROWSER => return browser::toggle(world),
             command => match reports::Kind::of_command(command) {
                 // The report that is open closes; the window hears that at its next tick.
                 Some(kind) if world.report == Some(kind) => {
@@ -307,6 +311,7 @@ impl MainWindow {
         let on = |id: u16| match id {
             SHOW_TOOLBAR => view.toolbar,
             PLAYER_COLORS => view.player_colors,
+            TECHNOLOGY_BROWSER => view.browser.is_some(),
             FIRST_ZOOM..=3909 => id == zoom,
             FIRST_LAYOUT..=132 => id == layout,
             _ => reports::Kind::of_command(id).is_some_and(|kind| world.report == Some(kind)),
@@ -415,6 +420,7 @@ impl Window for MainWindow {
         }
         match input.event {
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
+            Event::Key(Key::F(2)) => self.choose(TECHNOLOGY_BROWSER, world),
             Event::Key(Key::F(3)) => {
                 let kind = world
                     .report

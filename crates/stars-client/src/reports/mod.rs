@@ -669,7 +669,7 @@ impl Window for ReportWindow {
         Some("report")
     }
 
-    fn passes_keys(&self) -> bool {
+    fn passes_keys(&self, _input: &Input) -> bool {
         true
     }
 
