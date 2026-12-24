@@ -36,6 +36,8 @@ pub struct Edit {
     /// Where the next letter goes, and where what is selected ends.
     cursor: usize,
     other_end: usize,
+    /// The first letter shown, of a text that is wider than its field.
+    first: usize,
     pub limit: usize,
     secret: bool,
 }
@@ -130,9 +132,9 @@ pub struct Form {
     /// The button that goes on looking like the one Enter presses after the program moved the
     /// keyboard itself, as Windows leaves it until the keyboard moves again.
     left_default: Option<usize>,
-    /// Whether the keyboard is still where the dialog opened with it. Until it moves, Windows
-    /// leaves the dialog's own button looking like the one Enter presses beside the one that has it.
-    opening: bool,
+    /// Whether the dialog's own default button looks like it beside the button that has the
+    /// keyboard: Windows has it so from when a dialog opens until the keyboard moves.
+    own_default_too: bool,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
 }
@@ -166,11 +168,11 @@ impl Form {
             paper: FACE,
             focus: None,
             left_default: None,
-            opening: false,
+            own_default_too: false,
             held: None,
         };
         form.focus_next(false);
-        form.opening = true;
+        form.own_default_too = true;
         form
     }
 
@@ -229,10 +231,11 @@ impl Form {
         match &mut control.kind {
             Kind::Edit(edit) => {
                 edit.text = text.chars().collect();
-                (edit.other_end, edit.cursor) = (0, edit.text.len());
+                (edit.other_end, edit.cursor, edit.first) = (0, edit.text.len(), 0);
             }
             _ => control.text = text.to_string(),
         }
+        self.reveal_caret();
     }
 
     /// How many letters fit into a field.
@@ -311,6 +314,7 @@ impl Form {
     pub fn focus(&mut self, id: u16) {
         let at = self.index(id);
         self.focus_on(at);
+        self.reveal_caret();
     }
 
     fn index(&self, id: u16) -> usize {
@@ -320,10 +324,9 @@ impl Form {
     fn focus_on(&mut self, at: usize) {
         if self.focus != Some(at) {
             self.close_combos();
-            self.opening = false;
+            self.settle();
         }
         self.focus = Some(at);
-        self.left_default = None;
         if let Kind::Edit(edit) = &mut self.controls[at].kind {
             (edit.other_end, edit.cursor) = (0, edit.text.len());
         }
@@ -352,20 +355,48 @@ impl Form {
     /// Gives the keyboard to the first control that takes it, as a dialog does when it opens; for
     /// after the choices were set.
     pub fn focus_first(&mut self) {
-        self.focus = None;
+        let (before, own_default_too) = (self.focus.take(), self.own_default_too);
         self.focus_next(false);
+        self.own_default_too = own_default_too && self.focus == before;
+        self.reveal_caret();
     }
 
     /// Gives the keyboard to the first control that takes it the way Windows does when a program
-    /// sets the focus to the dialog itself, as some of the original's do after a dialog of theirs
-    /// closed: the button that looked like the one Enter presses goes on looking so, and Enter
-    /// presses the dialog's own, until the keyboard moves again.
+    /// sets the focus to the dialog itself, as some of the original's do after an order of
+    /// theirs: the button that looked like the one Enter presses goes on looking so, and Enter
+    /// presses the dialog's own, until the keyboard moves again. After a window above the dialog
+    /// closed, [`Self::settle`] comes first.
     pub fn refocus(&mut self) {
-        // The dialog is in use again first, which settles that look.
-        self.left_default = None;
         let looked = self.default_look();
         self.focus_first();
         self.left_default = looked;
+    }
+
+    /// For a dialog that opens without giving the keyboard to a control itself (it answers
+    /// `WM_INITDIALOG` with no): Windows gives it to the first one, and the dialog's own button goes
+    /// on looking like the one Enter presses until the keyboard moves.
+    pub fn keep_own_default(&mut self) {
+        self.left_default = self.own_default();
+    }
+
+    /// The dialog is in use again after a window above it closed: the button with the keyboard
+    /// is the one that looks like Enter presses it.
+    pub fn settle(&mut self) {
+        self.left_default = None;
+        self.own_default_too = false;
+    }
+
+    /// Makes a button look like the one Enter presses wherever the keyboard is, until it moves:
+    /// Windows does when the button that has the keyboard is disabled.
+    pub fn leave_default(&mut self, id: u16) {
+        self.left_default = Some(self.index(id));
+    }
+
+    /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled
+    /// under it, where no key does anything until the mouse moves it.
+    #[must_use]
+    pub fn hears_keys(&self) -> bool {
+        self.focus.is_none_or(|at| self.controls[at].enabled)
     }
 
     /// The controls that belong together, from one that starts a group to the next that does.
@@ -409,13 +440,17 @@ impl Form {
             group_box(canvas, control.area, &control.text);
         }
         let in_use = !canvas.is_idle();
+        let default = self.default_look().filter(|_| in_use);
+        let own = self
+            .own_default()
+            .filter(|_| in_use && self.own_default_too);
         for (at, control) in self.controls.iter().enumerate() {
             if control.visible {
                 let state = State {
-                    focused: in_use && self.focus == Some(at),
+                    focused: in_use && self.focus == Some(at) && control.enabled,
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
-                    default: in_use && self.looks_default(at),
+                    default: default == Some(at) || own == Some(at),
                 };
                 control.draw(canvas, state, self.paper, item);
             }
@@ -461,11 +496,6 @@ impl Form {
         looked.or_else(|| self.own_default())
     }
 
-    fn looks_default(&self, at: usize) -> bool {
-        let own = self.own_default().filter(|_| self.opening);
-        self.default_look() == Some(at) || own == Some(at)
-    }
-
     /// The button that Enter presses: the one with the keyboard when it looks like it, and the
     /// dialog's own otherwise.
     fn default_button(&self) -> Option<usize> {
@@ -478,12 +508,25 @@ impl Form {
     }
 
     pub fn handle(&mut self, input: &Input) -> Option<Act> {
-        match input.event {
+        let act = match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input),
             Event::Key(key) => self.key(key, input),
             Event::Text(letter) => self.write(letter),
             Event::Release(_) | Event::Move | Event::Tick | Event::Wheel(_) => self.follow(input),
             Event::Press(_) | Event::Double(_) => None,
+        };
+        self.reveal_caret();
+        act
+    }
+
+    /// Scrolls the field that has the keyboard so that its caret is in it.
+    fn reveal_caret(&mut self) {
+        let Some(control) = self.focus.map(|at| &mut self.controls[at]) else {
+            return;
+        };
+        let inside = control.area.width() - 2;
+        if let Kind::Edit(edit) = &mut control.kind {
+            edit.reveal(inside);
         }
     }
 
@@ -871,7 +914,7 @@ impl Control {
                     let selected = state.focused && !combo.open;
                     if selected {
                         canvas.fill(place, ACTIVE);
-                        canvas.focus_frame(place);
+                        canvas.dotted_frame(place, Point::new(area.left, area.top), TEXT);
                     }
                     let text = combo.list.items.get(index).map_or("", String::as_str);
                     // Windows 3.1 grays only the arrow of a disabled drop-down list.
@@ -894,20 +937,20 @@ impl Control {
 
     /// The words beside a box or circle, grayed with every other dot when disabled.
     fn caption(&self, canvas: &mut Canvas, y: i32, state: State) {
-        // The letters of the dialogs' own font start a pixel into their places, and it is lower.
-        let (start, wider, height) = match self.font {
-            Font::Dialog => (18, 2, LINE + 2),
-            font => (17, 4, font.height() + 3),
-        };
-        let at = Point::new(self.area.left + start, y + 1);
+        let at = Point::new(self.area.left + 18, y + 1);
         let paint = if state.disabled {
-            Paint::Pattern(canvas.grayed(at, TEXT))
+            Paint::Pattern(Pattern::every_other(at, TEXT))
         } else {
             Paint::Solid(TEXT)
         };
         let width = marked_text(canvas, at, &self.text, self.font, paint);
         if state.focused && width > 0 {
-            canvas.focus_frame(Rect::at(at.x - 1, at.y - 1, width + wider, height));
+            // Windows makes the font of dialogs bold itself, which makes a text a pixel wider.
+            let right = at.x + width + 2 + i32::from(self.font == Font::Dialog);
+            let bottom = at.y + self.font.height() + 2;
+            let around = Rect::new(at.x - 2, at.y - 1, right, bottom);
+            let corner = Point::new(self.area.left, self.area.top);
+            canvas.dotted_frame(around.intersect(self.area), corner, TEXT);
         }
     }
 }
@@ -1199,11 +1242,10 @@ impl List {
                 if dotted == Some(index) {
                     let corner = Point::new(inside.left, inside.top);
                     if self.owner_drawn {
-                        // The game frames its own lines with a brush of black and white dots,
-                        // which Windows lays from the corner of the screen.
+                        // The game frames the lines it draws itself with black and white dots.
                         let dots = Pattern {
                             off: Some(HILITE),
-                            ..Canvas::DOTS
+                            ..canvas.screen_dots(TEXT)
                         };
                         canvas.frame(place, dots);
                     } else {
@@ -1235,12 +1277,28 @@ impl Edit {
     fn letter_at(&self, x: i32) -> usize {
         let mut end = 0;
         let shown = self.shown();
-        let middles = shown.chars().map(|letter| {
+        let middles = shown.chars().skip(self.first).map(|letter| {
             let width = Font::Dialog.letter_width(letter);
             end += width;
             end - width / 2
         });
-        middles.take_while(|middle| *middle <= x).count()
+        self.first + middles.take_while(|middle| *middle <= x).count()
+    }
+
+    /// How wide the letters from the first one shown up to `end` are.
+    fn width_to(&self, end: usize) -> i32 {
+        let shown = self.shown();
+        let letters = shown.chars().take(end).skip(self.first);
+        letters.map(|c| Font::Dialog.letter_width(c)).sum()
+    }
+
+    /// Scrolls by whole letters, as Windows does, until the caret is in a field that is `inside`
+    /// wide within its frame.
+    fn reveal(&mut self, inside: i32) {
+        self.first = self.first.min(self.cursor);
+        while self.first < self.cursor && 2 + self.width_to(self.cursor) >= inside {
+            self.first += 1;
+        }
     }
 
     fn remove_selected(&mut self) -> bool {
@@ -1306,14 +1364,8 @@ impl Edit {
     /// and marks what is selected a pixel lower than the letters go.
     fn draw(&self, canvas: &mut Canvas, focused: bool, color: Color) {
         let font = Font::Dialog;
-        let shown = self.shown();
-        let x = |end: usize| {
-            2 + shown
-                .chars()
-                .take(end)
-                .map(|c| font.letter_width(c))
-                .sum::<i32>()
-        };
+        let shown: String = self.shown().chars().skip(self.first).collect();
+        let x = |end: usize| 2 + self.width_to(end);
         let y = 2;
         if focused && !self.range().is_empty() {
             let range = self.range();
@@ -1496,17 +1548,23 @@ mod tests {
     }
 
     #[test]
-    fn the_dialogs_own_button_looks_default_until_the_keyboard_moves() {
+    fn a_text_wider_than_its_field_scrolls_to_the_caret_and_stays_under_the_mouse() {
         let mut form = Form::new(&template(&[
-            (Class::Button, 0, 40, "First"),
+            (Class::Edit, 0, 20, ""),
             (Class::Button, 1, OK, "OK"),
         ]));
-        let look = |form: &Form| [form.looks_default(0), form.looks_default(1)];
-        assert_eq!(look(&form), [true, true]);
+        form.set_text(20, "abcdefghijklmnopqrstuvwxyz");
+        let first = |form: &Form| match &form.get(20).kind {
+            Kind::Edit(edit) => edit.first,
+            _ => 0,
+        };
+        let scrolled = first(&form);
+        assert!(scrolled > 0, "the caret is at the end");
+        form.handle(&input(Event::Key(Key::Home), 0, 0));
+        assert_eq!(first(&form), 0);
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
-        assert_eq!(look(&form), [false, true]);
-        form.handle(&input(Event::Key(Key::Tab), 0, 0));
-        assert_eq!(look(&form), [true, false]);
+        form.handle(&input(Event::Press(Button::Left), 5, 5));
+        assert_eq!(first(&form), 0, "a click leaves the text where it is");
     }
 
     #[test]
@@ -1519,12 +1577,28 @@ mod tests {
         let enter = input(Event::Key(Key::Enter), 0, 0);
         form.focus(41);
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
+        form.settle();
         form.refocus();
         assert_eq!(form.focused(), Some(40));
         assert_eq!(form.default_look(), Some(1), "the second still looks it");
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
+    }
+
+    #[test]
+    fn the_own_default_button_keeps_its_look_until_the_keyboard_moves() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "Redo"),
+            (Class::Button, 0, 41, "Complete"),
+            (Class::Button, 1, CANCEL, "Never Mind"),
+        ]));
+        assert_eq!(form.default_look(), Some(0));
+        form.keep_own_default();
+        assert_eq!(form.focused(), Some(40));
+        assert_eq!(form.default_look(), Some(2));
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        assert_eq!(form.default_look(), Some(1));
     }
 
     #[test]

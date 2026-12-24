@@ -149,6 +149,13 @@ pub fn build(
             if record.player_number == h.player {
                 fleets = record.fleets;
             } else {
+                // Opening a player record keeps only the three persistent
+                // status flags (14:04ff). A technology learned this turn
+                // is not an observation carried into the history.
+                if let Some(flags) = record.fixed.get_mut(0x54..0x56) {
+                    flags[0] &= 7;
+                    flags[1] = 0;
+                }
                 if !current {
                     record.fleets = 0;
                 }

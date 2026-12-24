@@ -5,8 +5,9 @@ pub(super) mod marks;
 mod news;
 mod steps;
 mod target;
-mod watermark;
-pub mod wording;
+mod wording;
+
+use std::collections::VecDeque;
 
 use stars_formats::game_flag;
 
@@ -21,6 +22,7 @@ use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
+use crate::win::slant;
 use crate::win::text::lines;
 use crate::win::Answer;
 use crate::world::{Session, World};
@@ -30,6 +32,8 @@ pub use self::steps::first;
 /// The texts shown in place of a message of a filtered kind, and of all when all are filtered.
 const KIND_FILTERED: u16 = 0x21;
 const ALL_FILTERED: u16 = 0x22;
+/// The word across a message of a filtered kind.
+const FILTERED: &str = "FILTERED";
 const TITLE: u16 = 0x228;
 const TITLE_NONE: u16 = 0x229;
 /// What stands before a letter of another player: who wrote it, and to whom.
@@ -148,6 +152,8 @@ impl Long {
 
 #[derive(Default)]
 pub struct MessagesPane {
+    /// The turn the pane last showed: the game by its number, the year and the player.
+    turn: Option<(u32, i16, usize)>,
     marks: Option<Marks>,
     /// How far a long message is scrolled, and which message that is.
     scroll: Scroll,
@@ -159,7 +165,11 @@ pub struct MessagesPane {
     /// The letter in hand among those the player wrote this year, one past the last for a new one.
     letter: usize,
     writing: Option<Writing>,
-    request: Option<Request>,
+    /// The original leaves the keyboard with the field that was written in when that is put
+    /// away, until a button here or another part of the window is pressed.
+    put_away: bool,
+    /// What Goto asks of the main window, one after the other.
+    requests: VecDeque<Request>,
 }
 
 fn has_others(game: &Game) -> bool {
@@ -173,6 +183,20 @@ fn shown(session: &Session) -> Option<usize> {
 }
 
 impl MessagesPane {
+    /// Forgets what belonged to another turn when the one shown has changed.
+    fn settle(&mut self, session: &Session) {
+        let game = &session.game;
+        let turn = Some((game.info.id, game.state.turn, game.me));
+        if self.turn != turn {
+            let marks = self.marks.take();
+            *self = Self {
+                turn,
+                marks,
+                ..Self::default()
+            };
+        }
+    }
+
     fn middle(&self, session: &Session) -> Middle {
         let (game, view) = (&session.game, &session.view);
         let (ours, all) = counts(game);
@@ -264,9 +288,11 @@ impl MessagesPane {
             Some(mut writing) => writing.finish(&mut self.letter, session, Step::Stay),
             None => self.writing = Some(Writing::start(&mut self.letter, session)),
         }
+        self.put_away = self.writing.is_none();
     }
 
     fn press(&mut self, choice: Choice, to_end: bool, session: &mut Session) {
+        self.put_away = false;
         if let Some(writing) = &mut self.writing {
             let step = match choice {
                 Choice::Previous => Step::Back,
@@ -311,7 +337,9 @@ impl MessagesPane {
             Middle::Goto | Middle::View => {
                 let message = shown(session).and_then(|at| session.game.state.messages.get(at));
                 if let Some(message) = message.cloned() {
-                    (self.request, self.seen) = target::go(session, &message, self.seen);
+                    let (asked, seen) = target::go(session, &message, self.seen);
+                    self.requests.extend(asked);
+                    self.seen = seen;
                 }
             }
         }
@@ -458,7 +486,7 @@ impl MessagesPane {
         let (ours, _) = counts(game);
         let filtered = shown(session).is_some_and(|at| is_filtered(game, at));
         if filtered || (view.message.is_none() && ours > 0) {
-            watermark::draw(canvas, area);
+            slant::draw(canvas, area, FILTERED, HILITE);
         }
         for (at, line) in (0..).zip(lines(&text(world, session), FONT, area.width())) {
             row(canvas, at, &line);
@@ -492,6 +520,7 @@ impl Pane for MessagesPane {
         let Some(session) = &world.session else {
             return;
         };
+        self.settle(session);
         let places = Places::new(size);
         self.draw_title(canvas, &places, world, session);
         let Rect {
@@ -509,6 +538,9 @@ impl Pane for MessagesPane {
     }
 
     fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
+        if let Some(session) = &world.session {
+            self.settle(session);
+        }
         let places = Places::new(size);
         if self.scrolls(input, &places, world) {
             return Answer::Nothing;
@@ -518,6 +550,7 @@ impl Pane for MessagesPane {
         };
         let writes = self.writing.as_ref().is_some_and(Writing::has_keyboard);
         match (input.event, &mut self.writing) {
+            (Event::Key(_) | Event::Text(_), _) if self.put_away => {}
             (Event::Key(key), Some(writing)) if writes => writing.key(key, input, places.text),
             (Event::Text(letter), Some(writing)) if writes => writing.write(letter, places.text),
             (Event::Key(key), _) => {
@@ -539,14 +572,15 @@ impl Pane for MessagesPane {
     }
 
     fn request(&mut self) -> Option<Request> {
-        self.request.take()
+        self.requests.pop_front()
     }
 
     fn has_keyboard(&self) -> bool {
-        self.writing.as_ref().is_some_and(Writing::has_keyboard)
+        self.put_away || self.writing.as_ref().is_some_and(Writing::has_keyboard)
     }
 
     fn blur(&mut self) {
+        self.put_away = false;
         if let Some(writing) = &mut self.writing {
             writing.blur();
         }
@@ -633,4 +667,49 @@ pub(super) fn fill(pattern: &str, values: &[&str]) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Option<Session> {
+        let game = steps::tests::game(&[0x35], &[], 0)?;
+        let view = crate::view::View::new(&game);
+        Some(Session {
+            name: String::new(),
+            game,
+            view,
+            origin: crate::world::Origin::default(),
+        })
+    }
+
+    #[test]
+    fn the_field_keeps_the_keyboard_when_it_is_put_away() {
+        let Some(mut session) = session() else {
+            return;
+        };
+        let mut pane = MessagesPane::default();
+        pane.toggle_writing(&mut session);
+        assert!(pane.writing.is_some() && pane.has_keyboard());
+        pane.toggle_writing(&mut session);
+        assert!(pane.writing.is_none() && pane.has_keyboard());
+        pane.press(Choice::Next, false, &mut session);
+        assert!(!pane.has_keyboard());
+    }
+
+    #[test]
+    fn another_turn_ends_the_writing() {
+        let Some(mut session) = session() else {
+            return;
+        };
+        let mut pane = MessagesPane::default();
+        pane.settle(&session);
+        pane.toggle_writing(&mut session);
+        pane.settle(&session);
+        assert!(pane.writing.is_some());
+        session.game.state.turn += 1;
+        pane.settle(&session);
+        assert!(pane.writing.is_none() && !pane.has_keyboard());
+    }
 }

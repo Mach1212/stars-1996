@@ -17,7 +17,6 @@ use crate::guide;
 use crate::input::{Button, Event, Input, Mods};
 use crate::names::MINERALS;
 use crate::tutorial::{self, Deed, Dialog};
-use crate::view::Command;
 use crate::win::form::{Item, CANCEL, HELP, OK};
 use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
@@ -101,15 +100,21 @@ impl Line {
         }
     }
 
-    /// The colors of its letters and of what is behind them.
-    fn colors(&self, selected: bool) -> (Color, Color) {
-        let color = match self.mark {
+    /// The color that says when it is built.
+    #[must_use]
+    pub const fn color(&self) -> Color {
+        match self.mark {
             EtaMark::Idle => Color::GRAY,
             EtaMark::AllNextYear => DARK_GREEN,
             EtaMark::FirstNextYear => DARK_BLUE,
             EtaMark::Ordinary => TEXT,
             EtaMark::Never => Color::RED,
-        };
+        }
+    }
+
+    /// The colors of its letters and of what is behind them.
+    fn colors(&self, selected: bool) -> (Color, Color) {
+        let color = self.color();
         if selected {
             (HILITE, color)
         } else {
@@ -148,6 +153,12 @@ pub fn queue_line(world: &World, game: &Game, planet: &Planet, index: usize) -> 
         name: name(world, game, planet, entry.item, entry.ship),
         amount: amount(world, entry),
     }
+}
+
+/// When an item of a planet's queue is finished, in the original's words.
+#[must_use]
+pub fn completion(world: &World, game: &Game, planet: &Planet, index: usize) -> String {
+    when(world, estimate(game, planet, index), planet.queue[index])
 }
 
 fn estimate(game: &Game, planet: &Planet, index: usize) -> Eta {
@@ -658,7 +669,7 @@ impl ProductionDialog {
         let sort: i32 = world.settings.get(REPORT_SORT).unwrap_or(0);
         let ascending = sort & 0x100 != 0;
         self.planet = adjacent(&session.game, self.planet, forward, with_dock, ascending);
-        session.view.take_command(Command::Planet(self.planet));
+        session.show_planet(self.planet);
         self.load(world);
     }
 

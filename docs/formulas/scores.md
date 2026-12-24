@@ -99,6 +99,9 @@ game is playing for it (`GetVCCheck`, `1078:b60c`) and the low seven bits are a
 | 8 | how many must be met | `n`, capped by how many are switched on |
 | 9 | the earliest year a win counts | `n × 10 + 30` |
 
+For planet control, multiply the galaxy's planet count by the percentage
+and round to the nearest whole planet (`23:3c88`). Half a planet rounds up.
+
 Five things about how they are applied are worth stating, because none of them
 is obvious:
 

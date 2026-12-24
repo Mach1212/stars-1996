@@ -1,8 +1,10 @@
 //! The dialogs of the game.
 
 pub mod about;
+pub mod battle_plans;
 pub mod designer;
 pub mod file;
+pub mod find;
 pub mod host;
 pub mod merge;
 pub mod password;

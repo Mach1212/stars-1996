@@ -539,7 +539,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         let out_of_fuel = scout_engine_no_scoop && fleet.cargo.fuel < 2;
         let scrap = |state: &mut GameState, report: &mut Report| {
             let f = &mut state.fleets[index];
-            f.waypoints.truncate(1);
             f.waypoints[0].task = stars_formats::task::SCRAP;
             f.waypoints[0].task_data = Vec::new();
             f.waypoints[0].transport = None;

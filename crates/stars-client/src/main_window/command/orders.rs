@@ -107,6 +107,13 @@ pub fn repeat_orders(game: &mut Game, word: u16, repeat: bool) -> bool {
 }
 
 pub fn battle_plan(game: &mut Game, word: u16, plan: u8) -> bool {
+    // The original writes nothing down for the plan the fleet has already.
+    if game
+        .fleet(word)
+        .is_some_and(|fleet| fleet.battle_plan == plan)
+    {
+        return false;
+    }
     game.give(LogRecord::fleet_plan(FleetPlan {
         fleet_id: word,
         plan,

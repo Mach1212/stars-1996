@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_PI_4;
 
 use stars_core::movement::Point as Place;
 
-use super::draw::{line, Sight};
+use super::draw::Sight;
 use super::find::{self, Scan, FLEET, THING};
 use super::geometry::to_pixels;
 use super::mouse::Hold;
@@ -34,7 +34,7 @@ pub fn draw(canvas: &mut Canvas, sight: &Sight, selected: Option<&Scan>) {
             over: Some(target),
         }) => {
             let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(target.at));
-            canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, Color::GREEN));
+            canvas.mixing(Mix::Xor, |canvas| canvas.line_up_to(from, to, Color::GREEN));
         }
         _ => {}
     }
@@ -59,16 +59,9 @@ fn course(sight: &Sight, scan: &Scan) -> Option<(Place, (i32, i32), i32)> {
             let owner = i16::try_from(word >> 9 & 0xf).ok()?;
             let mut packets = state.packets.iter();
             let packet = packets.find(|p| p.owner == owner && p.id == word & 0x1ff)?;
-            let target = sight.game.planet(i16::try_from(packet.target).ok()?);
-            let target = target.and_then(|planet| planet.position);
-            let target = target.or_else(|| {
-                let places = sight.game.universe.planets_resolved();
-                let place = places.get(usize::from(packet.target))?;
-                Some(Place::new(
-                    i16::try_from(place.x).ok()?,
-                    i16::try_from(place.y).ok()?,
-                ))
-            })?;
+            let target = sight
+                .game
+                .planet_position(i16::try_from(packet.target).ok()?)?;
             let warp = if packet.warp == 0 { 0 } else { packet.speed() };
             (packet.position, toward(packet.position, target), warp)
         }
@@ -126,8 +119,7 @@ fn years(canvas: &mut Canvas, sight: &Sight, at: Place, (dx, dy): (i32, i32), wa
     let middle = sight.frame.in_pane(at);
     canvas.mixing(Mix::Xor, |canvas| {
         let color = Color::BLUE;
-        line(
-            canvas,
+        canvas.line_up_to(
             Point::new(middle.x - far.x, middle.y - far.y),
             Point::new(middle.x + far.x, middle.y + far.y),
             color,
@@ -144,18 +136,13 @@ fn years(canvas: &mut Canvas, sight: &Sight, at: Place, (dx, dy): (i32, i32), wa
             );
             if year > 0 {
                 for (x, y) in barbs {
-                    line(canvas, Point::new(spot.x + x, spot.y - y), spot, color);
+                    canvas.line_up_to(Point::new(spot.x + x, spot.y - y), spot, color);
                 }
                 rounding = 2;
             } else {
                 let end = Point::new(spot.x - tick.0, spot.y - tick.1);
-                line(
-                    canvas,
-                    Point::new(spot.x + tick.0, spot.y + tick.1),
-                    end,
-                    color,
-                );
-                line(canvas, end, Point::new(end.x, end.y - 1), color);
+                canvas.line_up_to(Point::new(spot.x + tick.0, spot.y + tick.1), end, color);
+                canvas.line_up_to(end, Point::new(end.x, end.y - 1), color);
             }
         }
     });
@@ -173,7 +160,7 @@ pub fn cross(canvas: &mut Canvas, sight: &Sight) {
         for rise in [REACH, -REACH] {
             let from = Point::new(at.x - REACH, at.y - rise);
             let to = Point::new(at.x + REACH, at.y + rise);
-            line(canvas, from, to, Color::YELLOW);
+            canvas.line_up_to(from, to, Color::YELLOW);
         }
     });
 }
@@ -214,23 +201,15 @@ fn targets(canvas: &mut Canvas, sight: &Sight, id: i16) {
         return;
     };
     let Some(from) = planet.position else { return };
-    let place = |id: i16| {
-        let places = game.universe.planets_resolved();
-        let place = places.get(usize::try_from(id).ok()?)?;
-        Some(Place::new(
-            i16::try_from(place.x).ok()?,
-            i16::try_from(place.y).ok()?,
-        ))
-    };
     let flung = planet.fling_dest.filter(|_| planet.starbase);
     let lines = [
         (flung, Color::PURPLE),
         (planet.route_dest, Color::DARK_GREEN),
     ];
     for (target, color) in lines {
-        if let Some(to) = target.and_then(place) {
+        if let Some(to) = target.and_then(|id| game.planet_position(id)) {
             let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(to));
-            canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, color));
+            canvas.mixing(Mix::Xor, |canvas| canvas.line_up_to(from, to, color));
         }
     }
 }
@@ -262,7 +241,7 @@ fn path(canvas: &mut Canvas, sight: &Sight) {
             Repeat::First if !loose => Color::WHITE,
             _ => {
                 if shown {
-                    line(canvas, from, to, Color::BLUE);
+                    canvas.line_up_to(from, to, Color::BLUE);
                 }
                 continue;
             }

@@ -5,11 +5,11 @@ use stars_core::resources::{max_operable_factories, max_operable_mines};
 use stars_core::Planet;
 
 use super::controls::{CARGO, LINE};
-use super::text::fill;
 use super::tile;
 use super::ui::{Ctx, Info, Ui, Zone};
 use crate::gfx::Rect;
 use crate::names::MINERALS;
+use crate::win::text::fill;
 
 pub const TITLE: u16 = 0x310;
 const MINES: u16 = 0x311;

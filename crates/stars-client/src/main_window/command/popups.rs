@@ -9,12 +9,12 @@ use stars_core::Planet;
 
 use super::controls::{BOLD, LINE, PLAIN};
 use super::status::{resources, NONE};
-use super::text::fill;
 use super::ui::{Ctx, Info};
 use crate::gfx::{Canvas, Font, Point, Size};
 use crate::names::MINERALS;
 use crate::win::look::{HILITE, TEXT};
 use crate::win::popup::Popup;
+use crate::win::text::fill;
 use crate::win::Answer;
 
 const ON_SURFACE: u16 = 0x25f;

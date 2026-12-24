@@ -9,13 +9,13 @@ use super::controls::{
 };
 use super::picture::BUTTON_TEXTS;
 use super::status::NONE;
-use super::text::fill;
 use super::tile;
 use super::ui::{Button, Ctx, Drop, Focus, List, Ui};
 use crate::dialogs::merge::can_merge;
 use crate::dialogs::split::{can_split, can_split_all};
 use crate::game::Game;
 use crate::gfx::Rect;
+use crate::win::text::fill;
 
 pub const TITLE: u16 = 0x361;
 const BATTLE_PLAN: u16 = 0x4ea;

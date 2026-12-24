@@ -32,20 +32,10 @@ pub const CARGO: [Color; 5] = [
 /// What the dots around what has the keyboard come out as on the color of what is selected.
 const FOCUS_ON_SELECTED: Color = Color(255, 251, 240);
 
-/// Every other pixel of the screen, those whose place across and down add up to an even number:
-/// the dots of what the game draws itself.
-const fn dotted(on: Color) -> Pattern {
-    Pattern {
-        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-        on,
-        off: None,
-    }
-}
-
 /// The dots Windows frames what has the keyboard with in a control of its own: every other
 /// pixel, counted from the control's corner, the second one first.
-fn own_dots(canvas: &Canvas, control: Rect, color: Color) -> Pattern {
-    canvas.grayed(Point::new(control.left + 1, control.top), color)
+fn own_dots(control: Rect, color: Color) -> Pattern {
+    Pattern::every_other(Point::new(control.left + 1, control.top), color)
 }
 
 /// How the mouse holds a button.
@@ -100,19 +90,19 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, enabled: bool, 
     let paint = if enabled {
         Paint::Solid(TEXT)
     } else {
-        Paint::Pattern(canvas.grayed(at, TEXT))
+        Paint::Pattern(Pattern::every_other(at, TEXT))
     };
     marked_text(canvas, at, label, BOLD, paint);
     if press.held {
         let around = Rect::new(at.x - 2, at.y - 1, at.x + width + 2, at.y + LINE - 1);
-        let dots = own_dots(canvas, area, SHADOW);
+        let dots = own_dots(area, SHADOW);
         focus_dots(canvas, around, dots);
     }
 }
 
 /// The frame that follows the pointer while a tile is dragged: two pixels of every other dot.
 pub fn drag_frame(canvas: &mut Canvas, area: Rect) {
-    let dots = dotted(TEXT);
+    let dots = canvas.screen_dots(TEXT);
     let Rect {
         left,
         top,
@@ -221,7 +211,7 @@ pub fn check_box(canvas: &mut Canvas, at: Point, text: &str, checked: bool, pres
     let width = canvas.text(at.x + 17, at.y + 1, text, BOLD, TEXT);
     if press.held {
         let around = Rect::at(at.x + 16, at.y, width + 2, LINE);
-        let dots = own_dots(canvas, mark, SHADOW);
+        let dots = own_dots(mark, SHADOW);
         focus_dots(canvas, around, dots);
     }
 }
@@ -279,7 +269,7 @@ impl Style {
     const fn font(self, italic: bool) -> Font {
         match (self, italic) {
             (Self::Plain, false) => PLAIN,
-            (Self::Plain, true) => Font::Arial8Italic,
+            (Self::Plain, true) => Font::Arial8BoldItalic,
             _ => BOLD,
         }
     }
@@ -395,7 +385,7 @@ pub fn draw_list(canvas: &mut Canvas, area: Rect, items: &[Item], scroll: &Scrol
             let selected = look.selected == Some(index);
             draw_item(canvas, place, item, look.style, selected);
             if selected && look.focused && look.style == Style::System {
-                let dots = own_dots(canvas, area, FOCUS_ON_SELECTED);
+                let dots = own_dots(area, FOCUS_ON_SELECTED);
                 focus_dots(canvas, place, dots);
             } else if selected && look.focused {
                 let Color(r, g, b) = item.color;
@@ -445,7 +435,7 @@ pub fn drop_field(canvas: &mut Canvas, area: Rect, item: Option<&Item>, style: S
     if style == Style::System {
         if focus {
             canvas.fill(chosen, ACTIVE);
-            let dots = own_dots(canvas, area, TEXT);
+            let dots = own_dots(area, TEXT);
             focus_dots(canvas, chosen, dots);
         }
         canvas.clipped(chosen, |canvas| {
@@ -465,7 +455,7 @@ pub fn drop_field(canvas: &mut Canvas, area: Rect, item: Option<&Item>, style: S
 
 /// A dotted frame with its corners, where it is drawn in one go.
 fn focus_dots_whole(canvas: &mut Canvas, area: Rect, color: Color) {
-    let dots = dotted(color);
+    let dots = canvas.screen_dots(color);
     canvas.fill(Rect::at(area.left, area.top, area.width(), 1), dots);
     canvas.fill(Rect::at(area.left, area.bottom - 1, area.width(), 1), dots);
     canvas.fill(Rect::at(area.left, area.top, 1, area.height()), dots);

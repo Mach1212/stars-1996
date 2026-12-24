@@ -1,4 +1,6 @@
-//! The program's files of the tutorial's years, that Redo Turn and Complete Turn fall back on.
+//! The program's files of the tutorial's years: each year of the tutorial is the program's own
+//! file of it, which Turn > Generate writes in place of a year the host would make, and which Redo
+//! Turn and Complete Turn go back to.
 
 use stars_formats::{order_log, LogRecord, StarsFile};
 
@@ -8,6 +10,10 @@ use crate::world::World;
 
 /// The tutorial's turn is kept under this name.
 pub const NAME: &str = "tutorial.m1";
+/// `Error writing to file \w!`
+const ERROR_WRITING: u16 = 0x016;
+/// The years the program carries files of: from the thirty-seventh on, the host makes the year.
+const CARRIED_YEARS: u16 = 36;
 /// Every file of the program's resources starts with these bytes.
 const FILE_MAGIC: [u8; 6] = [0x10, 0x20, 0x4a, 0x33, 0x4a, 0x33];
 
@@ -72,11 +78,38 @@ pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
     let start = year
         .start
         .clone()
-        .ok_or("the program has no file of this year")?;
+        .ok_or_else(|| world.text(ERROR_WRITING).replacen("\\w", NAME, 1))?;
     world.files.write(NAME, start);
     match open_file(world, NAME) {
         Ok(Opened::Turn) => Ok(()),
         Ok(_) => Err("the tutorial's turn asks for something".to_string()),
         Err(message) => Err(message),
     }
+}
+
+/// Turn > Generate while the tutorial runs, once the turn is saved (`FWriteTutorialMFile`): the next
+/// year is the program's own file of it, opened with the tutor shown afresh. `Ok(false)` leaves the
+/// year to the host, as the original does once the carried years are played.
+///
+/// # Errors
+/// When the program has no file of the year, or it cannot be opened.
+pub fn next_year(world: &mut World) -> Result<bool, String> {
+    let turn = world
+        .session
+        .as_ref()
+        .and_then(|s| u16::try_from(s.game.state.turn).ok())
+        .unwrap_or(0);
+    let Some(run) = &world.tutorial.run else {
+        return Ok(false);
+    };
+    if turn >= CARRIED_YEARS {
+        return Ok(false);
+    }
+    let next = run.years.iter().find(|y| y.turn == turn + 1).cloned();
+    let next = next.ok_or_else(|| world.text(ERROR_WRITING).replacen("\\w", NAME, 1))?;
+    restart(world, &next)?;
+    if let Some(run) = &mut world.tutorial.run {
+        run.wants_window = true;
+    }
+    Ok(true)
 }

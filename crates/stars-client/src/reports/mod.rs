@@ -19,7 +19,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
 use crate::tutorial::{self, Dialog};
-use crate::view::{Command, Object, View};
+use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
@@ -536,24 +536,21 @@ impl ReportWindow {
         let Some(id) = self.rows.get(row).copied() else {
             return Answer::Nothing;
         };
-        let (game, view) = (&session.game, &mut session.view);
         match self.kind {
-            Kind::Planets => {
-                view.take_command(Command::Planet(i16::try_from(id).unwrap_or(-1)));
-            }
+            Kind::Planets => session.show_planet(i16::try_from(id).unwrap_or(-1)),
             Kind::Fleets => {
                 let word = u16::try_from(id).unwrap_or(0);
-                view.take_command(Command::Fleet(word));
-                let going = game.fleet(word).is_some_and(|f| !stays(f));
-                if (3..=5).contains(&column) && going {
-                    view.waypoint = 1;
-                    let next = game.fleet(word).and_then(|f| f.waypoints.get(1));
-                    if let Some(next) = next {
-                        view.selected = waypoint_object(next);
-                    }
+                session.show_fleet(word);
+                let going = session.game.fleet(word).filter(|fleet| !stays(fleet));
+                let next = going.and_then(|fleet| fleet.waypoints.get(1));
+                if let Some(next) = next.filter(|_| (3..=5).contains(&column)) {
+                    session.view.waypoint = 1;
+                    session.view.selected = waypoint_object(next);
+                    session.view.reveal = Some(next.position);
                 }
             }
             Kind::Others => {
+                let (game, view) = (&session.game, &mut session.view);
                 let word = u16::try_from(id).unwrap_or(0);
                 view.selected = Object::Fleet(word);
                 if let Some(fleet) = game.fleet(word) {
@@ -561,6 +558,7 @@ impl ReportWindow {
                 }
             }
             Kind::Battles => {
+                let (game, view) = (&session.game, &mut session.view);
                 let Some(battle) = game.battles.get(usize::try_from(id).unwrap_or(0)) else {
                     return Answer::Nothing;
                 };
