@@ -612,17 +612,26 @@ impl PlayerFiles<'_> {
                     log.records.insert(early, research);
                 }
                 let mut production = Vec::new();
-                for (a, b) in before.planets.iter().zip(&state.planets) {
-                    if a.no_research != b.no_research {
-                        production.push(routing(b));
-                    }
-                }
+                // 17:2e17 logs each routing change during the ascending
+                // planet walk, interleaved with the ship queues.
+                let routing_changes: Vec<_> = before
+                    .planets
+                    .iter()
+                    .zip(&state.planets)
+                    .filter(|(a, b)| a.no_research != b.no_research)
+                    .map(|(_, b)| b)
+                    .collect();
+                let mut routes = routing_changes.into_iter().peekable();
                 for (id, items) in report.production {
+                    while let Some(p) = routes.next_if(|p| p.id < id) {
+                        production.push(routing(p));
+                    }
                     if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
                         planet.queue = items;
                         production.push(queue(planet));
                     }
                 }
+                production.extend(routes.map(routing));
                 let mut speed_orders = Vec::new();
                 for (id, previous) in report.speed_changes {
                     if let Some(fleet) = state

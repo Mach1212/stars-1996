@@ -839,6 +839,15 @@ pub fn turn_as(
         if !is_scout {
             continue;
         }
+        // 17:32ca retires the original Scout hull, not its Frigate replacement.
+        if carries(SCOUT_SLOT)
+            && levels[3] >= 6
+            && scout_design.as_ref().is_some_and(|d| d.hull_id == 4)
+        {
+            state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+            report.scrapped.push(fleet_id);
+            continue;
+        }
         if let Some(id) =
             super::automitron::target_scout(state, player, me, index, &attackers, &mut marks, rng)
         {
