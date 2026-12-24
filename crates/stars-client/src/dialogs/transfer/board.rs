@@ -2,7 +2,7 @@
 
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Event, Input};
-use crate::win::look::{game_arrow, thin_frame, Arrow, State, HILITE, TEXT};
+use crate::win::look::{game_arrow, thin_frame, widest_amount, Arrow, State, HILITE, TEXT};
 use crate::win::Form;
 use crate::world::World;
 
@@ -26,12 +26,6 @@ pub fn form(world: &World) -> Option<Form> {
     let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
     form.paper = HILITE;
     Some(form)
-}
-
-/// How wide the widest quantity is taken to be.
-#[must_use]
-pub fn widest() -> i32 {
-    Font::Arial8.width("888888kT")
 }
 
 /// The frame of the left or the right side in a dialog of a size.
@@ -72,7 +66,7 @@ pub fn label(canvas: &mut Canvas, side: Rect, at: i32, to: i32, text: &str) {
 
 /// A quantity in a frame from `from` on, `wider` pixels wider than the widest.
 pub fn figure(canvas: &mut Canvas, from: Point, wider: i32, text: &str) {
-    let width = widest() + wider;
+    let width = widest_amount() + wider;
     let around = Rect::at(from.x - 2, from.y - 1, width + 4, FONT.height() + 2);
     thin_frame(canvas, around, false);
     canvas.text_right(from.x + width, from.y, text, FONT, TEXT);

@@ -228,12 +228,17 @@ fn ensure_designs(
             .and_then(|d| d.get(slot))
             .is_none_or(|d| d.obsolete || d.hull().is_none())
     };
-    let designed = |state: &GameState, slot: usize| {
+    // 20:1fcd subtracts in a word and branches unsigned. An opening
+    // design dated year one is therefore old enough in year zero.
+    let design_age = |state: &GameState, slot: usize| {
         state
             .designs
             .get(player)
             .and_then(|d| d.get(slot))
-            .map_or(i16::MIN / 2, |d| d.designed)
+            .map_or(u16::MAX, |d| {
+                turn.cast_unsigned()
+                    .wrapping_sub(d.designed.cast_unsigned())
+            })
     };
     let exists = |state: &GameState, slot: u8| {
         state
@@ -343,7 +348,7 @@ fn ensure_designs(
         if !retired(state, slot) {
             continue;
         }
-        if slot != 2 && turn - designed(state, slot - 1) <= 20 {
+        if slot != 2 && design_age(state, slot - 1) <= 20 {
             continue;
         }
         for _ in 0..5 {
@@ -374,7 +379,7 @@ fn ensure_designs(
         if !retired(state, slot) {
             continue;
         }
-        if slot != 5 && (retired(state, slot - 1) || turn - designed(state, slot - 1) <= 20) {
+        if slot != 5 && (retired(state, slot - 1) || design_age(state, slot - 1) <= 20) {
             continue;
         }
         let mut base = if slot == 5 { 0 } else { 4 };
@@ -406,7 +411,7 @@ fn ensure_designs(
         if !retired(state, slot) || !above(1, 13) {
             continue;
         }
-        if slot != 8 && (retired(state, slot - 1) || turn - designed(state, slot - 1) <= 15) {
+        if slot != 8 && (retired(state, slot - 1) || design_age(state, slot - 1) <= 15) {
             continue;
         }
         if !draw(

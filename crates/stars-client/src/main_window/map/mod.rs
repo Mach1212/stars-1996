@@ -20,6 +20,7 @@ use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Event, Input, Mods};
 use crate::main_window::pane::Pane;
+use crate::main_window::toolbar::ship_designs;
 use crate::view::{Command, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
 use crate::win::scroll::Scroll;
@@ -309,9 +310,19 @@ impl Pane for MapPane {
         };
         let parts = self.settle(session, size);
         let map = Size::new(parts.map.width(), parts.map.height());
+        // The view hears where the map has settled, so that it can be asked to go there again.
+        if session.view.center != self.frame.middle(map) {
+            self.scrolled(map, &mut session.view);
+        }
         self.follow(session, map);
         if let Some(at) = session.view.reveal.take() {
             self.reveal(at, map, &mut session.view);
+        }
+        // The filter forgets a design that is gone, and does not let another through in its place.
+        let there = ship_designs(&session.game).fold(0, |all, (slot, _)| all | 1 << slot);
+        if session.view.designs & !there != 0 {
+            session.view.designs &= there;
+            session.view.remember(&mut world.settings);
         }
         self.mods = input.mods;
         if self.hold.is_none() && self.scroll(input, &parts, world) {

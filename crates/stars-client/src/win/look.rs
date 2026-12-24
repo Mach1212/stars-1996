@@ -14,6 +14,13 @@ pub const CREAM: Color = Color(255, 251, 240);
 /// How wide a scroll bar is, and the button of a list that drops down.
 pub const BAR: i32 = 17;
 
+/// How wide the game takes the widest amount to be wherever it lines amounts up: six digits and
+/// their unit in Arial 8 (`dxMaxMineralQuan` of 2.60i).
+#[must_use]
+pub fn widest_amount() -> i32 {
+    Font::Arial8.width("888888kT")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct State {
     pub down: bool,

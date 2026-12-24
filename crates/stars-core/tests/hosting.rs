@@ -85,7 +85,7 @@ fn a_pack_supplies_the_host_without_the_executable() {
     assert_eq!(&state.players[2].name, name);
     assert!(state.players[2].plural_name.is_empty());
     assert_ne!(state.players[2].name, state.players[3].name);
-    let (next, _) = next_year(&files, &[], &[], SEED, &resources).unwrap();
+    let (next, _) = next_year(&files, &[], &[], SEED, &resources, false).unwrap();
     let (after, _) = GameState::from_file(&StarsFile::decode(&next.host).unwrap());
     assert!(
         after.designs[2].iter().filter(|d| d.is_starbase()).count()
@@ -121,8 +121,15 @@ fn years_go_by() {
     };
     assert_eq!(base_picture(&files), 8);
     for year in 1..=5 {
-        let (next, standing) =
-            next_year(&files, &[None, None, None], &[None; 3], SEED, &resources).unwrap();
+        let (next, standing) = next_year(
+            &files,
+            &[None, None, None],
+            &[None; 3],
+            SEED,
+            &resources,
+            false,
+        )
+        .unwrap();
         assert_eq!(base_picture(&next), 136);
         let h = StarsFile::decode(next.histories[2].as_ref().unwrap()).unwrap();
         assert_eq!((h.header.player, h.header.turn), (2, year - 1));
@@ -155,6 +162,7 @@ fn a_computer_player_takes_over() {
         &[None, Some(computer)],
         SEED,
         &resources,
+        false,
     )
     .unwrap();
     assert!(matches!(
@@ -176,7 +184,7 @@ fn orders_have_to_be_for_the_turn() {
     assert!(check_orders(&files.turns[0], &mine).is_ok());
     let theirs = check_orders(&files.turns[1], &mine);
     assert!(matches!(theirs, Err(HostError::OtherTurn)));
-    let (next, _) = next_year(&files, &[Some(mine.clone())], &[], SEED, &resources).unwrap();
+    let (next, _) = next_year(&files, &[Some(mine.clone())], &[], SEED, &resources, false).unwrap();
     let late = check_orders(&next.turns[0], &mine);
     assert!(matches!(late, Err(HostError::OtherTurn)));
 }
@@ -215,7 +223,7 @@ fn nonsense_does_not_stop_a_year() {
             }
         });
         let sent = orders(&files.turns[0], records.collect());
-        let year = next_year(&files, &[Some(sent)], &[], SEED, &resources);
+        let year = next_year(&files, &[Some(sent)], &[], SEED, &resources, false);
         assert!(year.is_ok(), "round {round}: {year:?}");
     }
 }

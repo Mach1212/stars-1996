@@ -249,8 +249,13 @@ fn open_turn(world: &mut World, base: &str, player: usize, name: &str) -> Result
         orders: orders.as_deref(),
     })
     .map_err(|e| e.to_string())?;
+    let tutorial_game = game.state.tutorial_game;
     world.start(name.to_string(), game);
     world.settings.set(LAST_FILE, name);
+    // The tutorial's game, opened by its player, starts the tutorial unless it runs already.
+    if tutorial_game && player == 1 && !world.tutorial.is_running() {
+        crate::tutorial::start(world)?;
+    }
     Ok(())
 }
 
@@ -347,9 +352,16 @@ pub fn next_year(
 ) -> Result<Standing, String> {
     let before = game_files(world, base)?;
     let orders = orders_in(world, base, &before.turns);
-    let (after, standing) =
-        host::next_year(&before, &orders, controls, seed(world), &resources(world)?)
-            .map_err(|e| e.to_string())?;
+    let tutorial = world.tutorial.is_running();
+    let (after, standing) = host::next_year(
+        &before,
+        &orders,
+        controls,
+        seed(world),
+        &resources(world)?,
+        tutorial,
+    )
+    .map_err(|e| e.to_string())?;
     write_game(world, base, &after);
     Ok(standing)
 }
@@ -491,7 +503,7 @@ pub fn tutorial_exists(world: &World) -> bool {
     world.files.read(&format!("{TUTORIAL_BASE}.xy")).is_some()
 }
 
-/// Makes the tutorial's game afresh and opens its first turn.
+/// Makes the tutorial's game afresh and opens its first turn, which starts the tutorial.
 ///
 /// # Errors
 /// When the game cannot be made.

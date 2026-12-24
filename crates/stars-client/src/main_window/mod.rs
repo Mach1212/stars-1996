@@ -14,7 +14,6 @@ use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
 use self::command::CommandPane;
-pub use self::command::{aim_at, aim_for};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;

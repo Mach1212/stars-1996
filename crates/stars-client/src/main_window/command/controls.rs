@@ -269,7 +269,7 @@ impl Style {
     const fn font(self, italic: bool) -> Font {
         match (self, italic) {
             (Self::Plain, false) => PLAIN,
-            (Self::Plain, true) => Font::Arial8Italic,
+            (Self::Plain, true) => Font::Arial8BoldItalic,
             _ => BOLD,
         }
     }

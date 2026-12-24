@@ -15,7 +15,7 @@ use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size, Tile};
 use crate::names::MINERALS;
-use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{widest_amount, FACE, HILITE, SHADOW, TEXT};
 use crate::win::popup::Popup;
 use crate::win::text::fill;
 use crate::win::Answer;
@@ -321,7 +321,7 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
     let kt = world.text(KT);
     let (bold, plain) = (Font::Arial8Bold, Font::Arial8);
     let (width_kt, width_mineral) = (plain.width(kt), bold.width(MINERALS[2]) + 6);
-    let width_amount = plain.width("888888kT");
+    let width_amount = widest_amount();
     let starbase = design.is_starbase();
     let mut top = area.top;
     let heading = if in_popup && starbase {

@@ -315,6 +315,12 @@ impl Canvas {
         self.size
     }
 
+    /// Where the origin of what is drawn is on the screen.
+    #[must_use]
+    pub fn origin(&self) -> Point {
+        self.origin
+    }
+
     /// Four bytes a pixel: red, green, blue and 255.
     #[must_use]
     pub fn pixels(&self) -> &[u8] {

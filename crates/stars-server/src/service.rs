@@ -255,7 +255,7 @@ impl Service {
                     return refuse("That is too much.");
                 }
                 let path = format!("{game}/h{}", seat + 1);
-                self.write(&path, &history.0).await?;
+                self.write(&[(path, &history.0)]).await?;
                 Ok(Answer::Done)
             }
             Ask::MakeKey => {
@@ -285,44 +285,36 @@ impl Service {
         }
     }
 
-    async fn write(&self, path: &str, bytes: &[u8]) -> Result<(), Refusal> {
-        self.store
-            .write(path, bytes)
-            .await
-            .map_err(|error| unforeseen(&error))
+    async fn write(&self, files: &[(String, &[u8])]) -> Result<(), Refusal> {
+        let written = self.store.write(files).await;
+        written.map_err(|error| unforeseen(&error))
     }
 
-    async fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Refusal> {
-        self.store
-            .read(path)
-            .await
-            .map_err(|error| unforeseen(&error))
-    }
-
-    async fn need(&self, path: &str) -> Result<Vec<u8>, Refusal> {
-        let bytes = self.read(path).await?;
-        bytes.ok_or_else(|| {
-            tracing::error!("{path} is missing");
-            Refusal("The files of this game are gone.".into())
-        })
+    async fn read(&self, paths: &[String]) -> Result<HashMap<String, Vec<u8>>, Refusal> {
+        let files = self.store.read(paths).await;
+        files.map_err(|error| unforeseen(&error))
     }
 
     async fn open_turn(&self, who: &str, game: Id) -> Result<Answer, Refusal> {
         let (seat, year) = self.hall().seat(who, &game)?;
         self.hall().opened(&game, seat);
         let player = seat + 1;
-        let universe = self.need(&format!("{game}/xy")).await?;
-        let turn = self.need(&format!("{game}/{year}/m{player}")).await?;
-        let history = self.read(&format!("{game}/h{player}")).await?;
-        let orders = self.read(&format!("{game}/{year}/x{player}")).await?;
+        let paths = [
+            format!("{game}/xy"),
+            format!("{game}/{year}/m{player}"),
+            format!("{game}/h{player}"),
+            format!("{game}/{year}/x{player}"),
+        ];
+        let mut files = self.read(&paths).await?;
+        let [universe, turn, history, orders] = paths;
         Ok(Answer::Turn(Box::new(Turn {
             game,
             seat,
             year,
-            universe: Bytes(universe),
-            turn: Bytes(turn),
-            history: history.map(Bytes),
-            orders: orders.map(Bytes),
+            universe: Bytes(need(&mut files, &universe)?),
+            turn: Bytes(need(&mut files, &turn)?),
+            history: files.remove(&history).map(Bytes),
+            orders: files.remove(&orders).map(Bytes),
         })))
     }
 
@@ -340,10 +332,11 @@ impl Service {
             return refuse("These are more orders than a year takes.");
         }
         let player = seat + 1;
-        let turn = self.need(&format!("{game}/{year}/m{player}")).await?;
+        let turn = [format!("{game}/{year}/m{player}")];
+        let turn = need(&mut self.read(&turn).await?, &turn[0])?;
         engine::check_orders(&turn, &orders.0)?;
-        self.write(&format!("{game}/{year}/x{player}"), &orders.0)
-            .await?;
+        let path = format!("{game}/{year}/x{player}");
+        self.write(&[(path, &orders.0)]).await?;
         let work = {
             let mut hall = self.hall();
             hall.takes_orders(game, year)?;
@@ -430,36 +423,43 @@ impl Service {
             let Stage::Playing { year, .. } = game.stage else {
                 return refuse("it does not run");
             };
+            let players = 1..=game.seats.len();
+            let of = |kind: char, player: usize| format!("{id}/{year}/{kind}{player}");
+            let (universe, host) = (format!("{id}/xy"), format!("{id}/{year}/hst"));
+            let paths = players
+                .clone()
+                .flat_map(|p| ['m', 'h', 'x'].map(|kind| of(kind, p)));
+            let paths: Vec<_> = paths.chain([universe.clone(), host.clone()]).collect();
+            let mut files = self.read(&paths).await?;
             let mut before = GameFiles {
-                universe: self.need(&format!("{id}/xy")).await?,
-                host: self.need(&format!("{id}/{year}/hst")).await?,
+                universe: need(&mut files, &universe)?,
+                host: need(&mut files, &host)?,
                 turns: Vec::new(),
                 histories: Vec::new(),
             };
             let mut orders = Vec::new();
-            for player in 1..=game.seats.len() {
-                before
-                    .turns
-                    .push(self.need(&format!("{id}/{year}/m{player}")).await?);
-                before
-                    .histories
-                    .push(self.read(&format!("{id}/{year}/h{player}")).await?);
-                orders.push(self.read(&format!("{id}/{year}/x{player}")).await?);
+            for player in players {
+                before.turns.push(need(&mut files, &of('m', player))?);
+                before.histories.push(files.remove(&of('h', player)));
+                orders.push(files.remove(&of('x', player)));
             }
             work(move || engine::generate(&game, &before, &orders, &resources)).await?
         };
         let year = made.year;
+        let mut new = Vec::new();
         if first {
-            self.write(&format!("{id}/xy"), &files.universe).await?;
+            new.push((format!("{id}/xy"), files.universe.as_slice()));
         }
-        for (i, turn) in files.turns.iter().enumerate() {
-            self.write(&format!("{id}/{year}/m{}", i + 1), turn).await?;
-            if let Some(history) = &files.histories[i] {
-                self.write(&format!("{id}/{year}/h{}", i + 1), history)
-                    .await?;
+        for (player, turn) in (1..).zip(&files.turns) {
+            new.push((format!("{id}/{year}/m{player}"), turn));
+        }
+        for (player, history) in (1..).zip(&files.histories) {
+            if let Some(history) = history {
+                new.push((format!("{id}/{year}/h{player}"), history));
             }
         }
-        self.write(&format!("{id}/{year}/hst"), &files.host).await?;
+        new.push((format!("{id}/{year}/hst"), &files.host));
+        self.write(&new).await?;
         Ok(made)
     }
 
@@ -507,6 +507,14 @@ impl Service {
             }
         }
     }
+}
+
+/// Takes a file that a game cannot do without.
+fn need(files: &mut HashMap<String, Vec<u8>>, path: &str) -> Result<Vec<u8>, Refusal> {
+    files.remove(path).ok_or_else(|| {
+        tracing::error!("{path} is missing");
+        Refusal("The files of this game are gone.".into())
+    })
 }
 
 /// Runs the engine where it holds nobody up. Whatever goes wrong in it is a refusal.

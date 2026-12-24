@@ -67,6 +67,8 @@ pub struct Menu {
     corner: Point,
     selected: Option<usize>,
     child: Option<Box<Menu>>,
+    /// Whether a button of the mouse is held: only then do the lines follow the pointer.
+    pub(super) held: bool,
 }
 
 impl Menu {
@@ -78,6 +80,7 @@ impl Menu {
             corner,
             selected: None,
             child: None,
+            held: false,
         };
         let area = menu.area();
         menu.corner.x = corner.x.min(SCREEN.width - area.width()).max(0);
@@ -164,11 +167,25 @@ impl Menu {
     }
 
     pub fn handle(&mut self, input: &Input) -> Outcome {
-        // Letting a button go beside the menu and what hangs from it puts it away.
-        if matches!(input.event, Event::Release(_)) && !self.contains(input.at) {
-            return Outcome::Closed;
+        match input.event {
+            Event::Move if !self.held => return Outcome::Open,
+            Event::Press(_) | Event::Double(_) => self.held = true,
+            Event::Release(_) => {
+                self.held = false;
+                // Letting a button go beside the menu and what hangs from it puts it away.
+                if !self.contains(input.at) {
+                    return Outcome::Closed;
+                }
+            }
+            _ => {}
         }
         self.hear(input)
+    }
+
+    /// Goes to the first line, as a menu does that no button of the mouse opened.
+    pub(super) fn start(&mut self) {
+        self.select(None);
+        self.key(Key::Down);
     }
 
     fn hear(&mut self, input: &Input) -> Outcome {
@@ -317,6 +334,8 @@ impl Menu {
 pub struct MenuBar {
     pub menus: Vec<(String, Vec<Item>)>,
     open: Option<(usize, Menu)>,
+    /// Whether the title of the open menu was pressed again: letting go there closes it.
+    again: bool,
 }
 
 impl MenuBar {
@@ -324,7 +343,10 @@ impl MenuBar {
 
     #[must_use]
     pub fn new(menus: Vec<(String, Vec<Item>)>) -> Self {
-        Self { menus, open: None }
+        Self {
+            menus,
+            ..Self::default()
+        }
     }
 
     #[must_use]
@@ -365,10 +387,16 @@ impl MenuBar {
         }
     }
 
-    fn open(&mut self, i: usize, top: i32) {
+    /// Opens the menu of a title, for a button of the mouse that is held or for a key.
+    fn open(&mut self, i: usize, top: i32, held: bool) {
         let place = self.titles(top).find(|(at, _)| *at == i).map(|(_, p)| p);
         let corner = place.map_or(Point::default(), |p| Point::new(p.left, p.bottom));
-        self.open = Some((i, Menu::open(self.menus[i].1.clone(), corner)));
+        let mut menu = Menu::open(self.menus[i].1.clone(), corner);
+        menu.held = held;
+        if !held {
+            menu.start();
+        }
+        (self.open, self.again) = (Some((i, menu)), false);
     }
 
     /// `None` when it was not meant for the menu.
@@ -378,27 +406,36 @@ impl MenuBar {
         let count = self.menus.len();
         let Some((at, menu)) = &mut self.open else {
             if let (true, Some(i)) = (input.pressed(), title) {
-                self.open(i, top);
+                self.open(i, top, true);
                 return Some(Outcome::Open);
             }
             if let (Event::Key(Key::Char(letter)), true) = (input.event, input.mods.alt) {
                 let marked = |(title, _): &(String, Vec<Item>)| mark(title) == Some(letter);
                 if let Some(i) = self.menus.iter().position(marked) {
-                    self.open(i, top);
-                    if let Some((_, menu)) = &mut self.open {
-                        menu.key(Key::Down);
-                    }
+                    self.open(i, top, false);
                     return Some(Outcome::Open);
                 }
             }
             return None;
         };
         let at = *at;
+        if input.event == Event::Move && title != Some(at) {
+            self.again = false;
+        }
         if let Some(i) = title.filter(|_| !menu.contains(input.at)) {
             match input.event {
-                Event::Move if i != at => self.open(i, top),
-                Event::Press(_) | Event::Double(_) if i == at => self.open = None,
-                Event::Press(_) | Event::Double(_) => self.open(i, top),
+                Event::Press(_) | Event::Double(_) if i == at => {
+                    menu.select(None);
+                    (menu.held, self.again) = (true, true);
+                }
+                Event::Press(_) | Event::Double(_) => self.open(i, top, true),
+                Event::Move if menu.held && i != at => self.open(i, top, true),
+                Event::Move if menu.held => menu.select(None),
+                Event::Release(_) if self.again => self.open = None,
+                Event::Release(_) => {
+                    menu.held = false;
+                    menu.start();
+                }
                 _ => {}
             }
             return Some(Outcome::Open);
@@ -410,10 +447,7 @@ impl MenuBar {
                 _ => None,
             };
             if let Some(step) = step {
-                self.open((at + step) % count, top);
-                if let Some((_, menu)) = &mut self.open {
-                    menu.key(Key::Down);
-                }
+                self.open((at + step) % count, top, false);
                 return Some(Outcome::Open);
             }
         }
@@ -421,7 +455,8 @@ impl MenuBar {
         if outcome != Outcome::Open {
             self.open = None;
         }
-        Some(outcome)
+        // A press beside the menu closes it, and is for what lies there.
+        (outcome != Outcome::Closed || !input.pressed()).then_some(outcome)
     }
 }
 
@@ -475,14 +510,14 @@ mod tests {
                         .collect(),
                 ),
             ],
-            open: None,
+            ..MenuBar::default()
         }
     }
 
     #[test]
     fn a_menu_is_as_wide_as_the_originals() {
         let mut bar = bar();
-        bar.open(1, 0);
+        bar.open(1, 0, false);
         let (_, menu) = bar.open.unwrap();
         assert_eq!(menu.area().width(), 184);
     }
@@ -498,6 +533,41 @@ mod tests {
             bar.handle(&input(release, 20, 25), 0),
             Some(Outcome::Chosen(1))
         );
+        assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn lines_follow_the_pointer_only_while_a_button_is_held() {
+        let mut bar = bar();
+        let (press, release) = (Event::Press(Button::Left), Event::Release(Button::Left));
+        let selected = |bar: &MenuBar| bar.open.as_ref().map(|(i, menu)| (*i, menu.selected));
+        bar.handle(&input(press, 5, 5), 0);
+        assert_eq!(selected(&bar), Some((0, None)));
+        bar.handle(&input(release, 5, 5), 0);
+        assert_eq!(selected(&bar), Some((0, Some(0))), "a click starts it");
+        bar.handle(&input(Event::Move, 20, 50), 0);
+        bar.handle(&input(Event::Move, 60, 5), 0);
+        assert_eq!(selected(&bar), Some((0, Some(0))));
+        bar.handle(&input(press, 20, 50), 0);
+        assert_eq!(selected(&bar), Some((0, Some(2))));
+        bar.handle(&input(Event::Move, 5, 5), 0);
+        assert_eq!(selected(&bar), Some((0, None)));
+        bar.handle(&input(Event::Move, 60, 5), 0);
+        assert_eq!(selected(&bar), Some((1, None)));
+        bar.handle(&input(release, 60, 5), 0);
+        bar.handle(&input(press, 60, 5), 0);
+        assert_eq!(selected(&bar), Some((1, None)), "pressed again");
+        bar.handle(&input(release, 60, 5), 0);
+        assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn a_press_beside_an_open_menu_is_for_what_lies_there() {
+        let mut bar = bar();
+        let press = Event::Press(Button::Left);
+        bar.handle(&input(press, 5, 5), 0);
+        bar.handle(&input(Event::Release(Button::Left), 5, 5), 0);
+        assert_eq!(bar.handle(&input(press, 500, 400), 0), None);
         assert!(!bar.is_open());
     }
 
