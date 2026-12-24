@@ -27,6 +27,7 @@ use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
 use crate::dialogs::score::ScoreWindow;
 use crate::dump;
+use crate::files::is_single_player;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
@@ -58,6 +59,7 @@ const PRINT_MAP: u16 = 213;
 const RESEARCH: u16 = 126;
 const RESEARCH_KEY: u16 = 135;
 const SHIP_DESIGN: u16 = 0x7d;
+const RELATIONS: u16 = 0x7de;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
@@ -232,13 +234,17 @@ impl MainWindow {
 
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
+        // The key of a gray line does nothing either.
+        if !self.menu.is_enabled(command) {
+            return Answer::Nothing;
+        }
         if Circle::takes(command) {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
             RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
-            0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            RELATIONS => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             SCORE => ScoreWindow::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
@@ -310,17 +316,18 @@ impl MainWindow {
         }
     }
 
-    /// The Turn menu's Generate is for the player who hosts the game alone.
-    fn enable_generate(&mut self, world: &World) {
-        let single = crate::files::is_single_player(world);
-        for (_, items) in &mut self.menu.menus {
-            for item in items {
-                if let Item::Command { id, enabled, .. } = item {
-                    if *id == circle::GENERATE {
-                        *enabled = single;
-                    }
-                }
-            }
+    /// Grays the lines that mean nothing in the open game.
+    fn gray_menu(&mut self, world: &World) {
+        let alone = is_single_player(world);
+        for item in self.menu.menus.iter_mut().flat_map(|(_, items)| items) {
+            let Item::Command { id, enabled, .. } = item else {
+                continue;
+            };
+            *enabled = match *id {
+                circle::GENERATE => alone,
+                circle::SAVE_AND_SUBMIT | RELATIONS => !alone,
+                _ => continue,
+            };
         }
     }
 }
@@ -365,7 +372,7 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        self.enable_generate(world);
+        self.gray_menu(world);
         canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
         if let Some(session) = &world.session {
@@ -408,7 +415,7 @@ impl Window for MainWindow {
             }
             Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
             Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
-            Event::Key(Key::F(7)) => self.choose(0x7de, world),
+            Event::Key(Key::F(7)) => self.choose(RELATIONS, world),
             Event::Key(Key::F(10)) => self.choose(SCORE, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {

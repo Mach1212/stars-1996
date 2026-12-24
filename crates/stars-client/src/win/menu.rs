@@ -1,7 +1,7 @@
 //! The menu bar and the menus that open from it, or anywhere else.
 
-use super::look::{mark, marked_text, without_mark, ACTIVE, HILITE, SHADOW, TEXT};
-use crate::gfx::{Canvas, Font, Point, Rect, SCREEN};
+use super::look::{mark, marked_text, without_mark, ACTIVE, FACE, HILITE, TEXT};
+use crate::gfx::{Canvas, Font, Paint, Point, Rect, SCREEN};
 use crate::input::{Event, Input, Key};
 
 const LINE: i32 = 18;
@@ -115,6 +115,8 @@ impl Menu {
 
     pub fn draw(&self, canvas: &mut Canvas) {
         let area = self.area();
+        // Its shade: the edge of a light gray one that lies a pixel lower and to the right.
+        canvas.fill(area.shift(1, 1), FACE);
         canvas.fill(area, HILITE);
         canvas.frame(area, TEXT);
         let shortcuts = area.left + self.columns().0;
@@ -133,8 +135,13 @@ impl Menu {
                 } => (*enabled, *checked),
                 _ => (true, false),
             };
-            let color = if enabled { TEXT } else { SHADOW };
             let at = Point::new(area.left + INDENT, place.top);
+            // A gray line is written in light gray, and in dots where the bar is on it.
+            let color = match (enabled, self.selected == Some(i)) {
+                (true, _) => Paint::Solid(TEXT),
+                (false, false) => Paint::Solid(FACE),
+                (false, true) => Paint::Pattern(canvas.grayed(at, TEXT)),
+            };
             marked_text(canvas, at, item.label(), Font::System, color);
             canvas.text(shortcuts, at.y, item.shortcut(), Font::System, color);
             if checked {
@@ -327,6 +334,14 @@ impl MenuBar {
     #[must_use]
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// Whether a command can be chosen: no line with it is gray.
+    #[must_use]
+    pub fn is_enabled(&self, command: u16) -> bool {
+        let mut items = self.menus.iter().flat_map(|(_, items)| items);
+        !items
+            .any(|item| matches!(item, Item::Command { id, enabled: false, .. } if *id == command))
     }
 
     pub fn close(&mut self) {
