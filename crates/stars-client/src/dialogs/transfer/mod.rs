@@ -348,11 +348,11 @@ impl Window for TransferDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        board::place(world)
+        world.settings.place(board::PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        board::keep_place(world, corner);
+        world.settings.set_place(board::PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {

@@ -17,8 +17,8 @@ const ARROW: i32 = FONT.height() + 3;
 /// milliseconds.
 const FIRST_REPEAT: f64 = 240.0;
 const REPEAT: f64 = 80.0;
-/// Under which name the place of the dialog is kept.
-const PLACE: &str = "TransferDlg";
+/// Under which name the place of the cargo and the ship transfer is kept.
+pub const PLACE: &str = "TransferDlg";
 
 /// The buttons of the template. The original leaves it to Windows what they stand on.
 #[must_use]
@@ -102,20 +102,6 @@ pub fn amount(input: &Input) -> i32 {
         (false, true) => 10,
         (false, false) => 1,
     }
-}
-
-/// Where the dialog was left, for [`crate::win::Window::place`].
-#[must_use]
-pub fn place(world: &World) -> Option<Point> {
-    let text: String = world.settings.get(PLACE)?;
-    let (x, y) = text.split_once(',')?;
-    Some(Point::new(x.parse().ok()?, y.parse().ok()?))
-}
-
-pub fn keep_place(world: &mut World, corner: Point) {
-    world
-        .settings
-        .set(PLACE, format!("{},{}", corner.x, corner.y));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
