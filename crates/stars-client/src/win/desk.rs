@@ -55,6 +55,11 @@ pub trait Window {
         true
     }
 
+    /// Whether the window below it stays the active one, as below a menu.
+    fn leaves_active(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World);
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer;
@@ -310,9 +315,10 @@ impl Desk {
 
     pub fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         let top = self.windows.len().saturating_sub(1);
+        let active = self.windows.iter().rposition(|o| !o.window.leaves_active());
         for (i, open) in self.windows.iter_mut().enumerate() {
             let held = self.held.filter(|_| i == top);
-            open.draw_frame(canvas, world, i == top, held);
+            open.draw_frame(canvas, world, Some(i) == active, held);
             canvas.within(open.inside(), |canvas| open.window.draw(canvas, world));
         }
     }

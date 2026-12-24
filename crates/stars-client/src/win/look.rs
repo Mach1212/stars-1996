@@ -18,6 +18,28 @@ pub struct State {
     pub focused: bool,
     pub disabled: bool,
     pub default: bool,
+    /// Whether the dialog tells Windows that the color behind the labels of its buttons is that
+    /// of their faces, which changes the colors of the frame around the label that has the keyboard.
+    pub face_behind: bool,
+}
+
+/// What a dot of the frame around the label of a focused button makes of the color it falls on.
+/// Windows changes the number the color has among its twenty by that of the color behind the label.
+fn turned(Color(r, g, b): Color, face_behind: bool) -> Color {
+    let light = (u16::from(r) + u16::from(g) + u16::from(b)) / 3;
+    let colors = [TEXT, SHADOW, FACE, HILITE];
+    let before = match light {
+        0..64 => 0,
+        64..160 => 1,
+        160..224 => 2,
+        _ => 3,
+    };
+    let after = if face_behind {
+        [2, 3, 0, 1]
+    } else {
+        [3, 2, 1, 0]
+    };
+    colors[after[before]]
 }
 
 /// Edges that make an area stand out, `width` pixels of shadow at the right and below.
@@ -56,9 +78,29 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
     canvas.fill(Rect::new(right - thick, top + 1, right, bottom - 1), TEXT);
 }
 
+/// Takes every other pixel of a label away, which is how Windows shows that it cannot be used.
+fn gray_out(canvas: &mut Canvas, area: Rect) {
+    for y in area.top..area.bottom {
+        for x in area.left..area.right {
+            if (x - area.left + y - area.top) % 2 != 0 {
+                canvas.fill(Rect::at(x, y, 1, 1), FACE);
+            }
+        }
+    }
+}
+
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
     let thick = if state.default { 2 } else { 1 };
+    if !state.face_behind {
+        // What Windows paints behind a button shows at the corners its outline leaves out.
+        for (x, y) in [area.left, area.right - 1]
+            .into_iter()
+            .flat_map(|x| [(x, area.top), (x, area.bottom - 1)])
+        {
+            canvas.fill(Rect::at(x, y, 1, 1), HILITE);
+        }
+    }
     outline(canvas, area, thick);
     let inner = area.grow(-thick, -thick);
     if state.down {
@@ -78,12 +120,19 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
     let plain = without_mark(label);
     let width = font.width(&plain);
     let shift = i32::from(state.down);
-    let x = area.left + (area.width() - width) / 2 + shift;
+    // Windows takes a label for three pixels wider than its letters are.
+    let x = area.left + (area.width() - width - 3) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
-    let color = if state.disabled { SHADOW } else { TEXT };
-    marked_text(canvas, Point::new(x, y), label, font, color);
+    marked_text(canvas, Point::new(x, y), label, font, TEXT);
+    if state.disabled {
+        gray_out(canvas, Rect::at(x, y, width + 1, font.height()));
+    }
     if state.focused {
-        canvas.focus_frame(Rect::at(x - 2, y - 1, width + 4, font.height() + 2));
+        let frame = Rect::at(x - 2, y - 1, width + 5, font.height() + 2);
+        let inside = Rect::new(area.left + 3, area.top + 3, area.right - 4, area.bottom - 4);
+        let frame = frame.intersect(inside.shift(shift, shift));
+        let even = (frame.left - area.left + frame.top - area.top) % 2 != 0;
+        canvas.turn_frame(frame, even, |color| turned(color, state.face_behind));
     }
 }
 
@@ -208,6 +257,28 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
     }
 }
 
+/// The frame of white and black dots around the line of a list the game draws itself, when that
+/// list has the keyboard.
+pub fn dotted_frame(canvas: &mut Canvas, area: Rect) {
+    let color = |x: i32, y: i32| {
+        if (x - area.left + y - area.top) % 2 == 0 {
+            HILITE
+        } else {
+            TEXT
+        }
+    };
+    for x in area.left..area.right {
+        for y in [area.top, area.bottom - 1] {
+            canvas.fill(Rect::at(x, y, 1, 1), color(x, y));
+        }
+    }
+    for y in area.top..area.bottom {
+        for x in [area.left, area.right - 1] {
+            canvas.fill(Rect::at(x, y, 1, 1), color(x, y));
+        }
+    }
+}
+
 /// A button of the game's own windows with a triangle on it, such as the two beside a number that
 /// make it more or less.
 pub fn triangle_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool) {
@@ -311,7 +382,9 @@ pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, colo
         let width = canvas.text(x, at.y, letter.encode_utf8(&mut [0; 4]), font, color);
         if marked {
             let y = at.y + font.baseline() + 1;
-            canvas.fill(Rect::at(x, y, width, 1), color);
+            // The font of dialogs is made bold by Windows, which makes its line a pixel longer.
+            let longer = i32::from(font == Font::Dialog);
+            canvas.fill(Rect::at(x, y, width + longer, 1), color);
         }
         x += width;
     }

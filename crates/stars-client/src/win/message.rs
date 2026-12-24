@@ -109,6 +109,7 @@ impl Window for MessageBox {
                 focused: i == self.focus,
                 down: self.held == Some((i, true)),
                 disabled: false,
+                face_behind: false,
             };
             push_button(canvas, self.button(i), label, state);
         }

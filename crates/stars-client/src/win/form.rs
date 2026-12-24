@@ -54,6 +54,9 @@ pub struct List {
 pub struct Combo {
     pub list: List,
     pub open: bool,
+    /// Whether what is chosen stands on white, as Windows has it unless the dialog tells it
+    /// otherwise.
+    pub white: bool,
     /// How high it is with its list.
     full: i32,
 }
@@ -109,6 +112,8 @@ pub struct Act {
 pub struct Form {
     pub size: Size,
     pub controls: Vec<Control>,
+    /// See [`State::face_behind`].
+    pub face_behind_buttons: bool,
     focus: Option<usize>,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
@@ -131,6 +136,7 @@ impl Form {
         let mut form = Self {
             size: Size::new(frame.width(), frame.height()),
             controls,
+            face_behind_buttons: false,
             focus: None,
             held: None,
         };
@@ -225,6 +231,16 @@ impl Form {
         }
     }
 
+    /// Puts a list that drops down somewhere else. Like Windows it takes the place with the list
+    /// dropped.
+    pub fn place_combo(&mut self, id: u16, dropped: Rect) {
+        let control = self.get_mut(id);
+        control.area = Rect::at(dropped.left, dropped.top, dropped.width(), LINE + 7);
+        if let Kind::Combo(combo) = &mut control.kind {
+            combo.full = dropped.height();
+        }
+    }
+
     pub fn fill(&mut self, id: u16, items: Vec<String>, selected: Option<usize>) {
         let area = self.get(id).area;
         let kind = &mut self.get_mut(id).kind;
@@ -252,6 +268,13 @@ impl Form {
         self.focus_on(at);
     }
 
+    /// Gives the keyboard to the first control that takes it, as Windows does once a dialog has set
+    /// itself up.
+    pub fn focus_first(&mut self) {
+        self.focus = None;
+        self.focus_next(false);
+    }
+
     fn index(&self, id: u16) -> usize {
         self.controls.iter().position(|c| c.id == id).unwrap_or(0)
     }
@@ -275,8 +298,13 @@ impl Form {
         let mut around = steps.map(|step| (start + step) % count.max(1));
         let next = around.find(|at| {
             let control = &self.controls[*at];
-            let chosen = !matches!(control.kind, Kind::Radio(false)) || !self.has_choice(*at);
-            control.tab_stop && control.visible && control.enabled && chosen
+            // Windows makes the chosen one of a group the one Tab stops at.
+            let stop = match control.kind {
+                Kind::Radio(true) => true,
+                Kind::Radio(false) => control.tab_stop && !self.has_choice(*at),
+                _ => control.tab_stop,
+            };
+            stop && control.visible && control.enabled
         });
         if let Some(at) = next {
             self.focus_on(at);
@@ -331,6 +359,7 @@ impl Form {
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
                     default: default == Some(at),
+                    face_behind: self.face_behind_buttons,
                 };
                 control.draw(canvas, state, item);
             }
@@ -390,7 +419,7 @@ impl Form {
         let area = self.controls[at].area;
         match &mut self.controls[at].kind {
             Kind::Edit(edit) => {
-                edit.cursor = edit.letter_at(input.at.x - area.left - 4);
+                edit.cursor = edit.letter_at(input.at.x - area.left - 3);
                 edit.other_end = edit.cursor;
                 None
             }
@@ -433,7 +462,7 @@ impl Form {
         match &mut control.kind {
             Kind::Edit(edit) => {
                 if input.event == Event::Move {
-                    edit.cursor = edit.letter_at(input.at.x - area.left - 4);
+                    edit.cursor = edit.letter_at(input.at.x - area.left - 3);
                 }
             }
             Kind::List(list) => {
@@ -480,9 +509,9 @@ impl Form {
     }
 
     fn key(&mut self, key: Key, input: &Input) -> Option<Act> {
-        let writing = self
-            .focus
-            .is_some_and(|at| matches!(self.controls[at].kind, Kind::Edit(_)));
+        // A field or a list takes the letters itself, so there Alt has to be held for a marked one.
+        let takes = |kind: &Kind| matches!(kind, Kind::Edit(_) | Kind::List(_) | Kind::Combo(_));
+        let writing = self.focus.is_some_and(|at| takes(&self.controls[at].kind));
         if let Key::Char(letter) = key {
             if input.mods.alt || !(writing || input.mods.ctrl) {
                 return self.marked(letter);
@@ -555,6 +584,8 @@ impl Form {
                 self.focus_on(next);
                 None
             }
+            // Windows presses a button by its letter without giving it the keyboard.
+            Kind::Push { .. } => self.click(at),
             _ => {
                 self.focus_on(at);
                 self.click(at)
@@ -623,6 +654,7 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
                     ..List::default()
                 },
                 open: false,
+                white: false,
                 full,
             })
         }
@@ -687,17 +719,17 @@ impl Control {
                 canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
                 canvas.within(area.grow(-1, -1), |canvas| {
-                    edit.draw(canvas, area.height() - 2, state.focused, color);
+                    edit.draw(canvas, state.focused, color);
                 });
             }
             Kind::List(list) => list.draw(canvas, area, self.id, item),
             Kind::Combo(combo) => {
-                canvas.fill(area, FACE);
+                canvas.fill(area, if combo.white { HILITE } else { FACE });
                 canvas.frame(area, TEXT);
                 let button = Rect::new(area.right - BAR, area.top, area.right, area.bottom);
                 let field = Rect::new(area.left + 1, area.top + 1, button.left, area.bottom - 1);
                 if let Some(index) = combo.list.selected {
-                    let place = field.grow(-3, -3);
+                    let place = field.grow(-1, -1);
                     let selected = state.focused && !combo.open;
                     if selected {
                         canvas.fill(place, ACTIVE);
@@ -710,7 +742,7 @@ impl Control {
                             list: self.id,
                             index,
                             text,
-                            area: place.grow(-1, 0),
+                            area: Rect::at(place.left + 1, place.top + 1, place.width() - 1, LINE),
                             selected,
                             color,
                         },
@@ -1036,23 +1068,25 @@ impl Edit {
         changed
     }
 
-    fn draw(&self, canvas: &mut Canvas, height: i32, focused: bool, color: Color) {
+    /// Windows writes two pixels from the corner inside the field's frame, however high the field is,
+    /// and marks what is selected a pixel lower than the letters go.
+    fn draw(&self, canvas: &mut Canvas, focused: bool, color: Color) {
         let font = Font::Dialog;
         let shown = self.shown();
         let x = |end: usize| {
-            3 + shown
+            2 + shown
                 .chars()
                 .take(end)
                 .map(|c| font.letter_width(c))
                 .sum::<i32>()
         };
-        let y = (height - font.height()) / 2;
+        let y = 2;
         if focused && !self.range().is_empty() {
             let range = self.range();
-            let area = Rect::new(x(range.start), y, x(range.end), y + font.height());
+            let area = Rect::new(x(range.start), y, x(range.end), y + font.height() + 1);
             canvas.fill(area, ACTIVE);
         }
-        canvas.text(3, y, &shown, font, color);
+        canvas.text(2, y, &shown, font, color);
         if focused {
             let at = x(self.cursor);
             canvas.fill(Rect::at(at, y, 1, font.height()), TEXT);

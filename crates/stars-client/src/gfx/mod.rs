@@ -306,6 +306,33 @@ impl Canvas {
         self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
     }
 
+    /// Changes every other pixel on the edge of `area` to what `turn` makes of its color: those an
+    /// even number of steps from its corner if `even`, and never the corners, which Windows changes
+    /// twice. This is how it frames the label of the button that has the keyboard.
+    pub fn turn_frame(&mut self, area: Rect, even: bool, turn: impl Fn(Color) -> Color) {
+        let across = area.left + 1..area.right - 1;
+        let across = across.flat_map(|x| [(x, area.top), (x, area.bottom - 1)]);
+        let down = area.top + 1..area.bottom - 1;
+        let down = down.flat_map(|y| [(area.left, y), (area.right - 1, y)]);
+        for (x, y) in across.chain(down) {
+            if ((x - area.left + y - area.top) % 2 == 0) == even {
+                self.turn(Rect::at(x, y, 1, 1), &turn);
+            }
+        }
+    }
+
+    fn turn(&mut self, area: Rect, turn: &impl Fn(Color) -> Color) {
+        let real = self.real(area).intersect(self.clip);
+        for y in real.top..real.bottom {
+            for x in real.left..real.right {
+                let at = self.index(x, y);
+                let before = Color(self.pixels[at], self.pixels[at + 1], self.pixels[at + 2]);
+                let Color(r, g, b) = turn(before);
+                self.pixels[at..at + 3].copy_from_slice(&[r, g, b]);
+            }
+        }
+    }
+
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
     #[allow(clippy::cast_precision_loss)]
     pub fn line(&mut self, from: Point, to: Point, color: Color) {

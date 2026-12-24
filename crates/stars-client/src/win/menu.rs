@@ -89,8 +89,11 @@ impl Menu {
         let width = |text: &str| Font::System.width(&without_mark(text));
         let labels = self.items.iter().map(|item| width(item.label()));
         let shortcuts = self.items.iter().map(|item| width(item.shortcut()));
-        let left = INDENT + labels.max().unwrap_or(0) + 8;
-        (left, left + shortcuts.max().unwrap_or(0))
+        let shortcuts = shortcuts.max().unwrap_or(0);
+        // There is room between the two columns only when there is a second one.
+        let gap = if shortcuts > 0 { 8 } else { 0 };
+        let left = INDENT + labels.max().unwrap_or(0) + gap;
+        (left, left + shortcuts)
     }
 
     #[must_use]
@@ -131,7 +134,7 @@ impl Menu {
                 _ => (true, false),
             };
             let color = if enabled { TEXT } else { SHADOW };
-            let at = Point::new(area.left + INDENT, place.top + 1);
+            let at = Point::new(area.left + INDENT, place.top);
             marked_text(canvas, at, item.label(), Font::System, color);
             canvas.text(shortcuts, at.y, item.shortcut(), Font::System, color);
             if checked {

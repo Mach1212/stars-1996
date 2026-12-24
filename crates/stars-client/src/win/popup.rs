@@ -100,6 +100,10 @@ impl Window for PopupMenu {
         Frame::Bare
     }
 
+    fn leaves_active(&self) -> bool {
+        true
+    }
+
     fn title(&self, _world: &World) -> String {
         String::new()
     }
