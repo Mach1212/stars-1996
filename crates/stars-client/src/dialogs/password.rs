@@ -2,10 +2,10 @@
 
 use stars_formats::password::salt;
 
-use crate::gfx::{Canvas, Size};
+use crate::gfx::{Canvas, Point, Size};
 use crate::guide;
 use crate::input::Input;
-use crate::win::form::{CANCEL, HELP, OK};
+use crate::win::form::{owned_corner, CANCEL, HELP, OK};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -27,7 +27,7 @@ const HOST_TITLE: u16 = 0x34d;
 /// `Note: New password will NOT take effect UNTIL the NEXT turn.`, for a player.
 const NEXT_TURN: u16 = 0x34b;
 const ASK_TOPIC: u32 = 1089;
-const NEW_TOPIC: u32 = 1088;
+const NEW_TOPIC: u32 = 1084;
 /// The most letters the original reads from the field.
 const LIMIT: usize = 15;
 const NEW_LIMIT: usize = 16;
@@ -37,11 +37,13 @@ pub struct PasswordDialog {
     form: Form,
     salt: u32,
     told: bool,
+    /// The corner of the inside of the window that asks; the dialog opens there, as in the original.
+    owner: Point,
 }
 
 impl PasswordDialog {
     #[must_use]
-    pub fn new(world: &World, salt: u32) -> Self {
+    pub fn new(world: &World, salt: u32, owner: Point) -> Self {
         let dialog = world.art.pack().dialog(ASK_TEMPLATE).unwrap_or_default();
         let mut form = Form::new(&dialog);
         form.set_text(NOTE, world.text(ENTER_PASSWORD));
@@ -51,6 +53,7 @@ impl PasswordDialog {
             form,
             salt,
             told: false,
+            owner,
         }
     }
 }
@@ -63,6 +66,10 @@ impl Window for PasswordDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(owned_corner(self.owner))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

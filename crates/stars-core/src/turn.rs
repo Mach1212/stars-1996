@@ -212,6 +212,11 @@ pub fn generate_turn_with_orders(
         }
         let regenerating = player.race.has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
         for design in designs {
+            // On reload for generation, ReadShDef (14:00c7) puts relative
+            // starting pictures in the hull's group, keeping the variant.
+            if let Some(base) = design.hull().and_then(|h| u8::try_from(h.picture).ok()) {
+                design.picture = base | (design.picture & 3);
+            }
             if let Some(armor) = design.armor(regenerating) {
                 design.stored_armor = u16::try_from(armor).unwrap_or(u16::MAX);
             }

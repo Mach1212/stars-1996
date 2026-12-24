@@ -12,12 +12,13 @@
   `ChgCargo` (`1050:6034`), `UpdateXferBtns` (`1050:66a8`),
   `LogMakeValidXfer` (`1048:99f6`)
 - **Manual reference:** `MANUAL.PDF`, the Fleet pane's Xfer button
-- **Implemented in:** `crates/stars-ui/src/views/transfer.rs`,
-  `App::open_xfer`, `App::open_xfer_with_fleet_here`,
-  `App::open_xfer_between` and the `xfer_*` methods,
-  `App::transfer_between`; `crates/stars-ui/src/views/split.rs`,
-  `App::open_split`, `App::open_merge_with_fleet_here` and the `split_*`
-  methods, `App::split_fleet_many`, `App::transfer_ships`
+- **Implemented in:** `crates/stars-client/src/dialogs/transfer/`
+  (`TransferDialog`; `hold.rs` has what each side gives and takes,
+  `board.rs` what the cargo and the ship transfer share),
+  `dialogs/split.rs` (`SplitDialog`, `split_all`), `dialogs/merge.rs`
+  (`MergeDialog`); the tiles open them through `open_cargo`,
+  `open_split`, `open_ship_transfer` and `open_merge` in
+  `main_window/command/mod.rs`
 
 Three buttons raise it, each through `TransferStuff` (`1050:51fe`) with
 two objects and a mode:
@@ -130,28 +131,60 @@ at once and nothing reaches the game until **OK**, when `TransferStuff`
 writes the difference as one `LogMakeValidXfer` order — a bit per cargo kind
 moved and one quantity per bit. **Cancel** drops the lot.
 
+## What 2.60i does that the above leaves out
+
+Seen on the original, release 2.60i, unless a point says that it is only
+read from the code:
+
+* Each **OK** writes its own record. Two transfers between the same two,
+  one after the other, stay two records; nothing adds them up.
+* The player's own copy of the game takes what was given away: a planet
+  of somebody else's or of nobody's shows the minerals and colonists put
+  down on it when the dialog opens again, and gives them back, and so
+  does a fleet of somebody else's. Such a fleet is taken to have room for
+  32,000 of fuel and of cargo (`LGetFleetStat` of a fleet not known in
+  full), and no colonists go on or off it.
+* What lies in deep space is what the player's fleets at that point threw
+  away this year, and can be taken back. Only orders with quantities of 8
+  or 16 bits count: `FEnumCalcJettison` passes over the 32 bit record
+  (read from the code).
+* A press in a gauge counts only on a fleet of the player's own, and with
+  a packet or salvage on the right only for the three minerals, on both
+  sides. The right side also has such places when it is deep space, but
+  whether a press there does anything hangs on memory that
+  `TransferStuff` never sets; it did nothing when tried.
+* An arrow towards a packet or salvage is dead only when the giver has
+  nothing of the kind (`UpdateXferBtns`): into a full packet it stays
+  alive and moves nothing (read from the code, not tried).
+* The dialog does not answer `WM_CTLCOLOR`, so its three buttons stand on
+  the window color: their corner pixels are white, and the dots around
+  the label of the button with the keyboard are dark gray on the face
+  and black on the light edge. The Merge Fleets dialog gives its buttons
+  the face color, as the Player Relations dialog does.
+* The dialog opens where it was left the last time, the Ship Transfer at
+  the same place (`ptStickyTransferDlg`). The original forgets the place
+  when it ends: after the dialog was moved and the game left through
+  File, Exit, `STARS.INI` has no entry for it.
+* The list of the tile keeps its choice after a cargo transfer, and
+  starts over at its first entry after ships were split off, moved or
+  merged (`FillShipDD`).
+
 ## What this project does
 
-`App::open_xfer_between` copies two objects — `XferObject::Fleet`,
-`Planet`, `Packet` or `Space` — into an `XferDialog` with what each has,
-each side's tank and hold (a packet's hold is its shell), and which sides
-are the player's own; `open_xfer` is the location tile's pair — the
-orbited planet, or deep space when `can_jettison` allows — and
-`open_xfer_with_fleet_here` the fleets-here tile's, in either pane, with
-a packet when the dropdown shows one (`pane_packet_choice`). The space
-side starts with `jettisoned_so_far`, this session's jettison orders from
-the fleet summed. `xfer_move` is an arrow (positive into the left side),
-`xfer_set` a gauge on one side, `xfer_ok` logs the left side's net change
-through `transfer_between` as one order — the classes in the record's
-mode byte: a packet is `grobjThing` (8) named by `packet_word`, deep
-space `grobjOther` (4) with id `0xffff` — and `xfer_cancel` forgets it.
-Fuel moves only between two fleets. The engine's replay
-(`stars-core::orders`) resolves a thing end to the packet and moves its
-minerals, and a jettison's end to nowhere. The view
-records its arrows, its gauges (by row label, `"Colonists gauge"`, and
-`"Colonists gauge (right)"` for the right side) and its three buttons
-under the scope `"xfer"`, which is how `tutorial_ui.rs` loads the colony
-ship on page 12.
+`TransferDialog::new` takes the two ends as the tiles name them — a fleet
+or a planet of the player's on the left, and a planet, a fleet, a packet
+or salvage, or space on the right — and copies what each holds into two
+`Side`s (`hold.rs`): a planet or space without limits and without fuel,
+a fleet with its tank and hold, a packet with its shell. `pass` is
+`XferSupply`, `Side::change` is `ChgCargo`, `can_pass` decides which
+arrows are dead. **OK** gives one `CargoTransfer` order with what the
+left side gained; `Game::give` carries it out on the player's copy of
+the game, as the host will. The space side starts with what the orders
+of this year threw away there.
+
+The places of the dialogs are kept in the settings (`TransferDlg` for the
+cargo and the ship transfer, `MergeFleetsDlg`). The browser keeps the
+settings between visits, so unlike the original's the places outlive one.
 
 ## The Split and Merge buttons: Ship Transfer
 
@@ -164,16 +197,44 @@ the Other Fleets Here tile is showing (the tile's **Merge**,
 `ShipCommandProc` `rghwndBtn[2]`, `TransferStuff(…, 1)` with two fleets),
 a pair of arrows a row, and OK, Cancel and Help along the foot. The right arrow moves
 one ship of that design across, ten with Shift and so on as the cargo arrows
-do; the left arrow brings one back. OK logs the split as one order through
-`App::split_fleet_many`, which — as `LpflNewSplit` (`1038:3372`) does —
-gives the new fleet a copy of every waypoint the old one had. Cancel drops
-it. Between two existing fleets OK logs one ships record through
-`App::transfer_ships` — the fleet in hand named first, each quantity what
-it gained, so negative for ships crossing to the other — and a fleet
-left with no ships is gone (`FDeleteFleet` in `TransferStuff`; the replay
-drops an emptied fleet). The view records its arrows as `"{design} <"`
-and `"{design} >"` and its buttons under the scope `"split"`; a fleet of
-one design and one ship has nothing to split and the button is dead.
+do; the left arrow brings one back. OK writes a split record and then a
+ships record naming the new fleet, which — as `LpflNewSplit` (`1038:3372`)
+does — has a copy of every waypoint the old one had, its battle plan and
+whether its orders repeat, and the lowest number none of the player's
+fleets has. Cancel, or OK with no ship moved, leaves no record and no
+fleet. Between two existing fleets OK writes one ships record — the fleet
+in hand named first, each quantity what it gained, so negative for ships
+crossing to the other — and a fleet left with no ships is gone
+(`FDeleteFleet` in `TransferStuff`; the replay drops an emptied fleet).
+When that is the fleet in hand, the player goes on with the other. A
+fleet of one ship has nothing to split and the button is dead. By
+`FTrackXfer` a fleet has 32,766 ships of a design at most: an arrow that
+would pass that moves one ship at a time and then goes dead (not tried
+on the original).
+
+**Split All** (`FFleetSplitAll`) needs no dialog: every ship but the first
+becomes a fleet of its own, each with a split record and a ships record
+of one ship, in the order of the designs. Fuel and cargo are shared out
+by what the ships hold (`FleetTransferCargoBalance`).
+
+## The Merge button of the fleet: Merge Fleets
+
+Dialog resource `Merge Fleets` (82): a list of the player's fleets at the
+point of the fleet in hand, itself among them, in the order of their
+numbers, with ` *` behind those that have somewhere to go; **OK**,
+**Cancel**, **Select All**, **Unselect All** and **Help**. Several can be
+selected: a press selects a fleet or lets it go, the arrow keys move the
+dots without selecting, and the space bar selects or lets go the fleet
+the dots are on. Two fleets are both selected at first, of more only the
+one in hand. Select All leaves the dots on the last fleet and scrolls
+there; Unselect All moves nothing.
+
+**OK** merges the selected fleets into the fleet in hand, or into the
+first of them when that one is not selected, which the player then
+commands; with fewer than two selected nothing happens. One record names
+the fleet that stays and then the others, in the order of the list
+(`LogMergeFleet`). The dialog opens where it was left
+(`ptStickyMergeFleetsDlg`).
 
 Not reproduced: the beep a click in the location tile gives while salvage
 forbids a jettison.

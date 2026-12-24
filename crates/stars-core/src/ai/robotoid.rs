@@ -24,10 +24,10 @@ use crate::ai::dispatch::ideal_warp;
 use crate::ai::parts::{create_design, Fitting};
 use crate::ai::personality::Profile;
 use crate::ai::turindrone::{
-    basic_tasks, check_status, ensure_research, fill_production_queues, install_design, lay_leg,
-    marks, merge_all, mineral_worth, move_to_nearest_starbase, split_out_designs, target_armada,
-    target_freighter, validate_starbase_history, valued_planets, Report, COLONY_SLOT,
-    QUEUE_MIN_POP,
+    armada_dest, basic_tasks, check_status, ensure_research, fill_production_queues,
+    install_design, lay_leg, marks, merge_all, mineral_worth, move_to_nearest_starbase,
+    split_out_designs, target_freighter, validate_starbase_history, valued_planets, Report,
+    COLONY_SLOT, QUEUE_MIN_POP,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -139,7 +139,11 @@ pub fn potency(turn: i16) -> [u8; 4] {
 /// answers yes to anything; the turn always passes 2.)
 #[must_use]
 pub fn is_potent_war_fleet(fleet: &crate::fleet::Fleet, potency: &[u8; 4]) -> bool {
-    let weight: i32 = fleet
+    war_weight(fleet) >= i32::from(potency[0])
+}
+
+fn war_weight(fleet: &crate::fleet::Fleet) -> i32 {
+    fleet
         .stacks
         .iter()
         .map(|s| match s.design {
@@ -147,13 +151,32 @@ pub fn is_potent_war_fleet(fleet: &crate::fleet::Fleet, potency: &[u8; 4]) -> bo
             6 | 7 => s.count * 2,
             _ => 0,
         })
-        .sum();
-    weight >= i32::from(potency[0])
+        .sum()
+}
+
+// 17:1d64 and 17:1f94 use different thresholds for leaving a base
+// short of bombers and continuing an expedition away from one.
+fn sortie(weight: i32, threshold: i32, base: bool, rng: &mut Rng) -> bool {
+    if weight <= 2 * threshold && !(base && weight >= 60) {
+        return false;
+    }
+    rng.random(10) < 5
+        || (weight > threshold * if base { 3 } else { 4 } && rng.random(10) < 7)
+        || (weight > 120 && rng.random(10) < 7)
 }
 
 /// `FIsAiAttack` (18:2db2). A Frigate ends the search even when unarmed.
 #[must_use]
 pub fn is_attack_fleet(state: &GameState, player: usize, fleet: &crate::fleet::Fleet) -> bool {
+    inspect_attack(state, player, fleet, &mut None)
+}
+
+fn inspect_attack(
+    state: &GameState,
+    player: usize,
+    fleet: &crate::fleet::Fleet,
+    last_capacity: &mut Option<u16>,
+) -> bool {
     for (slot, d) in state.designs[player].iter().take(16).enumerate() {
         if !fleet
             .stacks
@@ -165,10 +188,11 @@ pub fn is_attack_fleet(state: &GameState, player: usize, fleet: &crate::fleet::F
         match d.hull_id {
             6..=10 => return true,
             5 => return crate::score::design_power(d) > 0,
-            29 | 31
-                if d.cargo_capacity().unwrap_or(0) < 500 && crate::score::design_power(d) > 0 =>
-            {
-                return true
+            29 | 31 => {
+                *last_capacity = u16::try_from(slot).ok();
+                if d.cargo_capacity().unwrap_or(0) < 500 && crate::score::design_power(d) > 0 {
+                    return true;
+                }
             }
             _ => {}
         }
@@ -730,7 +754,9 @@ fn run(
                     n += 1;
                 }
             }
-            added.push((COLONY_SLOT, n));
+            for _ in 0..n {
+                added.push((COLONY_SLOT, 1));
+            }
         }
         // Mine layers, four at a time: a Frigate in slot 0, one roll in
         // four, the fleet of them here under ten (under seventeen with one
@@ -899,18 +925,21 @@ fn run(
                                 n += 1;
                             }
                             if n > 0 {
-                                added.push((latest, n));
+                                for _ in 0..n {
+                                    added.push((latest, 1));
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        report.queue(&mut state.planets[index], &added, &[]);
+        report.queue_groups(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass.
-    let mut worth = mineral_worth(state, &explored, marks.len());
+    let worth = mineral_worth(state, &explored, marks.len());
+    let mut armada_claims = BTreeSet::new();
     let positions: Vec<(i16, Point)> = state
         .planets
         .iter()
@@ -958,6 +987,8 @@ fn run(
                 {
                     if Some(id) != orbiting {
                         if let Some(at) = position_of(id) {
+                            // 18:3bd0 clears only the task nibble.
+                            state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                             lay_leg(
                                 &mut state.fleets[index],
                                 at,
@@ -965,6 +996,13 @@ fn run(
                                 stars_formats::task::NONE,
                                 4,
                             );
+                            // 17:0ecb leaves the task payload over the frame
+                            // from 30:226f (saved BP, return IP:CS, then SS).
+                            state.fleets[index].waypoints[1].task_data =
+                                [0u16, 0xa442, 0x2274, 0x00f0, 0x0118]
+                                    .into_iter()
+                                    .flat_map(u16::to_le_bytes)
+                                    .collect();
                             report.scouted.push((fleet_id, id));
                             wandered = true;
                         }
@@ -997,11 +1035,14 @@ fn run(
                     } else {
                         orbiting
                     };
-                if let Some(w) = dest
-                    .and_then(|d| usize::try_from(d).ok())
-                    .and_then(|i| worth.get_mut(i))
-                {
-                    *w |= 0x80;
+                if let Some(id) = dest.and_then(|d| u16::try_from(d).ok()) {
+                    if state
+                        .planets
+                        .iter()
+                        .any(|p| p.id.unsigned_abs() == id && p.owner.is_some_and(|o| o != me))
+                    {
+                        armada_claims.insert(id);
+                    }
                 }
             }
         } else if is_transport(state, player, &fleet) {
@@ -1190,6 +1231,7 @@ fn run(
     // --- The last pass: old ships home to be scrapped, war fleets to
     // their targets, the armada ships after the enemy.
     report.fleet_passes.push(owned_fleets(state));
+    let mut last_capacity = None;
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1216,9 +1258,10 @@ fn run(
                 }
             }
             let has_leg = fleet.waypoints.len() > 1;
-            if (!has_leg || orbiting.is_some() || fleet.waypoints[1].target_class != grobj::PLANET)
-                && move_to_nearest_starbase(state, me, index, false)
-            {
+            if has_leg && orbiting.is_none() && fleet.waypoints[1].target_class == grobj::PLANET {
+                continue;
+            }
+            if move_to_nearest_starbase(state, me, index, false) {
                 continue;
             }
         }
@@ -1227,12 +1270,92 @@ fn run(
             .iter()
             .any(|s| (2..11).contains(&s.design) && s.count > 0);
         if warship {
-            if let Some(to) = target_armada(state, player, me, index, &potency, rng) {
+            let Some(home) = orbiting.and_then(|id| state.planets.iter().position(|p| p.id == id))
+            else {
+                continue;
+            };
+            let here = &state.planets[home];
+            let origin = here.id;
+            if let Some(w) = fleet.waypoints.get(1) {
+                if w.target_class == grobj::FLEET && d2(w.position, fleet.position) <= 62500 {
+                    continue;
+                }
+                if w.target_class == grobj::PLANET
+                    && !state.planets.iter().any(|p| {
+                        Some(p.id.unsigned_abs()) == w.target
+                            && (p.owner.is_none() || (p.owner == Some(me) && !p.starbase))
+                    })
+                {
+                    continue;
+                }
+            }
+            let base = here.owner == Some(me) && here.starbase;
+            let weight = war_weight(&fleet);
+            let bombers: i32 = fleet
+                .stacks
+                .iter()
+                .filter(|s| matches!(s.design, 9 | 10))
+                .map(|s| s.count)
+                .sum();
+            let offset = usize::from(!base);
+            let ready =
+                weight >= i32::from(potency[offset]) && bombers >= i32::from(potency[2 + offset]);
+            if !(ready || skill > 1 && sortie(weight, i32::from(potency[0]), base, rng)) {
+                if !base {
+                    state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
+                    move_to_nearest_starbase(state, me, index, false);
+                }
+                continue;
+            }
+            if ready && here.owner.is_some_and(|owner| owner != me) {
+                continue;
+            }
+            if ready && here.owner == Some(me) && here.pop > 1000 {
+                let divisor = if !base {
+                    5
+                } else if here.pop > 3000 {
+                    10
+                } else if here.pop > 2000 {
+                    15
+                } else {
+                    20
+                };
+                let room = fleet.cargo_capacity(&designs) - fleet.cargo.mass();
+                let load = (here.pop / divisor).min(room.max(0));
+                state.planets[home].pop -= load;
+                state.fleets[index].cargo.colonists += load;
+            }
+            if let Some((to, at)) = armada_dest(
+                state,
+                player,
+                me,
+                origin,
+                fleet.position,
+                &armada_claims,
+                rng,
+            ) {
+                armada_claims.insert(to.unsigned_abs());
+                lay_leg(
+                    &mut state.fleets[index],
+                    at,
+                    to,
+                    stars_formats::task::NONE,
+                    4,
+                );
+                // 17:20da reuses the capacity check's return frame (18:2dfb)
+                // and its pointer into the 141-byte design table.
+                if let Some(slot) = last_capacity {
+                    state.fleets[index].waypoints[1].task_data =
+                        [0u16, 0xa400, 0x2dfb, 0x90, 0x417a + 141 * slot]
+                            .into_iter()
+                            .flat_map(u16::to_le_bytes)
+                            .collect();
+                }
                 report.attacking.push((fleet_id, to));
             }
             continue;
         }
-        if !is_attack_fleet(state, player, &fleet) {
+        if !inspect_attack(state, player, &fleet, &mut last_capacity) {
             continue;
         }
         let chasing = fleet.waypoints.len() > 1 && fleet.waypoints[1].target_class == grobj::FLEET;
@@ -1329,7 +1452,7 @@ pub(crate) fn find_buddy_and_join_up(
     fleet.waypoints.truncate(1);
     fleet.waypoints[0].task = stars_formats::task::NONE;
     fleet.waypoints[0].task_data = Vec::new();
-    fleet.waypoints.push(crate::fleet::Waypoint {
+    let rendezvous = crate::fleet::Waypoint {
         position: at,
         target: Some(word),
         target_class: grobj::FLEET,
@@ -1338,9 +1461,21 @@ pub(crate) fn find_buddy_and_join_up(
         task: stars_formats::task::NONE,
         transport: None,
         task_data: Vec::new(),
-    });
-    fleet.warp = Some(6);
+    };
+    if from == at {
+        fleet.waypoints[0] = rendezvous;
+        fleet.warp = None;
+    } else {
+        fleet.waypoints.push(rendezvous);
+        fleet.warp = Some(6);
+    }
     true
+}
+
+fn d2(a: Point, b: Point) -> i64 {
+    let dx = i64::from(a.x) - i64::from(b.x);
+    let dy = i64::from(a.y) - i64::from(b.y);
+    dx * dx + dy * dy
 }
 
 /// `IdTargetAttack` (`1090:1ffe`): where an armada ship goes.
@@ -1379,11 +1514,6 @@ pub(crate) fn target_attack(
             })
             .map(|f| f.stacks.iter().map(|s| s.count).sum::<i32>())
             .sum()
-    };
-    let d2 = |a: Point, b: Point| {
-        let dx = i64::from(a.x) - i64::from(b.x);
-        let dy = i64::from(a.y) - i64::from(b.y);
-        dx * dx + dy * dy
     };
     let mut best: Option<(i64, u16, Point)> = None;
     for pass in 0..2 {

@@ -86,12 +86,19 @@ impl Row<'_> {
                 }
             }
             Paint::Pattern(pattern) => {
-                let bits = pattern.rows[usize::from(self.canvas.cell(y))];
+                let bits = pattern.rows[usize::from(self.canvas.cell(y, self.canvas.origin.y))];
                 for x in from..to {
                     let set = bits & (0x80 >> self.columns[x as usize]) != 0;
                     if let Some(color) = if set { Some(pattern.on) } else { pattern.off } {
                         self.canvas.blend(x, y, color, share);
                     }
+                }
+            }
+            Paint::Tile(tile) => {
+                let row = usize::from(self.canvas.cell(y, self.canvas.origin.y)) * 8;
+                for x in from..to {
+                    let color = tile.0[row + usize::from(self.columns[x as usize])];
+                    self.canvas.blend(x, y, color, share);
                 }
             }
         }
@@ -105,14 +112,14 @@ impl Canvas {
         self.scale
     }
 
-    /// Which of a pattern's eight rows or columns a real pixel shows.
+    /// Which of a brush's eight rows or columns a real pixel shows, counted from the origin.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss
     )]
-    fn cell(&self, at: i32) -> u8 {
-        (((at as f32 + 0.5) / self.scale) as usize % 8) as u8
+    pub(super) fn cell(&self, at: i32, from: i32) -> u8 {
+        (((at as f32 + 0.5) / self.scale) as i32 - from).rem_euclid(8) as u8
     }
 
     /// Fills circles as one area: where they overlap nothing is painted twice, and many large ones
@@ -154,7 +161,9 @@ impl Canvas {
         rounds.sort_by(|a, b| (a.1 - a.2).total_cmp(&(b.1 - b.2)));
         let Some(first) = rounds.first() else { return };
         let top = ((first.1 - first.2).floor() as i32).max(clip.top);
-        let columns: Vec<u8> = (0..self.size.width).map(|x| self.cell(x)).collect();
+        let columns: Vec<u8> = (0..self.size.width)
+            .map(|x| self.cell(x, origin.x))
+            .collect();
         let (mut next, mut live) = (0, Vec::<Round>::new());
         let (mut spans, mut edges) = (Vec::new(), Vec::new());
         for y in top..clip.bottom {

@@ -17,9 +17,10 @@ pub use self::command::{aim_at, aim_for};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
-use self::pane::Pane;
+use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
+use crate::battle::BattleWindow;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
@@ -37,9 +38,11 @@ use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
 
+pub(crate) use self::messages::first as first_message;
+
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
-const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+pub const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
 /// The lines of the View menu, by the numbers the original gives them: the toolbar, the first of the
 /// zooms and of the layouts, and the players' colors.
 const SHOW_TOOLBAR: u16 = 179;
@@ -56,7 +59,6 @@ const DUMP_FLEETS: u16 = 83;
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
-const TUTORIAL: u16 = 0x9c5;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -84,14 +86,16 @@ impl MainWindow {
             Item::Menu { text, items } => Some((text, items)),
             _ => None,
         });
+        let mut panes = Panes::default();
+        panes.recall(&world.settings);
         Self {
             menu: MenuBar::new(menus.collect()),
-            panes: Panes::default(),
+            panes,
             toolbar: Toolbar::default(),
             command: CommandPane::new(world),
-            messages: MessagesPane,
+            messages: MessagesPane::default(),
             map: MapPane::default(),
-            summary: SummaryPane,
+            summary: SummaryPane::default(),
             held: None,
             asked: None,
             play: Play::default(),
@@ -119,9 +123,13 @@ impl MainWindow {
         let Some(area) = self.panes.places(&session.view).of(part).or(hidden) else {
             return Answer::Nothing;
         };
-        let input = input.relative_to(Point::new(area.left, TOP + area.top));
+        let relative = input.relative_to(Point::new(area.left, TOP + area.top));
         let size = Size::new(area.width(), area.height());
-        let answer = self.pane(part).handle(&input, size, world);
+        let answer = self.pane(part).handle(&relative, size, world);
+        let answer = match (answer, self.pane(part).request()) {
+            (Answer::Nothing, Some(request)) => self.grant(request, input, world),
+            (answer, _) => answer,
+        };
         if matches!(answer, Answer::Open(_)) {
             self.asked = Some(part);
             self.held = None;
@@ -129,7 +137,33 @@ impl MainWindow {
         answer
     }
 
+    /// Does what a pane asked for.
+    fn grant(&mut self, request: Request, input: &Input, world: &mut World) -> Answer {
+        match request {
+            Request::Command(command) => self.choose(command, world),
+            Request::Key(key) => {
+                let event = Event::Key(key);
+                self.everyone(&Input { event, ..*input }, world)
+            }
+            Request::Recording(battle) => {
+                let window = BattleWindow::new(world, battle);
+                window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
+            }
+            Request::Part(..) => Answer::Nothing,
+        }
+    }
+
     fn mouse(&mut self, input: &Input, world: &mut World) -> Answer {
+        // The bars between the panes have the mouse before the panes do.
+        if let (None, Some(session)) = (self.held, &world.session) {
+            let below = input.relative_to(Point::new(0, TOP));
+            if self
+                .panes
+                .handle(&below, &session.view, &mut world.settings)
+            {
+                return Answer::Nothing;
+            }
+        }
         let part = match (self.held, &world.session) {
             (Some((part, _)), _) => Some(part),
             (None, Some(session)) => {
@@ -186,7 +220,6 @@ impl MainWindow {
             DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
-            TUTORIAL => return tutorial::open(world),
             command => match reports::Kind::of_command(command) {
                 // The report that is open closes; the window hears that at its next tick.
                 Some(kind) if world.report == Some(kind) => {
@@ -319,6 +352,7 @@ impl Window for MainWindow {
                     let size = Size::new(area.width(), area.height());
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
+                self.panes.draw_drag(canvas, &session.view);
             });
             self.toolbar.draw_tip(canvas, world);
         }
@@ -377,8 +411,12 @@ impl Window for MainWindow {
     }
 
     fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
-        let places = self.panes.places(&world.session.as_ref()?.view);
+        let view = &world.session.as_ref()?.view;
+        let places = self.panes.places(view);
         let place = Point::new(at.x, at.y - TOP);
+        if let Some(bar) = self.panes.pointer(place, view) {
+            return Some(bar);
+        }
         let part = places.at(place)?;
         let area = places.of(part)?;
         let pane: &dyn Pane = match part {

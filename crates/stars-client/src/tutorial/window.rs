@@ -122,16 +122,16 @@ impl TutorWindow {
         let Some(year) = run.years.iter().find(|y| y.turn == turn).cloned() else {
             return Answer::Nothing;
         };
-        let mut game = match game::restart(&session.game, &year) {
-            Ok(game) => game,
-            Err(why) => return MessageBox::answer(why, Buttons::Ok),
-        };
+        if let Err(why) = game::restart(world, &year) {
+            return MessageBox::answer(why, Buttons::Ok);
+        }
         if chosen == COMPLETE_TURN {
-            for record in year.orders {
-                game.give(record);
+            if let Some(session) = &mut world.session {
+                for record in year.orders {
+                    session.game.give(record);
+                }
             }
         }
-        world.start(game::NAME.to_string(), game);
         let Some(run) = &mut world.tutorial.run else {
             return Answer::Nothing;
         };

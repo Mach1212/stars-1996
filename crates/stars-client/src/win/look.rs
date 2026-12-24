@@ -60,22 +60,24 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
 
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
-    draw_push_button(canvas, area, label, Font::Dialog, state, FACE);
+    push_button_with(canvas, area, label, Font::Dialog, state, FACE);
 }
 
 /// A push button with its label in another font, as a message box has the system's.
 pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, font: Font, state: State) {
-    draw_push_button(canvas, area, label, font, state, FACE);
+    push_button_with(canvas, area, label, font, state, FACE);
 }
 
 /// A push button of a dialog that gives its controls `paper` to stand on: [`FACE`], or
 /// [`HILITE`] when it leaves that to Windows. The corners of the button have that color, and the
 /// dots around its label go by it.
 pub fn push_button_on(canvas: &mut Canvas, area: Rect, label: &str, state: State, paper: Color) {
-    draw_push_button(canvas, area, label, Font::Dialog, state, paper);
+    push_button_with(canvas, area, label, Font::Dialog, state, paper);
 }
 
-fn draw_push_button(
+/// A push button with its label in a font of its window's choice, on the `paper` that window gives
+/// its controls.
+pub fn push_button_with(
     canvas: &mut Canvas,
     area: Rect,
     label: &str,
@@ -105,9 +107,10 @@ fn draw_push_button(
         raise(canvas, inner, 2, 2);
     }
     let plain = without_mark(label);
-    // Windows makes the bold font of dialogs itself, which makes a text a pixel wider than its
+    // Windows makes these bold fonts itself, which makes a text a pixel wider than its
     // letters say, and it takes two pixels more for a label than that.
-    let width = font.width(&plain) + i32::from(font == Font::Dialog);
+    let made_bold = matches!(font, Font::Dialog | Font::System);
+    let width = font.width(&plain) + i32::from(made_bold);
     let shift = i32::from(state.down);
     let x = area.left + (area.width() - width - 2) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;

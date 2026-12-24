@@ -8,7 +8,8 @@ use stars_core::Planet;
 use stars_formats::{task as tasks, TransportTask, XferAction};
 
 use super::controls::{
-    drop_rows, key_choice, list_bar, list_item_at, moved_by, Chose, Item, ListLook, Style,
+    drop_rows, key_choice, list_bar, list_item_at, list_item_level, moved_by, Chose, Item,
+    ListLook, Style,
 };
 use super::orbit::Other;
 use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
@@ -412,7 +413,7 @@ impl CommandPane {
         }
     }
 
-    pub(super) fn press_list(&mut self, list: List, area: Rect, input: &Input) -> Answer {
+    pub(super) fn press_list(&mut self, list: List, area: Rect, input: &Input) {
         let (scroll, look) = self.list_parts(list);
         let bar = list_bar(area, scroll, look.always_bar);
         if let Some(bar) = bar.filter(|bar| bar.contains(input.at)) {
@@ -420,20 +421,54 @@ impl CommandPane {
                 scroll.handle(input, bar);
                 self.held = Some(Held::Scroll(list, area));
             }
-            return Answer::Nothing;
+            return;
         }
         self.focus = Some(Focus::List(list));
+        // Only a press on an item is held on to. On the empty part the list just takes the
+        // keyboard.
         if self.pick_item(list, area, input) {
             self.held = Some(Held::Items(list, area));
         }
-        Answer::Nothing
     }
 
-    /// Marks the item of a list the pointer is on, and says whether there is one.
+    /// Opens the note about the design chosen in the list of ships. The original does so when a
+    /// press in the list ends and when a key chooses in it, and leaves the note until a mouse
+    /// button is let go the next time. The list gives up the keyboard for it.
+    pub(super) fn open_ship_note(&mut self, world: &World) -> Answer {
+        let chosen = self.ctx(world).and_then(|ctx| {
+            let designs = composition::designs(ctx.fleet()?);
+            designs.get(self.state.ships.0?).copied()
+        });
+        let mut zones = self.zones(world).into_iter();
+        let list = zones.find(|(_, zone)| *zone == Zone::List(List::Ships));
+        let (Some(design), Some((area, _))) = (chosen, list) else {
+            return Answer::Nothing;
+        };
+        // It hangs from a spot a little into the list, wherever the mouse is.
+        let corner = Point::new(
+            self.corner.x + area.left + 11,
+            self.corner.y + area.top + 11,
+        );
+        let answer = open_design_note(world, usize::from(design), corner);
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Note);
+            self.focus = None;
+        }
+        answer
+    }
+
+    /// Marks the item of a list the pointer is on, and says whether there is one. While the
+    /// button is held the list follows the height of the pointer wherever that goes, as the
+    /// original's lists do.
     pub(super) fn pick_item(&mut self, list: List, area: Rect, input: &Input) -> bool {
+        let held = matches!(self.held, Some(Held::Items(..)));
         let (scroll, look) = self.list_parts(list);
         let count = scroll.total.max(0).unsigned_abs() as usize;
-        let item = list_item_at(area, scroll, look, count, input.at);
+        let item = if held {
+            list_item_level(area, scroll, look, count, input.at)
+        } else {
+            list_item_at(area, scroll, look, count, input.at)
+        };
         if let Some(item) = item {
             self.state.picked = Some((list, item));
         }
@@ -441,42 +476,18 @@ impl CommandPane {
     }
 
     /// The list tells of the item it was left on, as the original's do when the button is let
-    /// go: the tiles follow only then. A design of the fleet shows its note, which stays until
-    /// a button is let go again.
-    pub(super) fn choose_item(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Answer {
+    /// go: the tiles follow only then, and a design of the fleet shows its note.
+    pub(super) fn choose_item(&mut self, list: List, world: &mut World) -> Answer {
         let (Some((_, item)), Some(session)) = (self.state.picked.take(), &mut world.session)
         else {
             return Answer::Nothing;
-        };
-        let fleet = match session.view.command {
-            Command::Fleet(word) => session.game.fleet(word),
-            Command::Planet(_) => None,
         };
         match list {
             List::Waypoints => session.view.waypoint = item,
             List::Queue => self.state.queue.0 = Some(item),
             List::Ships => {
                 self.state.ships.0 = Some(item);
-                let designs = fleet.map(composition::designs).unwrap_or_default();
-                let Some(design) = designs.get(item).copied() else {
-                    return Answer::Nothing;
-                };
-                // The note hangs from a spot a little into the list, wherever the mouse is.
-                let corner = Point::new(
-                    input.screen.x - input.at.x + area.left + 11,
-                    input.screen.y - input.at.y + area.top + 11,
-                );
-                let answer = open_design_note(world, usize::from(design), corner);
-                if matches!(answer, Answer::Open(_)) {
-                    self.asked = Some(Asked::Note);
-                }
-                return answer;
+                return self.open_ship_note(world);
             }
         }
         Answer::Nothing
@@ -731,6 +742,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    return self.open_ship_note(world);
                 }
             }
         }

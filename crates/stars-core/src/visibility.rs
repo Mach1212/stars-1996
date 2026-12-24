@@ -216,6 +216,11 @@ fn fleet_cloak(state: &GameState, fleet: &Fleet, tachyon: i32) -> i32 {
 /// through (`1070:ab3c`): the starbase design's [`ShipDesign::cloak_pct`],
 /// or nothing without one.
 fn starbase_cloak(state: &GameState, planet: &Planet) -> i32 {
+    // Fresh designs have a zero visibility multiplier until the first turn
+    // computes (100-cloak)². Both penetrating scans and gate scans use it.
+    if state.writing_initial_files && planet.starbase {
+        return 100;
+    }
     let Some(owner) = planet.owner.and_then(|o| usize::try_from(o).ok()) else {
         return 0;
     };

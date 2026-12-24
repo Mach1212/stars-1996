@@ -7,7 +7,8 @@ use super::look::{
     HILITE, SHADOW, TEXT,
 };
 use super::scroll::Scroll;
-use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size};
+use super::Frame;
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 
 const LINE: i32 = 13;
@@ -122,6 +123,15 @@ pub struct Form {
     focus: Option<usize>,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
+}
+
+/// Where the frame of a dialog opens for its inside to begin at a point of its owner's inside, as
+/// the original puts a dialog whose template is at its owner's corner; the desk keeps the frame on
+/// the screen, as Windows does.
+#[must_use]
+pub fn owned_corner(inside: Point) -> Point {
+    let (side, top, _) = Frame::Dialog.margins();
+    Point::new(inside.x - side, inside.y - top)
 }
 
 /// A place in dialog units, in pixels.
@@ -350,6 +360,13 @@ impl Form {
         }
     }
 
+    /// Whether a list is dropped down, which then takes the mouse before anything under it.
+    #[must_use]
+    pub fn dropped_down(&self) -> bool {
+        let open = |c: &Control| matches!(&c.kind, Kind::Combo(combo) if combo.open);
+        self.controls.iter().any(open)
+    }
+
     pub fn draw(&self, canvas: &mut Canvas) {
         self.draw_items(canvas, &mut plain_item);
     }
@@ -545,8 +562,7 @@ impl Form {
                 return (control.enabled && control.visible).then(|| self.click(at))?;
             }
             Key::Escape => {
-                let was_open = |c: &Control| matches!(&c.kind, Kind::Combo(c) if c.open);
-                if self.controls.iter().any(was_open) {
+                if self.dropped_down() {
                     self.close_combos();
                     return None;
                 }
@@ -709,35 +725,37 @@ impl Control {
         let color = if state.disabled { SHADOW } else { TEXT };
         let area = self.area;
         let middle = area.top + (area.height() - LINE) / 2;
+        // Windows keeps a disabled box or circle black and grays its words; a disabled field
+        // writes in light gray.
         match &self.kind {
             Kind::Push { .. } => push_button_on(canvas, area, &self.text, state, paper),
             Kind::Check(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.frame(mark, color);
+                canvas.frame(mark, TEXT);
                 if state.down {
-                    canvas.frame(mark.grow(-1, -1), color);
+                    canvas.frame(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
                     let last = Point::new(mark.right - 1, mark.bottom - 1);
-                    canvas.line(Point::new(mark.left, mark.top), last, color);
+                    canvas.line(Point::new(mark.left, mark.top), last, TEXT);
                     canvas.line(
                         Point::new(mark.left, mark.bottom - 1),
                         Point::new(mark.right - 1, mark.top),
-                        color,
+                        TEXT,
                     );
                 }
-                self.caption(canvas, middle, state.focused, color);
+                self.caption(canvas, middle, state);
             }
             Kind::Radio(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.ellipse(mark, color);
+                canvas.ellipse(mark, TEXT);
                 if state.down {
-                    canvas.ellipse(mark.grow(-1, -1), color);
+                    canvas.ellipse(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
-                    canvas.fill_ellipse(mark.grow(-3, -3), color);
+                    canvas.fill_ellipse(mark.grow(-3, -3), TEXT);
                 }
-                self.caption(canvas, middle, state.focused, color);
+                self.caption(canvas, middle, state);
             }
             Kind::Group | Kind::Blank => {}
             Kind::Label(align) => canvas.clipped(area, |canvas| {
@@ -746,6 +764,7 @@ impl Control {
             Kind::Edit(edit) => {
                 canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
+                let color = if state.disabled { FACE } else { TEXT };
                 canvas.within(area.grow(-1, -1), |canvas| {
                     edit.draw(canvas, state.focused, color);
                 });
@@ -781,15 +800,21 @@ impl Control {
         }
     }
 
-    fn caption(&self, canvas: &mut Canvas, y: i32, focused: bool, color: Color) {
+    /// The words beside a box or circle, grayed with every other dot when disabled.
+    fn caption(&self, canvas: &mut Canvas, y: i32, state: State) {
         // The letters of the dialogs' own font start a pixel into their places, and it is lower.
         let (start, wider, height) = match self.font {
             Font::Dialog => (18, 2, LINE + 2),
             font => (17, 4, font.height() + 3),
         };
         let at = Point::new(self.area.left + start, y + 1);
-        let width = marked_text(canvas, at, &self.text, self.font, color);
-        if focused && width > 0 {
+        let paint = if state.disabled {
+            Paint::Pattern(canvas.grayed(at, TEXT))
+        } else {
+            Paint::Solid(TEXT)
+        };
+        let width = marked_text(canvas, at, &self.text, self.font, paint);
+        if state.focused && width > 0 {
             canvas.focus_frame(Rect::at(at.x - 1, at.y - 1, width + wider, height));
         }
     }

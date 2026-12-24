@@ -54,7 +54,11 @@ export class Storage {
     const settings = app.changed_settings();
     if (!this.database || (files.length === 0 && settings === undefined)) return;
     const transaction = this.database.transaction([FILES, SETTINGS], "readwrite");
-    for (const { name, bytes } of files) transaction.objectStore(FILES).put(bytes, name);
+    for (const { name, bytes } of files) {
+      const store = transaction.objectStore(FILES);
+      if (bytes) store.put(bytes, name);
+      else store.delete(name);
+    }
     if (settings !== undefined) transaction.objectStore(SETTINGS).put(settings, "all");
     transaction.onerror = () => console.error("Files were not kept:", transaction.error);
   }

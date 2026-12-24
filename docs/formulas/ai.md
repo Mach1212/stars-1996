@@ -22,6 +22,22 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+Cyber reads the last armada thresholds set by another personality
+(`21:33d0`). Opening its turn file does not reset them. Two repeat
+scanner launches share a cooldown even before the first new target.
+Cyber clears the yearly words just past the map's lasting words.
+A longer history block saves the part of that table it overlaps.
+
+For a ship design, the first unused picture of its hull wins. If all
+four are in use, roll for a picture before rolling for the name (`18:04d6`).
+
+New designs are priced for armor before they have full detail. Regenerating
+Shields does not halve their fitted armor in the order (`7:2dca`).
+Merging fleets writes a ship transfer for each donor. Removing the donor
+shifts the next fleet into its place, but the scan advances past it (`18:3846`).
+Macinti counts each orbiting mining fleet's output separately when budgeting
+destroyers. A batch of destroyers is one counted queue entry (`20:113d`).
+
 A current owner replaces the remembered owner even when the new sighting
 has no environment data. An empty ship slot keeps the previous design
 year. Macinti checks this year when choosing cruisers (`20:1fcd`).
@@ -1206,11 +1222,19 @@ of the mode word (`Control::skill_bits`). In order:
    colonisable planet, or is scrapped where it sits when there is none.
 10. **The haulers**, once an own starbase exists: every transport with
     no leg is put on battle plan 4 and sent by `IdTargetFreighter` from
-    its starbase-history planet.
+    its starbase-history planet. Both passes count armed Meta Morphs
+    with at least 500 kT capacity as transports (`18:2e90`, `18:32ac`).
 11. **The last pass**: a fleet whose ships are all old is scrapped at an
     own planet (one roll in five at one without a starbase), or sent to
-    the nearest starbase. A fleet with ships in 2–10 goes to
-    `IdTargetArmada`. An attack fleet not chasing a fleet, with over
+    the nearest starbase. In deep space it keeps an existing planet leg.
+    A fleet with ships in 2–10 goes to `IdTargetArmada` (`17:1b70`).
+    Slots 2–5 count once, 6–7 twice. Bombers are in 9–10.
+    At a base the fleet needs the first and third potencies to launch.
+    Away it needs the second and fourth to stay out. Skilled players
+    may attack short of bombers (`17:1d64`, `17:1f94`).
+    Claims affect the attack score, not the mineral score. A claimed
+    target keeps the high bit when it passes the one-in-four roll.
+    An attack fleet not chasing a fleet, with over
     seventy armada fleets about (fifty from turn 121), or over sixty
     (forty) one roll in three, joins a buddy by `FFindBuddyAndJoinUp(14,
     15, 36, 72)` (`1090:9d18`: the nearest other own fleet with 14/15

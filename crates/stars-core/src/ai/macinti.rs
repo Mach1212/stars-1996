@@ -1070,6 +1070,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                     state.players[player].research_pct,
                                     i16::from(levels[0]),
                                 );
+                                // The AR estimate adds each stationary mining fleet
+                                // separately, truncating per fleet (5:3dab–3e80).
+                                if race.is_ar() {
+                                    for f in state.fleets.iter().filter(|f| f.owner==me &&
+                                        f.orbiting==u16::try_from(id).ok() &&
+                                        matches!(&f.waypoints[..],[w] if w.task==stars_formats::task::REMOTE_MINING)) {
+                                        let mines=crate::mining::remote_mines(&designs,&f.stacks);
+                                        let ore=crate::mining::minerals_mined(&planet,&race,Some(mines),None);
+                                        for (have,more) in left.iter_mut().zip(ore) {*have+=more;}
+                                    }
+                                }
                                 let committed = crate::ai::production::committed(
                                     state,
                                     player,
@@ -1120,7 +1131,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        report.queue(&mut state.planets[index], &added, &items);
+        report.queue_groups(&mut state.planets[index], &added, &items);
     }
 
     // --- The first fleet pass.

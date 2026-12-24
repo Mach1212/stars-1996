@@ -1,7 +1,7 @@
 //! The tutorial: eighty pages that walk a new player through 36 years of a sample game.
 
 mod checks;
-mod game;
+pub mod game;
 mod pages;
 mod window;
 
@@ -552,29 +552,29 @@ pub fn watch(world: &mut World, dialog: Dialog, answer: &Answer) {
     world.tutorial.did(deed);
 }
 
-/// Help > Tutorial, and the title screen's Begin Tutorial: starts the tutorial, or shows its window
-/// again.
+/// Help > Tutorial while the tutorial runs: shows its window again.
 #[must_use]
 pub fn open(world: &mut World) -> Answer {
-    if let Some(run) = &mut world.tutorial.run {
-        if !run.hidden {
-            return Answer::Nothing;
-        }
-        run.hidden = false;
-        run.wants_window = false;
-        return Answer::Open(Box::new(TutorWindow::new(world)));
-    }
-    let years = match game::years(&world.art) {
-        Ok(years) => years,
-        Err(why) => return MessageBox::answer(why, Buttons::Ok),
-    };
-    let fresh = match game::fresh() {
-        Ok(fresh) => fresh,
-        Err(why) => return MessageBox::answer(why, Buttons::Ok),
-    };
-    world.start(game::NAME.to_string(), fresh);
-    let Some(session) = &mut world.session else {
+    let Some(run) = &mut world.tutorial.run else {
         return Answer::Nothing;
+    };
+    if !run.hidden {
+        return Answer::Nothing;
+    }
+    run.hidden = false;
+    run.wants_window = false;
+    Answer::Open(Box::new(TutorWindow::new(world)))
+}
+
+/// Begins the tutorial on the game that is open, which is its own: sets the view as `StartTutor`
+/// does, turns past the pages already done and asks for the window.
+///
+/// # Errors
+/// When the program's files of the tutorial's years cannot be read.
+pub fn start(world: &mut World) -> Result<(), String> {
+    let years = game::years(&world.art)?;
+    let Some(session) = &mut world.session else {
+        return Err("there is no game open".to_string());
     };
     let view = &mut session.view;
     let saved = Saved {
@@ -601,7 +601,7 @@ pub fn open(world: &mut World) -> Answer {
         seen: false,
         hidden: false,
         told_how_to_return: false,
-        wants_window: false,
+        wants_window: true,
         complained: None,
         complaint: None,
         finished: false,
@@ -611,11 +611,7 @@ pub fn open(world: &mut World) -> Answer {
         years,
     });
     skip_done_pages(world);
-    if world.tutorial.run.as_ref().is_some_and(|run| run.finished) {
-        world.tutorial.run = None;
-        return MessageBox::answer(world.text(FINISHED), Buttons::Ok);
-    }
-    Answer::Open(Box::new(TutorWindow::new(world)))
+    Ok(())
 }
 
 /// Asked by the main window as time goes by: checks the page's task and says whether the tutor's window
@@ -742,7 +738,9 @@ mod tests {
     #[test]
     fn the_pages_follow_what_the_player_does() {
         let Some(mut world) = world() else { return };
-        assert!(matches!(open(&mut world), Answer::Open(_)));
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        start(&mut world).expect("the tutorial starts");
+        assert!(matches!(tick(&mut world), Answer::Open(_)));
         assert_eq!(page(&world), (1, Some(5)));
         assert_eq!(world.tutorial.may_generate(), Err(TURN_NOT_DONE));
         let count = world

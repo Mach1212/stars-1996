@@ -77,8 +77,14 @@ pub struct Report {
     pub(crate) vacated: Vec<(usize, usize, u16)>,
     /// Transfers whose order or direction cannot be recovered from net cargo.
     pub(crate) transfers: Vec<stars_formats::CargoTransfer>,
+    /// Whole stacks moved to surviving fleets during the merge passes.
+    pub(crate) ship_transfers: Vec<stars_formats::CargoTransfer>,
     /// Cyber submits the starbase return leg before the pickup search.
     pub(crate) return_legs: Vec<(u16, Waypoint)>,
+    /// Cyber rendezvous after a planet lookup: fleet, planet, scratch word.
+    pub(crate) buddy_frames: Vec<(u16, u16, u16)>,
+    pub(super) cyber_returns: Vec<(u16, super::cyber::ReturnFrame)>,
+    pub(super) cyber_armadas: Vec<(u16, super::cyber::ReturnFrame)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
@@ -134,6 +140,35 @@ pub struct Report {
 }
 
 impl Report {
+    pub(super) fn queue_groups(
+        &mut self,
+        planet: &mut crate::Planet,
+        ships: &[(u8, i32)],
+        items: &[(u16, i32)],
+    ) {
+        if items.is_empty() && ships.is_empty() {
+            return;
+        }
+        for &(item, count) in items {
+            planet.queue.push(QueueItem {
+                item,
+                count,
+                ship: false,
+                completion: 0,
+            });
+        }
+        for &(slot, count) in ships {
+            planet.queue.push(QueueItem {
+                item: u16::from(slot),
+                count,
+                ship: true,
+                completion: 0,
+            });
+            self.queued.push((planet.id, slot, count));
+        }
+        self.production.push((planet.id, planet.queue.clone()));
+    }
+
     pub(super) fn queue(
         &mut self,
         planet: &mut crate::Planet,
@@ -523,6 +558,21 @@ pub fn turn_as(
     // where they would be wanted, and the miners' planets claimed.
     let mut valued = valued_planets(state, player, me);
     first_pass(state, player, me, &mut valued, &mut worth, &mut report);
+    let mut drop_targets = BTreeSet::new();
+    report.fleet_passes.push(
+        state
+            .fleets
+            .iter()
+            .filter(|f| f.owner == me)
+            .cloned()
+            .collect(),
+    );
+    let attackers: Vec<_> = state
+        .fleets
+        .iter()
+        .filter(|f| f.owner == me && is_attack_fleet(state, player, f))
+        .map(|f| f.id)
+        .collect();
     for index in 0..state.fleets.len() {
         let fleet = &state.fleets[index];
         if fleet.owner != me || fleet.is_empty() {
@@ -655,6 +705,57 @@ pub fn turn_as(
             let Some(target) =
                 nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates)
             else {
+                // 17:36b9 falls back to the nearest habitable foreign
+                // colony without a base. A drop sets bit 7, so the next
+                // ship no longer sees the exact value 1 at 17:3cb5.
+                let source = state.fleets[index]
+                    .orbiting
+                    .and_then(|id| {
+                        state
+                            .planets
+                            .iter()
+                            .find(|p| p.id.unsigned_abs() == id && p.owner == Some(me))
+                    })
+                    .or_else(|| {
+                        state
+                            .planets
+                            .iter()
+                            .find(|p| p.owner == Some(me) && p.homeworld)
+                    });
+                if let Some(origin) = source.and_then(|p| p.position) {
+                    let closest = state
+                        .planets
+                        .iter()
+                        .filter(|p| {
+                            valued.planets.contains(&p.id)
+                                && !p.starbase
+                                && !drop_targets.contains(&p.id)
+                        })
+                        .filter(|p| {
+                            !p.owner
+                                .and_then(|n| usize::try_from(n).ok())
+                                .and_then(|n| state.players.get(n))
+                                .is_some_and(|p| p.race.is_ar())
+                        })
+                        .filter_map(|p| {
+                            let at = p.position?;
+                            let dx = i64::from(at.x) - i64::from(origin.x);
+                            let dy = i64::from(at.y) - i64::from(origin.y);
+                            Some((dx * dx + dy * dy, p.id, at))
+                        })
+                        .min_by_key(|v| v.0);
+                    if let Some((_, id, at)) = closest {
+                        drop_targets.insert(id);
+                        let f = &mut state.fleets[index];
+                        lay_leg(f, at, id, stars_formats::task::TRANSPORT, 6);
+                        let mut items = [stars_formats::ItemAction {
+                            quantity: 0,
+                            action: stars_formats::XferAction::None,
+                        }; 5];
+                        items[3].action = stars_formats::XferAction::UnloadAll;
+                        f.waypoints[1].transport = Some(stars_formats::TransportTask { items });
+                    }
+                }
                 continue;
             };
             if let Some(at) = positions
@@ -739,7 +840,7 @@ pub fn turn_as(
             continue;
         }
         if let Some(id) =
-            super::automitron::target_scout(state, player, me, index, &[], &mut marks, rng)
+            super::automitron::target_scout(state, player, me, index, &attackers, &mut marks, rng)
         {
             report.scouted.push((fleet_id, id));
         }
@@ -1102,11 +1203,21 @@ pub(crate) fn install_design(
                 .collect()
         })
         .unwrap_or_default();
-    design.name = pick_name(hull, &taken, rng);
-    design.picture = crate::components::HULLS
+    // 18:048a scans the live designs before picking the name. Only
+    // exhaustion of all four pictures costs a random draw.
+    let first = crate::components::HULLS
         .get(usize::try_from(hull).unwrap_or(0))
         .and_then(|h| u8::try_from(h.picture).ok())
         .unwrap_or(0);
+    design.picture = (first..=first.saturating_add(3))
+        .find(|&picture| {
+            !state.designs[player]
+                .iter()
+                .take(16)
+                .any(|d| !d.obsolete && d.hull_id == hull && d.picture == picture)
+        })
+        .unwrap_or_else(|| first + u8::try_from(rng.random(4)).unwrap_or(0));
+    design.name = pick_name(hull, &taken, rng);
     store_design(state, player, slot, design, report);
 }
 
@@ -1430,10 +1541,8 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 ///    each surface stock plus four times its squared concentration
 ///    — is added too, unless (the Robotoid only) it lies within fifty
 ///    light years of a listed planet.
-/// 4. Every own transport (`FIsAiTransport`: a hull from the Small
-///    Freighter to the Super Freighter, or the Privateer, Rogue or
-///    Galleon) listed nowhere is assigned to the nearest listed planet
-///    with room.
+/// 4. Every unlisted transport is assigned to the nearest listed planet
+///    with room. 18:32ac uses the same test as dispatch, including Meta Morphs.
 /// 5. An entry with fewer than four haulers takes the last hauler of the
 ///    first entry with at least two more than it.
 ///
@@ -1543,21 +1652,14 @@ pub(crate) fn validate_starbase_history(
 
     // 4. Every transport of ours listed nowhere goes to the nearest entry
     //    with room.
-    let designs = state.designs.get(player).cloned().unwrap_or_default();
-    let is_transport = |fleet: &crate::fleet::Fleet| {
-        fleet.stacks.iter().any(|s| {
-            s.count > 0
-                && designs
-                    .get(usize::from(s.design))
-                    .is_some_and(|d| matches!(d.hull_id, 0..=3 | 11..=13))
-        })
-    };
     for fleet in state
         .fleets
         .iter()
         .filter(|f| f.owner == me && !f.is_empty())
     {
-        if !is_transport(fleet) || history.iter().any(|e| e.fleets.contains(&fleet.id)) {
+        if !super::robotoid::is_transport(state, player, fleet)
+            || history.iter().any(|e| e.fleets.contains(&fleet.id))
+        {
             continue;
         }
         let mut best: Option<(i64, usize)> = None;
@@ -2114,8 +2216,16 @@ pub(crate) fn target_freighter(
 /// and place; the joined fleet's ships and cargo pass to the survivor.
 pub(crate) fn merge_all(state: &mut GameState, me: i16, mask: u16, report: &mut Report) {
     let mut survivors: Vec<(Option<u16>, Point, usize)> = Vec::new();
-    let mut gone: Vec<usize> = Vec::new();
-    for index in 0..state.fleets.len() {
+    let mut restart = None;
+    let mut next = 0;
+    loop {
+        if next >= state.fleets.len() {
+            let Some(start) = restart.take() else { break };
+            next = start;
+            survivors.clear();
+        }
+        let index = next;
+        next += 1;
         let fleet = &state.fleets[index];
         if fleet.owner != me || fleet.is_empty() {
             continue;
@@ -2132,6 +2242,29 @@ pub(crate) fn merge_all(state: &mut GameState, me: i16, mask: u16, report: &mut 
             // `Merge2Fleets`: the ships move, and the cargo follows them.
             let before_into = state.fleets[into].stacks.clone();
             let before_gone = state.fleets[index].stacks.clone();
+            let mut counts = [0; 16];
+            for stack in &before_gone {
+                if let Some(n) = counts.get_mut(usize::from(stack.design)) {
+                    *n += stack.count;
+                }
+            }
+            let mut items_mask = 0;
+            let mut quantities = Vec::new();
+            for (slot, count) in counts.into_iter().enumerate() {
+                if count > 0 {
+                    items_mask |= 1 << slot;
+                    quantities.push(count);
+                }
+            }
+            report.ship_transfers.push(stars_formats::CargoTransfer {
+                id1: state.fleets[into].word(),
+                id2: fleet.word(),
+                grobj1: grobj::FLEET,
+                grobj2: grobj::FLEET,
+                items_mask,
+                quantities,
+                quantity_bytes: Vec::new(),
+            });
             let stacks = std::mem::take(&mut state.fleets[index].stacks);
             for stack in stacks {
                 match state.fleets[into]
@@ -2160,13 +2293,14 @@ pub(crate) fn merge_all(state: &mut GameState, me: i16, mask: u16, report: &mut 
             report
                 .merged
                 .push((state.fleets[index].id, state.fleets[into].id));
-            gone.push(index);
+            // 7:1e12 compacts the fleet table. The loop at 18:3846
+            // advances anyway, passing over the fleet now at this index.
+            state.delete_fleet(index);
         } else if survivors.len() < 32 {
             survivors.push((key.0, key.1, index));
+        } else if restart.is_none() {
+            restart = Some(index);
         }
-    }
-    if !gone.is_empty() {
-        state.fleets.retain(|f| !f.is_empty());
     }
 }
 
@@ -2199,6 +2333,13 @@ pub(crate) fn armada_dest(
     rng: &mut Rng,
 ) -> Option<(i16, Point)> {
     let explored = &state.players[player].explored;
+    let robot = matches!(
+        state.players[player].control,
+        super::Control::Computer {
+            personality: Some(AiPersonality::Robotoid),
+            ..
+        }
+    );
     let human = |owner: i16| {
         usize::try_from(owner)
             .ok()
@@ -2211,13 +2352,17 @@ pub(crate) fn armada_dest(
             let (Some(owner), Some(at)) = (planet.owner, planet.position) else {
                 continue;
             };
-            if owner == me || planet.id == base || !explored.contains(&planet.id) {
+            if owner == me || planet.id == base || (!robot && !explored.contains(&planet.id)) {
                 continue;
             }
             if only_humans && !human(owner) {
                 continue;
             }
             let mut score: u8 = if planet.starbase { 2 } else { 1 };
+            if robot {
+                score +=
+                    u8::try_from((planet.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(5);
+            }
             let dx = i64::from(at.x) - i64::from(from.x);
             let dy = i64::from(at.y) - i64::from(from.y);
             let d2 = dx * dx + dy * dy;
@@ -2230,9 +2375,11 @@ pub(crate) fn armada_dest(
                 d if d < 250_000 => 1,
                 _ => 0,
             };
-            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) && rng.random(4) != 0
-            {
-                continue;
+            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
+                if rng.random(4) != 0 {
+                    continue;
+                }
+                score |= 0x80;
             }
             if score <= 1 {
                 continue;
@@ -2587,15 +2734,12 @@ pub(crate) fn basic_tasks(
             };
             let steps = crate::ai::production::queue_ai_terraforming(&planet, &race, &ctx);
             if steps > 0 {
-                state.planets[index].queue.insert(
-                    0,
-                    QueueItem {
-                        count: steps,
-                        item: crate::production::item::TERRAFORM,
-                        ship: false,
-                        completion: 0,
-                    },
-                );
+                state.planets[index].queue.push(QueueItem {
+                    count: steps,
+                    item: crate::production::item::TERRAFORM,
+                    ship: false,
+                    completion: 0,
+                });
             }
         }
     }
@@ -2971,9 +3115,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         }
         let due = i64::from(if due == -1 { 600 } else { due });
         let cost = if head.ship {
-            designs
-                .get(usize::from(head.item))
-                .and_then(|d| d.true_cost(&who))
+            crate::production::design_cost_at(&planet, &designs, usize::from(head.item), &who, &who)
                 .map(|c| c.resources)
         } else {
             planetary_item_cost(head.item, &race, state.tutorial).map(|c| c.resources)

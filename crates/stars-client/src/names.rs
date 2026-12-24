@@ -9,6 +9,27 @@ use crate::view::Object;
 
 pub const MINERALS: [&str; 3] = ["Ironium", "Boranium", "Germanium"];
 pub const MINEFIELDS: [&str; 3] = ["Standard", "Heavy", "Speed Bump"];
+pub const ENVIRONMENT: [&str; 3] = ["Gravity", "Temperature", "Radiation"];
+
+/// A reading of gravity, temperature or radiation as the original writes it, from its 0 to 100.
+#[must_use]
+pub fn environment_value(variable: usize, value: i32) -> String {
+    match variable {
+        0 => {
+            let off = (value - 50).abs();
+            let above = if off <= 25 {
+                off * 4 + 100
+            } else {
+                (off - 25) * 24 + 200
+            };
+            // Below the middle it is one g divided by what it is as far above it.
+            let hundredths = if value < 50 { 10000 / above } else { above };
+            format!("{}.{:02}g", hundredths / 100, hundredths % 100)
+        }
+        1 => format!("{}\u{ba}C", value * 4 - 200),
+        _ => format!("{value}mR"),
+    }
+}
 
 /// All of a race's people: the plural name it was given, or its name with an `s`.
 #[must_use]
@@ -87,6 +108,24 @@ impl Game {
         let own = self.state.designs.get(owner).and_then(|d| d.get(slot));
         let own = own.filter(|d| d.hull_id >= 0).map(|d| d.name.as_str());
         own.or_else(|| Some(self.designs_seen.get(&(owner, slot))?.name.as_str()))
+    }
+
+    /// A design as lists of ships call it. Those of another player that share a name are told apart
+    /// by a Roman number, in the order of their places.
+    #[must_use]
+    pub fn design_label(&self, owner: usize, slot: u8) -> String {
+        let name = self.design_name(owner, slot).unwrap_or_default();
+        let ships = (0..FIRST_STARBASE_SLOT).filter(|other| *other != slot);
+        let same = ships.filter(|other| self.design_name(owner, *other) == Some(name));
+        let (others, before) = same.fold((0, 0), |(others, before), other| {
+            (others + 1, before + usize::from(other < slot))
+        });
+        if owner == self.me || others == 0 {
+            return name.to_string();
+        }
+        let tens = "X".repeat((before + 1) / 10);
+        const ONES: [&str; 10] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+        format!("{name} ({tens}{})", ONES[(before + 1) % 10])
     }
 
     /// A fleet by [`Fleet::word`], with its owner's race before it when that is somebody else.
