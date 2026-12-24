@@ -8,6 +8,7 @@ pub mod guide;
 pub mod input;
 pub mod main_window;
 pub mod names;
+pub mod reports;
 pub mod view;
 pub mod win;
 pub mod world;

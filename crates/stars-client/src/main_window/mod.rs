@@ -20,6 +20,7 @@ use self::toolbar::Toolbar;
 use crate::dialogs::relations::RelationsDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
+use crate::reports;
 use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
@@ -129,7 +130,10 @@ impl MainWindow {
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
         let window: Option<Box<dyn Window>> = match command {
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
-            _ => None,
+            command => match reports::Kind::of_command(command) {
+                Some(kind) => reports::ReportWindow::new(world, kind).map(|w| Box::new(w) as _),
+                None => None,
+            },
         };
         window.map_or(Answer::Nothing, Answer::Open)
     }
@@ -201,6 +205,7 @@ impl Window for MainWindow {
             None => {}
         }
         match input.event {
+            Event::Key(Key::F(3)) => self.choose(reports::Kind::Planets.command(), world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Key(_) | Event::Text(_) | Event::Tick => self.everyone(input, world),
             _ => self.mouse(input, world),
