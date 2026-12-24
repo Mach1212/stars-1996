@@ -142,13 +142,16 @@ impl RaceWizard {
         }
         self.subject.name = self.form.text(NAME);
         self.subject.plural = self.form.text(PLURAL);
-        self.password = self.form.text(PASSWORD);
         if let Some(choice) = self.form.selected(LEFTOVER) {
             let choice = i16::try_from(choice).unwrap_or(0);
             self.subject
                 .set_stat(RaceStat::UseLeftover as usize, choice);
         }
-        self.subject.salt = salt(&self.password);
+        let typed = self.form.text(PASSWORD);
+        if typed != self.password {
+            self.subject.salt = salt(&typed);
+            self.password = typed;
+        }
         self.subject.logo = logo;
     }
 }

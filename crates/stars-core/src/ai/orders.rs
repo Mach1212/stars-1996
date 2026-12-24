@@ -13,7 +13,9 @@ pub struct OrderRun {
     fleet_heaps: usize,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
+    fitting_header: u8,
     design_years: [i16; 16],
+    colony_count: u32,
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
 }
@@ -58,7 +60,9 @@ impl OrderRun {
             fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
             memory_frame: Vec::new(),
             factory_frame: None,
+            fitting_header: 0,
             design_years: [0; 16],
+            colony_count: 0,
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
         }
@@ -325,6 +329,8 @@ impl PlayerFiles<'_> {
             };
             if world.detail != crate::planet::Detail::Minimal {
                 me.explored.insert(world.id);
+            } else {
+                me.minimal_sightings.insert(world.id);
             }
             if world.detail >= slot.detail {
                 *slot = world;
@@ -394,9 +400,22 @@ impl PlayerFiles<'_> {
                         &mut run.cyber_yearly,
                         sightings.last().copied(),
                     )
+                } else if kind == super::AiPersonality::TurinDrone {
+                    super::turindrone::turn_with_colony_count(
+                        &mut state,
+                        player,
+                        rng,
+                        &profile,
+                        run.colony_count,
+                    )
                 } else {
                     super::play_one(&mut state, player, &profile, rng)
                 };
+                // 14:01c5 replaces cExist when a design is read. A
+                // missing record leaves the previous player's count.
+                if state.designs[player].get(1).is_some_and(|d| d.hull_id >= 0) {
+                    run.colony_count = state.ships_of(player, 1);
+                }
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
                 // 7:0210 searches only recorded planets. Its upper bound
@@ -502,6 +521,7 @@ impl PlayerFiles<'_> {
                     })
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
+                let previous_fitting = std::mem::take(&mut run.fitting_header);
                 let merged = !report.ship_transfers.is_empty();
                 // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
                 // name buffer at 14:0143. A nested replacement (17:3aed)
@@ -566,9 +586,22 @@ impl PlayerFiles<'_> {
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::Macinti && !report.ship_transfers.is_empty()
                 {
-                    // Macinti builds after merging. 10:7956 leaves the
-                    // saved frame of the fleet-table move at 34:0c98.
-                    STACK_POINTER_HIGH
+                    // 7:1e74 skips the table move for a trailing donor.
+                    // Otherwise the move saves BP over the base header;
+                    // a subsequent ship fitting replaces it with DS
+                    // (18:06bd) before the base designs are logged.
+                    let last = report.ship_transfers.last().expect("nonempty transfers");
+                    let shifted = before
+                        .fleets
+                        .iter()
+                        .rev()
+                        .take_while(|f| f.word() != last.id2)
+                        .any(|f| !report.ship_transfers.iter().any(|t| t.id2 == f.word()));
+                    if shifted && report.designed.iter().all(|&(slot, _)| slot >= 16) {
+                        STACK_POINTER_HIGH
+                    } else {
+                        0
+                    }
                 } else {
                     previous
                         .as_ref()
@@ -590,10 +623,14 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 let mut retirement = if matches!(
                     kind,
-                    super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                    super::AiPersonality::TurinDrone
+                        | super::AiPersonality::Automitron
+                        | super::AiPersonality::Robotoid
                 ) && merged
                 {
                     // The merge leaves BP here (32:5308 or 10:795f).
+                    // Robotoid's status scan uses it at 18:5dd4 even
+                    // when the retired slot is fitted again this turn.
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
                     turin_direct
@@ -642,7 +679,12 @@ impl PlayerFiles<'_> {
                         // word at 0xa0e8 holds the low bits of 9:48ae's product.
                         0
                     } else if kind == super::AiPersonality::Automitron && slot < 16 {
+                        // 14:357d saves the design buffer pointer at the
+                        // depth reused by Macinti's ship creation.
+                        run.fitting_header = STACK_POINTER_HIGH;
                         creation
+                    } else if kind == super::AiPersonality::Macinti && slot < 16 && !merged {
+                        previous_fitting
                     } else {
                         inherited
                     };
@@ -902,6 +944,19 @@ impl PlayerFiles<'_> {
                 let count = me.starbase_history.len().min(64);
                 let len = 4 + 20 * count;
                 frame.resize(frame.len().max(len), 0);
+                // 18:2ff7 moves all five dwords of each retained base
+                // row, including unused hauler slots, over the lost bases.
+                if let Some(old) = bytes.get(4..) {
+                    let (mut retained, mut next) = (0, me.starbase_history.iter().peekable());
+                    for row in old.as_chunks::<20>().0 {
+                        let planet = i16::from_le_bytes([row[0], row[1]]);
+                        if next.next_if(|base| base.planet == planet).is_some() {
+                            let at = 4 + 20 * retained;
+                            frame[at..at + 20].copy_from_slice(row);
+                            retained += 1;
+                        }
+                    }
+                }
                 bytes = frame[..len].to_vec();
                 for &(row, slot, id) in vacated {
                     let offset = 8 + 20 * row + 2 * slot;

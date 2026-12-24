@@ -280,6 +280,16 @@ pub fn turn_as(
     rng: &mut Rng,
     profile: &crate::ai::personality::Profile,
 ) -> Report {
+    turn_with_colony_count(state, player, rng, profile, 0)
+}
+
+pub(super) fn turn_with_colony_count(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &crate::ai::personality::Profile,
+    previous_count: u32,
+) -> Report {
     let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
@@ -376,7 +386,11 @@ pub fn turn_as(
             .map(|s| s.count)
             .sum()
     };
-    let colony_ships = colony_design.map_or(0, |d| ships_of(state, d));
+    let colony_ships = if state.designs[player].get(1).is_some_and(|d| d.hull_id >= 0) {
+        state.ships_of(player, usize::from(COLONY_SLOT))
+    } else {
+        previous_count
+    };
     let scout_design = state
         .designs
         .get(player)
@@ -442,9 +456,8 @@ pub fn turn_as(
         // 17:26b1 also counts favourable foreign planets, but only
         // as the queue pass reaches them in planet-number order.
         if colony_ships < 2 && (empty_world || valued.planets.range(..id).next().is_some()) {
-            if let Some(design) = colony_design {
-                added.push((design, 4));
-            }
+            // 17:28ad queues slot one without checking the free bit.
+            added.push((COLONY_SLOT, 4));
         }
         // Mine layers: slot 12 live, one roll in three, the fleet of them
         // here under ten (under seventeen with one in eight), and a roll of
@@ -929,8 +942,11 @@ pub(crate) fn marks(
         let value = pct_planet_opt_value(planet, race, reach);
         marks[at] = mark_planet(planet, me, personality, value);
     }
+    // Cyber primes the search with the first fleet in the table (21:054e).
+    // The search ignores its caller's own route before marking claims (18:0aa9).
+    let skip = usize::from(personality == Some(AiPersonality::Cyber));
     // 18:0ac5: only Robotoid and Macinti require a colonization task.
-    for fleet in state.fleets.iter().filter(|f| f.owner == me) {
+    for fleet in state.fleets.iter().skip(skip).filter(|f| f.owner == me) {
         if let Some(next) = fleet.waypoints.get(1) {
             if next.target_class == grobj::PLANET
                 && (next.task == stars_formats::task::COLONIZE
@@ -1351,7 +1367,11 @@ pub(crate) fn check_status(
             > recycle.cast_unsigned()
         {
             if existing == 0 {
-                state.designs[player][usize::from(slot)].obsolete = true;
+                let design = &mut state.designs[player][usize::from(slot)];
+                design.obsolete = true;
+                // 18:065a stamps the turn even on deletion. Subsequent
+                // slots compare their year against the stamped design.
+                design.designed = state.turn;
             } else if let Some(mark) = old.get_mut(usize::from(slot)) {
                 *mark = true;
             }
@@ -2048,7 +2068,10 @@ pub(crate) fn target_freighter(
         } else if kind == Some(AiPersonality::Robotoid)
             && at_home
             && planet.owner != Some(me)
-            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id))
+            // 18:1cb0 walks the recorded planets, including a minimal
+            // sighting with no known owner or measured environment.
+            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id)
+                || state.players[player].minimal_sightings.contains(&planet.id))
             && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
         {
             6500 / distance(at)
@@ -3265,6 +3288,19 @@ pub(crate) fn fill_production_queues(
             continue;
         }
         report.before_fill.push((id, planet.queue.clone()));
+        // Reopening production matches queue entries against the inventory.
+        // A missing design becomes an empty alchemy entry (26:0734).
+        for entry in &mut state.planets[index].queue {
+            if entry.ship
+                && state.designs[player]
+                    .get(usize::from(entry.item))
+                    .is_none_or(|design| design.hull_id < 0 || design.obsolete)
+            {
+                entry.ship = false;
+                entry.item = crate::production::item::ALCHEMY;
+                entry.count = 0;
+            }
+        }
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY

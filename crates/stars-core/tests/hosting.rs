@@ -7,7 +7,9 @@ use stars_core::race::{Prt, Race};
 use stars_core::rng::Rng;
 use stars_core::save::race_file;
 use stars_core::GameState;
-use stars_formats::{FileHeader, FileType, LogRecord, LogRecordType, OrderLog, StarsFile};
+use stars_formats::{
+    FileHeader, FileType, LogRecord, LogRecordType, OrderLog, PasswordChange, StarsFile,
+};
 
 const SEED: u32 = 1996;
 
@@ -105,6 +107,25 @@ fn initial_computer_marker_scan_stops_at_the_second_human() {
 }
 
 #[test]
+fn turns_are_under_the_password_of_the_race_until_an_order_changes_it() {
+    let mut setup = game();
+    setup.players[0].password = 5;
+    let resources = Resources::default();
+    let files = new_game(&setup, &[], SEED, &resources).unwrap();
+    let passwords = |turns: &[Vec<u8>]| {
+        [0, 1].map(|player| {
+            let turn = StarsFile::decode(&turns[player]).unwrap();
+            GameState::from_file(&turn).0.players[player].password
+        })
+    };
+    assert_eq!(passwords(&files.turns), [5, 0]);
+    let change = LogRecord::change_password(PasswordChange { salt: 6 });
+    let orders = [Some(orders(&files.turns[0], vec![change])), None, None];
+    let (next, _) = next_year(&files, &orders, &[], SEED, &resources, false).unwrap();
+    assert_eq!(passwords(&next.turns), [6, 0]);
+}
+
+#[test]
 fn years_go_by() {
     let resources = Resources::default();
     let mut files = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();
@@ -187,6 +208,22 @@ fn orders_have_to_be_for_the_turn() {
     let (next, _) = next_year(&files, &[Some(mine.clone())], &[], SEED, &resources, false).unwrap();
     let late = check_orders(&next.turns[0], &mine);
     assert!(matches!(late, Err(HostError::OtherTurn)));
+}
+
+/// The original plays such a file as well, and leaves its orders out.
+#[test]
+fn a_computers_file_of_another_year_does_not_stop_the_game() {
+    let resources = Resources::default();
+    let first = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();
+    let year = |files| {
+        let controls = [None; 3];
+        let made = next_year(files, &[], &controls, SEED, &resources, false);
+        made.unwrap()
+    };
+    let (mut second, _) = year(&first);
+    second.turns[2].clone_from(&first.turns[2]);
+    let (_, standing) = year(&second);
+    assert_eq!(standing.turn, 2);
 }
 
 #[test]

@@ -7,6 +7,7 @@ mod popups;
 mod thing;
 mod things;
 
+use stars_core::components::slot;
 use stars_core::startup::FIRST_STARBASE_SLOT;
 use stars_formats::resources::Name;
 use stars_formats::{LogRecord, ThingParam};
@@ -21,6 +22,7 @@ use crate::art::pointer;
 use crate::gfx::{Canvas, Font, Image, Point, Rect, Size};
 use crate::hull::{design_popup, design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
+use crate::part;
 use crate::view::Object;
 use crate::win::look::{thin_frame, TEXT};
 use crate::win::menu::Item;
@@ -32,6 +34,9 @@ const SUMMARY: &str = " Summary";
 const DEEP_SPACE: &str = "Deep Space";
 /// What is left of ships, whose name the original writes with the blank it ends in.
 const SALVAGE: u16 = 0x385;
+/// The mine layer that a press on each kind of field tells of: the Mine Dispenser 40, the Heavy
+/// Dispenser 50 and the Speed Trap 20.
+const LAYERS: [usize; 3] = [0, 4, 7];
 const FONT: Font = Font::System;
 const BOX_FONT: Font = Font::Arial8Bold;
 const LINE: i32 = Font::Arial8.height();
@@ -248,6 +253,13 @@ impl SummaryPane {
                 }
                 Some(Thing::Packet(packet)) => {
                     popups::owner(world, game, player(packet.owner), pointer)
+                }
+                _ => Answer::Nothing,
+            },
+            (Spot::FieldKind, Object::Thing(word)) => match game.thing(word) {
+                Some(Thing::Field(field)) => {
+                    let layer = LAYERS[usize::from(field.kind).min(2)];
+                    part::popup(world, slot::MINES, layer, pointer)
                 }
                 _ => Answer::Nothing,
             },

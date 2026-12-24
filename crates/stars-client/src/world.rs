@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use stars_formats::ProductionTemplate;
+use stars_formats::{password, DefaultQueue, ProductionTemplate};
 
 use crate::art::Art;
 use crate::files::{Files, MemoryFiles};
@@ -171,6 +171,10 @@ pub struct World {
     pub guide: Guide,
     /// The report that is open, so that F3 goes on to the next one from anywhere.
     pub report: Option<crate::reports::Kind>,
+    /// The sheet the score window showed last, which it opens on again.
+    pub score_sheet: crate::dialogs::score::Sheet,
+    /// The password typed last. What is under the same one opens without asking again.
+    pub password: String,
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
@@ -190,17 +194,25 @@ impl World {
             online: Online::default(),
             guide: Guide::default(),
             report: None,
+            score_sheet: crate::dialogs::score::Sheet::default(),
+            password: String::new(),
             tutorial: Tutorial::default(),
             now: 0.0,
             chance: 0,
         }
     }
 
-    pub fn start(&mut self, name: String, mut game: Game) {
-        // The first of the player's templates for queues is what new planets build, in every game.
-        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(0));
+    /// What new planets build, in every game: the first of the templates for queues that are kept.
+    #[must_use]
+    pub fn default_queue(&self) -> Option<DefaultQueue> {
+        let slot = self.tutorial.default_template();
+        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(slot));
         let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
-        game.default_queue = Some(kept.and_then(|t| t.queue).unwrap_or_default());
+        Some(kept.and_then(|t| t.queue).unwrap_or_default())
+    }
+
+    pub fn start(&mut self, name: String, mut game: Game) {
+        game.default_queue = self.default_queue();
         game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
         view.recall(&self.settings);
@@ -210,6 +222,13 @@ impl World {
             view,
             origin: Origin::default(),
         });
+    }
+
+    /// Whether a password still has to be typed for what is under one that folds to `salt`, which
+    /// is 0 for none.
+    #[must_use]
+    pub fn is_locked(&self, salt: u32) -> bool {
+        salt != 0 && salt != password::salt(&self.password)
     }
 
     /// A text of the original by its number.

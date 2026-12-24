@@ -566,8 +566,8 @@ pub fn diamond(canvas: &mut Canvas, area: Rect, color: Color) {
     }
 }
 
-/// One of the game's own buttons while it is held down (`FTrackBtn`): it acts at once, again after
-/// 240 milliseconds, and then every 80 while the pointer stays on it.
+/// One of the game's own buttons while it is held down (`FTrackBtn`): it acts at once, again after a
+/// while, and then steadily while the pointer stays on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Repeat {
     pub down: bool,
@@ -575,11 +575,16 @@ pub struct Repeat {
 }
 
 impl Repeat {
+    /// How many milliseconds the button is held before it acts again, and how many pass between its
+    /// acts then. The game asks for 80, but the clock of Windows 3.1 goes in steps of 55.
+    pub const FIRST: f64 = 240.0;
+    pub const NEXT: f64 = 110.0;
+
     #[must_use]
     pub fn start(now: f64) -> Self {
         Self {
             down: true,
-            again: now + 240.0,
+            again: now + Self::FIRST,
         }
     }
 
@@ -591,7 +596,7 @@ impl Repeat {
                 false
             }
             crate::input::Event::Tick if self.down && input.now >= self.again => {
-                self.again = input.now + 80.0;
+                self.again = input.now + Self::NEXT;
                 true
             }
             _ => false,

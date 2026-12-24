@@ -2215,6 +2215,13 @@ fn cyber_packets(
                             } else if let Some(w) = yearly.get_mut(i - planet_count) {
                                 *w |= lasting::COOLDOWN;
                             }
+                        } else {
+                            // 21:192c: after a failed search, target −1
+                            // puts the cooldown in the byte length itself.
+                            // The enlarged record includes yearly marks.
+                            let words = &mut state.players[player].cyber_words;
+                            let bytes = ((words.len() + 1) * 2) | usize::from(lasting::COOLDOWN);
+                            words.resize(bytes / 2 - 1, 0);
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {

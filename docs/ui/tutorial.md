@@ -142,50 +142,48 @@ count byte rather than through a verb:
 Both are compared three ways — fewer, exactly, not exactly — because the arms
 use all three.
 
-## A page is a chain, not a check
+## How a page decides
 
-A page is not one predicate. The original writes each arm as a chain:
+Each arm of `FTutorTaskDone` is a tree of questions, and every way through it
+ends in one of four things: a paragraph to emphasize while something is still
+to be done, the page done, the year done, or (page 11 only) the paragraph left
+as it was. `crates/stars-client/src/tutorial/pages.rs` writes a page as a list
+of **rules**, of which the first that applies decides; a rule can hand over to
+rules of its own. A plain chain of checks, one paragraph for each, does not
+carry it: which paragraph is emphasized depends on what is in hand and which
+dialog is up in **63 of the 80** pages, and a chain turned pages 28, 39, 71
+and 72 before their messages were read.
 
-```c
-tutor.idtBold = 0xb;
-if (FCheckSelection(grobjFleet, 0)) {
-    tutor.idtBold = 0xf;
-    done = FCheckFleetWP(0, 1, grobjPlanet, 0xc, 0, 0xffff);
-}
-```
+Three flags besides the *wait for the turn* bit take part:
 
-— so each rung both **emboldens a paragraph** and **gates the next**. The page
-is done when every rung passes, and the paragraph shown in bold is the first
-rung that does not.
+* **bit 10**, what the page remembers. Some arms set or clear it; four things
+  outside set it too: a pop-up let go (`24:00b6`), the production dialog closed
+  either way (`26:08d6`), the battle closed (`29:0afe`), and a line picked in a
+  planet's production tile (`9:0782`). A new page forgets it.
+* **bit 9**, Complete Turn: `FCheckSelection`, `FCheckScanner`,
+  `FCheckTemplate`, `FCheckZip` and `FCheckMessages` with a filter say yes, and
+  the last three do the thing as well: they set the default template, keep the
+  zip order, and filter the group of messages.
+* **bit 5**, asking quietly: a wrong order is not complained of. Arms use it
+  where an order can still be the one of the page before.
 
-The emphasis is set **immediately before** the check it belongs to, so a
-rung's paragraph is the instruction you have *not yet carried out* — not the
-one you just did. That is worth stating because it is easy to transcribe the
-other way round and end up a paragraph ahead all the way down the page. That is how a page manages to say "select the scout"
-first and "now send it to Bandersnatch" second without being two pages.
+`TutorError` shows a complaint when it is another than the last one, and the
+same again only on the fourth time it is asked for after that.
 
-Several arms open with an **escape hatch**:
+A page that waits for the turn is still asked, so its paragraph can change: on
+page 37 it does when the last message is read.
 
-```c
-if (FCheckFleetWP(1, 1, grobjPlanet, 0x15, 0, 0xffff)) done = 1;
-else { ...the chain... }
-```
+## The years are files
 
-— where the check is usually the **next** page's task. A player who has run
-ahead is not made to go back and do this page a step at a time. It is the
-same idea as `AdvanceTutor`'s skipping loop, written inside one page, and
-`Step::escape` carries it.
+Turn > Generate does **not** generate anything while the tutorial runs. The
+program carries the player's file for each year, `0x2713` in the resource
+`0x2712` and `0x2715` in `0x2714`, and `FWriteTutorialMFile` writes the next
+one to `tutorial.m1` (`4:326e` on); past year 36 the host takes over, from the
+`.hst` that is written with year 36. That is why the pages can name fleets by
+their numbers. The orders of `0x2711` are what Complete Turn gives.
 
-And not every check in an arm is part of the answer. Some are asked **only to
-decide where the emphasis goes**: page 9 asks whether you have read the fourth
-message and then, whatever the answer, gates on the summary pane instead. A
-rung like that is `hint` rather than `ask` — skipped when deciding whether the
-page is done, but still catching the emphasis on its way past.
-
-A few pages go further and pick a different paragraph for each *wrong* answer
-— page 4 has one for each of the three fleets you might have selected instead
-of the right one. Those alternatives are not reproduced; the rung points at
-the paragraph naming the right answer.
+Opening the first player's file of a tutorial game starts the tutorial, from
+the title screen as well.
 
 ## `grbitScan`, in full
 
@@ -769,7 +767,8 @@ planet's route and the leg a new ship takes from it
 (`../formulas/movement.md`, *A new ship follows its planet's route*), and a
 planet given up when its people are gone (`../formulas/population.md`).
 
-What the harness cannot do is make this world the original's. The
+What the harness cannot do is make this world the original's, because it
+generated years that the original only reads (*The years are files*). The
 tutorial's pages name the ships the original's game built, by number, and
 its computer player's fleets where the original's generator put them;
 this engine's game is its own from the moment its turns run, and from
@@ -910,6 +909,5 @@ aimed at a fleet holds the fleet's **full object word**, owner and all,
 which is how page 34 can ask for `0x200`; and a new leg is priced together
 with the legs before it.
 
-Still to come here: `FCheckLayingWP`, `FCheckPatrolWP`, `FCheckBtlPlan` and
-`FCheckFleetName`; the help topic each check sets on failure; and the two
-restarts the Panic! dialog offers.
+No page asks `FCheckLayingWP`, `FCheckPatrolWP`, `FCheckBtlPlan` or
+`FCheckFleetName`.

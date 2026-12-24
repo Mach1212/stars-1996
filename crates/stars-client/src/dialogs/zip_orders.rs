@@ -97,6 +97,25 @@ fn keep(settings: &mut Settings, orders: &[Option<ZipOrder>; SLOTS]) {
     }
 }
 
+/// Keeps what is to be done with each cargo under a name, and leaves the amounts of the orders that
+/// were there.
+pub fn set(settings: &mut Settings, slot: usize, actions: &[XferAction; 5], name: &str) {
+    let mut orders = kept(settings);
+    let Some(place) = orders.get_mut(slot) else {
+        return;
+    };
+    let before = place.take().map(|order| order.orders);
+    let mut task = before.unwrap_or_else(|| TransportTask::decode(&[]));
+    for (item, action) in task.items.iter_mut().zip(actions) {
+        item.action = *action;
+    }
+    *place = Some(ZipOrder {
+        name: name.to_string(),
+        orders: task,
+    });
+    keep(settings, &orders);
+}
+
 /// A place for orders while the dialog is open. One that was emptied can still be given a name,
 /// which shows until the dialog closes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

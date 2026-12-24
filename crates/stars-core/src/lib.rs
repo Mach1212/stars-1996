@@ -220,6 +220,8 @@ pub struct Player {
     /// players, whose turns are run from the host's state and who must not
     /// see what they have not scanned. Not written to any file.
     pub explored: std::collections::BTreeSet<i16>,
+    /// Planet IDs seen in the player's files without an environment survey.
+    pub(crate) minimal_sightings: std::collections::BTreeSet<i16>,
     /// The computer player's **starbase history** (`vlpbAiData`): the
     /// planets its haulers work from and which haulers each has, kept up
     /// by `ValidateStarbaseHistory` (`1090:4cf0`) — see
@@ -321,6 +323,7 @@ impl Player {
             home: None,
             battle_plans: default_battle_plans(0),
             explored: std::collections::BTreeSet::new(),
+            minimal_sightings: std::collections::BTreeSet::new(),
             starbase_history: Vec::new(),
             cyber_words: Vec::new(),
             mac_starbase_recycle: [0; 10],

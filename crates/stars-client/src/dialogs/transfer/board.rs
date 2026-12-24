@@ -2,7 +2,7 @@
 
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Event, Input};
-use crate::win::look::{game_arrow, thin_frame, widest_amount, Arrow, State, HILITE, TEXT};
+use crate::win::look::{game_arrow, thin_frame, widest_amount, Arrow, Repeat, State, HILITE, TEXT};
 use crate::win::Form;
 use crate::world::World;
 
@@ -13,10 +13,6 @@ pub const FONT: Font = Font::Arial8Bold;
 pub const ROW: i32 = FONT.height() + 6;
 /// How wide and high an arrow is.
 const ARROW: i32 = FONT.height() + 3;
-/// How long an arrow is held before it goes on by itself, and how long between its steps then, in
-/// milliseconds.
-const FIRST_REPEAT: f64 = 240.0;
-const REPEAT: f64 = 80.0;
 /// Under which name the place of the cargo and the ship transfer is kept.
 pub const PLACE: &str = "TransferDlg";
 
@@ -182,7 +178,7 @@ impl Arrows {
             };
             let (pair, right, _) = self.all(middle).find(pressed)?;
             let amount = amount(input);
-            let again = input.now + FIRST_REPEAT;
+            let again = input.now + Repeat::FIRST;
             self.held = Some(Held {
                 pair,
                 right,
@@ -206,7 +202,7 @@ impl Arrows {
         if !matches!(input.event, Event::Tick | Event::Move) || !held.on || input.now < held.again {
             return None;
         }
-        held.again = input.now + REPEAT;
+        held.again = input.now + Repeat::NEXT;
         Some(Step::Move {
             pair: held.pair,
             right: held.right,

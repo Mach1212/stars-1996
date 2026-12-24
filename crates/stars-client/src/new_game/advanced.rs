@@ -16,6 +16,7 @@ use crate::race_wizard::{PasswordDialog, RaceWizard, Subject};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{arrow_btn, diamond, group_frame, Arrow, Repeat, TEXT};
 use crate::win::menu::{Item, Menu};
+use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -331,10 +332,7 @@ impl AdvancedWizard {
             self.take_universe();
         }
         if self.step == 2 && self.setup.slots[0] == Slot::Nobody && !self.read_only {
-            return crate::win::message::MessageBox::answer(
-                world.text(NEED_A_PLAYER),
-                crate::win::message::Buttons::Ok,
-            );
+            return MessageBox::stop(world.text(NEED_A_PLAYER));
         }
         self.visited = self.visited.max(self.step - 1);
         self.settle(world);
@@ -565,20 +563,14 @@ impl AdvancedWizard {
         match self.subject(seat) {
             Ok(subject) if subject.salt != 0 => {
                 self.asked = Some(Asked::Password(seat));
-                Answer::Open(Box::new(PasswordDialog::new(
-                    world,
-                    subject.salt,
-                    self.corner,
-                )))
+                Answer::Open(Box::new(PasswordDialog::new(world, subject.salt)))
             }
             Ok(subject) => {
                 self.asked = Some(Asked::EditRace(seat));
                 let wizard = RaceWizard::new(world, subject, false, self.corner);
                 Answer::Open(Box::new(wizard))
             }
-            Err(message) => {
-                crate::win::message::MessageBox::answer(message, crate::win::message::Buttons::Ok)
-            }
+            Err(message) => MessageBox::stop(message),
         }
     }
 

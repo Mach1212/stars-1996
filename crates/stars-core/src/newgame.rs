@@ -211,6 +211,8 @@ pub struct NewPlayer {
     pub name: String,
     /// The race's plural name.
     pub plural_name: String,
+    /// What the password of the race's file folds to, or 0. The player's turns are under it.
+    pub password: u32,
 }
 
 impl NewPlayer {
@@ -222,6 +224,7 @@ impl NewPlayer {
             control: Control::Human,
             name: "Humanoid".to_string(),
             plural_name: "Humanoids".to_string(),
+            password: 0,
         }
     }
 
@@ -236,6 +239,7 @@ impl NewPlayer {
             },
             name: "Humanoid".to_string(),
             plural_name: "Humanoids".to_string(),
+            password: 0,
         }
     }
 }
@@ -1426,6 +1430,7 @@ fn settle_players(
         player.control = config.players[i].control;
         player.name = name;
         player.plural_name = plural;
+        player.password = config.players[i].password;
         player.battle_plans = crate::default_battle_plans(i);
         player.relations = vec![0; count];
         if single_player {
@@ -2163,6 +2168,7 @@ pub fn tutorial() -> (NewGame, u32) {
                 control: Control::Human,
                 name: "Humanoid".to_string(),
                 plural_name: "Humanoids".to_string(),
+                password: 0,
             },
             NewPlayer {
                 race: berserker(),
@@ -2173,6 +2179,7 @@ pub fn tutorial() -> (NewGame, u32) {
                 },
                 name: "Berserker".to_string(),
                 plural_name: "Berserkers".to_string(),
+                password: 0,
             },
         ],
         random_names: Vec::new(),
