@@ -134,7 +134,7 @@ impl MessageBox {
     }
 
     fn lines(&self) -> Vec<String> {
-        let widest = WIDEST - 2 * 5 - self.text_left() - 20;
+        let widest = WIDEST - self.text_left() - 20;
         lines(&self.text, FONT, widest)
     }
 

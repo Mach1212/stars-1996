@@ -1156,5 +1156,7 @@ mod tests {
         assert!(!world.tutorial.is_running());
         let state = &world.session.as_ref().unwrap().game.state;
         assert_eq!((state.turn, state.tutorial), (37, false));
+        let view = &world.session.as_ref().unwrap().view;
+        assert!(view.planet_names, "the map stays as the tutorial had it");
     }
 }

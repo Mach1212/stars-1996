@@ -227,11 +227,16 @@ impl World {
     /// Opens a game, closing the one that was open: the map looks as the player left it, and
     /// commands what was commanded when this game was last open.
     pub fn start(&mut self, name: String, mut game: Game) {
+        let before = self.session.as_ref().map(|session| session.view.clone());
         self.close();
         game.default_queue = self.default_queue();
         game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
-        view.recall(&self.settings);
+        // From one turn to the next the map goes on showing what it did.
+        match before {
+            Some(before) => view.look_like(&before),
+            None => view.recall(&self.settings),
+        }
         self.session = Some(Session {
             name,
             game,
