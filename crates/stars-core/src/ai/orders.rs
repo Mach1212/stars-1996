@@ -10,6 +10,8 @@ use stars_formats::{FormatError, StarsFile, Universe};
 /// State shared by all computer players in one orders pass.
 pub struct OrderRun {
     rng: Rng,
+    fleet_heaps: usize,
+    memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     design_years: [i16; 16],
 }
@@ -41,12 +43,47 @@ impl FactoryFrame {
 impl OrderRun {
     #[must_use]
     pub fn new(seed: u32) -> Self {
+        Self::with_host_fleets(seed, 0)
+    }
+
+    /// The host is loaded first. Its fleet count affects the Win16 heap
+    /// selectors copied into unused order bytes, not player decisions.
+    #[must_use]
+    pub fn with_host_fleets(seed: u32, fleets: usize) -> Self {
         Self {
             rng: Rng::randomize(seed),
+            fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
+            memory_frame: Vec::new(),
             factory_frame: None,
             design_years: [0; 16],
         }
     }
+}
+
+// 14:1296 allocates each fleet in a 62 KiB heap, with a 16-byte heap
+// header and a two-byte length prefix per 124-byte fleet (12:0232).
+const FLEETS_PER_HEAP: usize = (62 * 1024 - 16) / 126;
+
+/// Cyber's return leg at 21:2585 writes the task but not its ten data
+/// bytes. They overlap the previous fleet lookup's saved pointer, caller
+/// frame and DI (7:1542). Reconstruct the values, never actual Rust pointers.
+fn return_data(turn: &StarsFile, heaps: usize, index: usize) -> Option<Vec<u8>> {
+    let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
+    let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
+    let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
+    // 14:1060 reserves two extra queue entries; 14:252e reserves
+    // one spare waypoint. DI ends just past the selected 18-byte order.
+    let mut end = 16 + 2 + 4 + 18;
+    for block in turn.segment_blocks(turn.latest_segment()) {
+        end += match block.type_id {
+            28 => 2 + 4 + 8 + block.data.len(),
+            16 => 2 + 4 + 18,
+            19 | 20 => 18,
+            _ => 0,
+        };
+    }
+    let words = [fleet, selector, 0x118, 0xa354, u16::try_from(end).ok()?];
+    Some(words.into_iter().flat_map(u16::to_le_bytes).collect())
 }
 
 /// The host supplies only the control word. The map supplies positions even
@@ -199,7 +236,17 @@ impl PlayerFiles<'_> {
                 let mut profile = super::personality::Profile::of(kind);
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
-                let report = super::play_one(&mut state, player, &profile, rng);
+                let mut report = super::play_one(&mut state, player, &profile, rng);
+                for (word, leg) in &mut report.return_legs {
+                    if let Some(bytes) = before
+                        .fleets
+                        .iter()
+                        .position(|f| f.word() == *word)
+                        .and_then(|i| return_data(self.turn, run.fleet_heaps, i))
+                    {
+                        leg.task_data = bytes;
+                    }
+                }
                 vacated = report.vacated;
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
@@ -415,7 +462,12 @@ impl PlayerFiles<'_> {
         const NOON_MS: u32 = 12 * 60 * 60 * 1000;
         let salt =
             rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
-        let bytes = self.remember(&state.players[player], number, &vacated);
+        let bytes = self.remember(
+            &state.players[player],
+            number,
+            &vacated,
+            &mut run.memory_frame,
+        );
         let fleets = u16::try_from(
             state
                 .fleets
@@ -434,8 +486,18 @@ impl PlayerFiles<'_> {
         ))
     }
 
-    fn remember(&self, me: &crate::Player, number: u8, vacated: &[(usize, usize, u16)]) -> Vec<u8> {
+    fn remember(
+        &self,
+        me: &crate::Player,
+        number: u8,
+        vacated: &[(usize, usize, u16)],
+        frame: &mut Vec<u8>,
+    ) -> Vec<u8> {
         let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
+        // 17:0084 reuses the buffer. Only the loaded prefix is overwritten;
+        // unused slots in a newly added base can retain older fleet words.
+        frame.resize(frame.len().max(bytes.len()), 0);
+        frame[..bytes.len()].copy_from_slice(&bytes);
         match self.control {
             Control::Human
             | Control::Computer {
@@ -454,7 +516,9 @@ impl PlayerFiles<'_> {
                     return bytes;
                 }
                 let count = me.starbase_history.len().min(64);
-                bytes.resize(4 + 20 * count, 0);
+                let len = 4 + 20 * count;
+                frame.resize(frame.len().max(len), 0);
+                bytes = frame[..len].to_vec();
                 for &(row, slot, id) in vacated {
                     let offset = 8 + 20 * row + 2 * slot;
                     bytes[offset..offset + 2]
@@ -480,6 +544,8 @@ impl PlayerFiles<'_> {
         }
         let size = u16::try_from(bytes.len()).unwrap_or_default();
         bytes[..2].copy_from_slice(&size.to_le_bytes());
+        frame.resize(frame.len().max(bytes.len()), 0);
+        frame[..bytes.len()].copy_from_slice(&bytes);
         bytes
     }
 }
