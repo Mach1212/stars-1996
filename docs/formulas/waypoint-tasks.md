@@ -270,7 +270,9 @@ Hand a fleet to another player. The arm is at `10b0:932b`, on pass 4, and the
 block is long enough that the community reconstruction gives up on it — but
 what it does comes apart into four rules.
 
-**Who gets it** is the waypoint's `id`, counted among the **other** players: an
+**Who gets it** is `TASKSELL.iPlrX`, the first word of the task data
+(`22:507f`), not the planet or fleet the waypoint names. It is counted among
+the **other** players: an
 index at or above the giver's own is shifted up by one, so the stored number is
 a position in the list of everybody else. It has to land on a player who is in
 the game.
@@ -293,8 +295,10 @@ copies the position and orders across; this engine renumbers the fleet into the
 recipient's numbering, remaps its stacks onto their design slots and stops it
 where it stands.
 
-No fixture contains one — nobody in the sample gave a fleet away — so this rests
-on the binary alone. The refusals and their words are the original's
+In a constructed 2.60i turn the same fleet at planet 23 went to player 1 or
+2 according to whether the word was 0 or 1. The new fleet does not inherit
+the giver's stationary mark: damage of 200 dropped to 195 on transfer.
+The refusals and their words are the original's
 (`10b0:932b`): a player not in the game or dead (`0x148`); a **computer
 player**, who takes nothing, or anyone whose relation to the giver is
 *enemy* (`0x14c`, "snub your gift"); colonists aboard (`0x149`); no free

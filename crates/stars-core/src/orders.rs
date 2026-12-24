@@ -858,7 +858,7 @@ pub(crate) fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option
 /// The arm is at `10b0:932b`, on pass 4. The original checks, in this
 /// order, and says why when it refuses:
 ///
-/// * **Who gets it** is the waypoint's `id`, but counted among the *other*
+/// * **Who gets it** is the first word of `TASKSELL`, counted among the *other*
 ///   players: an index at or above the giver's own is shifted up by one, so
 ///   the number is a position in the list of everybody else. It must land
 ///   on a player who is in the game and alive (`0x148`).
@@ -901,8 +901,14 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     let fleet_param = word as i16;
     let player_word = |p: usize| i16::try_from(p).unwrap_or(0) | 0x30;
 
-    // The waypoint names a player, numbered among everyone but the giver.
-    let named = fleet.waypoints.first().and_then(|w| w.target)?;
+    // 22:507f reads iPlrX from the task, not the waypoint's planet.
+    // A new task's settings are zero-filled when written.
+    let named = fleet
+        .waypoints
+        .first()?
+        .task_data
+        .get(..2)
+        .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
     let mut recipient = i16::try_from(named).unwrap_or(-1);
     if recipient >= owner {
         recipient += 1;
@@ -1003,6 +1009,8 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     }
     fleet.owner = recipient;
     fleet.id = id;
+    fleet.marks = Default::default();
+    fleet.heading = None;
     fleet.name = None;
     fleet.battle_plan = 0;
     fleet.repeat_orders = false;
