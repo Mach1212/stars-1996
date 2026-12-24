@@ -542,6 +542,10 @@ impl Window for DropList {
         SCREEN
     }
 
+    fn activates(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         draw_list(canvas, self.area, &self.items, &self.scroll, self.look());
     }

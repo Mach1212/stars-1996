@@ -24,7 +24,6 @@ use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
 use crate::tutorial;
-use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -180,7 +179,7 @@ fn item(item: &MenuItem) -> Item {
 
 impl Window for MainWindow {
     fn frame(&self) -> Frame {
-        Frame::Bare
+        Frame::Main
     }
 
     fn title(&self, world: &World) -> String {
@@ -202,8 +201,7 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        canvas.fill(Rect::at(0, 0, SCREEN.width, SCREEN.height), FACE);
-        main_title(canvas, &self.title(world), true);
+        canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
         if let Some(session) = &world.session {
             let places = self.panes.places(&session.view);
