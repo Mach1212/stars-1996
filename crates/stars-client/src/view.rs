@@ -142,6 +142,17 @@ pub struct View {
     pub mineral_scale: i32,
 }
 
+/// The arrangement of the panes the player left, and whether the toolbar shows.
+#[must_use]
+pub fn arrangement(settings: &Settings) -> (Layout, bool) {
+    let layout = match settings.get::<i32>(LAYOUT).unwrap_or(1) {
+        ..=0 => Layout::Large,
+        1 => Layout::Medium,
+        _ => Layout::Small,
+    };
+    (layout, settings.get::<u16>(TOOLBAR).unwrap_or(1) != 0)
+}
+
 impl View {
     /// What is shown when a game is opened: the player's home, or whatever they still have.
     #[must_use]
@@ -231,18 +242,13 @@ impl View {
             zoom @ 1..=9 => usize::from(zoom) - 1,
             _ => 4,
         };
-        self.toolbar = number(TOOLBAR, 1) != 0;
         let scale: i32 = settings.get(MINERAL_SCALE).unwrap_or(SCALE);
         self.mineral_scale = if (100..=30000).contains(&scale) {
             scale
         } else {
             SCALE
         };
-        self.layout = match settings.get::<i32>(LAYOUT).unwrap_or(1) {
-            ..=0 => Layout::Large,
-            1 => Layout::Medium,
-            _ => Layout::Small,
-        };
+        (self.layout, self.toolbar) = arrangement(settings);
     }
 
     /// Keeps what the map shows for the next time.

@@ -10,7 +10,7 @@ use stars_formats::victory;
 use self::advanced::AdvancedWizard;
 use crate::dialogs::file::{FileDialog, UNIVERSE_FILTERS, UNIVERSE_NAME};
 use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
-use crate::files::{Begun, TUTORIAL_AGAIN};
+use crate::files::TUTORIAL_AGAIN;
 use crate::gfx::{Canvas, Font, Point, Rect, Size as Pixels};
 use crate::guide;
 use crate::input::Input;
@@ -347,12 +347,11 @@ pub fn ask_name(world: &World, owner: Point) -> Answer {
     FileDialog::save(world, CHOOSE_NAME, &filters, &suggestion, "xy", owner)
 }
 
-/// Makes the game of a setup under a file name: the dialog closes with the first turn to open, or
-/// gives way to the host dialog when several people play.
+/// Makes the game of a setup under a file name: the dialog closes with the file to open, the first
+/// turn or the host's.
 pub fn begin(world: &mut World, setup: &Setup, file: &str) -> Answer {
     match crate::files::create_game(world, setup, file) {
-        Ok(Begun::Turn(name)) => Answer::Close(Reply::Text(name)),
-        Ok(Begun::Host(host)) => Answer::Replace(host),
+        Ok(name) => Answer::Close(Reply::Text(name)),
         Err(message) => MessageBox::stop(message),
     }
 }

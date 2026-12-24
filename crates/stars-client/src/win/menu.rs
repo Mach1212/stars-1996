@@ -9,6 +9,8 @@ const SEPARATOR: i32 = 7;
 /// How far a text is from the left edge of its menu, and from the edges of its title.
 const INDENT: i32 = 16;
 const TITLE_MARGIN: i32 = 8;
+/// What a line that opens a menu keeps free for its arrow.
+const ARROW: i32 = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -23,6 +25,7 @@ pub enum Item {
     Menu {
         text: String,
         items: Vec<Item>,
+        checked: bool,
     },
 }
 
@@ -90,7 +93,10 @@ impl Menu {
 
     fn columns(&self) -> (i32, i32) {
         let width = |text: &str| Font::System.width(&without_mark(text));
-        let labels = self.items.iter().map(|item| width(item.label()));
+        let labels = self.items.iter().map(|item| match item {
+            Item::Menu { .. } => width(item.label()) + ARROW,
+            _ => width(item.label()),
+        });
         let shortcuts = self.items.iter().map(|item| width(item.shortcut()));
         let shortcuts = shortcuts.max().unwrap_or(0);
         // Only a menu that names keys leaves room between the two columns.
@@ -137,7 +143,8 @@ impl Menu {
                 Item::Command {
                     enabled, checked, ..
                 } => (*enabled, *checked),
-                _ => (true, false),
+                Item::Menu { checked, .. } => (true, *checked),
+                Item::Separator => (true, false),
             };
             let at = Point::new(area.left + INDENT, place.top);
             // A gray line is written in light gray, and in dots where the bar is on it.
@@ -500,6 +507,7 @@ mod tests {
     fn bar() -> MenuBar {
         let zoom = Item::Menu {
             text: "&Zoom".to_string(),
+            checked: false,
             items: vec![command(5, "25%"), command(6, "50%")],
         };
         let commands = [
