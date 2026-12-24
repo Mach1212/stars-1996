@@ -661,7 +661,7 @@ fn dump_cargo(
         if !dumps {
             continue;
         }
-        let minerals = fleet.cargo.minerals;
+        let mut minerals = fleet.cargo.minerals;
         let at = fleet.position;
         let planet = fleet
             .orbiting
@@ -675,7 +675,7 @@ fn dump_cargo(
             }
             None => {
                 let owner = state.fleets[index].owner;
-                drop_salvage(state, owner, at, minerals, salvage, rng);
+                drop_salvage(state, owner, at, &mut minerals, salvage, rng);
             }
         }
         state.fleets[index].cargo.minerals = [0; 3];
@@ -1228,6 +1228,9 @@ fn kill_ships(
     }
     if fleet.is_empty() {
         dead.cargo.minerals = fleet.cargo.minerals;
+        // Its last ships are not booked out of a fleet that is gone.
+        fleet.stacks = before;
+        fleet.marks.gone = true;
     } else {
         crate::fleet::balance_cargo([fleet, &mut dead], [&before, &[]], &state.designs[player]);
     }
@@ -1243,10 +1246,10 @@ fn kill_ships(
             *stock += left.wrapping_mul(tenths) / 10;
         }
     } else {
-        let left = minerals.map(|m| m - m / 4);
+        let mut left = minerals.map(|m| m - m / 4);
         if left != [0; 3] {
-            drop_salvage(state, owner, encounter.position, left, dropped, rng);
             outcome.salvage.push((encounter.position, left));
+            drop_salvage(state, owner, encounter.position, &mut left, dropped, rng);
         }
     }
 }
@@ -1261,7 +1264,7 @@ pub(crate) type Salvage = (i16, u16);
 /// `DropSalvage` (`30:183a` in 2.60i): minerals left in space as a stationary
 /// packet of the player who lost them. Nothing is left on a planet's position,
 /// and something is left anywhere else: with no minerals to leave, up to nine
-/// of each are drawn until there are some.
+/// of each are drawn until there are some. They are taken out of `minerals`.
 ///
 /// `into` is the salvage to add to, if there is one already, and becomes the
 /// one the minerals ended up in.
@@ -1269,15 +1272,15 @@ pub(crate) fn drop_salvage(
     state: &mut GameState,
     owner: i16,
     at: Point,
-    mut minerals: [i32; 3],
+    minerals: &mut [i32; 3],
     into: &mut Option<Salvage>,
     rng: &mut Rng,
 ) {
     if state.planets.iter().any(|p| p.position == Some(at)) {
         return;
     }
-    while minerals == [0; 3] {
-        minerals = std::array::from_fn(|_| i32::from(rng.random(10)));
+    while *minerals == [0; 3] {
+        *minerals = std::array::from_fn(|_| i32::from(rng.random(10)));
     }
     let there = into.and_then(|which| {
         let mut packets = state.packets.iter();
@@ -1293,7 +1296,7 @@ pub(crate) fn drop_salvage(
     }
     packet.size = 0;
     packet.moved = true;
-    while minerals != [0; 3] {
+    while *minerals != [0; 3] {
         for (kind, left) in minerals.iter_mut().enumerate() {
             let packet = &mut state.packets[index];
             let room = i32::from(FULLEST_SALVAGE - packet.size) * 10;
@@ -1436,7 +1439,8 @@ fn send_messages(
     for &(owner, design) in outcome.hurt.iter().filter(|(_, d)| *d < STARBASE_SLOTS) {
         part(owner, design, &|p| p.hurt = true);
     }
-    for fleet in encounter.fleets.iter().map(|&i| &state.fleets[i]) {
+    let fleets = encounter.fleets.iter().map(|&i| &state.fleets[i]);
+    for fleet in fleets.filter(|fleet| !fleet.is_empty()) {
         for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
             part(fleet.owner, stack.design, &|p| p.left += stack.count);
         }

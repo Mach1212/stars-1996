@@ -9,8 +9,8 @@ use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
     battle_records_in_with, order_log, ActionLayout, BattleRecord, DefaultQueue, DesignRecord,
-    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
-    Result, StarsFile, Universe,
+    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlanetRecord,
+    PlayerMessage, Result, StarsFile, Universe,
 };
 
 /// The kinds of things, as the highest bits of their numbers tell.
@@ -199,8 +199,20 @@ impl Game {
             .cloned()
             .collect();
         for block in &mut body {
-            if block.type_id == stars_formats::MESSAGE_FILTER_BLOCK {
-                block.data = self.player().message_filter.history_bytes();
+            match block.type_id {
+                stars_formats::MESSAGE_FILTER_BLOCK => {
+                    block.data = self.player().message_filter.history_bytes();
+                }
+                // A planet has the mark of a route as the orders so far have it.
+                14 => {
+                    if let Some(mut world) = PlanetRecord::decode(&block.data, 14) {
+                        let mut mine = self.own_planets();
+                        let planet = mine.find(|p| p.id.unsigned_abs() == world.id);
+                        world.routing = planet.is_some_and(|p| p.route_dest.is_some());
+                        block.data = world.encode();
+                    }
+                }
+                _ => {}
             }
         }
         StarsFile::build(&segment.header, &body, Vec::new())
@@ -231,8 +243,10 @@ impl Game {
     }
 
     fn carry_out(&mut self, order: &LogRecord) -> bool {
-        // The turn stays under its password. Only the host changes that, for the next one.
-        if order.record_type == LogRecordType::ChangePassword {
+        // The turn stays under its password, with what the host has new planets build. Only the host
+        // changes those, for the next one.
+        use LogRecordType::{ChangePassword, PlayerZpq1};
+        if matches!(order.record_type, ChangePassword | PlayerZpq1) {
             return true;
         }
         let mut single = OrderLog::new(0, [0; 11]);
@@ -274,8 +288,10 @@ impl Game {
         // The original leaves the computer's players what they build.
         let human = self.player().control == stars_core::ai::Control::Human;
         let wanted = self.default_queue.as_ref().filter(|_| human);
-        if let Some(queue) = wanted.filter(|queue| **queue != self.player().default_queue) {
-            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+        let wanted = wanted.map(DefaultQueue::encode);
+        let has = self.player().default_queue.encode();
+        if let Some(queue) = wanted.filter(|queue| *queue != has) {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue);
             self.log.push(record);
         }
         let file = self.orders_file(submitted)?;
@@ -384,7 +400,7 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stars_formats::{PasswordChange, Relations, ResearchOrder};
+    use stars_formats::{PasswordChange, PlanetRoutingOrder, Relations, ResearchOrder};
 
     fn folder() -> Option<std::path::PathBuf> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
@@ -450,6 +466,28 @@ mod tests {
     }
 
     #[test]
+    fn history_knows_of_a_route_as_soon_as_it_is_set() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let home = game.own_planets().next().unwrap().id;
+        for (to, routed) in [(1, true), (0, false)] {
+            let route = PlanetRoutingOrder {
+                planet_id: home.unsigned_abs(),
+                no_research: false,
+                fling_target: 0,
+                fling_warp: 0,
+                route_target: to,
+                reserved: 0,
+            };
+            assert!(game.give(LogRecord::planet_routing(route)));
+            let history = StarsFile::decode(&game.history_file().unwrap()).unwrap();
+            let worlds = stars_formats::planet_records(&history);
+            let world = worlds.iter().find(|w| w.id == home.unsigned_abs());
+            assert_eq!(world.unwrap().routing, routed);
+        }
+    }
+
+    #[test]
     fn a_cleared_queue_is_kept_beside_the_one_before_it() {
         let Some(folder) = folder() else { return };
         let mut game = open(&folder, None);
@@ -507,11 +545,12 @@ mod tests {
         let kinds: Vec<_> = game.log.iter().map(|record| record.record_type).collect();
         assert_eq!(kinds, [LogRecordType::PlayerZpq1; 2]);
 
+        // Only the host takes it up, so that a turn opened anew says it once more.
         let mut again = open(&folder, Some(&orders));
-        assert_eq!(again.player().default_queue, queue);
+        assert_eq!(again.player().default_queue, game.player().default_queue);
         again.default_queue = Some(queue);
         again.save_orders(false).unwrap();
-        assert_eq!(again.log, game.log, "the host has it now");
+        assert_eq!(again.log.len(), 3);
     }
 
     #[test]

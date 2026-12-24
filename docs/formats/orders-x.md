@@ -81,7 +81,12 @@ share one. That is why the same eleven config bytes appear in two unrelated
 games in the fixtures: the same person's machine wrote both.
 
 **The client writes zeros.** A file it writes carries no registration, because there is
-none (`Game::orders_file`).
+none (`Game::orders_file`). The engine's host does not look at the pair. The original's
+does (`22:0226` in 2.60i), and holds back the fleets of a player whose file has no good
+one: each stays where it is one year in four (`22:1fd5`, message `0x102`), and after ten
+years there are more penalties. To have the original generate a year from the client's
+files, a test copies the header of a file the reference copy wrote into its own copy of
+them.
 
 Decoded by [`LogHeader`](../../crates/stars-formats/src/orders.rs) and written by
 `LogHeader::encode`; `cbLog` is recomputed by
@@ -155,6 +160,9 @@ can emit are exactly the record types its **24** call sites push, and those are:
 | 44         | `LogChangeName`           | `1048:8e98`                           |
 | 46         | `FWriteLogFile`           | `1048:ce89`                           |
 
+2.60i has the same routine at `9:6372`, with 20 call sites that write the same
+set of types.
+
 Twenty-three sites push a constant type; the one computed type, in
 `LogMakeValidXfer`, is chosen from `{1, 2, 25}` — the three cargo-transfer
 widths — so the table is the whole of it. The `rtBOF` header (id 8) is not in it
@@ -199,7 +207,10 @@ typedef struct _order {
 
 The log writes a **variable-length** `ORDER`: a bare point/target waypoint is 12
 bytes total (`RTWAYPT` with no task union), while a transport-style task adds up
-to 8 trailing bytes (seen as 20-byte records). [`WaypointOrder`] decodes the
+to 8 trailing bytes (seen as 20-byte records). The settings of any task are
+written without the zeros they end with, so that a patrol at warp 8 adds one
+byte, and the replay clears the order before it copies a short record into it.
+[`WaypointOrder`] decodes the
 fixed part (`fleet_id`, `waypoint_index`, `x`, `y`, `target_id`, `task`, `warp`,
 `grobj`, `valid_task`) and preserves any task union as `task_data`.
 
@@ -328,8 +339,8 @@ typedef struct _rtchgname {
 
 [`FleetName`] decodes `id`, `grobj`, and the trailing name field as a **user
 string** — the packed field with the literal escape, the same form a fleet's own
-name block carries. See `strings.md`. (Not present in the exodus capture, so
-decoded from the NB09 struct and the binary rather than fixture-verified.)
+name block carries. See `strings.md`. A name taken away is two zero bytes. (Not
+present in the exodus capture; compared with records 2.60i wrote.)
 
 ### Default production queue (`rtLogPlayerZpq1`, id 46)
 
@@ -338,9 +349,12 @@ the queue a planet starts with when it becomes this player's. The single record
 in the fixtures is eight bytes: three entries. See `player.md`, which decodes
 the same structure out of the player block and gives what the game does with it.
 
-The client writes it only when it differs from what the player's file holds and
-when the previous record is not already one of these, so a log carries at most
-one.
+2.60i writes one at **every save** in which the first of the player's templates
+differs from what their block in the turn file holds, behind whatever is in the
+log, so a log can carry several. The replay takes the record up only while a
+year is generated (`9:7866`): a turn opened anew knows nothing of it and says it
+again. It copies no more than the record's own bytes, so the entries of a longer
+queue stay in the block behind those of a shorter one.
 
 ### Repeat orders (`rtLogFleetFlagBit9`, id 10)
 
@@ -451,10 +465,10 @@ accident. What is stored is the salt, never the text.
 
 The corpus pins the field but not the fold: 6,969 of the 7,040 full player
 blocks in the fixtures carry one and the same non-zero salt (the exodus games
-were set up with a single password) and the other 71 carry `0`. No fixture
-supplies a *password and its salt*, so the transcription of `LSaltFromSz` rests
-on the disassembly alone, and nobody should try to recover the string behind
-that value — it is a real person's, and it is not needed for anything.
+were set up with a single password) and the other 71 carry `0`. The fold was
+compared with the records 2.60i writes for passwords typed into its window.
+Nobody should try to recover the string behind the fixtures' value — it is a
+real person's, and it is not needed for anything.
 
 ### Battle plan definition (`rtBtlPlan`, id 30)
 
@@ -530,8 +544,8 @@ One byte per player in the game — `0` neutral, `1` friend, `2` enemy — so th
 record is as long as the player count; the single record in the fixtures is
 eight bytes, from the eight-player exodus game. The **whole table** is written
 each time, and `LogChangeRelations` rewinds the log when the record it is about
-to write follows another of the same kind, so a log never carries two and only
-the last state matters. Decoded by [`Relations`].
+to write follows another of the same kind. One written after another order stays,
+and the last one counts. Decoded by [`Relations`].
 
 Written by the Player Relations dialog — `docs/ui/player-relations.md` — which
 is refused outright in a single-player game, so this record can only come from
@@ -576,7 +590,7 @@ Decoded by [`FleetMerge`], whose `survivor` and `absorbed` name the two halves.
 
 `{ uint16_t idFull; int16_t fDetonate; }` — a full object id plus a parameter
 (e.g. a minefield arm/detonate flag). Decoded by [`ThingParam`]. (Also absent
-from exodus; decoded from the struct.)
+from exodus; compared with records 2.60i wrote.)
 
 ## Writing an order file
 
@@ -597,36 +611,36 @@ thirteen types.
 ### What the client records
 
 `Game` (`crates/stars-client/src/game.rs`) keeps the log as the player acts, because an
-order file records what the client **already did**, not what it intends:
+order file records what the client **already did**, not what it intends. Each of these
+was given in 2.60i and in the client, and the records are the same bytes:
 
 | The player… | …is logged as |
 |-------------|---------------|
 | moves cargo between a fleet and the planet it orbits | a cargo transfer, in the narrowest of the four width variants that holds the quantities |
-| sends a fleet somewhere | a delete of the old leg, if there was one, then an insert at waypoint 1 |
-| gives it a task or transport instructions | an update of that waypoint |
+| adds a stop to a fleet's route | an insert |
+| moves a stop, or changes its warp, task or the settings of that | an update |
+| takes a stop away | a delete |
 | splits a fleet | a split naming it, then a ship transfer into the new fleet |
-| changes a fleet's battle plan or repeat-orders flag | one record each |
-| defines, retunes or deletes a battle plan | one type-30 record, with the slot stamped into it; a run of edits to one plan collapses to the last |
-| sets or clears the turn password | one type-36 record carrying its salt, replacing any earlier one |
-| changes how they regard another player | one relations record, replacing any earlier one |
-| changes what new colonies build | one default-queue record, likewise |
 | merges fleets | one merge record, survivor first |
-| renames a fleet | a rename record |
-| edits a production queue | one queue record per planet, at the end |
-| dials research | one research record, at the end |
+| changes a fleet's battle plan, repeat-orders flag or name | one record each time |
+| defines, changes or deletes a battle plan | one type-30 record each time, with the slot stamped into it |
+| defines, changes or deletes a design | one type-27 record each time |
+| edits a production queue | one queue record when the window is closed; one with the planet alone for *Clear* |
+| changes research, the relations, the password | one record when the window is closed |
+| sets a route, a mass driver's target or warp, or what goes to research | one routing record |
+| saves with other templates than the host has | one default-queue record ([above](#default-production-queue-rtlogplayerzpq1-id-46)) |
 
-Cargo transfers and fleet orders are **events** and go on as they happen; the
-queue and the research setting are **state**, and their records replace whatever
-the host holds, so one of each is enough. Generating a turn clears the log: it
-covers one year.
-
-The delete-then-insert idiom for replacing a leg, the insert-then-update idiom
-for adding one and then giving it a task, and the split-then-transfer idiom are
-all what the exodus logs do.
+Only three writers look at the record before their own (`9:643e` in 2.60i), and
+write in its place when it is the last in the log and about the same thing: an
+update of the same stop of the same fleet, the relations, and the queue of the
+same planet unless the new record clears it. Everything else is added at the
+end, and so is an order after a turn was opened anew: what came from the file is
+never replaced.
 
 The client applies these orders by **replaying them** (`Game::give`), with the same
 function the host runs on the submitted log, so what a session does to its own copy of
-the game and what the host does to its copy cannot drift apart.
+the game and what the host does to its copy cannot drift apart. The password and the
+default queue wait for the host, as they do in the original.
 
 ## Replaying an order log
 
@@ -649,7 +663,7 @@ received them. What each operation does:
 | player relations (38) | the player's whole relations table is replaced |
 | default queue (46) | the queue the player's new colonies start with |
 | waypoint insert / update (4/5) | inserted at or written over that slot of the fleet's order list |
-| waypoint delete (3) | removed; with the high bit, everything from that slot on |
+| waypoint delete (3) | removed; with the high bit, the one after it too |
 | production queue (29) | the planet's queue is replaced |
 | research (34) | the player's percentage, current field and next-field policy |
 | planet routing (35) | the planet's "no research" flag |
@@ -701,18 +715,12 @@ and generates the year. The client calls it for games in its own folder
   `1048:c3f0` and pinned by `docs/vectors/order-attr-nib.json`. Whether some
   other build of the client emits it is untested. The host would accept it, and so
   does the engine.
-- `rtChgPassword` (36) appears in no fixture — nobody in the sample changed a
-  password mid-game — so the record's four bytes are verified through the player
-  block's own field rather than through a log. The fold that turns a password
-  into those four bytes is transcribed from `LSaltFromSz` and is not
-  differentially verified: no fixture pairs a password with its salt.
-- `rtBtlPlan` (30) is decoded, written and replayed, but no fixture carries one
-  as an *order*; the payload is verified through the state-file blocks instead.
-  What the `tactic` and target values mean is in `battleplan.md`.
+- `rtChgPassword` (36), `rtBtlPlan` (30), `RTCHGNAME` (44) and `RTLOGTHING` (43)
+  appear in no fixture. They were compared with the records 2.60i writes for the
+  same password, plan, name and minefield instead. What the `tactic` and target
+  values of a plan mean is in `battleplan.md`.
 - The type-21 fleet-name block appears in no fixture, so its layout is recovered
   from the binary rather than fixture-verified. See `fleet.md`.
-- `RTCHGNAME` (44) and `RTLOGTHING` (43) decoders are struct-derived; they need
-  an orders fixture that renames a fleet / toggles a minefield to fixture-verify.
 
 [`object_owner`]: ../../crates/stars-formats/src/orders.rs
 [`object_index`]: ../../crates/stars-formats/src/orders.rs

@@ -6,6 +6,7 @@
 use stars_core::components::slot;
 use stars_core::design::{DesignSlot, ShipDesign};
 use stars_core::fleet::{grobj, Cargo, Fleet, ShipStack, Waypoint};
+use stars_core::minefield::Minefield;
 use stars_core::movement::Point;
 use stars_core::race::Race;
 use stars_core::wormhole::Wormhole;
@@ -170,6 +171,36 @@ fn a_leg_at_a_wormhole_follows_it_or_is_left_where_it_was() {
         .messages
         .iter()
         .any(|m| m.id == stars_core::message::id::WORMHOLE_VANISHED && m.player == 1));
+}
+
+/// A leg aimed at a minefield goes on naming it for as long as it is there.
+#[test]
+fn a_leg_at_a_minefield_stays_with_it() {
+    for (mines, class) in [(400, grobj::THING), (0, grobj::POSITION)] {
+        let mut state = two_players();
+        let spot = Point::new(1080, 1000);
+        let mut visitor = fleet(0, 1, Point::new(1000, 1000), 0, 1);
+        let mut leg = visitor.waypoints[0].clone();
+        (leg.position, leg.target_class) = (spot, grobj::THING);
+        leg.target = Some((1 << 9) | 2);
+        visitor.waypoints.push(leg);
+        state.fleets = vec![visitor];
+        state.minefields = vec![Minefield {
+            id: 2,
+            owner: 1,
+            position: spot,
+            mines,
+            kind: 0,
+            detonating: false,
+            detected_by: 0,
+            visible_to: 0,
+            turn: 0,
+        }];
+
+        generate_turn(&mut state, &mut Rng::randomize(1));
+
+        assert_eq!(state.fleets[0].waypoints[1].target_class, class);
+    }
 }
 
 /// The look a player's orders get as their file is written

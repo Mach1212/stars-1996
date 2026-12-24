@@ -305,8 +305,8 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
             bombed: record.flags_high & 1 != 0,
             here_all_turn: record.flags_high & 2 != 0,
             no_heal: record.flags_high & 4 != 0,
-            skipped: false,
             byte_counts: record.byte_counts,
+            ..Default::default()
         },
         // Only a fleet described in part carries one.
         heading: record.direction().map(|(dx, dy)| crate::fleet::Heading {

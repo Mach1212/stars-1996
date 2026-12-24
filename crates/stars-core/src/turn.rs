@@ -272,7 +272,9 @@ pub fn generate_turn_with_orders(
         validate_waypoints(state, &mut chases, &nobody, rng);
     }
 
-    // --- MoveFleets, which happens before Produce.
+    // --- MoveFleets, which happens before Produce. It zeroes every fleet's
+    // heading, and the mark that it is chased with it (`22:1f92`).
+    chases.targeted.clear();
     crate::flight::move_fleets(state, &chases.following, &mut report, rng);
 
     // --- ThingDecay: an armed field goes off under everyone inside it, and
@@ -302,7 +304,8 @@ pub fn generate_turn_with_orders(
         // and have then done their work for the year.
         if race.is_ar() && state.planets[index].pop != 0 {
             let here = |f: &Fleet| {
-                f.owner == state.planets[index].owner.unwrap_or(-1)
+                !f.is_empty()
+                    && f.owner == state.planets[index].owner.unwrap_or(-1)
                     && f.orbiting == u16::try_from(id).ok()
                     && matches!(&f.waypoints[..], [here] if here.task == TASK_REMOTE_MINE)
             };
@@ -508,7 +511,7 @@ pub fn generate_turn_with_orders(
     for index in 0..state.fleets.len() {
         use crate::message::{fleet_object, id, Message};
         let fleet = &state.fleets[index];
-        let Some(orbiting) = fleet.orbiting else {
+        let Some(orbiting) = fleet.orbiting.filter(|_| !fleet.is_empty()) else {
             continue;
         };
         let owner = fleet.owner;
@@ -913,10 +916,10 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
     state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
     state.caught_in_minefields.clear();
     state.patrol_marks.clear();
+    state.targeted = chases.targeted;
     state.minefields_found.clear();
     state.minefields_scanned.clear();
     state.wormholes_found.clear();
-    let mut marked = chases.following;
     let mut patrols = Vec::new();
     for player in 0..state.players.len() {
         let mut caught = Vec::new();
@@ -950,7 +953,7 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
                 hole.detected_by |= bit;
             }
         }
-        let ordered = crate::patrol::look_over_fleets(state, player, &view, &mut marked);
+        let ordered = crate::patrol::look_over_fleets(state, player, &view);
         patrols.extend(ordered);
         rng.random(SALTS);
     }
@@ -1013,16 +1016,16 @@ pub fn update_populations(planets: &mut [Planet], players: &[Player]) {
     }
 }
 
-/// `AutoRouteFleet` (`1080:1e52`): a ship built at a planet with a
-/// **route** leaves the yard with a leg to the route's end — a Route task,
-/// at a warp found thus: `IFindIdealWarp`'s cruising warp; "Use Stargate"
-/// instead when both planets are the owner's, both starbases carry a gate,
-/// the fleet carries nothing and its heaviest design would jump undamaged
+/// `AutoRouteFleet` (`1080:1e52`; `16:13f8` in 2.60i): a ship built at a
+/// planet with a **route** leaves the yard with a leg to the route's end — a
+/// Route task, at a warp found thus: `IFindIdealWarp`'s cruising warp; "Use
+/// Stargate" instead when both planets are the owner's, both starbases carry a
+/// gate, the fleet carries nothing and its heaviest design would jump undamaged
 /// (`MdCalcStargateDamage`); else, below warp 9 with a **dock** at the far
 /// end to refuel at, the fastest warp up to 9 whose range covers the leg;
-/// then, down to warp 3, the slowest warp that takes no more years over
-/// the leg than that one; then lower still while the tank will not cover
-/// the leg.
+/// then the slowest warp from 2 up that takes no more years over the leg than
+/// that one, counted as the light years divided by the warp twice, cut off each
+/// time; then lower still while the tank will not cover the leg.
 pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16) {
     let owner = state.fleets[index].owner;
     let Some(destination) = state
@@ -1054,8 +1057,8 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
         .is_some_and(|p| p.race.has_lrt(crate::race::lrt::IFE));
     let fleet = &state.fleets[index];
     #[allow(clippy::cast_possible_truncation)]
-    let distance = crate::movement::distance(fleet.position, to).ceil() as i32;
-    let years = |warp: i32| (distance + warp * warp - 1) / (warp * warp);
+    let distance = (crate::movement::distance(fleet.position, to) + 0.999) as i32;
+    let years = |warp: i32| distance / warp / warp;
     let mut warp = i32::from(crate::movement::ideal_warp(&fleet.stacks, &designs, false));
     // The gate, and the dock, at the route's end.
     let here = state.planets.iter().find(|p| p.id == planet);
@@ -1080,10 +1083,8 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
                     .filter_map(crate::design::ShipDesign::mass)
                     .max()
                     .unwrap_or(0);
-                #[allow(clippy::cast_possible_truncation)]
-                let straight = crate::movement::distance(fleet.position, to) as i32;
                 if empty
-                    && crate::stargate::verdict(src, dst, straight, heaviest)
+                    && crate::stargate::verdict(src, dst, distance, heaviest)
                         == crate::stargate::Verdict::Damage(0)
                 {
                     warp = i32::from(crate::stargate::WARP);
@@ -1294,12 +1295,9 @@ pub(crate) fn mine_hit(
     // Every hit, moving or stationary, prevents repairs (22:3eb1).
     state.fleets[index].marks.no_heal = true;
 
-    // The dead ships' share of the cargo goes down with them.
-    // It joins what lies there already, whosever that is.
-    let mut packets = state.packets.iter();
-    let there = packets.find(|p| p.position == at && p.warp == 0);
-    let mut salvage = there.map(|p| (p.owner, p.id));
-    if hit.ships_lost > 0 {
+    // The dead ships' share of the cargo goes down with them, unless they are
+    // the last (`22:3854`).
+    if hit.ships_lost > 0 && !state.fleets[index].is_empty() {
         let mut dead = Fleet {
             stacks: before
                 .iter()
@@ -1325,11 +1323,18 @@ pub(crate) fn mine_hit(
             [&before, &[]],
             &designs,
         );
-        if !detonation {
-            let whose = state.fleets[index].owner;
-            let minerals = dead.cargo.minerals;
-            crate::combat::drop_salvage(state, whose, at, minerals, &mut salvage, rng);
-        }
+    }
+    // It joins what lies there already, whosever that is.
+    let mut packets = state.packets.iter();
+    let there = packets.find(|p| p.position == at && p.warp == 0);
+    let mut salvage = there.map(|p| (p.owner, p.id));
+    if hit.ships_lost > 0 && !detonation {
+        // The original leaves what the fleet still has, and not what the dead
+        // ships had (`22:39a1`).
+        let fleet = &state.fleets[index];
+        let (whose, mut hold) = (fleet.owner, fleet.cargo.minerals);
+        crate::combat::drop_salvage(state, whose, at, &mut hold, &mut salvage, rng);
+        state.fleets[index].cargo.minerals = hold;
     }
 
     // Both sides hear of it.
@@ -1597,6 +1602,9 @@ fn sweep_minefields(state: &mut GameState) -> Vec<(u16, i16, i32)> {
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
+        if fleet.is_empty() {
+            continue;
+        }
         let sweep = crate::minefield::fleet_sweep(fleet, &state.designs[owner]);
         let targets: Vec<bool> = (0..state.players.len())
             .map(|other| crate::combat::attacks(state, fleet, other))
@@ -2129,8 +2137,7 @@ fn trade_with_one(
             .messages
             .retain(|m| !(m.player == owner && m.id == id::ORDERS_COMPLETE && m.object == object));
         let fleet = &mut state.fleets[index];
-        fleet.stacks.clear();
-        fleet.cargo = crate::fleet::Cargo::default();
+        fleet.marks.gone = true;
         fleet.waypoints.clear();
 
         let player = &state.players[owner];
@@ -2498,6 +2505,9 @@ fn fuel_fleets(state: &mut GameState) {
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
+        if fleet.is_empty() {
+            continue;
+        }
         let designs = state.designs.get(owner).cloned().unwrap_or_default();
         let capacity = fleet.fuel_capacity(&designs);
 
@@ -2863,7 +2873,13 @@ fn validate_waypoints(
                         .iter()
                         .find(|p| crate::orders::packet_word(p.owner, p.id) == word)
                         .map(|p| (p.position, true));
-                    let found = hole.or(trader).or(packet);
+                    let named = |m: &&crate::minefield::Minefield| {
+                        names_thing(Some(word), ITH_MINEFIELD, m.id)
+                            && crate::orders::split_fleet_id(word).0 == m.owner
+                    };
+                    let mines = state.minefields.iter().find(named);
+                    let field = mines.map(|m| (m.position, true));
+                    let found = hole.or(trader).or(packet).or(field);
                     let waypoint = &mut state.fleets[index].waypoints[leg];
                     match found {
                         Some((at, seen)) if seen || at == aimed_at => waypoint.position = at,

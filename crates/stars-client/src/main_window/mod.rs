@@ -522,6 +522,13 @@ impl Window for MainWindow {
         }
     }
 
+    /// What had the keyboard does not get it back: the keys are for the window itself then.
+    fn left(&mut self) {
+        for part in Part::ALL {
+            self.pane(part).blur();
+        }
+    }
+
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
             return answer;

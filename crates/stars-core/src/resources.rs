@@ -25,6 +25,12 @@ pub fn max_mines(planet: &Planet, race: &Race) -> i16 {
     i16::try_from(count.max(10)).unwrap_or(i16::MAX)
 }
 
+/// The people of a planet, in hundreds, or those it will have next year.
+fn people(planet: &Planet, race: &Race, next_year: bool) -> i64 {
+    let change = next_year.then(|| chg_pop_from_planet(planet, race));
+    i64::from(planet.pop) + change.flatten().map_or(0, |change| i64::from(change.delta))
+}
+
 /// The most mines the planet's **current** population can staff.
 ///
 /// With `next_year` the population is advanced first, which is how the
@@ -35,12 +41,7 @@ pub fn max_operable_mines(planet: &Planet, race: &Race, next_year: bool) -> i16 
         return 0;
     }
     let by_rule = max_mines(planet, race);
-    let mut pop = i64::from(planet.pop);
-    if next_year {
-        if let Some(change) = chg_pop_from_planet(planet, race) {
-            pop += i64::from(change.delta);
-        }
-    }
+    let pop = people(planet, race, next_year);
     let by_pop = pop * i64::from(race.stat(RaceStat::MineOperate)) / 100;
     let count = i16::try_from(by_pop).unwrap_or(i16::MAX).min(by_rule);
     count.max(1)
@@ -62,14 +63,15 @@ pub fn max_defenses(planet: &Planet, race: &Race) -> i16 {
 
 /// The most defences the planet's population can staff.
 ///
-/// Source: `CMaxOperableDefenses` (`1048:77ae`): one per 25 colonists, rounded
-/// up, capped at 1000 and then by [`max_defenses`].
+/// Source: `CMaxOperableDefenses` (`1048:77ae`; `9:4d56` in 2.60i): one per 25
+/// colonists, rounded up, capped at 1000 and then by [`max_defenses`]. Production
+/// alone asks for those of `next_year` (`23:0891`, `23:03b4`).
 #[must_use]
-pub fn max_operable_defenses(planet: &Planet, race: &Race) -> i16 {
+pub fn max_operable_defenses(planet: &Planet, race: &Race, next_year: bool) -> i16 {
     if race.is_ar() {
         return 0;
     }
-    let by_pop = ((i64::from(planet.pop) + 24) / 25).min(1000);
+    let by_pop = ((people(planet, race, next_year) + 24) / 25).min(1000);
     i16::try_from(by_pop)
         .unwrap_or(i16::MAX)
         .min(max_defenses(planet, race))
@@ -95,12 +97,7 @@ pub fn max_operable_factories(planet: &Planet, race: &Race, next_year: bool) -> 
         return 0;
     }
     let by_rule = max_factories(planet, race);
-    let mut pop = i64::from(planet.pop);
-    if next_year {
-        if let Some(change) = chg_pop_from_planet(planet, race) {
-            pop += i64::from(change.delta);
-        }
-    }
+    let pop = people(planet, race, next_year);
     let by_pop = pop * i64::from(race.stat(RaceStat::FactOperate)) / 100;
     let count = i16::try_from(by_pop).unwrap_or(i16::MAX).min(by_rule);
     count.max(1)

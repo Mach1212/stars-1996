@@ -96,7 +96,7 @@ fn worth(state: &GameState, index: usize) -> Worth {
 }
 
 /// Take a fleet apart where it is, for the task it has there: Scrap or
-/// Colonize. The fleet is left without ships, for the caller to remove.
+/// Colonize. The fleet is gone then, for the caller to remove.
 ///
 /// Returns whether it was taken apart, which a fleet that cannot colonize is
 /// not, and the colonists it put down.
@@ -129,13 +129,12 @@ pub(crate) fn dismantle(
     let landed = place
         .filter(|_| colonizes)
         .and_then(|p| crate::orders::unload_colonists(state, index, state.planets[p].id));
-    state.fleets[index].stacks.clear();
-    state.fleets[index].cargo = crate::fleet::Cargo::default();
+    state.fleets[index].marks.gone = true;
 
     let Some(place) = place else {
-        let left = std::array::from_fn(|i| worth.minerals[i] / 3 + cargo.minerals[i]);
+        let mut left = std::array::from_fn(|i| worth.minerals[i] / 3 + cargo.minerals[i]);
         let mut salvage = None;
-        crate::combat::drop_salvage(state, owner, at, left, &mut salvage, rng);
+        crate::combat::drop_salvage(state, owner, at, &mut left, &mut salvage, rng);
         let salvage = salvage.map_or(0, |(owner, id)| crate::orders::packet_word(owner, id));
         tell(
             state,

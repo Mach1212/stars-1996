@@ -189,7 +189,7 @@ pub fn pct_survive(planet: &Planet, race: &Race, tech: [u8; 6]) -> (f64, f64) {
         return (1.0, 1.0);
     }
     let defences = i32::from(planet.defenses).min(i32::from(
-        crate::resources::max_operable_defenses(planet, race),
+        crate::resources::max_operable_defenses(planet, race, false),
     ));
     if defences <= 0 {
         return (1.0, 1.0);
@@ -350,10 +350,11 @@ pub struct Bombing {
     pub depopulated: bool,
 }
 
-/// `UninhabitPlanet` (`1048:8732`): a planet whose last colonist has died
-/// — its owner and people gone, its queue emptied, its defences and
-/// scanner gone with them, no starbase; a Claim Adjuster's world returns
-/// to its original environment. Mines and factories stand.
+/// `UninhabitPlanet` (`1048:8732`; `9:553a` in 2.60i): a planet whose last
+/// colonist has died — its owner and people gone, its queue emptied, its
+/// defences and scanner gone with them, no starbase; a Claim Adjuster's world
+/// returns to its original environment. Mines and factories stand, and the
+/// route does until the year is written.
 pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
     if claim_adjuster {
         if let Some(orig) = planet.env_orig {
@@ -372,7 +373,6 @@ pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
     planet.starbase_attacked = false;
     planet.fling_dest = None;
     planet.fling_warp = 0;
-    planet.route_dest = None;
 }
 
 /// `DoBombing` (`10f0:aefa`), which `DoBattles` runs after the fighting:

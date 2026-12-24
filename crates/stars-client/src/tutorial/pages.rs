@@ -2143,6 +2143,7 @@ pub fn template(index: usize) -> Option<stars_formats::DefaultQueue> {
             .iter()
             .map(|&(item, count)| stars_formats::DefaultQueueItem { item, count })
             .collect(),
+        ..stars_formats::DefaultQueue::default()
     })
 }
 

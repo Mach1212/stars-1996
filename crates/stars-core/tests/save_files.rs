@@ -69,6 +69,25 @@ fn a_planets_route_survives_host_and_owner_files() {
         let home = back.planets.iter().find(|p| p.id == id).expect("home");
         assert_eq!(home.route_dest, Some(0));
     }
+
+    // A visitor learns that there is one, and so does the host's file of the year in which the
+    // people there died. Neither says where it leads.
+    let home = state.planets.iter_mut().find(|p| p.id == id).expect("home");
+    let at = home.position.expect("a place");
+    let visitor = state.fleets.iter_mut().find(|f| f.owner == 1);
+    let visitor = visitor.expect("a fleet of player 1");
+    (visitor.position, visitor.orbiting) = (at, Some(id.unsigned_abs()));
+    visitor.waypoints[0].position = at;
+    let seen = save::player_file(&state, 1);
+    let home = state.planets.iter_mut().find(|p| p.id == id).expect("home");
+    stars_core::bombing::uninhabit(home, false);
+    for bytes in [seen, save::host_file(&state)] {
+        let file = StarsFile::decode(&bytes.expect("write game")).expect("read game");
+        let worlds = stars_formats::planet_records(&file);
+        let home = worlds.iter().find(|w| w.id == id.unsigned_abs());
+        let home = home.expect("in sight");
+        assert_eq!((home.routing, home.route_dest), (true, None));
+    }
 }
 
 /// Every planet a state knows about, in id order.

@@ -97,7 +97,7 @@ pub fn build(
             world.has_surface_minerals = false;
             world.has_installations = false;
             world.artifact = false;
-            world.routing = false;
+            world.routing = world.route_dest.is_some();
             worlds.insert(world.id, world);
         }
         let records = stars_formats::player_records_in(blocks)?;

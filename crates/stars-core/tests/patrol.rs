@@ -109,20 +109,27 @@ fn a_patrol_intercepts_the_nearest_enemy_in_range() {
     assert_eq!(state.fleets[0].waypoints.len(), 1);
 }
 
-/// Two patrols do not chase the same fleet while there is another to chase.
+/// Two patrols of a player do not chase the same fleet while there is another to
+/// chase. Those of another player know nothing of that.
 #[test]
 fn patrols_spread_out() {
     let mut state = a_game();
-    state.players[0].battle_plans[0].attack_who = 3;
+    state.players.push(Player::new(Race::humanoid()));
+    state.designs.push(state.designs[0].clone());
+    for hunter in [0, 2] {
+        state.players[hunter].battle_plans[0].attack_who = 4 + 1;
+    }
     state.fleets = vec![
         fleet(1, 0, Point::new(1000, 1000), stars_formats::task::PATROL),
         fleet(2, 0, Point::new(1000, 1000), stars_formats::task::PATROL),
         fleet(3, 1, Point::new(1010, 1000), 0),
         fleet(4, 1, Point::new(1030, 1000), 0),
+        fleet(5, 1, Point::new(1040, 1000), 0),
+        fleet(6, 2, Point::new(1000, 1000), stars_formats::task::PATROL),
     ];
 
     let ordered = patrol(&mut state);
-    assert_eq!(ordered, vec![(1, 3), (2, 4)], "one patroller per target");
+    assert_eq!(ordered, vec![(1, 3), (2, 4), (6, 3)]);
 }
 
 /// The battle plan decides who is worth chasing.

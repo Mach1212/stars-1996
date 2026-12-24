@@ -386,7 +386,10 @@ Seen in 2.60i:
   open one stays open, and neither Escape nor Enter closes it. A press beside
   an open list closes it and does what it would have done without the list.
   The keys of the menu work over an open list, and so do the window's own over
-  that of the battle plans.
+  that of the battle plans. Saving the turn leaves the list open. A key that
+  opens a window closes it, and takes the keyboard from the field as it does
+  from any control of the main window: once that window is closed the keyboard is
+  with the main window itself, so a letter begun before F5 is not written on.
 * The right button does nothing in the pane but on the two diamonds. On the
   one of the Fleet Waypoints tile it opens the menu of what is at the
   waypoint — the planet or `Deep Space`, the other fleets, then minefields,
