@@ -1,8 +1,10 @@
 //! The File and Turn menus: new games, opening and saving turns, leaving them, and the next year
-//! when the player hosts the game alone.
+//! when the player hosts the game alone. The password the player's turns are under, too.
+
+use stars_formats::{password, LogRecord, PasswordChange};
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
-use crate::dialogs::password::PasswordDialog;
+use crate::dialogs::password::{NewPasswordDialog, PasswordDialog};
 use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{
     begin_tutorial, is_single_player, next_year, open_base, open_file, save_turn, tutorial_exists,
@@ -16,7 +18,7 @@ use crate::new_game::NewGameDialog;
 use crate::race_wizard::{RaceWizard, Subject};
 use crate::title::TitleScreen;
 use crate::tutorial;
-use crate::win::message::{Buttons, Icon, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Answer, Reply};
 use crate::world::{Origin, World};
 
@@ -31,6 +33,7 @@ pub const VIEW_RACE: u16 = 156;
 pub const GAME_PARAMETERS: u16 = 158;
 pub const GENERATE: u16 = 105;
 pub const WAIT_FOR_NEW: u16 = 106;
+pub const CHANGE_PASSWORD: u16 = 270;
 /// Help > Tutorial, which leaves the open game for the tutorial's.
 pub const TUTORIAL: u16 = 0x9c5;
 /// `Unable to open the new turn file \t.`
@@ -53,10 +56,14 @@ enum Asked {
     /// Whether to destroy the tutorial's game that was played before.
     TutorialAgain,
     Saving(Then),
+    /// The first turn of a new game.
+    New,
     File,
+    /// The password of a file, which opens then.
     Password(String),
-    /// A window that took the game's place: when it closes without one, the title screen comes.
-    Instead,
+    /// The password the open turn is under, before it is changed.
+    OldPassword,
+    NewPassword,
     Other,
 }
 
@@ -98,6 +105,7 @@ impl Circle {
             GAME_PARAMETERS,
             GENERATE,
             WAIT_FOR_NEW,
+            CHANGE_PASSWORD,
             TUTORIAL,
         ]
         .contains(&command)
@@ -111,16 +119,14 @@ impl Circle {
             let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
             if let Some(text) = world.tutorial.asks_before_leaving(turn) {
                 self.asked = Some(Asked::LeavingTutorial(command));
-                return MessageBox::new(world.text(text), Buttons::YesNo)
-                    .with_icon(Icon::Question)
-                    .open();
+                return MessageBox::question(world.text(text));
             }
             Self::end_tutorial(world);
         }
         let owner = Point::new(0, super::TOP);
         match command {
             NEW => {
-                self.asked = Some(Asked::Other);
+                self.asked = Some(Asked::New);
                 Answer::Open(Box::new(NewGameDialog::new(world)))
             }
             OPEN => {
@@ -151,7 +157,8 @@ impl Circle {
                 }
                 None => Answer::Nothing,
             },
-            GENERATE => Self::generate(world, play),
+            GENERATE => self.generate(world, play),
+            CHANGE_PASSWORD => self.change_password(world),
             TUTORIAL => self.ask_saving(Then::Tutorial, world),
             _ => Answer::Nothing,
         }
@@ -169,20 +176,18 @@ impl Circle {
         };
         match saved {
             Ok(()) => Answer::Nothing,
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => MessageBox::stop(message),
         }
     }
 
     /// The next year of a game the player hosts alone: the orders are written, the year generated,
     /// and the new turn opened.
-    fn generate(world: &mut World, play: &mut Play) -> Answer {
+    fn generate(&mut self, world: &mut World, play: &mut Play) -> Answer {
         if !is_single_player(world) {
             return Answer::Nothing;
         }
         if let Err(text) = world.tutorial.may_generate() {
-            return MessageBox::new(world.text(text), Buttons::Ok)
-                .with_icon(Icon::Hand)
-                .open();
+            return MessageBox::stop(world.text(text));
         }
         let (Some(base), Some(session)) = (open_base(world), &world.session) else {
             return Answer::Nothing;
@@ -192,15 +197,12 @@ impl Circle {
             return Answer::Open(window);
         }
         if let Err(message) = next_year(world, &base, &vec![None; players]) {
-            return MessageBox::answer(message, Buttons::Ok);
+            return MessageBox::stop(message);
         }
-        match open_file(world, &name, true) {
-            Ok(_) => Answer::Nothing,
-            Err(_) => MessageBox::answer(
-                world.text(CANT_OPEN_NEW_TURN).replacen("\\t", &name, 1),
-                Buttons::Ok,
-            ),
-        }
+        // The new turn may be under a new password.
+        let cant_open = world.text(CANT_OPEN_NEW_TURN).replacen("\\t", &name, 1);
+        let opened = open_file(world, &name).map_err(|_| cant_open);
+        self.opened(opened, &name, world)
     }
 
     fn end_tutorial(world: &mut World) {
@@ -213,11 +215,11 @@ impl Circle {
         let begun = if afresh {
             begin_tutorial(world)
         } else {
-            open_file(world, tutorial::game::NAME, true).map(|_| ())
+            open_file(world, tutorial::game::NAME).map(|_| ())
         };
         match begun.and_then(|()| tutorial::start(world)) {
             Ok(()) => Answer::Nothing,
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => MessageBox::stop(message),
         }
     }
 
@@ -236,7 +238,7 @@ impl Circle {
     fn go_on(&mut self, then: Then, world: &mut World) -> Answer {
         match then {
             Then::Open(name) => {
-                let opened = open_file(world, &name, false);
+                let opened = open_file(world, &name);
                 self.opened(opened, &name, world)
             }
             Then::Close => {
@@ -245,9 +247,7 @@ impl Circle {
             }
             Then::Tutorial if tutorial_exists(world) => {
                 self.asked = Some(Asked::TutorialAgain);
-                MessageBox::new(world.text(TUTORIAL_AGAIN), Buttons::YesNo)
-                    .with_icon(Icon::Question)
-                    .open()
+                MessageBox::question(world.text(TUTORIAL_AGAIN))
             }
             Then::Tutorial => Self::tutorial(world, true),
         }
@@ -259,19 +259,31 @@ impl Circle {
             Ok(Opened::Window(window)) => {
                 if name.to_ascii_lowercase().ends_with(".hst") {
                     world.session = None;
-                    self.asked = Some(Asked::Instead);
-                } else {
-                    self.asked = Some(Asked::Other);
                 }
+                self.asked = Some(Asked::Other);
                 Answer::Open(window)
             }
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                let owner = Point::new(0, super::TOP);
-                Answer::Open(Box::new(PasswordDialog::new(world, salt, owner)))
+                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
             }
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => {
+                self.asked = Some(Asked::Other);
+                MessageBox::stop(message)
+            }
         }
+    }
+
+    /// Asks for a new password, after the one the turn is under when that was not typed yet.
+    fn change_password(&mut self, world: &World) -> Answer {
+        let turn = world.session.as_ref();
+        let salt = turn.map_or(0, |s| s.game.player().password);
+        if world.is_locked(salt) {
+            self.asked = Some(Asked::OldPassword);
+            return Answer::Open(Box::new(PasswordDialog::new(world, salt)));
+        }
+        self.asked = Some(Asked::NewPassword);
+        Answer::Open(Box::new(NewPasswordDialog::new(world, None)))
     }
 
     /// A window the circle opened has closed. Nothing when it was not waiting for one.
@@ -286,16 +298,22 @@ impl Circle {
             (Asked::TutorialAgain, reply) => Self::tutorial(world, *reply == Reply::Yes),
             (Asked::Saving(then), reply) => match save_as_answered(world, reply) {
                 Ok(()) => self.go_on(then, world),
-                Err(message) => MessageBox::answer(message, Buttons::Ok),
+                Err(message) => MessageBox::stop(message),
             },
             (Asked::File, Reply::Text(name)) => self.ask_saving(Then::Open(name.clone()), world),
-            (Asked::Password(name), Reply::Ok) => {
-                let opened = open_file(world, &name, true);
-                self.opened(opened, &name, world)
+            (Asked::New, Reply::Text(name)) => self.go_on(Then::Open(name.clone()), world),
+            (Asked::Password(name), Reply::Ok) => self.go_on(Then::Open(name), world),
+            (Asked::OldPassword, Reply::Ok) => self.change_password(world),
+            (Asked::NewPassword, Reply::Text(typed)) => {
+                let salt = password::salt(typed);
+                let order = LogRecord::change_password(PasswordChange { salt });
+                if let Some(session) = &mut world.session {
+                    session.game.give(order);
+                }
+                Answer::Nothing
             }
-            (Asked::Instead, _) if world.session.is_none() => {
-                Answer::Replace(Box::new(TitleScreen::new()))
-            }
+            // With no game left to show, the title screen comes.
+            _ if world.session.is_none() => Answer::Replace(Box::new(TitleScreen::new())),
             _ => Answer::Nothing,
         })
     }

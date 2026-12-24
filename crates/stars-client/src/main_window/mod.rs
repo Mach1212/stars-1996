@@ -316,9 +316,13 @@ impl MainWindow {
         }
     }
 
-    /// Grays the lines that mean nothing in the open game.
+    /// Grays the lines that mean nothing in the open game. Most of them are for games with others
+    /// in them; one played alone has a password when its race had one.
     fn gray_menu(&mut self, world: &World) {
         let alone = is_single_player(world);
+        let salt = world.session.as_ref().map(|s| s.game.player().password);
+        // The original takes the salt for a number with a sign.
+        let locked = salt.is_some_and(|salt| salt.cast_signed() > 0);
         for item in self.menu.menus.iter_mut().flat_map(|(_, items)| items) {
             let Item::Command { id, enabled, .. } = item else {
                 continue;
@@ -326,6 +330,7 @@ impl MainWindow {
             *enabled = match *id {
                 circle::GENERATE => alone,
                 circle::SAVE_AND_SUBMIT | RELATIONS => !alone,
+                circle::CHANGE_PASSWORD => !alone || locked,
                 _ => continue,
             };
         }

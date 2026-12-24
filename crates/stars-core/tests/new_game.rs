@@ -994,6 +994,7 @@ fn a_random_race_is_rolled_into_a_balanced_one() {
                     control: stars_core::ai::Control::Human,
                     name: "Random".to_string(),
                     plural_name: "Randoms".to_string(),
+                    password: 0,
                 },
             ],
             random_names: names.clone(),

@@ -74,7 +74,7 @@ pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
         .clone()
         .ok_or("the program has no file of this year")?;
     world.files.write(NAME, start);
-    match open_file(world, NAME, true) {
+    match open_file(world, NAME) {
         Ok(Opened::Turn) => Ok(()),
         Ok(_) => Err("the tutorial's turn asks for something".to_string()),
         Err(message) => Err(message),

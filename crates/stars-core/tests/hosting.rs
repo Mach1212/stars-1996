@@ -7,7 +7,9 @@ use stars_core::race::{Prt, Race};
 use stars_core::rng::Rng;
 use stars_core::save::race_file;
 use stars_core::GameState;
-use stars_formats::{FileHeader, FileType, LogRecord, LogRecordType, OrderLog, StarsFile};
+use stars_formats::{
+    FileHeader, FileType, LogRecord, LogRecordType, OrderLog, PasswordChange, StarsFile,
+};
 
 const SEED: u32 = 1996;
 
@@ -102,6 +104,25 @@ fn initial_computer_marker_scan_stops_at_the_second_human() {
     assert_ne!(state.players[1].password, u32::MAX);
     assert_ne!(state.players[1].password, 0);
     assert_eq!(state.players[3].password, u32::MAX);
+}
+
+#[test]
+fn turns_are_under_the_password_of_the_race_until_an_order_changes_it() {
+    let mut setup = game();
+    setup.players[0].password = 5;
+    let resources = Resources::default();
+    let files = new_game(&setup, &[], SEED, &resources).unwrap();
+    let passwords = |turns: &[Vec<u8>]| {
+        [0, 1].map(|player| {
+            let turn = StarsFile::decode(&turns[player]).unwrap();
+            GameState::from_file(&turn).0.players[player].password
+        })
+    };
+    assert_eq!(passwords(&files.turns), [5, 0]);
+    let change = LogRecord::change_password(PasswordChange { salt: 6 });
+    let orders = [Some(orders(&files.turns[0], vec![change])), None, None];
+    let (next, _) = next_year(&files, &orders, &[], SEED, &resources).unwrap();
+    assert_eq!(passwords(&next.turns), [6, 0]);
 }
 
 #[test]
