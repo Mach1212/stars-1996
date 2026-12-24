@@ -614,8 +614,19 @@ fn add_attack_fleet(
 }
 
 /// The Cybertron's turn.
-#[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
+    let last = state.planets.last().map(|p| p.id);
+    turn_with_yearly(state, player, rng, profile, &mut Vec::new(), last)
+}
+
+pub(super) fn turn_with_yearly(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &Profile,
+    yearly: &mut Vec<u16>,
+    last_planet: Option<i16>,
+) -> Report {
     let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
@@ -643,6 +654,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // The lasting words, sized to the galaxy the first time.
     if state.players[player].cyber_words.len() < planet_count {
+        yearly.clear();
         state.players[player].cyber_words.resize(planet_count, 0);
     }
     // `DoCyberAiTurn` walks its planets with a pointer to each one's
@@ -654,11 +666,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // in the very year one found nowhere to go. The reads in the queue
     // pass and the drop-off enumerators go through the global and are
     // sound, as are `DoCyberPackets`'s.
-    let skew = state
-        .planets
-        .last()
-        .map_or(0, |p| usize::try_from(p.id).unwrap_or(0));
-    let mut yearly: Vec<u16> = vec![0; planet_count + skew];
+    // 21:050a saves the pointer from the last recorded sighting, not
+    // necessarily the final position in the XY file.
+    let skew = last_planet
+        .and_then(|id| usize::try_from(id).ok())
+        .unwrap_or(0);
+    // 21:038e clears one word per planet, not the overshoot from
+    // the preceding player's fleet pass. 21:0040 clears a new block.
+    yearly.resize(planet_count * 2, 0);
+    yearly[..planet_count].fill(0);
 
     // `IroEnsureAi(vrgbCyberRes, 42, &ishdefSBLatest, 17)`. The Cybertron
     // keeps no starbase history.
@@ -1074,9 +1090,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
             frame.pickup = fleet.orbiting;
             state.fleets[index].battle_plan = 4;
-            if let Some(to) =
-                cyber_freighter(state, player, me, index, &mut yearly, skew, &mut report)
-            {
+            if let Some(to) = cyber_freighter(state, player, me, index, yearly, skew, &mut report) {
                 report.hauling.push((fleet_id, to));
             }
             continue;
@@ -1192,9 +1206,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     && yearly[idx] & yearly::UNLOADED == 0
                 {
                     if let Some(latest) = freighters.latest {
-                        let wants = planet.position.is_some_and(|from| {
-                            drop_off_stage2(state, me, from, &yearly).is_some()
-                        });
+                        let wants = planet
+                            .position
+                            .is_some_and(|from| drop_off_stage2(state, me, from, yearly).is_some());
                         if wants {
                             added.push((latest, 1));
                         }
@@ -1288,14 +1302,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    cyber_packets(state, player, me, &mut yearly, rng, &mut report);
+    cyber_packets(state, player, me, yearly, rng, &mut report);
     // 21:036b clears the yearly table immediately after the current map.
     // An inherited longer type-41 block also saves its overlapping prefix.
     for (saved, word) in state.players[player]
         .cyber_words
         .iter_mut()
         .skip(planet_count)
-        .zip(yearly)
+        .zip(yearly.iter().copied())
     {
         *saved = word;
     }
@@ -1887,11 +1901,14 @@ fn cyber_packets(
     // The repeat path skips 21:18de but still reads the last routing
     // word at 21:18f5. Before the first scan this local overlaps the
     // fleet-class word in the blocked-queue build list (26:031a).
-    let mut cooldown = (!report.blocked.is_empty()).then_some(usize::from(grobj::FLEET) << 1);
-    // A repeated scan before the first target can reuse a stack word
-    // outside the map (21:18f5). Its cooldown lasts for this pass only.
-    let mut scratch_cooldown = false;
-    let mut failed_scan = false;
+    // Otherwise the mining estimate leaves SS at 34:1c3b. It can index
+    // the yearly table, including a previous player's defender flags.
+    let mut cooldown = Some(if report.blocked.is_empty() {
+        0x118
+    } else {
+        usize::from(grobj::FLEET) << 1
+    });
+    let planet_count = state.planets.len();
     for index in order {
         let planet = state.planets[index].clone();
         let Ok(idx) = usize::try_from(planet.id) else {
@@ -2159,7 +2176,6 @@ fn cyber_packets(
                 let w = &mut state.players[player].cyber_words[idx];
                 *w = (*w & !lasting::DIRECTION) | (u16::try_from(dir).unwrap_or(0) & 7);
                 dest = best_scanner_dest(state, me, &planet, my_warp, dir, rng);
-                failed_scan = dest.is_none();
                 cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
@@ -2168,13 +2184,18 @@ fn cyber_packets(
                 // 21:18f5 also uses it, unadjusted, as the cooldown index.
                 // -1 from 21:1d67 indexes the length word immediately
                 // before planet zero on the next repeat (21:18f5).
-                let cool = if failed_scan {
-                    let length = (state.players[player].cyber_words.len() + 1) * 2;
-                    length & usize::from(lasting::COOLDOWN) != 0
-                } else {
-                    cooldown
-                        .and_then(|i| state.players[player].cyber_words.get(i))
-                        .map_or(scratch_cooldown, |word| word & lasting::COOLDOWN != 0)
+                let cool = match cooldown {
+                    None => {
+                        ((state.players[player].cyber_words.len() + 1) * 2)
+                            & usize::from(lasting::COOLDOWN)
+                            != 0
+                    }
+                    Some(i) if i < planet_count => {
+                        state.players[player].cyber_words[i] & lasting::COOLDOWN != 0
+                    }
+                    Some(i) => yearly
+                        .get(i - planet_count)
+                        .is_some_and(|w| w & lasting::COOLDOWN != 0),
                 };
                 if !cool {
                     let mut left = crate::ai::production::resources_available(
@@ -2210,12 +2231,12 @@ fn cyber_packets(
                                 completion: 0,
                             },
                         );
-                        if let Some(word) =
-                            cooldown.and_then(|i| state.players[player].cyber_words.get_mut(i))
-                        {
-                            *word |= lasting::COOLDOWN;
-                        } else {
-                            scratch_cooldown = true;
+                        if let Some(i) = cooldown {
+                            if i < planet_count {
+                                state.players[player].cyber_words[i] |= lasting::COOLDOWN;
+                            } else if let Some(w) = yearly.get_mut(i - planet_count) {
+                                *w |= lasting::COOLDOWN;
+                            }
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {
