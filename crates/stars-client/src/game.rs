@@ -96,7 +96,12 @@ impl Game {
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
         if let Some(orders) = files.orders {
-            game.resume(&StarsFile::decode(orders)?);
+            let orders = StarsFile::decode(orders)?;
+            let of = &orders.latest_segment().header;
+            // Orders of another year, or of a year generated anew, are left alone.
+            if of.turn == now && of.generation == header.generation {
+                game.resume(&orders);
+            }
         }
         Ok(game)
     }

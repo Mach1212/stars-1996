@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::art::Art;
 use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
-use crate::gfx::Point;
+use crate::gfx::{Point, Size};
 use crate::guide::Guide;
 use crate::online::Online;
 use crate::tutorial::Tutorial;
@@ -86,6 +86,29 @@ impl Settings {
     pub fn set_place(&mut self, name: &str, at: Point) {
         self.set(name, format!("{},{}", at.x, at.y));
     }
+
+    /// Where a window was left, and how big, as `STARS.INI` writes a window: a letter and the four
+    /// corners in four characters each.
+    #[must_use]
+    pub fn window(&self, name: &str) -> Option<(Point, Size)> {
+        let text = self.values.get(name)?;
+        if text.len() != 17 {
+            return None;
+        }
+        let field = |at: usize| -> Option<i32> {
+            let digits = text.get(1 + at * 4..5 + at * 4)?;
+            let value: i32 = digits.replace('-', "").parse().ok()?;
+            Some(if digits.contains('-') { -value } else { value })
+        };
+        let (left, top, right, bottom) = (field(0)?, field(1)?, field(2)?, field(3)?);
+        Some((Point::new(left, top), Size::new(right - left, bottom - top)))
+    }
+
+    pub fn keep_window(&mut self, name: &str, place: Point, size: Size) {
+        let (right, bottom) = (place.x + size.width, place.y + size.height);
+        let text = format!("M{:04}{:04}{:04}{:04}", place.x, place.y, right, bottom);
+        self.set(name, text);
+    }
 }
 
 pub struct World {
@@ -98,6 +121,8 @@ pub struct World {
     pub online: Online,
     /// The Player's Guide: what its window shows, so that a Help button finds the window that is open.
     pub guide: Guide,
+    /// The report that is open, so that F3 goes on to the next one from anywhere.
+    pub report: Option<crate::reports::Kind>,
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
@@ -116,6 +141,7 @@ impl World {
             wishes: Vec::new(),
             online: Online::default(),
             guide: Guide::default(),
+            report: None,
             tutorial: Tutorial::default(),
             now: 0.0,
             chance: 0,
@@ -137,5 +163,25 @@ impl World {
     #[must_use]
     pub fn text(&self, id: u16) -> &str {
         self.art.string(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_kept_as_the_settings_file_writes_one() {
+        let mut settings = Settings::default();
+        settings.set("ReportPlanWin", "M-001-00105990399");
+        let (place, size) = settings.window("ReportPlanWin").unwrap();
+        assert_eq!((place, size), (Point::new(-1, -1), Size::new(600, 400)));
+        settings.keep_window("ReportPlanWin", Point::new(212, 184), size);
+        assert_eq!(
+            settings.get::<String>("ReportPlanWin").unwrap(),
+            "M0212018408120584"
+        );
+        settings.set("ReportPlanWin", "M0212");
+        assert!(settings.window("ReportPlanWin").is_none());
     }
 }

@@ -25,6 +25,7 @@ use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
+use crate::reports;
 use crate::tutorial;
 use crate::view::Layout;
 use crate::win::look::FACE;
@@ -171,10 +172,18 @@ impl MainWindow {
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
             TUTORIAL => return tutorial::open(world),
-            _ => {
-                self.show(command, world);
-                None
-            }
+            command => match reports::Kind::of_command(command) {
+                // The report that is open closes; the window hears that at its next tick.
+                Some(kind) if world.report == Some(kind) => {
+                    world.report = None;
+                    None
+                }
+                Some(kind) => reports::ReportWindow::new(world, kind).map(|w| Box::new(w) as _),
+                None => {
+                    self.show(command, world);
+                    None
+                }
+            },
         };
         window.map_or(Answer::Nothing, Answer::Open)
     }
@@ -210,7 +219,7 @@ impl MainWindow {
             PLAYER_COLORS => view.player_colors,
             FIRST_ZOOM..=3909 => id == zoom,
             FIRST_LAYOUT..=132 => id == layout,
-            _ => false,
+            _ => reports::Kind::of_command(id).is_some_and(|kind| world.report == Some(kind)),
         };
         fn mark(items: &mut [Item], on: &dyn Fn(u16) -> bool) {
             for item in items {
@@ -315,6 +324,12 @@ impl Window for MainWindow {
         }
         match input.event {
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
+            Event::Key(Key::F(3)) => {
+                let kind = world
+                    .report
+                    .map_or(reports::Kind::Planets, reports::Kind::next);
+                self.choose(kind.command(), world)
+            }
             Event::Key(Key::F(4)) => self.choose(0x7d, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {

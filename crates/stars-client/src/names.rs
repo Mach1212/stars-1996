@@ -166,7 +166,7 @@ impl Game {
                 let packet = packets.find(|p| p.id == number && of_owner(p.owner));
                 packet.map_or_else(String::new, |p| {
                     if p.warp == 0 {
-                        art.string(SALVAGE).trim_end().to_string()
+                        art.string(SALVAGE).to_string()
                     } else {
                         format!("{whose}Mineral Packet")
                     }

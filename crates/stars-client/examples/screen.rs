@@ -7,7 +7,8 @@
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
 //! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
+//! name), `orders:file.x` for the orders given so far, `set:Name=value` for a setting
 //! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
@@ -26,7 +27,7 @@ use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
 use stars_client::win::{Desk, Window};
-use stars_client::world::World;
+use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
 
 type Failure = Box<dyn std::error::Error>;
@@ -72,8 +73,10 @@ fn main() -> Result<(), Failure> {
         canvas: Canvas::new(1024),
     };
     player.desk.open(window, &player.world);
+    let folder = Path::new(out).parent().unwrap_or(Path::new("."));
     for step in steps {
         player.step(step)?;
+        player.keep_downloads(folder)?;
     }
     player.shot(out)
 }
@@ -190,6 +193,16 @@ impl Player {
             now: self.world.now,
         };
         self.desk.handle(&input, &mut self.world);
+    }
+
+    /// Writes the files the game offered beside the picture, under their own names.
+    fn keep_downloads(&mut self, folder: &Path) -> Result<(), Failure> {
+        for wish in std::mem::take(&mut self.world.wishes) {
+            if let Wish::Download { name, bytes, .. } = wish {
+                std::fs::write(folder.join(name), bytes)?;
+            }
+        }
+        Ok(())
     }
 
     fn shot(&mut self, path: &str) -> Result<(), Failure> {
