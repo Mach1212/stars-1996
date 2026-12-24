@@ -407,7 +407,7 @@ impl CommandPane {
                 });
             }
             Zone::Drop(drop) => return self.open_drop(drop, area, None, world),
-            Zone::List(list) => return self.press_list(list, area, input, world),
+            Zone::List(list) => self.press_list(list, area, input, world),
             Zone::Gauge(gauge) => {
                 self.held = Some(Held::Gauge { gauge, area });
                 self.state.dragged_from = self.gauge_range(gauge, world).map_or(0, |r| r.now);
@@ -562,6 +562,7 @@ impl CommandPane {
             }) => return self.click(zone, input.mods.shift, world),
             Some(Held::Gauge { gauge, .. }) => self.set_gauge(gauge, world),
             Some(Held::Scroll(list, area)) => self.scroll(list, area, input),
+            Some(Held::Items(List::Ships, _)) => return self.open_ship_note(world),
             _ => {}
         }
         Answer::Nothing

@@ -384,6 +384,9 @@ pub fn draw_list(canvas: &mut Canvas, area: Rect, items: &[Item], scroll: &Scrol
             } else if selected && look.focused {
                 let Color(r, g, b) = item.color;
                 focus_dots_whole(canvas, place, Color(!r, !g, !b));
+            } else if look.focused && look.selected.is_none() && index == 0 {
+                // With nothing chosen, the first item shows that the list has the keyboard.
+                focus_dots_whole(canvas, place, TEXT);
             }
         }
     });

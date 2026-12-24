@@ -325,6 +325,25 @@ years would burn, `%ld LY`, or `Infinite` when they would burn nothing
 width of `9999 LY`. Then Split, Split All and Merge across the foot,
 each `(width − 10) / 3` wide.
 
+The ship list is a list box of Windows, and `ShipCommandProc` answers its
+`LBN_SELCHANGE` with the note of the chosen design (`grPopupShdef`,
+`Popup(hwndFleetCompLB, 10, 10)`). On 2.60i that comes to this:
+
+* A press chooses the design under the pointer, and the choice follows
+  the pointer while the button is held. The note opens when the button is
+  let go, also after a press on the design that was chosen already.
+* The note hangs from the point ten pixels into the list, wherever the
+  pointer is, so in the usual arrangement of the tiles it lies in the top
+  left corner of the screen. It stays until a mouse button is let go the
+  next time, anywhere; that click does nothing else.
+* It tells the damage of the fleet's ships of the design in dark red, as
+  `Damage:` and `<ships>@<percent>%`: the hurt share of the ships, and
+  the stored damage over five, each at least one.
+* The list gives up the keyboard when the note opens. It keeps the
+  keyboard only after a press on its empty part while no design is
+  chosen: then dots surround the first design, and a key that chooses a
+  design opens its note as a press does.
+
 Reproduced: `App::fleet_composition_figures` and the dropdown in
 `fleet.rs::battle_plan_row`, recorded as `Battle Plan` with its entries
 by name.
