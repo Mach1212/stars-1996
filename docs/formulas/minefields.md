@@ -1,8 +1,7 @@
 # Minefields
 
 Status: **in progress** — laying, growth, traversal, damage, decay, sweeping
-and detonation are simulated. What is left is two special cases of laying,
-noted below.
+and detonation are simulated.
 
 A minefield is a circle in the galaxy and a `THING` in the file
 ([`thing.md`](../formats/thing.md), `ith = 0`). It stores a centre and a mine
@@ -47,8 +46,7 @@ is cancelled. What the others are told is in `waypoint-tasks.md`.
 **How many.** `CLayMinesFromLpfl` (`1080:2886`):
 
 ```
-mines = 10 × Σ over designs: ships × Σ over slots:
-            (slot is a mine layer of this kind ? count × part.ability : 0)
+mines = min(100,000,000, 10 × Σ over designs: ships × hull multiplier × Σ slot contributions)
 ```
 
 The ten is what turns the stored `ability` of 4 on a "Mine Dispenser 40" into
@@ -57,9 +55,13 @@ the item-index bounds the routine takes: items 0–3 are the Mine Dispensers
 (standard), 4–6 the Heavy Dispensers, 7–9 the Speed Traps. A fleet lays each
 kind it carries, into a separate field.
 
-Two cases in that routine are **not** modelled: one beam-slot item that also
-counts toward a standard field, and hulls 27 and 28, whose per-ship total is
-*replaced* rather than added to.
+Each matching dispenser contributes `count × ability`. The Multi Contained
+Munition (beam item 18) contributes `count × 4` to standard fields only.
+The Mini and Super Mine Layer hulls (27 and 28) double their own contributions;
+the multiplier is one for other hulls. In 2.60i three scouts with one munition
+each laid 120 standard mines, and three Super Mine Layers with two Heavy
+Dispenser 50s each laid 600 heavy mines. The cap applies per kind before
+movement halves the result or any other fleet sweeps it.
 
 **Where they go.** Of the player's own fields of that kind that **contain** the
 fleet, the nearest takes the mines, unless it already holds more than
@@ -138,7 +140,7 @@ Then, design by design (`10b0:5a19`–`10b0:5c60`):
 
 ```
 damage   = (damage a ship × ships + top-up) × engines on the hull
-absorbed = min(damage, shields a ship × ships)
+absorbed = min(damage / 2, shields a ship × ships)
 damage   = damage − absorbed
          + armour × damaged ships × damage‰ / 500     (what they carried)
 share    = damage / ships
@@ -164,8 +166,11 @@ detonation leaves no salvage. A fleet left with nothing is gone.
 **Detonation** (`ThingDecay`, `10b8:70c6`) runs the same routine with no roll
 over **every** fleet inside the field — the owner's own included, all but its
 ships on the Mini Mine Layer and Super Mine Layer hulls (`10b0:58f4`) — once
-a year however many fields go off (`det` bit 12), and a detonation that does
-no damage is not a hit at all (`10b0:5cf0`). It costs the field nothing extra
+a year however many fields go off (`det` bit 12). In 2.60i a fleet consisting
+only of immune layers escapes a damaging detonation (`22:3847`). A speed bump
+skips that test (`22:357a`): it causes no damage but still sends the hit
+notices. Every hit prevents repairs that year (`22:3eb1`), even when the
+fleet was stationary. A detonation costs the field nothing extra
 and grants no visibility.
 
 **Messages** (`10b0:6174` on): the fleet's owner gets `0xc5` (no damage),

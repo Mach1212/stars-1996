@@ -175,6 +175,7 @@ pub fn score_for(state: &GameState, player: usize) -> PlayerScore {
         return PlayerScore::default();
     };
     let owner = i16::try_from(player).unwrap_or(-1);
+    let designs = state.designs.get(player);
     let mut out = PlayerScore::default();
     let mut score: i64 = 0;
 
@@ -194,10 +195,11 @@ pub fn score_for(state: &GameState, player: usize) -> PlayerScore {
             out.starbases += 1;
         }
         out.resources += i32::from(
-            crate::resources::resources_at_planet(
+            crate::resources::resources_at_planet_with_starbase(
                 planet,
                 &record.race,
                 record.research.levels[0].into(),
+                designs.and_then(|d| crate::production::starbase_hull(planet, d)),
             )
             .unwrap_or(0),
         );
@@ -219,7 +221,6 @@ pub fn score_for(state: &GameState, player: usize) -> PlayerScore {
     }
 
     // Every design is classified once, then the ships are counted.
-    let designs = state.designs.get(player);
     let classes: Vec<Option<usize>> = (0..16)
         .map(|slot| {
             designs

@@ -622,10 +622,15 @@ pub fn generate_turn_with_orders(
 
     crate::score::update_standings(state, &report.scores, &report.victory, &report.winners);
 
-    // A design its owner could not build counts as a gift.
+    // Only ship plans can become gifts. 22:0be0 advances by 0x8d bytes
+    // until 0x8d0, stopping before the first starbase slot.
     for (player, designs) in state.players.iter().zip(&mut state.designs) {
         let who = crate::parts::Builder::player(player).in_tutorial(state.tutorial);
-        for design in designs.iter_mut().filter(|d| d.hull_id >= 0) {
+        for design in designs
+            .iter_mut()
+            .take(usize::from(crate::startup::FIRST_STARBASE_SLOT))
+            .filter(|d| d.hull_id >= 0)
+        {
             design.gift |= !design.can_be_built(&who);
         }
     }
@@ -1251,10 +1256,8 @@ pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnRe
 /// `flying` is where a fleet on its way was hit. One that was in a field when
 /// it went off leaves no salvage, and its owner hears of the field's center.
 ///
-/// A detonation that does nothing is not a hit (`10b0:5cf0`). A Space
-/// Demolition field owner's learning of the designs it hit (`10b0:6174`)
-/// is not modelled. The fleet, if emptied, is left for the movement pass
-/// to prune.
+/// A Space Demolition field owner learns the designs it hit. The fleet,
+/// if emptied, is left for the movement pass to prune.
 pub(crate) fn mine_hit(
     state: &mut GameState,
     index: usize,
@@ -1284,9 +1287,13 @@ pub(crate) fn mine_hit(
         travelled,
         detonation,
     );
-    if detonation && hit.damage == 0 {
+    // Speed bumps bypass the damage loop (22:357a) and its early return
+    // for an owner's immune mine layers (22:3847).
+    if detonation && field.kind != 2 && hit.damage == 0 {
         return None;
     }
+    // Every hit, moving or stationary, prevents repairs (22:3eb1).
+    state.fleets[index].marks.no_heal = true;
 
     // The dead ships' share of the cargo goes down with them.
     // It joins what lies there already, whosever that is.
@@ -1486,7 +1493,7 @@ pub(crate) fn mine_hit(
 /// takes it through `FTravelThroughMineFields` with no roll: the mines are
 /// going off whether or not the fleet was moving. A fleet is caught once a
 /// year however many fields go off under it (`det` bit 12), and a
-/// detonation that does no damage is not a hit.
+/// fleet of immune mine layers is spared.
 fn detonate_minefields(
     state: &mut GameState,
     rng: &mut Rng,

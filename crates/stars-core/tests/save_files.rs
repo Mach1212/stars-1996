@@ -36,6 +36,23 @@ fn a_game() -> stars_core::newgame::Created {
     generate(&config, &mut rng).expect("generates")
 }
 
+#[test]
+fn unavailable_weapons_mark_ships_as_gifts_but_not_starbases() {
+    let mut state = a_game().state;
+    for slot in [0, 16] {
+        let design = &mut state.designs[0][slot];
+        let weapon = design
+            .slots
+            .iter_mut()
+            .find(|s| s.category == stars_core::components::slot::BEAM)
+            .expect("armed probe or space station");
+        weapon.item = 23;
+    }
+    stars_core::generate_turn(&mut state, &mut Rng::randomize(12345));
+    assert!(state.designs[0][0].gift);
+    assert!(!state.designs[0][16].gift);
+}
+
 /// Every planet a state knows about, in id order.
 fn planets(state: &GameState) -> Vec<&Planet> {
     let mut all: Vec<&Planet> = state
