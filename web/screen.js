@@ -40,9 +40,12 @@ export class Screen {
   }
 
   show() {
-    const pixels = this.app.draw();
-    if (!pixels) return;
-    this.context.putImageData(new ImageData(pixels, this.canvas.width), 0, 0);
+    const changed = this.app.draw();
+    if (changed) {
+      const { top, pixels } = changed;
+      this.context.putImageData(new ImageData(pixels, this.canvas.width), 0, top);
+      changed.free();
+    }
     this.canvas.style.cursor = this.cursor(this.app.pointer());
   }
 

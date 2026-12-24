@@ -4,16 +4,28 @@
 //! pixels as there are: straight edges fall on whole ones, and slanted ones, curves and letters are
 //! smoothed.
 
+mod changes;
 mod font;
 mod image;
 mod path;
 mod widths;
 
+use std::hash::Hash;
+
+use ab_glyph_rasterizer::Rasterizer;
+
+use self::changes::Marks;
 pub use font::Font;
 pub use image::Image;
 pub use path::Path;
 
-use ab_glyph_rasterizer::Rasterizer;
+/// Colors that tell one way to recolor pictures from another.
+const PROBES: [Color; 4] = [
+    Color::BLACK,
+    Color::WHITE,
+    Color::LIGHT_GRAY,
+    Color(200, 100, 50),
+];
 
 /// The screen the original is played on.
 pub const SCREEN: Size = Size::new(1024, 768);
@@ -64,7 +76,7 @@ impl Size {
 }
 
 /// A rectangle without its right and bottom edges, like Windows' `RECT`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,
@@ -152,7 +164,7 @@ impl Rect {
 
 /// An 8 by 8 brush: a bit of a row, the highest leftmost, takes `on` where it is set and `off`, or what
 /// is there already, where it is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pattern {
     pub rows: [u8; 8],
     pub on: Color,
@@ -160,7 +172,7 @@ pub struct Pattern {
 }
 
 /// What a shape is filled with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Paint {
     Solid(Color),
     Pattern(Pattern),
@@ -188,6 +200,10 @@ pub struct Canvas {
     clip: Rect,
     fonts: font::Fonts,
     rasterizer: Rasterizer,
+    /// What the screen shows.
+    shown: Marks,
+    /// What is drawn, while it is only listed.
+    listed: Option<Marks>,
 }
 
 impl Canvas {
@@ -202,6 +218,8 @@ impl Canvas {
             clip: Rect::default(),
             fonts: font::Fonts::default(),
             rasterizer: Rasterizer::new(0, 0),
+            shown: Marks::default(),
+            listed: None,
         };
         canvas.resize(width);
         canvas
@@ -214,6 +232,32 @@ impl Canvas {
         self.size = Size::new(width, (SCREEN.height as f32 * self.scale).round() as i32);
         self.clip = Rect::at(0, 0, self.size.width, self.size.height);
         self.pixels = [0, 0, 0, 255].repeat((self.size.width * self.size.height) as usize);
+        self.shown = Marks::default();
+    }
+
+    /// Draws the screen anew, but only where it changes. Says where that was, in real pixels.
+    pub fn redraw(&mut self, mut draw: impl FnMut(&mut Self)) -> Option<Rect> {
+        self.listed = Some(Marks::default());
+        draw(self);
+        let listed = self.listed.take().unwrap_or_default();
+        let changed = self.shown.difference(&listed);
+        self.shown = listed;
+        let all = self.clip;
+        self.clip = changed?.intersect(all);
+        draw(self);
+        Some(std::mem::replace(&mut self.clip, all))
+    }
+
+    /// Lists something instead of drawing it, if that is what is done now.
+    fn lists(&mut self, what: impl Hash, area: Rect) -> bool {
+        let Some(listed) = &mut self.listed else {
+            return false;
+        };
+        let area = area.intersect(self.clip);
+        if !area.is_empty() {
+            listed.add(what, area);
+        }
+        true
     }
 
     /// The size in real pixels.
@@ -249,10 +293,11 @@ impl Canvas {
 
     pub fn fill(&mut self, area: Rect, paint: impl Into<Paint>) {
         let real = self.real(area).intersect(self.clip);
-        if real.is_empty() {
+        let paint = paint.into();
+        if real.is_empty() || self.lists(paint, real) {
             return;
         }
-        match paint.into() {
+        match paint {
             Paint::Solid(Color(r, g, b)) => {
                 for y in real.top..real.bottom {
                     let row = self.index(real.left, y)..self.index(real.right, y);
@@ -415,6 +460,11 @@ impl Canvas {
         if from.is_empty() || real.is_empty() {
             return;
         }
+        // The places count unclipped, because they stretch the picture.
+        let what = (image.id(), from, real, PROBES.map(&recolor));
+        if self.lists(what, real) {
+            return;
+        }
         let ratio = (
             from.width() as f32 / real.width() as f32,
             from.height() as f32 / real.height() as f32,
@@ -486,6 +536,10 @@ impl Canvas {
         if shown.is_empty() {
             return;
         }
+        if self.listed.is_some() {
+            self.lists((path, paint), bounds);
+            return;
+        }
         // What lies to the left still counts, because a row is filled from left to right.
         let area = Rect::new(shown.left, shown.top, shown.right, shown.bottom);
         let (width, height) = (area.width() as usize, area.height() as usize);
@@ -522,8 +576,16 @@ impl Canvas {
         let left = (x + self.origin.x) as f32 * self.scale;
         let base = ((y + self.origin.y + font.baseline()) as f32 * self.scale).round() as i32;
         let mut fonts = std::mem::take(&mut self.fonts);
+        let left_part = left.fract().to_bits();
         let glyph = fonts.glyph(font, letter, self.scale, left.fract());
         let (left, top) = (left.floor() as i32 + glyph.left, base + glyph.top);
+        if self.listed.is_some() {
+            let height = glyph.shares.len() / glyph.width.max(1);
+            let area = Rect::at(left, top, glyph.width as i32, height as i32);
+            self.fonts = fonts;
+            self.lists((letter, font, color, left_part), area);
+            return;
+        }
         for (row, shares) in glyph.shares.chunks_exact(glyph.width.max(1)).enumerate() {
             let y = top + row as i32;
             if y < self.clip.top || y >= self.clip.bottom {
@@ -537,5 +599,37 @@ impl Canvas {
             }
         }
         self.fonts = fonts;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(canvas: &mut Canvas, name: &str, at: i32) {
+        canvas.fill(
+            Rect::at(0, 0, SCREEN.width, SCREEN.height),
+            Color::LIGHT_GRAY,
+        );
+        canvas.fill_ellipse(Rect::at(100, 100, 300, 200), Color::RED);
+        canvas.text(150, 180, name, Font::System, Color::BLUE);
+        canvas.within(Rect::at(at, 220, 80, 40), |canvas| {
+            canvas.fill(Rect::at(-10, -10, 200, 200), Color::YELLOW);
+            canvas.line(Point::new(0, 0), Point::new(70, 35), Color::BLACK);
+        });
+    }
+
+    #[test]
+    fn drawing_only_what_changed_gives_the_same_picture() {
+        let mut parts = Canvas::new(1300);
+        for (name, at) in [("Rim", 200), ("Rim", 200), ("Rigel", 200), ("Rigel", 260)] {
+            let changed = parts.redraw(|canvas| scene(canvas, name, at));
+            let mut whole = Canvas::new(1300);
+            scene(&mut whole, name, at);
+            assert!(parts.pixels() == whole.pixels(), "{name} {at} {changed:?}");
+        }
+        assert_eq!(parts.redraw(|canvas| scene(canvas, "Rigel", 260)), None);
+        let small = parts.redraw(|canvas| scene(canvas, "Rigil", 260)).unwrap();
+        assert!(small.width() < 20 && small.height() < 30, "{small:?}");
     }
 }

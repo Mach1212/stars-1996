@@ -1,7 +1,7 @@
 name: Image
 
 # Publishes the server as ghcr.io/mach1212/stars-1996, for amd64 and arm64 under one name: for a tag
-# `v1.2.3` as `1.2.3`, and when it is run by hand as `edge`.
+# `v1.2.3` as `1.2.3` and `latest`, and when it is run by hand under its commit.
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/mach1212/stars-1996
-  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
 
 jobs:
   build:
@@ -58,3 +58,6 @@ jobs:
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           name="$IMAGE:${VERSION#v}"
           docker buildx imagetools create --tag "$name" "$name-x86_64" "$name-aarch64"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            docker buildx imagetools create --tag "$IMAGE:latest" "$name"
+          fi
