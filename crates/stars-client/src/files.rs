@@ -355,10 +355,9 @@ pub fn save_turn(world: &mut World, submit: bool) -> Result<(), String> {
         return Ok(());
     };
     let game = &mut session.game;
-    let orders = game.orders_file(submit).map_err(|e| e.to_string())?;
     let history = game.history_file().map_err(|e| e.to_string())?;
+    let orders = game.save_orders(submit).map_err(|e| e.to_string())?;
     let player = game.me + 1;
-    (game.changed, game.submitted) = (false, submit);
     world.files.write(&format!("{base}.x{player}"), orders);
     world.files.write(&format!("{base}.h{player}"), history);
     Ok(())

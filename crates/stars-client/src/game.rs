@@ -265,6 +265,24 @@ impl Game {
         self.log.push(order);
     }
 
+    /// Saves the orders: the `.x` file with them. Each time, the original adds what the player's new
+    /// planets build to the orders, as long as the host has something else.
+    ///
+    /// # Errors
+    /// When there are more than a file takes.
+    pub fn save_orders(&mut self, submitted: bool) -> Result<Vec<u8>> {
+        // The original leaves the computer's players what they build.
+        let human = self.player().control == stars_core::ai::Control::Human;
+        let wanted = self.default_queue.as_ref().filter(|_| human);
+        if let Some(queue) = wanted.filter(|queue| **queue != self.player().default_queue) {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+            self.log.push(record);
+        }
+        let file = self.orders_file(submitted)?;
+        (self.changed, self.submitted) = (false, submitted);
+        Ok(file)
+    }
+
     /// The `.x` file with the orders so far.
     ///
     /// # Errors
@@ -272,14 +290,6 @@ impl Game {
     pub fn orders_file(&self, submitted: bool) -> Result<Vec<u8>> {
         let mut log = OrderLog::new(0, [0; 11]);
         log.records.clone_from(&self.log);
-        // The original leaves the computer's players what they build.
-        let human = self.player().control == stars_core::ai::Control::Human;
-        let wanted = self.default_queue.as_ref().filter(|_| human);
-        let wanted = wanted.filter(|queue| **queue != self.player().default_queue);
-        if let Some(queue) = wanted {
-            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
-            log.records.push(record);
-        }
         let letters = self.letters.iter().map(LogRecord::player_message);
         log.records.extend(letters);
         let player = u8::try_from(self.me).unwrap_or(0);
@@ -481,6 +491,27 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
+    }
+
+    #[test]
+    fn every_save_says_anew_what_new_planets_build() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let queue = DefaultQueue {
+            no_research: true,
+            ..DefaultQueue::default()
+        };
+        game.default_queue = Some(queue.clone());
+        game.save_orders(false).unwrap();
+        let orders = game.save_orders(false).unwrap();
+        let kinds: Vec<_> = game.log.iter().map(|record| record.record_type).collect();
+        assert_eq!(kinds, [LogRecordType::PlayerZpq1; 2]);
+
+        let mut again = open(&folder, Some(&orders));
+        assert_eq!(again.player().default_queue, queue);
+        again.default_queue = Some(queue);
+        again.save_orders(false).unwrap();
+        assert_eq!(again.log, game.log, "the host has it now");
     }
 
     #[test]

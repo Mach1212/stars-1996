@@ -52,17 +52,14 @@ pub fn orders_to_send(world: &mut World, done: bool) -> Result<Option<Ask>, Stri
     let Origin::Server { game, year } = &session.origin else {
         return Ok(None);
     };
-    let orders = session
-        .game
-        .orders_file(done)
-        .map_err(|error| error.to_string())?;
+    let orders = session.game.save_orders(done);
+    let orders = orders.map_err(|error| error.to_string())?;
     let ask = Ask::SaveOrders {
         game: game.clone(),
         year: *year,
         orders: Bytes(orders),
         done,
     };
-    (session.game.changed, session.game.submitted) = (false, done);
     Ok(Some(ask))
 }
 
