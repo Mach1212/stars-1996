@@ -181,6 +181,11 @@ impl Window for PopupMenu {
         false
     }
 
+    /// One that the right button opened keeps the press that closes it, as in the original.
+    fn passes_press(&self) -> bool {
+        self.opened_by != Some(Button::Right)
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         self.menu.draw(canvas);
     }

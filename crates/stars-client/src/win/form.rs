@@ -1318,7 +1318,10 @@ impl List {
         if self.marked.is_some() || input.event == Event::Tick {
             return false;
         }
-        match self.item_at(input.at, area) {
+        // While the button is held the list follows the height of the pointer wherever that goes.
+        let last = area.bottom - 2;
+        let level = input.at.y.clamp((area.top + 1).min(last), last);
+        match self.item_at(Point::new(area.left + 1, level), area) {
             Some(index) => self.selected.replace(index) != Some(index),
             None => false,
         }

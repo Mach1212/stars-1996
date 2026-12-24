@@ -145,6 +145,11 @@ pub trait Window {
     /// window itself, unless it is a dialog, which gives it back to the control that had it.
     fn left(&mut self) {}
 
+    /// Whether a press that closes it is for what lies under the pointer too.
+    fn passes_press(&self) -> bool {
+        !self.activates()
+    }
+
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports. A dialog that keeps the player from what is below it
     /// never passes any on.
@@ -917,7 +922,9 @@ impl Desk {
                     Outcome::Open
                 }
                 (Some(menu), _) => menu.handle(input),
-                // The box in hand: a key lets go of it, and Enter or an arrow opens the menu again.
+                // The box in hand: Enter, Up or Down opens the menu, any other key lets go of it, but
+                // there is nothing to the left or the right to go to.
+                (None, Event::Key(Key::Left | Key::Right)) => Outcome::Open,
                 (None, Event::Key(key)) => {
                     if matches!(key, Key::Enter | Key::Down | Key::Up) {
                         let number = system.number;
@@ -968,6 +975,19 @@ impl Desk {
                 _ => {}
             }
         }
+        // A dialog has no menu bar, so these two keys take its system box in hand.
+        let dialog = &self.windows[at];
+        if matches!(input.event, Event::Key(Key::F(10) | Key::Alt))
+            && matches!(dialog.window.frame(), Frame::Dialog)
+            && dialog.window.is_modal()
+            && dialog.button(FrameButton::System).is_some()
+        {
+            self.system = Some(SystemMenu {
+                number: dialog.number,
+                menu: None,
+            });
+            return;
+        }
         let pointed = matches!(
             input.event,
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
@@ -1010,9 +1030,9 @@ impl Desk {
         }
         let open = &self.windows[at];
         let inside = open.inside();
-        let menu = pressed && !open.window.activates();
+        let passes = pressed && open.window.passes_press() || open.window.passes_keys(input);
+        let goes_on = open.window.is_modal() && passes;
         let count = self.windows.len();
-        let goes_on = open.window.is_modal() && (menu || open.window.passes_keys(input));
         let main_box = open.window.frame() == Frame::Main
             && open
                 .button(FrameButton::System)
@@ -1040,7 +1060,7 @@ impl Desk {
         } else if input.pressed() {
             self.press_frame(at, input, world);
         }
-        // A press closes a menu or a list only beside it, and is for what lies there too. So is a key
+        // A press closes a menu or a list only beside it, and can be for what lies there too. So is a key
         // that closed a list and that the list passes on.
         if goes_on && self.windows.len() < count {
             self.hand_on(input, world);
@@ -2131,6 +2151,36 @@ mod tests {
     }
 
     #[test]
+    fn the_press_that_closes_a_menu_is_for_the_window_below_unless_the_right_button_opened_it() {
+        use super::super::popup::PopupMenu;
+        // One "main" more is the press itself.
+        for (button, heard) in [
+            (Button::Left, "reply main main main"),
+            (Button::Right, "reply main main"),
+        ] {
+            let (mut desk, mut world, mut tell) = desk_with_sheet();
+            let line = Item::Command {
+                id: 1,
+                text: "Line".to_string(),
+                enabled: true,
+                checked: false,
+            };
+            let Answer::Open(menu) = PopupMenu::at_rest(vec![line], Point::new(100, 100), button)
+            else {
+                panic!("a menu opens");
+            };
+            desk.open(menu, &world);
+            let said = tell(
+                &mut desk,
+                &mut world,
+                Event::Press(Button::Left),
+                Point::new(5, 300),
+            );
+            assert_eq!((desk.len(), said.as_str()), (1, heard), "{button:?}");
+        }
+    }
+
+    #[test]
     fn the_box_of_a_dialog_opens_its_menu_whose_close_closes_it() {
         let (mut desk, mut world, _) = desk_with("dialog", true);
         let open = &desk.windows[1];
@@ -2150,6 +2200,12 @@ mod tests {
         let in_hand = desk.system.as_ref().expect("Escape leaves the box in hand");
         assert!(in_hand.menu.is_none(), "with the menu put away");
         assert_eq!(desk.len(), 2);
+        desk.handle(&input(Event::Key(Key::Escape), middle), &mut world);
+        assert!(desk.system.is_none(), "another key lets go of the box");
+        for key in [Key::F(10), Key::Right, Key::Left] {
+            desk.handle(&input(Event::Key(key), middle), &mut world);
+            assert!(desk.system.is_some(), "{key:?} leaves the box in hand");
+        }
         desk.handle(&input(Event::Key(Key::Enter), middle), &mut world);
         assert!(
             desk.system.as_ref().is_some_and(|s| s.menu.is_some()),

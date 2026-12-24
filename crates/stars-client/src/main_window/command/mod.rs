@@ -513,6 +513,11 @@ impl CommandPane {
         )
     }
 
+    /// Whether the keyboard is in a field that takes letters.
+    pub fn is_writing(&self) -> bool {
+        self.focus == Some(Focus::Quantity)
+    }
+
     /// Whether a list of the pane went away for the press that is being handled.
     pub fn takes_lost_list(&mut self) -> Option<Drop> {
         self.lost_list.take()

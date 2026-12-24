@@ -289,12 +289,15 @@ impl MainWindow {
         let percent = self.toolbar.lost_list(on_bar.at).then_some(Lost::Percent);
         let answer = self.tell(part, input, world);
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
+        let tile = self.command.takes_lost_list().map(Lost::Tile);
+        if pressed {
+            self.list_stays = None;
+        }
         if pressed && self.pane(part).took_keyboard() {
             for other in Part::ALL.into_iter().filter(|other| *other != part) {
                 self.pane(other).blur();
             }
-        } else if pressed {
-            let tile = self.command.takes_lost_list().map(Lost::Tile);
+        } else if pressed && matches!(answer, Answer::Nothing) {
             self.list_stays = percent.or(tile);
         }
         let released = matches!(input.event, Event::Release(_));
@@ -320,7 +323,13 @@ impl MainWindow {
             .into_iter()
             .find(|part| self.pane(*part).has_keyboard());
         if let (true, Some(part)) = (typing, writer) {
-            return self.tell(part, input, world);
+            let answer = self.tell(part, input, world);
+            // The map reads its letters from the lists of the tiles too, but not from a field.
+            let for_map = matches!(input.event, Event::Text('+' | '-' | 'v' | 'V'));
+            if for_map && part == Part::Command && !self.command.is_writing() {
+                return self.tell(Part::Map, input, world);
+            }
+            return answer;
         }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);

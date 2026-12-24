@@ -359,6 +359,8 @@ included, while the production queue is up — `MessageBeep` and nothing else
   a fleet's row works while the production queue is up, and its Fuel and Cargo open
   the transfer dialog **over** the queue; a planet's row works while cargo is moved,
   and its Production opens the queue over that.
+* A press on the black line around a list in a tile leaves the report in use in 2.60i. Here it
+  goes to the main window, as one on the list does.
 * A report in use beside a dialog hears no keys: Escape and F3 leave it open.
 * With no dialog open, a report in use still leaves the main window its accelerators
   and the keys `FHandleKey` and `FHandleChar` read before any window does: the function
