@@ -10,7 +10,7 @@ use stars_formats::{FormatError, StarsFile, Universe};
 /// State shared by all computer players in one orders pass.
 pub struct OrderRun {
     rng: Rng,
-    fleet_heaps: usize,
+    fleet_heaps: FleetHeaps,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
@@ -59,7 +59,10 @@ impl OrderRun {
     pub fn with_host_fleets(seed: u32, fleets: usize) -> Self {
         Self {
             rng: Rng::randomize(seed),
-            fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
+            fleet_heaps: FleetHeaps {
+                pages: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
+                first: 0x548,
+            },
             memory_frame: Vec::new(),
             factory_frame: None,
             fitting_header: 0,
@@ -71,6 +74,25 @@ impl OrderRun {
             cyber_yearly: Vec::new(),
         }
     }
+
+    /// Start from the host layout before opening each player's own files.
+    #[must_use]
+    pub fn with_host(seed: u32, host: &GameState) -> Self {
+        let mut run = Self::with_host_fleets(seed, host.fleets.len());
+        // 14:1112 allocates 16 designs of 141 bytes per seat. Seven
+        // tables fit in the 17,472-byte design page. A production queue
+        // (14:106f) needs a separate page before the fleet pages.
+        let design_pages = host.players.len().div_ceil(7);
+        let queue_page = usize::from(host.planets.iter().any(|p| !p.queue.is_empty()));
+        run.fleet_heaps.first = 0x528 + 8 * u16::try_from(design_pages + queue_page).unwrap_or(0);
+        run
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FleetHeaps {
+    pages: usize,
+    first: u16,
 }
 
 // 14:1296 allocates each fleet in a 62 KiB heap, with a 16-byte heap
@@ -113,15 +135,15 @@ pub(super) fn fleet_offset(index: usize) -> u16 {
     u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).expect("fleet fits a 62 KiB heap")
 }
 
-fn fleet_pointer(heaps: usize, index: usize) -> Option<(u16, u16)> {
-    let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
-    let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
+fn fleet_pointer(heaps: FleetHeaps, index: usize) -> Option<(u16, u16)> {
+    let page = heaps.pages.checked_sub(1 + index / FLEETS_PER_HEAP)?;
+    let selector = heaps.first.checked_add(8 * u16::try_from(page).ok()?)?;
     Some((fleet_offset(index), selector))
 }
 
 /// A return leg writes the task but not its ten data bytes. They overlap
 /// the previous fleet lookup's saved pointer, caller frame and DI (7:1542).
-fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
+fn return_data(heaps: FleetHeaps, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
     let (fleet, selector) = fleet_pointer(heaps, index)?;
     let words = [
         fleet,
@@ -140,7 +162,7 @@ fn cyber_payloads(
     before: &GameState,
     state: &mut GameState,
     sightings: &[i16],
-    heaps: usize,
+    heaps: FleetHeaps,
     report: &super::turindrone::Report,
 ) {
     let pointer = |word| {
@@ -1047,7 +1069,7 @@ impl PlayerFiles<'_> {
         heap: &mut Vec<u8>,
         seats: usize,
         planets: usize,
-        fleet_heaps: usize,
+        fleet_heaps: FleetHeaps,
         planet_work: &[[u8; 16]],
     ) -> usize {
         fn block(heap: &mut Vec<u8>, end: &mut usize, size: usize) -> usize {
