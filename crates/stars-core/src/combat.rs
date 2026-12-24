@@ -183,6 +183,15 @@ fn plan_of(state: &GameState, owner: usize, plan: u8) -> Option<&stars_formats::
 /// spectators, and so is the owner of a planet with no starbase.
 #[must_use]
 pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) -> Option<Encounter> {
+    participants(state, fleets, planet, 1)
+}
+
+fn participants(
+    state: &GameState,
+    fleets: &[usize],
+    planet: Option<usize>,
+    station_row: usize,
+) -> Option<Encounter> {
     let count = state.players.len().min(16);
     let mut attack = [0u16; 16];
     let mut present = 0u16;
@@ -202,7 +211,16 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
                 });
                 if let Some(plan) = state.players[owner].battle_plans.first() {
                     if has_teeth(design) && plan.attack_who != attack_who::NOBODY {
-                        attack[owner] |= attack_mask(state, owner, plan.attack_who);
+                        // For everyone or a named player the original uses
+                        // the stale loop index, not the owner (30:1c16, 1bb3).
+                        let row = if plan.attack_who >= attack_who::EVERYONE {
+                            station_row
+                        } else {
+                            owner
+                        };
+                        if let Some(mask) = attack.get_mut(row) {
+                            *mask |= attack_mask(state, owner, plan.attack_who);
+                        }
                     }
                 }
             } else {
@@ -968,6 +986,7 @@ fn fight(
     board: &mut Board,
     battle_id: u16,
     rng: &mut Rng,
+    station_row: &mut usize,
 ) -> (BattleRecord, std::collections::BTreeSet<(i16, u8)>) {
     let mut hurt = std::collections::BTreeSet::new();
     let tokens_at_start: Vec<BattleToken> = board
@@ -1060,7 +1079,10 @@ fn fight(
         }
 
         // Fire.
-        for volley in battle::fire_round(&mut board.tokens, rng) {
+        let (volleys, stop) = battle::fire_round_with_stop(&mut board.tokens, rng);
+        // This counter (30:5f03) shares the next CplrBattle's slot.
+        *station_row = stop.unwrap_or(usize::MAX);
+        for volley in volleys {
             for hit in volley.hits.iter().filter(|hit| hit.reached_armour) {
                 let player = i16::from(board.tokens[hit.target].player);
                 hurt.insert((player, board.origins[hit.target].design));
@@ -1683,6 +1705,7 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         })
         .collect();
 
+    let mut station_row = 1;
     for (position, keys) in places {
         let fleets: Vec<usize> = keys
             .iter()
@@ -1709,7 +1732,7 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         if owners.len() < 2 {
             continue;
         }
-        let Some(encounter) = who_fights(state, &fleets, planet) else {
+        let Some(encounter) = participants(state, &fleets, planet, station_row) else {
             continue;
         };
         // CplrBattle sets both marks (30:20b6). DoBattles clears the
@@ -1726,7 +1749,14 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
             continue;
         }
         let forces = Forces::gather(state, &encounter);
-        let (record, hurt) = fight(state, &encounter, &mut board, battle_id, rng);
+        let (record, hurt) = fight(
+            state,
+            &encounter,
+            &mut board,
+            battle_id,
+            rng,
+            &mut station_row,
+        );
         let mut outcome = Outcome {
             record,
             losses: Vec::new(),

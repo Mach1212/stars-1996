@@ -195,6 +195,31 @@ fn a_fleet_left_off_the_board_is_skipped_but_has_not_bombed() {
         .any(|m| m.id == stars_core::message::id::NO_ROOM_IN_BATTLE));
 }
 
+#[test]
+fn a_station_can_count_an_absent_side_without_a_token_for_it() {
+    let mut state = tutorial_world();
+    let fleet = armed_fleet(&state, 0);
+    let visitor = state.players.len();
+    state.players.push(state.players[0].clone());
+    state.designs.push(state.designs[0].clone());
+    state.fleets[fleet].owner = visitor as i16;
+    let planet = state
+        .planets
+        .iter()
+        .position(|p| p.owner == Some(0) && p.starbase)
+        .unwrap();
+    let slot = state.planets[planet].starbase_design.unwrap();
+    let design = usize::from(state.fleets[fleet].stacks[0].design);
+    state.designs[0][16 + usize::from(slot)] = state.designs[0][design].clone();
+    state.players[0].battle_plans[0].attack_who = combat::attack_who::EVERYONE;
+    state.players[visitor].battle_plans[0].attack_who = combat::attack_who::EVERYONE;
+    state.fleets[fleet].battle_plan = 0;
+
+    let fight = combat::who_fights(&state, &[fleet], Some(planet)).unwrap();
+    assert_eq!(fight.present, 1 | (1 << visitor));
+    assert_eq!(fight.players, 3);
+}
+
 /// A starbase stands on the board of a battle over its planet even when its
 /// owner is a friend of both sides, unless they have a fleet there: then they
 /// are asked, and keep out of it with everything.

@@ -815,6 +815,15 @@ fleets: each joins on a friend's side, with the friend's targets, unless one of
 those is itself a friend, and is a spectator otherwise. The owner of a planet
 without a starbase is one too (`grfSeen`).
 
+An armed station's first plan has a bug in 2.60i. Enemies and neutrals
+use the owner's attack row, but "everyone" and a named player use a loop
+index not yet set (`30:1c16`, `30:1bb3`). The first fight reads row 1.
+After a fight this is the firing scan's counter (`30:5f03`, `30:5f38`–
+`5f8e`), including a destroyed token whose initiative comes up next.
+The extra side can count towards starting positions without appearing in
+the mask: the constructed fight of players 11 and 12 had three sides,
+mask `0x1800`. Two stations in successive fights need not use the same row.
+
 A starbase whose owner fights nobody and has no fleet there is never asked. It
 stands on the board all the same, though it does not count as a player
 (`30:1e56`–`1f2d` in 2.60i). Its square is the one after those of the players who
