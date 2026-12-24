@@ -37,7 +37,9 @@ pct      = pow(1 - dDmgCol / 1000.0, cDefenses);
 pctSmart = pow(1 - dDmgCol / 2000.0, cDefenses);
 ```
 
-`dDmgCol` is the coverage rating of the best defence the **owner** can build —
+`dDmgCol` is the coverage rating of the best defence the **owner** can build
+(`FGetBestDefensePart`: the last of the five that the race may have and has
+the levels for, so a War Monger's is never better than the Missile Battery) —
 SDI 10, Missile Battery 20, Laser Battery 24, Planetary Shield 30, Neutron
 Shield 38. Each defence multiplies the survival, so coverage approaches but
 never reaches complete. **Smart bombs are stopped at half the rate**, which is

@@ -314,7 +314,8 @@ While the left button is held on a part of the pane, a note tells more about
 it, and the pointer is the arrow with a question mark over those parts: the
 lines above a planet's bars, the owner's name there, each environment row and
 each mineral row; a fleet's picture and ship count and its owner's emblem; the
-emblem of a space object's owner. The mark of a planet's starbase tells of its
+emblem of a space object's owner; the picture of a minefield, which tells of
+the mine layer that lays its kind. The mark of a planet's starbase tells of its
 design, and the right button on a fleet's picture or count of its designs.
 Over the arrow of the title bar the pointer is the hand.
 

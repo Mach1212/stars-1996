@@ -101,15 +101,15 @@ dropdown with its nibble encoding, the remaining cost and the `Maxed Out` and
 `Never` cases, the year estimate with Generalized Research's halving, the four
 allocation figures including the projection with its two rules, the benefits
 list ordered and coloured by distance with the component pop-up a press on a
-line raises (`technology-browser.md`, *The hover help is this panel*), and
+line raises (`technology-browser.md`, *The note about a part*), and
 the trait notes. Nothing is committed until Done, and Done writes nothing
 when nothing changed. The Help button is `WINHELP(HELP_CONTEXT, 0x42e)`
 (`10d8:088f`), the Research Dialog page of the guide (`help.md`).
 
 ## What is not
 
-* **The Technology Browser** (F2), which is `BrowserDlg` (`research.c`) and a
-  screen of its own rather than part of this dialog.
+* **The Technology Browser** (F2) is not part of this dialog: it is `BrowserDlg`
+  (`research.c`) and a window of its own, see `technology-browser.md`.
 * The two **spin buttons** are a slider here, which is the same control with
   its whole range on show.
 * The dialog's exact pixel geometry, which the original computes from the
