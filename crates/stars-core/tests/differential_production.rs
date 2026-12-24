@@ -669,10 +669,11 @@ fn the_inventory_offers_what_the_planet_can_build() {
     // can run.
     let alchemy = rows.iter().find(|r| r.item == item::ALCHEMY).unwrap();
     assert_eq!(alchemy.count, UNLIMITED);
-    // A grown planet can hold more factories than the ten-bit count field
-    // will express, so this one reads as unlimited; a small colony does not.
+    // A grown planet has room for more factories than a queue entry holds;
+    // `InitProduction` offers that many and no more, so they never read as
+    // unlimited.
     let factories = rows.iter().find(|r| r.item == item::FACTORY).unwrap();
-    assert_eq!(factories.count, UNLIMITED);
+    assert_eq!(factories.count, 1020);
     // The cap is the planet's own maximum, so it only bites once most of the
     // room is used up.
     let cap = i32::from(stars_core::resources::max_factories(&planet, &race));
@@ -1240,14 +1241,18 @@ fn the_research_dialog_reports_what_it_should() {
             part.name
         );
     }
-    // The list does not depend on which field is selected, surprising as that
-    // is: `TechStatus` only consults the current field to choose between its
-    // "near" answer and the general one, and for a component one level short
-    // those are the same number. The original sets the field before asking
-    // anyway; this checks that doing so changes nothing.
+    // The list is the selected field's own: `TechStatus` counts down only the
+    // field in hand, so a part that waits for another field is not on it. The
+    // original's dialog lists other parts for every field chosen.
     let mut studying_weapons = who;
     studying_weapons.researching = 1;
-    assert_eq!(benefits, expected_benefits(&studying_weapons));
+    let weapons = expected_benefits(&studying_weapons);
+    assert!(!weapons.is_empty());
+    for benefit in &weapons {
+        let part = stars_core::parts::part(benefit.category, benefit.item).expect("a part");
+        let short = (0..6).filter(|f| i16::from(part.tech[*f]) > i16::from(who.levels[*f]));
+        assert_eq!(short.collect::<Vec<_>>(), [1], "{}", part.name);
+    }
 
     // The projected budget: a planet with an empty queue gives everything.
     let mut planet = Planet::unowned(1);

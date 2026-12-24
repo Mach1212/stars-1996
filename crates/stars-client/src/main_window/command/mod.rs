@@ -25,7 +25,9 @@ use stars_formats::{XferAction, CARGO_ORDER};
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
+use crate::art::pointer;
 use crate::dialogs::merge::MergeDialog;
+use crate::dialogs::production::ProductionDialog;
 use crate::dialogs::split::SplitDialog;
 use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
@@ -38,10 +40,6 @@ use crate::world::World;
 /// The names the arrangement of the tiles is remembered under.
 const PLANET_TILES: &str = "PlanetTiles";
 const SHIP_TILES: &str = "ShipTiles";
-/// The pointers of the original over what explains itself and over what can be set: its cursors
-/// 264 and 265.
-const HELP_ARROW: &str = "arrow-help";
-const HAND: &str = "hand";
 
 /// What the mouse holds from a press until it is let go.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,8 +102,9 @@ pub struct CommandPane {
 }
 
 /// The dialogs of other parts of the client that the tiles lead to.
-pub fn open_production(_world: &mut World, _planet: i16) -> Answer {
-    Answer::Nothing
+pub fn open_production(world: &mut World, planet: i16) -> Answer {
+    let dialog = ProductionDialog::new(world, planet);
+    dialog.map_or(Answer::Nothing, |dialog| Answer::Open(Box::new(dialog)))
 }
 
 fn open<W: Window + 'static>(window: Option<W>) -> Answer {
@@ -600,8 +599,8 @@ impl Pane for CommandPane {
         let mut zones = self.zones(world).into_iter();
         let (_, zone) = zones.find(|(area, _)| area.contains(at))?;
         match zone {
-            Zone::Info(_) => Some(HELP_ARROW),
-            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(HAND),
+            Zone::Info(_) => Some(pointer::HELP),
+            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(pointer::HAND),
             _ => None,
         }
     }
