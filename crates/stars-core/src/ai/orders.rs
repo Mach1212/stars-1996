@@ -1003,11 +1003,19 @@ impl PlayerFiles<'_> {
         const NOON_MS: u32 = 12 * 60 * 60 * 1000;
         let salt =
             rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
+        let info = self.universe.game()?;
+        let base = self.history_offset(
+            &mut run.memory_frame,
+            info.players.unsigned_abs() as usize,
+            info.planets.unsigned_abs() as usize,
+            run.fleet_heaps,
+        );
         let bytes = self.remember(
             &state.players[player],
             number,
             &vacated,
             &mut run.memory_frame,
+            base,
         );
         let fleets = u16::try_from(
             state
@@ -1027,17 +1035,97 @@ impl PlayerFiles<'_> {
         ))
     }
 
+    /// Offsets within the player's reusable miscellaneous heap. The score
+    /// arrays and fleet-pointer table can occupy the next player's unused
+    /// history rows (14:1284, 14:1476, 14:14bb). Blocks have a two-byte
+    /// size word; freeing one sets its low bit without erasing the payload.
+    fn history_offset(
+        &self,
+        heap: &mut Vec<u8>,
+        seats: usize,
+        planets: usize,
+        fleet_heaps: usize,
+    ) -> usize {
+        fn block(heap: &mut Vec<u8>, end: &mut usize, size: usize) -> usize {
+            let start = *end + 2;
+            *end = start + size.next_multiple_of(2);
+            heap.resize(heap.len().max(*end), 0);
+            heap[start - 2..start]
+                .copy_from_slice(&(u16::try_from(size).unwrap_or(u16::MAX) | 1).to_le_bytes());
+            start
+        }
+        let mut end = 0;
+        let mut seen = [false; 32];
+        let mut memory = None;
+        if let Some(old) = self.history {
+            for b in old.segment_blocks(old.latest_segment()) {
+                if b.type_id == 45 {
+                    if let Some(row) = stars_formats::ScoreRecord::decode(&b.data) {
+                        let seen = &mut seen[usize::from(row.player_id)];
+                        if !*seen {
+                            block(heap, &mut end, 101 * 24);
+                            *seen = true;
+                        }
+                    }
+                } else if b.type_id == 41 && memory.is_none() {
+                    memory = Some(block(heap, &mut end, 8096));
+                }
+            }
+        }
+        let blocks = self.turn.segment_blocks(self.turn.latest_segment());
+        let fleets = blocks
+            .iter()
+            .filter(|b| matches!(b.type_id, 16 | 17))
+            .count();
+        let pointers = block(heap, &mut end, 4 * fleets.max(1));
+        for i in 0..fleets {
+            if let Some((off, seg)) = fleet_pointer(fleet_heaps, i) {
+                let dest = pointers + 4 * i;
+                heap[dest..dest + 2].copy_from_slice(&off.to_le_bytes());
+                heap[dest + 2..dest + 4].copy_from_slice(&seg.to_le_bytes());
+            }
+        }
+        let scores = block(heap, &mut end, 24 * seats);
+        heap[scores..end].fill(0);
+        for b in blocks.iter().filter(|b| b.type_id == 45) {
+            if let Some(row) = stars_formats::ScoreRecord::decode(&b.data) {
+                let p = usize::from(row.player_id);
+                if p < seats {
+                    let at = scores + 24 * p;
+                    heap[at..at + 24].copy_from_slice(&b.data[..24]);
+                    if !seen[p] {
+                        block(heap, &mut end, 101 * 24);
+                        seen[p] = true;
+                    }
+                }
+            }
+        }
+        block(heap, &mut end, 16 * planets);
+        block(heap, &mut end, 4 * planets);
+        memory.unwrap_or_else(|| block(heap, &mut end, 8192))
+    }
+
     fn remember(
         &self,
         me: &crate::Player,
         number: u8,
         vacated: &[(usize, usize, u16)],
         frame: &mut Vec<u8>,
+        base: usize,
     ) -> Vec<u8> {
         let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
         // 17:0084 reuses the buffer. Only the loaded prefix is overwritten;
         // unused slots in a newly added base can retain older fleet words.
-        frame.resize(frame.len().max(bytes.len()), 0);
+        frame.resize(
+            frame.len().max(
+                base + bytes
+                    .len()
+                    .max(4 + 64 * 20)
+                    .max(2 + me.cyber_words.len() * 2),
+            ),
+            0,
+        );
+        let frame = &mut frame[base..];
         frame[..bytes.len()].copy_from_slice(&bytes);
         match self.control {
             Control::Human
@@ -1058,7 +1146,6 @@ impl PlayerFiles<'_> {
                 }
                 let count = me.starbase_history.len().min(64);
                 let len = 4 + 20 * count;
-                frame.resize(frame.len().max(len), 0);
                 // 18:2ff7 moves all five dwords of each retained base
                 // row, including unused hauler slots, over the lost bases.
                 if let Some(old) = bytes.get(4..) {
@@ -1098,7 +1185,6 @@ impl PlayerFiles<'_> {
         }
         let size = u16::try_from(bytes.len()).unwrap_or_default();
         bytes[..2].copy_from_slice(&size.to_le_bytes());
-        frame.resize(frame.len().max(bytes.len()), 0);
         frame[..bytes.len()].copy_from_slice(&bytes);
         bytes
     }
