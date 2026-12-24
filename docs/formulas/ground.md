@@ -229,13 +229,7 @@ A thin first landing is worth proportionally less — a colony below ten (a
 thousand colonists) scales the windfall by its size — so dropping a token
 colonist load to grab an artifact is deliberately unrewarding.
 
-Two gates sit around it, and the caller applies them: the planet must carry the
-artifact, and bit 7 of the game options word must be clear. That bit is the
-option that switches artifacts off. The artifact is bit 12 of the planet's flags word,
-`Planet::artifact` in the engine.
-
-### Not verified
-
-As with the salvage, nothing in the fixtures exercises it: a research credit is
-indistinguishable in a save from research the player paid for, and no fixture
-records a planet with an artifact being settled.
+Settlement clears the planet's artifact **before** testing bit 7 of the
+game options (`23:2829`–`2833` in 2.60i). Even with random events off the
+artifact is gone; only the two draws and the reward are suppressed. The
+[constructed turns](rule-audit.md) compare both settings with small colonies.
