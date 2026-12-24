@@ -1460,7 +1460,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             index,
             &race,
             &mut bound,
-            &report.planet_order,
+            &mut report,
             &mut weight_word,
         ) {
             report.hauling.push((fleet_id, to));
@@ -1661,7 +1661,7 @@ fn target_mac_freighter(
     index: usize,
     race: &crate::race::Race,
     bound: &mut [bool],
-    order: &[i16],
+    report: &mut Report,
     weight_word: &mut i32,
 ) -> Option<i16> {
     use stars_formats::{ItemAction, TransportTask, XferAction};
@@ -1672,7 +1672,8 @@ fn target_mac_freighter(
     // All three searches walk the shuffled list (20:2429, 2681, 28cc).
     // The first candidate wins a tie.
     let owned = || {
-        order
+        report
+            .planet_order
             .iter()
             .filter_map(|id| state.planets.get(usize::from(id.unsigned_abs())))
             .filter(|p| p.owner == Some(me))
@@ -1821,6 +1822,18 @@ fn target_mac_freighter(
                 .max(0);
             state.planets[p].surface_min[what] -= take;
             state.fleets[index].cargo.minerals[what] += take;
+            if take > 0 {
+                // 20:2558 logs the pickup before the unloading waypoint.
+                report.transfers.push(stars_formats::CargoTransfer {
+                    id1: fleet.word(),
+                    id2: state.planets[p].id.unsigned_abs(),
+                    grobj1: grobj::FLEET,
+                    grobj2: grobj::PLANET,
+                    items_mask: 1 << what,
+                    quantities: vec![take],
+                    quantity_bytes: Vec::new(),
+                });
+            }
         }
     }
     let at = state
