@@ -28,25 +28,25 @@ const RELATIONS: [Color; 3] = [Color::BLUE, Color::YELLOW, Color::RED];
 const DETONATING: Color = Color(255, 0, 255);
 /// The selected minefield, and the mystery traders.
 const CYAN: Color = Color(0, 255, 255);
-/// The colors the players have in the score sheet's history, and here where names and counts take
-/// their owners' colors.
-pub const PLAYERS: [Color; 16] = [
-    Color(240, 240, 63),
+/// The colors names and counts take from their owners. The original asks for sixteen different ones,
+/// and its screen of 256 colors shows the nearest solid ones, so that some players share theirs.
+const PLAYERS: [Color; 16] = [
+    Color::YELLOW,
     Color::RED,
     Color::GREEN,
     Color::BLUE,
     Color::YELLOW,
     Color(255, 0, 255),
-    Color(0, 255, 255),
+    CYAN,
     Color::DARK_RED,
     Color::DARK_GREEN,
     Color::DARK_BLUE,
-    Color(127, 127, 127),
-    Color(57, 200, 103),
-    Color(255, 127, 35),
-    Color(35, 127, 255),
+    Color::GRAY,
+    Color(0, 127, 127),
+    Color::RED,
+    Color::BLUE,
     Color::DARK_YELLOW,
-    Color(96, 96, 96),
+    Color::GRAY,
 ];
 const MINERALS: [Color; 3] = [Color::BLUE, Color::DARK_GREEN, Color::YELLOW];
 /// The bars of minerals beside a planet at full size and below it: how far left and up they start, how
