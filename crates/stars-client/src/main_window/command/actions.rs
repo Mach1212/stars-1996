@@ -8,7 +8,7 @@ use stars_core::Planet;
 use stars_formats::{task as tasks, TransportTask, XferAction};
 
 use super::controls::{
-    chosen, drop_rows, key_choice, list_bar, list_item_at, moved_by, Item, ListLook, Style,
+    drop_rows, key_choice, list_bar, list_item_at, moved_by, Chose, Item, ListLook, Style,
 };
 use super::orbit::Other;
 use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
@@ -22,7 +22,7 @@ use crate::dialogs::split::split_all;
 use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
-use crate::input::{Input, Key, Mods};
+use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -768,6 +768,58 @@ impl CommandPane {
         MessageBox::answer(world.text(AMOUNT_LIMITS), Buttons::Ok)
     }
 
+    /// What follows from what an open list told as it closed.
+    fn list_told(&mut self, drop: Drop, chose: Chose, world: &mut World) -> Answer {
+        self.focus = Some(Focus::Drop(drop));
+        let (item, again) = match chose {
+            Chose::Item(item) => (item, None),
+            // The list of what a task needs is filled anew, which brings the choice to its top.
+            Chose::Kept(item, _) if drop == Drop::Second => (item, i32::try_from(item).ok()),
+            Chose::Kept(item, top) => (item, Some(top)),
+            Chose::Beside(screen, button) => return self.press_beside(drop, screen, button, world),
+        };
+        let answer = self.choose(drop, item, world);
+        // A key chose: the list stays open, unless the choice opened something itself.
+        let field = again.and_then(|_| self.drop_area(drop, world));
+        match (answer, field) {
+            (Answer::Nothing, Some(field)) => {
+                self.focus = None;
+                self.open_drop(drop, field, again, world)
+            }
+            (answer, _) => answer,
+        }
+    }
+
+    /// A press beside an open list closes it and goes on to what it hits in the pane. A press
+    /// on the list's own field does no more than close it.
+    fn press_beside(
+        &mut self,
+        drop: Drop,
+        screen: Point,
+        button: MouseButton,
+        world: &mut World,
+    ) -> Answer {
+        let at = Point::new(screen.x - self.corner.x, screen.y - self.corner.y);
+        let inside = Rect::at(0, 0, self.size.width, self.size.height).contains(at);
+        let own = self
+            .drop_area(drop, world)
+            .is_some_and(|field| field.contains(at));
+        if own || !inside {
+            return Answer::Nothing;
+        }
+        let input = Input {
+            event: Event::Press(button),
+            at,
+            screen,
+            mods: Mods::default(),
+            now: world.now,
+        };
+        match button {
+            MouseButton::Left => self.press(&input, world),
+            MouseButton::Right => self.menu(&input, world),
+        }
+    }
+
     /// What choosing an item of a list that drops down does.
     fn choose(&mut self, drop: Drop, item: usize, world: &mut World) -> Answer {
         if drop == Drop::Others {
@@ -876,23 +928,7 @@ impl CommandPane {
         let (game, view) = (&mut session.game, &session.view);
         match (asked, reply, view.command) {
             (Some(Asked::Drop(drop)), Reply::Number(number), _) => {
-                self.focus = Some(Focus::Drop(drop));
-                let (item, again) = chosen(number);
-                let answer = self.choose(drop, item, world);
-                // A key chose: the list stays open, unless the choice opened something itself.
-                // The list of what a task needs is filled anew, which brings the choice to its top.
-                let again = match drop {
-                    Drop::Second => again.and(i32::try_from(item).ok()),
-                    _ => again,
-                };
-                let field = again.and_then(|_| self.drop_area(drop, world));
-                return match (answer, field) {
-                    (Answer::Nothing, Some(field)) => {
-                        self.focus = None;
-                        self.open_drop(drop, field, again, world)
-                    }
-                    (answer, _) => answer,
-                };
+                return self.list_told(drop, Chose::of(number), world);
             }
             (Some(Asked::Drop(drop)), _, _) => self.focus = Some(Focus::Drop(drop)),
             (Some(Asked::Target(targets)), Reply::Number(_), Command::Fleet(word)) => {
