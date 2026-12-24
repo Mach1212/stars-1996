@@ -1,10 +1,11 @@
-//! What the mouse does on the map: selecting, taking command, and giving and dragging waypoints.
+//! What the mouse does on the map: selecting, taking command, the menu of what is at a place, and
+//! giving and dragging waypoints.
 
 use stars_core::fleet::Fleet;
 use stars_core::movement::Point as Place;
 use stars_formats::task;
 
-use super::find::{self, nearest, Scan, ANYTHING, FLEET, HERE, NEAR, PLANET, WAYPOINT};
+use super::find::{self, nearest, Scan, ANYTHING, FLEET, HERE, NEAR, PLANET, THING, WAYPOINT};
 use super::geometry::to_light_years;
 use super::MapPane;
 use crate::game::Game;
@@ -13,7 +14,9 @@ use crate::input::{Button, Input, Mods};
 use crate::main_window::command::orders;
 use crate::main_window::command::waypoints::known_empty;
 use crate::view::{Command, View};
+use crate::win::menu::Item;
 use crate::win::message::{Buttons, MessageBox};
+use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
 
@@ -21,6 +24,9 @@ use crate::world::{Session, World};
 const MOST_STOPS: usize = 87;
 const TOO_MANY: u16 = 0x507;
 const DELETE_STOP: u16 = 0x61;
+/// How many lines the menu of a place has at most, and how many before the things there.
+const MOST_LINES: usize = 100;
+const MOST_FLEETS: usize = 98;
 /// The task's own number for laying mines until other orders come.
 const WITHOUT_END: [u8; 2] = [5, 0];
 /// The pointers of the map, by their names in the original.
@@ -49,8 +55,19 @@ pub(super) enum Hold {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Offer {
+    Planet,
+    /// A fleet's place among the game's fleets.
+    Fleet(usize),
+    Thing(u16),
+    Rule,
+}
+
 /// What a window that the map opened is to tell.
 pub(super) enum Asked {
+    /// Which of everything at a place is meant.
+    Menu(Scan, Vec<Offer>),
     /// Whether the stop that was dropped on a neighbor is to go, and whether the one before it is
     /// chosen then.
     Delete { back: bool },
@@ -243,6 +260,77 @@ impl MapPane {
         Answer::Nothing
     }
 
+    /// Opens the menu of everything at the place of what was found, at that place.
+    fn offer(&mut self, session: &Session, world: &World, scan: Scan, corner: Point) -> Answer {
+        let (game, view) = (&session.game, &session.view);
+        let (mut lines, mut texts, mut checked) = (Vec::new(), Vec::new(), None);
+        if let Some(id) = scan.planet.filter(|_| scan.all & PLANET != 0) {
+            checked = (view.command == Command::Planet(id)).then_some(0);
+            lines.extend([Offer::Planet, Offer::Rule]);
+            texts.extend([game.planet_name(id).to_string(), String::new()]);
+        }
+        for (at, fleet) in game.state.fleets.iter().enumerate() {
+            if fleet.position != scan.at {
+                continue;
+            }
+            if view.command == Command::Fleet(fleet.word()) {
+                checked = Some(lines.len());
+            }
+            lines.push(Offer::Fleet(at));
+            texts.push(game.fleet_name(fleet.word(), &world.art));
+            if lines.len() >= MOST_FLEETS {
+                break;
+            }
+        }
+        // A planet with nothing around it stands alone.
+        if lines.len() == 2 && lines[0] == Offer::Planet {
+            lines.pop();
+            texts.pop();
+        }
+        let mut ruled = lines.is_empty();
+        for (word, _) in game.things().filter(|(_, at)| *at == scan.at) {
+            if !std::mem::replace(&mut ruled, true) {
+                lines.push(Offer::Rule);
+                texts.push(String::new());
+            }
+            lines.push(Offer::Thing(word));
+            texts.push(game.thing_name(word, &world.art));
+            if lines.len() >= MOST_LINES {
+                break;
+            }
+        }
+        if lines.is_empty() {
+            return Answer::Nothing;
+        }
+        let items = lines.iter().zip(texts).enumerate();
+        let items = items.map(|(id, (line, text))| match line {
+            Offer::Rule => Item::Separator,
+            _ => Item::Command {
+                id: u16::try_from(id).unwrap_or(0),
+                text: text.replace('&', "&&"),
+                enabled: true,
+                checked: checked == Some(id),
+            },
+        });
+        let items = items.collect();
+        let at = self.frame.in_pane(scan.at);
+        let at = Point::new(corner.x + at.x, corner.y + at.y);
+        self.asked = Some(Asked::Menu(scan, lines));
+        PopupMenu::answer(items, at)
+    }
+
+    /// Selects the line of the menu that was chosen, and takes command of it if it is the player's.
+    fn choose(&mut self, session: &mut Session, mut scan: Scan, line: Offer, map: Size) {
+        match line {
+            Offer::Planet => scan.class = PLANET,
+            Offer::Fleet(at) => (scan.class, scan.fleet) = (FLEET, Some(at)),
+            Offer::Thing(word) => (scan.class, scan.thing) = (THING, Some(word)),
+            Offer::Rule => return,
+        }
+        self.select(session, scan, true, map);
+        self.command(session, scan, map);
+    }
+
     /// Takes the chosen stop out of the commanded fleet's orders, and goes to the one before it, or
     /// to the one that took its place.
     fn delete_stop(&mut self, session: &mut Session, back: bool, map: Size) {
@@ -327,7 +415,13 @@ impl MapPane {
         let (game, view) = (&session.game, &session.view);
         let scan = nearest(game, view, at, ANYTHING);
         match button {
-            Button::Right => Answer::Nothing,
+            Button::Right => {
+                let corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
+                let session = world.session.as_ref();
+                session.map_or(Answer::Nothing, |session| {
+                    self.offer(session, world, scan, corner)
+                })
+            }
             Button::Left => {
                 let fleet = matches!(view.command, Command::Fleet(_));
                 if fleet && (input.mods.shift || view.add_waypoints) {
@@ -418,8 +512,15 @@ impl MapPane {
         };
         let map = Size::new(parts.map.width(), parts.map.height());
         self.hold = None;
-        if let (Some(Asked::Delete { back }), Reply::Yes) = (self.asked.take(), reply) {
-            self.delete_stop(session, back, map);
+        match (self.asked.take(), reply) {
+            (Some(Asked::Menu(scan, lines)), Reply::Number(line)) => {
+                let line = usize::try_from(*line).ok().and_then(|at| lines.get(at));
+                if let Some(line) = line {
+                    self.choose(session, scan, *line, map);
+                }
+            }
+            (Some(Asked::Delete { back }), Reply::Yes) => self.delete_stop(session, back, map),
+            _ => {}
         }
     }
 
