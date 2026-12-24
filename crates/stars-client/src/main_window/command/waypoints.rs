@@ -105,7 +105,8 @@ fn light_years(text: &str, distance: f64) -> String {
     format!("{whole}.{part}{}", unit.strip_prefix(' ').unwrap_or(unit))
 }
 
-fn known_empty(game: &Game) -> impl Fn(&stars_core::Planet) -> bool + '_ {
+/// Says of a planet nobody owns whether the player has seen that this year.
+pub fn known_empty(game: &Game) -> impl Fn(&stars_core::Planet) -> bool + '_ {
     let now = u16::try_from(game.state.turn).unwrap_or(0);
     move |planet| planet.owner.is_none() && game.seen.get(&planet.id) == Some(&now)
 }

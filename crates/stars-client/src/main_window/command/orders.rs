@@ -1,5 +1,7 @@
 //! The orders the tiles give, as the records the host reads.
 
+use std::cmp::Ordering;
+
 use stars_core::fleet::{grobj, Fleet, Waypoint};
 use stars_core::Planet;
 use stars_formats::waypoint_flags::{NO_AUTO_TRACK, VALID_TASK};
@@ -51,6 +53,31 @@ pub fn change_waypoint(
     // The original writes a waypoint up to the last byte of it that is not zero.
     let used = record.data.iter().rposition(|byte| *byte != 0);
     record.data.truncate(used.map_or(0, |last| last + 1));
+    game.give(record)
+}
+
+/// Gives the one order that turns a fleet's stops into `after`, as the original finds it when a
+/// fleet is written back: at the first stop that differs one or two are taken out, one is put in,
+/// or that one is changed.
+pub fn set_waypoints(game: &mut Game, word: u16, after: &[Waypoint]) -> bool {
+    let Some(fleet) = game.fleet(word) else {
+        return false;
+    };
+    let before = &fleet.waypoints;
+    let same = before.iter().zip(after).take_while(|(a, b)| a == b);
+    let at = same.count();
+    let record = match (after.len().cmp(&before.len()), after.get(at)) {
+        (Ordering::Less, _) => LogRecord::delete_waypoint(FleetOrderDelete {
+            fleet_id: word,
+            order_index: u16::try_from(at).unwrap_or(0),
+            delete_extra: before.len() - after.len() == 2,
+        }),
+        (longer, Some(stop)) => {
+            let order = waypoint_order(fleet, at, stop);
+            LogRecord::waypoint(&order, longer == Ordering::Greater)
+        }
+        (_, None) => return false,
+    };
     game.give(record)
 }
 

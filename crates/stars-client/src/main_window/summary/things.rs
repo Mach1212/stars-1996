@@ -5,14 +5,9 @@ use stars_core::movement::Point;
 use stars_core::packet::Packet;
 use stars_core::wormhole::{MysteryTrader, Wormhole};
 
+pub use crate::game::thing::{MINEFIELD, PACKET, TRADER, WORMHOLE};
 use crate::game::Game;
 use crate::view::Object;
-
-/// The kinds of things in space, which are part of the number of each.
-pub const MINEFIELD: u16 = 0;
-pub const PACKET: u16 = 1;
-pub const WORMHOLE: u16 = 2;
-pub const TRADER: u16 = 3;
 
 /// A thing's number with its kind and its owner.
 #[must_use]
