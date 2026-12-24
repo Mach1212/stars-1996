@@ -6,6 +6,7 @@ use super::look::{
     arrow_button, mark, marked_text, push_button, Arrow, State, ACTIVE, BAR, CREAM, FACE, HILITE,
     SHADOW, TEXT,
 };
+use super::memo::Memo;
 use super::scroll::Scroll;
 use super::Frame;
 use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect, Size};
@@ -16,6 +17,9 @@ const DISABLED: u32 = 0x0800_0000;
 const VISIBLE: u32 = 0x1000_0000;
 const GROUP: u32 = 0x0002_0000;
 const TAB_STOP: u32 = 0x0001_0000;
+const SCROLLS_ACROSS: u32 = 0x0010_0000;
+const SCROLLS_DOWN: u32 = 0x0020_0000;
+const MULTI_LINE: u32 = 0x4;
 
 /// `IDOK` and `IDCANCEL`.
 pub const OK: u16 = 1;
@@ -84,6 +88,8 @@ pub enum Kind {
     Group,
     Label(Align),
     Edit(Edit),
+    /// A field of several lines.
+    Memo(Memo),
     List(List),
     Combo(Combo),
     /// Something the window draws itself.
@@ -227,6 +233,7 @@ impl Form {
         let control = self.get(id);
         match &control.kind {
             Kind::Edit(edit) => edit.text.iter().collect(),
+            Kind::Memo(memo) => memo.text(),
             _ => control.text.clone(),
         }
     }
@@ -238,9 +245,38 @@ impl Form {
                 edit.text = text.chars().collect();
                 (edit.other_end, edit.cursor, edit.first) = (0, edit.text.len(), 0);
             }
+            Kind::Memo(memo) => memo.set_text(text),
             _ => control.text = text.to_string(),
         }
         self.reveal_caret();
+    }
+
+    /// # Panics
+    /// When the control is not a field of several lines.
+    #[must_use]
+    pub fn memo(&self, id: u16) -> &Memo {
+        match &self.get(id).kind {
+            Kind::Memo(memo) => memo,
+            _ => panic!("control {id:#x} is not a field of several lines"),
+        }
+    }
+
+    /// # Panics
+    /// When the control is not a field of several lines.
+    pub fn memo_mut(&mut self, id: u16) -> &mut Memo {
+        match &mut self.get_mut(id).kind {
+            Kind::Memo(memo) => memo,
+            _ => panic!("control {id:#x} is not a field of several lines"),
+        }
+    }
+
+    /// Gives a field of several lines another place, as a dialog that changes size does.
+    pub fn place_memo(&mut self, id: u16, area: Rect) {
+        let control = self.get_mut(id);
+        control.area = area;
+        if let Kind::Memo(memo) = &mut control.kind {
+            memo.settle(area.grow(-1, -1));
+        }
     }
 
     /// How many letters fit into a field.
@@ -540,8 +576,10 @@ impl Form {
             return;
         };
         let inside = control.area.width() - 2;
-        if let Kind::Edit(edit) = &mut control.kind {
-            edit.reveal(inside);
+        match &mut control.kind {
+            Kind::Edit(edit) => edit.reveal(inside),
+            Kind::Memo(memo) => memo.reveal(control.area.grow(-1, -1)),
+            _ => {}
         }
     }
 
@@ -575,6 +613,10 @@ impl Form {
                 edit.other_end = edit.cursor;
                 None
             }
+            Kind::Memo(memo) => {
+                memo.press(input, area.grow(-1, -1));
+                None
+            }
             Kind::List(list) => {
                 let changed = list.press(input, area);
                 let what = if input.event == Event::Double(Button::Left) && list.held_item() {
@@ -595,13 +637,18 @@ impl Form {
     fn follow(&mut self, input: &Input) -> Option<Act> {
         if let Event::Wheel(notches) = input.event {
             let open = |c: &&mut Control| match &c.kind {
-                Kind::List(_) => c.visible && c.area.contains(input.at),
+                Kind::List(_) | Kind::Memo(_) => c.visible && c.area.contains(input.at),
                 Kind::Combo(combo) => combo.open,
                 _ => false,
             };
             let control = self.controls.iter_mut().find(open)?;
-            if let Kind::List(list) | Kind::Combo(Combo { list, .. }) = &mut control.kind {
-                list.scroll.go(list.scroll.at - notches * 3);
+            let area = control.area;
+            match &mut control.kind {
+                Kind::List(list) | Kind::Combo(Combo { list, .. }) => {
+                    list.scroll.go(list.scroll.at - notches * 3);
+                }
+                Kind::Memo(memo) => memo.follow(input, area.grow(-1, -1)),
+                _ => {}
             }
             return None;
         }
@@ -616,6 +663,7 @@ impl Form {
                     edit.cursor = edit.letter_at(input.at.x - area.left - 3);
                 }
             }
+            Kind::Memo(memo) => memo.follow(input, area.grow(-1, -1)),
             Kind::List(list) => {
                 if list.follow(input, area) {
                     return act(What::Changed);
@@ -679,12 +727,32 @@ impl Form {
 
     fn key(&mut self, key: Key, input: &Input) -> Option<Act> {
         // A field or a list takes the letters itself, so there Alt has to be held for a marked one.
-        let takes = |kind: &Kind| matches!(kind, Kind::Edit(_) | Kind::List(_) | Kind::Combo(_));
+        let takes = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Edit(_) | Kind::Memo(_) | Kind::List(_) | Kind::Combo(_)
+            )
+        };
         let writing = self.focus.is_some_and(|at| takes(&self.controls[at].kind));
         if let Key::Char(letter) = key {
             if input.mods.alt || !(writing || input.mods.ctrl) {
                 return self.marked(letter);
             }
+        }
+        // A field of several lines keeps Enter and Escape for itself, as Windows' does.
+        let in_memo = self
+            .focus
+            .is_some_and(|at| matches!(self.controls[at].kind, Kind::Memo(_)));
+        if in_memo && matches!(key, Key::Enter | Key::Escape) {
+            let at = self.focus?;
+            let (id, area) = (self.controls[at].id, self.controls[at].area);
+            let Kind::Memo(memo) = &mut self.controls[at].kind else {
+                return None;
+            };
+            let what = What::Changed;
+            return memo
+                .key(key, input, area.grow(-1, -1))
+                .then_some(Act { id, what });
         }
         match key {
             Key::Tab | Key::Enter | Key::Escape if self.beside => return None,
@@ -711,6 +779,7 @@ impl Form {
         let area = self.controls[at].area;
         let changed = match &mut self.controls[at].kind {
             Kind::Edit(edit) => edit.key(key, input),
+            Kind::Memo(memo) => memo.key(key, input, area.grow(-1, -1)),
             Kind::List(list) => list.key(key, area.height()),
             Kind::Combo(combo) => {
                 let drops = input.mods.alt && matches!(key, Key::Up | Key::Down);
@@ -782,6 +851,9 @@ impl Form {
             Kind::Edit(edit) => {
                 (!letter.is_control() && edit.write(letter)).then_some(Act { id, what })
             }
+            Kind::Memo(memo) => {
+                (!letter.is_control() && memo.write(letter)).then_some(Act { id, what })
+            }
             Kind::Combo(combo) if letter != ' ' => {
                 let changed = combo.list.jump(letter);
                 combo.moved |= changed;
@@ -809,6 +881,11 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
         (Class::Static, 1) => Kind::Label(Align::Center),
         (Class::Static, 2) => Kind::Label(Align::Right),
         (Class::Static, _) => Kind::Blank,
+        (Class::Edit, _) if style & MULTI_LINE != 0 => Kind::Memo(Memo::new(
+            style & SCROLLS_ACROSS == 0,
+            (style & SCROLLS_DOWN != 0, style & SCROLLS_ACROSS != 0),
+            area.grow(-1, -1),
+        )),
         (Class::Edit, _) => Kind::Edit(Edit {
             limit: usize::MAX,
             secret: style & 0x20 != 0,
@@ -920,6 +997,12 @@ impl Control {
                 canvas.within(area.grow(-1, -1), |canvas| {
                     edit.draw(canvas, state.focused, color);
                 });
+            }
+            Kind::Memo(memo) => {
+                canvas.fill(area, HILITE);
+                canvas.frame(area, TEXT);
+                let color = if state.disabled { FACE } else { TEXT };
+                memo.draw(canvas, state.focused, color);
             }
             Kind::List(list) => list.draw(canvas, area, self.id, state.focused, item),
             Kind::Combo(combo) => {
