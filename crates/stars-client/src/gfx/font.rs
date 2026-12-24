@@ -1,6 +1,7 @@
 //! The original's fonts: its letters' widths, with letters drawn from free fonts of the same proportions.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use ab_glyph_rasterizer::{point, Rasterizer};
 use ttf_parser::{Face, OutlineBuilder};
@@ -25,16 +26,34 @@ pub enum Font {
     Arial10Bold,
     Arial10Italic,
     Arial10BoldItalic,
+    /// Arial at a size the original's own tables do not have, as TrueType makes it at a height of its
+    /// em in pixels.
+    Arial {
+        ppem: u8,
+        bold: bool,
+        italic: bool,
+    },
 }
 
 struct Shape {
-    /// The width of every letter of code page 1252 from the space up.
-    widths: &'static [u8; 224],
+    /// The width of every letter of code page 1252 from the space up, or nothing when the face says.
+    widths: Option<&'static [u8; 224]>,
     ascent: i32,
     height: i32,
-    /// How high its capitals are.
-    capitals: f32,
+    /// How high its capitals are, or nothing when the face's own size holds.
+    capitals: Option<f32>,
     file: usize,
+}
+
+/// Arial's ascent, descent and the space between lines, in units of its em of 2048.
+const ARIAL_ASCENT: i32 = 1854;
+const ARIAL_DESCENT: i32 = 434;
+const ARIAL_LEADING: i32 = 67;
+const EM: i32 = 2048;
+
+/// A length in units of the em, in whole pixels at a size.
+const fn scaled(units: i32, ppem: u8) -> i32 {
+    (units * ppem as i32 + EM / 2) / EM
 }
 
 const FILES: [&[u8]; 5] = [
@@ -48,6 +67,16 @@ const FILES: [&[u8]; 5] = [
 impl Font {
     const fn shape(self) -> Shape {
         let (widths, ascent, height, capitals, file) = match self {
+            Self::Arial { ppem, bold, italic } => {
+                let (ascent, descent) = (scaled(ARIAL_ASCENT, ppem), scaled(ARIAL_DESCENT, ppem));
+                return Shape {
+                    widths: None,
+                    ascent,
+                    height: ascent + descent + scaled(ARIAL_LEADING, ppem),
+                    capitals: None,
+                    file: (bold as usize) | (italic as usize) << 1,
+                };
+            }
             Self::System => (&widths::SYSTEM, 13, 16, 10.0, 1),
             Self::Dialog => (&widths::DIALOG, 11, 13, 9.0, 1),
             Self::Tiny => (&widths::SERIF_6, 8, 10, 6.0, 4),
@@ -62,10 +91,10 @@ impl Font {
             Self::Arial10BoldItalic => (&widths::ARIAL_BOLD_ITALIC_10, 13, 16, 9.0, 3),
         };
         Shape {
-            widths,
+            widths: Some(widths),
             ascent,
             height,
-            capitals,
+            capitals: Some(capitals),
             file,
         }
     }
@@ -75,6 +104,10 @@ impl Font {
         self.shape().height
     }
 
+    const fn is_arial(self) -> bool {
+        !matches!(self, Self::System | Self::Dialog | Self::Tiny | Self::Small)
+    }
+
     /// How far below the top of a line its letters stand.
     #[must_use]
     pub const fn baseline(self) -> i32 {
@@ -82,9 +115,20 @@ impl Font {
     }
 
     #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     pub fn letter_width(self, letter: char) -> i32 {
-        let at = usize::from(code(letter).max(b' ') - b' ');
-        i32::from(self.shape().widths[at])
+        let shape = self.shape();
+        if let (Some(widths), _) = (shape.widths, self) {
+            let at = usize::from(code(letter).max(b' ') - b' ');
+            return i32::from(widths[at]);
+        }
+        let Self::Arial { ppem, .. } = self else {
+            return 0;
+        };
+        let face = face(shape.file);
+        let glyph = face.glyph_index(letter).or_else(|| face.glyph_index('?'));
+        let advance = glyph.and_then(|glyph| face.glyph_hor_advance(glyph));
+        scaled(i32::from(advance.unwrap_or(0)), ppem)
     }
 
     #[must_use]
@@ -131,26 +175,41 @@ pub(super) struct Fonts {
     glyphs: HashMap<Key, Glyph>,
 }
 
+/// The free fonts, parsed once.
+fn face(file: usize) -> &'static Face<'static> {
+    static FACES: [OnceLock<Face<'static>>; 5] = [const { OnceLock::new() }; 5];
+    FACES[file].get_or_init(|| Face::parse(FILES[file], 0).expect("a font of the program"))
+}
+
 impl Fonts {
     /// A letter's outline in the original's pixels, from the top left corner of its place.
     #[allow(clippy::cast_precision_loss)]
     pub fn outline(&self, font: Font, letter: char) -> Path {
         let shape = font.shape();
         let mut outline = Outline::default();
-        let Ok(face) = Face::parse(FILES[shape.file], 0) else {
-            return Path::default();
-        };
+        let face = face(shape.file);
         let Some(glyph) = face.glyph_index(letter) else {
             return Path::default();
         };
         face.outline_glyph(glyph, &mut outline);
         let units = f32::from(face.units_per_em());
         let capitals = f32::from(face.capital_height().unwrap_or(1409));
-        let size = shape.capitals / capitals;
+        let size = match (shape.capitals, font) {
+            (Some(wanted), _) => wanted / capitals,
+            (None, Font::Arial { ppem, .. }) => f32::from(ppem) / units,
+            (None, _) => 0.0,
+        };
         // The free font's letter is stretched to the width the original's has.
         let advance = f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)).max(1.0);
-        let stretch = (font.letter_width(letter) as f32 / (advance * size)).clamp(0.8, 1.15);
+        let stretch = match shape.widths {
+            Some(_) => (font.letter_width(letter) as f32 / (advance * size)).clamp(0.8, 1.15),
+            None => 1.0,
+        };
         let margin = (font.letter_width(letter) as f32 - advance * size * stretch) / 2.0;
+        // Windows fits the letters of the small Arials to its pixels, which leaves them half a pixel
+        // further left.
+        let fitted = font.is_arial() && shape.widths.is_some();
+        let margin = margin - if fitted { 0.5 } else { 0.0 };
         debug_assert!(units > 0.0);
         let ascent = shape.ascent as f32;
         Path::new(outline.outlines).map(|(x, y)| (x * size * stretch + margin, ascent - y * size))

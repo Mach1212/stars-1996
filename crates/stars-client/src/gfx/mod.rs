@@ -4,16 +4,32 @@
 //! pixels as there are: straight edges fall on whole ones, and slanted ones, curves and letters are
 //! smoothed.
 
+mod changes;
 mod font;
 mod image;
+mod mix;
 mod path;
+mod quick;
 mod widths;
 
-pub use font::Font;
-pub use image::Image;
-pub use path::Path;
+use std::hash::Hash;
 
 use ab_glyph_rasterizer::Rasterizer;
+
+use self::changes::Marks;
+pub use font::Font;
+pub use image::Image;
+pub use mix::Mix;
+pub use path::Path;
+pub use quick::{Disc, Stamp};
+
+/// Colors that tell one way to recolor pictures from another.
+const PROBES: [Color; 4] = [
+    Color::BLACK,
+    Color::WHITE,
+    Color::LIGHT_GRAY,
+    Color(200, 100, 50),
+];
 
 /// The screen the original is played on.
 pub const SCREEN: Size = Size::new(1024, 768);
@@ -64,7 +80,7 @@ impl Size {
 }
 
 /// A rectangle without its right and bottom edges, like Windows' `RECT`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,
@@ -144,6 +160,17 @@ impl Rect {
         )
     }
 
+    /// The smallest rectangle around both.
+    #[must_use]
+    pub fn around(self, other: Self) -> Self {
+        Self::new(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right.max(other.right),
+            self.bottom.max(other.bottom),
+        )
+    }
+
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.right <= self.left || self.bottom <= self.top
@@ -152,18 +179,24 @@ impl Rect {
 
 /// An 8 by 8 brush: a bit of a row, the highest leftmost, takes `on` where it is set and `off`, or what
 /// is there already, where it is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pattern {
     pub rows: [u8; 8],
     pub on: Color,
     pub off: Option<Color>,
 }
 
-/// What a shape is filled with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An 8 by 8 brush of any colors, row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Tile(pub [Color; 64]);
+
+/// What a shape is filled with. A brush repeats from the origin of what is drawn, as Windows
+/// repeats it from the corner of a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Paint {
     Solid(Color),
     Pattern(Pattern),
+    Tile(Tile),
 }
 
 impl From<Color> for Paint {
@@ -178,6 +211,12 @@ impl From<Pattern> for Paint {
     }
 }
 
+impl From<Tile> for Paint {
+    fn from(tile: Tile) -> Self {
+        Self::Tile(tile)
+    }
+}
+
 /// What is drawn on.
 pub struct Canvas {
     size: Size,
@@ -186,8 +225,13 @@ pub struct Canvas {
     origin: Point,
     /// In real pixels, as is everything a [`Path`] is turned into.
     clip: Rect,
+    mix: Mix,
     fonts: font::Fonts,
     rasterizer: Rasterizer,
+    /// What the screen shows.
+    shown: Marks,
+    /// What is drawn, while it is only listed.
+    listed: Option<Marks>,
 }
 
 impl Canvas {
@@ -200,8 +244,11 @@ impl Canvas {
             scale: 1.0,
             origin: Point::default(),
             clip: Rect::default(),
+            mix: Mix::default(),
             fonts: font::Fonts::default(),
             rasterizer: Rasterizer::new(0, 0),
+            shown: Marks::default(),
+            listed: None,
         };
         canvas.resize(width);
         canvas
@@ -214,6 +261,32 @@ impl Canvas {
         self.size = Size::new(width, (SCREEN.height as f32 * self.scale).round() as i32);
         self.clip = Rect::at(0, 0, self.size.width, self.size.height);
         self.pixels = [0, 0, 0, 255].repeat((self.size.width * self.size.height) as usize);
+        self.shown = Marks::default();
+    }
+
+    /// Draws the screen anew, but only where it changes. Says where that was, in real pixels.
+    pub fn redraw(&mut self, mut draw: impl FnMut(&mut Self)) -> Option<Rect> {
+        self.listed = Some(Marks::default());
+        draw(self);
+        let listed = self.listed.take().unwrap_or_default();
+        let changed = self.shown.difference(&listed);
+        self.shown = listed;
+        let all = self.clip;
+        self.clip = changed?.intersect(all);
+        draw(self);
+        Some(std::mem::replace(&mut self.clip, all))
+    }
+
+    /// Lists something instead of drawing it, if that is what is done now.
+    fn lists(&mut self, what: impl Hash, area: Rect) -> bool {
+        let Some(listed) = &mut self.listed else {
+            return false;
+        };
+        let area = area.intersect(self.clip);
+        if !area.is_empty() {
+            listed.add((what, self.mix), area);
+        }
+        true
     }
 
     /// The size in real pixels.
@@ -247,12 +320,28 @@ impl Canvas {
         result
     }
 
+    /// Draws so that every color goes together with the one under it as `mix` says.
+    pub fn mixing<T>(&mut self, mix: Mix, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.mix, mix);
+        let result = draw(self);
+        self.mix = before;
+        result
+    }
+
     pub fn fill(&mut self, area: Rect, paint: impl Into<Paint>) {
         let real = self.real(area).intersect(self.clip);
-        if real.is_empty() {
+        let paint = paint.into();
+        if real.is_empty() || self.lists(paint, real) {
             return;
         }
-        match paint.into() {
+        match paint {
+            Paint::Solid(color) if self.mix != Mix::Over => {
+                for y in real.top..real.bottom {
+                    for x in real.left..real.right {
+                        self.blend(x, y, color, 1.0);
+                    }
+                }
+            }
             Paint::Solid(Color(r, g, b)) => {
                 for y in real.top..real.bottom {
                     let row = self.index(real.left, y)..self.index(real.right, y);
@@ -261,10 +350,10 @@ impl Canvas {
                     }
                 }
             }
-            Paint::Pattern(pattern) => {
+            paint => {
                 for y in real.top..real.bottom {
                     for x in real.left..real.right {
-                        if let Some(color) = self.sample(&pattern, x, y) {
+                        if let Some(color) = self.sample(&paint, x, y) {
                             self.blend(x, y, color, 1.0);
                         }
                     }
@@ -274,36 +363,62 @@ impl Canvas {
     }
 
     /// The edge of a rectangle, a pixel wide and inside it.
-    pub fn frame(&mut self, area: Rect, color: Color) {
+    pub fn frame(&mut self, area: Rect, paint: impl Into<Paint>) {
+        let paint = paint.into();
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left, top, right, top + 1), color);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), color);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), color);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), color);
+        self.fill(Rect::new(left, top, right, top + 1), paint);
+        self.fill(Rect::new(left, bottom - 1, right, bottom), paint);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), paint);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), paint);
     }
 
     /// The dotted rectangle that shows what has the keyboard.
     pub fn focus_frame(&mut self, area: Rect) {
+        self.frame(area, Self::DOTS);
+    }
+
+    /// Every other pixel, black.
+    pub const DOTS: Pattern = Pattern {
+        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+        on: Color::BLACK,
+        off: None,
+    };
+
+    /// The dotted rectangle around what has the keyboard as Windows draws it: every other pixel of
+    /// its edge, counted from the `corner` of its control, and none at its own corners.
+    pub fn dotted_frame(&mut self, area: Rect, corner: Point, color: Color) {
+        let even = (self.origin.x + corner.x + self.origin.y + corner.y) % 2 == 0;
+        let (first, second) = if even { (0x55, 0xAA) } else { (0xAA, 0x55) };
         let dots = Pattern {
-            rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-            on: Color::BLACK,
+            rows: [first, second, first, second, first, second, first, second],
+            on: color,
             off: None,
         };
+        self.on_edge(area, |canvas| canvas.fill(area, dots));
+    }
+
+    /// Draws four times, each time only on one side of the edge of `area`, which is a pixel wide
+    /// and has no corners.
+    pub fn on_edge(&mut self, area: Rect, draw: impl Fn(&mut Self)) {
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left, top, right, top + 1), dots);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), dots);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+        for side in [
+            Rect::new(left + 1, top, right - 1, top + 1),
+            Rect::new(left + 1, bottom - 1, right - 1, bottom),
+            Rect::new(left, top + 1, left + 1, bottom - 1),
+            Rect::new(right - 1, top + 1, right, bottom - 1),
+        ] {
+            self.clipped(side, &draw);
+        }
     }
 
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
@@ -346,30 +461,51 @@ impl Canvas {
     }
 
     /// Writes from `x` on, with the top of the line at `y`, and says how wide it was.
-    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) -> i32 {
+    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, paint: impl Into<Paint>) -> i32 {
+        let paint = paint.into();
         let mut at = x;
         for letter in text.chars() {
             let advance = font.letter_width(letter);
-            self.letter(at, y, letter, font, color);
+            self.letter(at, y, letter, font, paint);
             at += advance;
         }
         at - x
     }
 
-    pub fn text_centered(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) {
-        self.text(x - font.width(text) / 2, y, text, font, color);
+    /// The dots Windows grays a text with that starts at `at`: every other pixel of it, counted from
+    /// its corner.
+    #[must_use]
+    pub fn grayed(&self, at: Point, color: Color) -> Pattern {
+        let even = (at.x + self.origin.x + at.y + self.origin.y) % 2 == 0;
+        let rows = if even { [0xAA, 0x55] } else { [0x55, 0xAA] };
+        Pattern {
+            rows: std::array::from_fn(|row| rows[row % 2]),
+            on: color,
+            off: None,
+        }
+    }
+
+    pub fn text_centered(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        font: Font,
+        paint: impl Into<Paint>,
+    ) {
+        self.text(x - font.width(text) / 2, y, text, font, paint);
     }
 
     /// Writes so that the text ends at `x`.
-    pub fn text_right(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) {
-        self.text(x - font.width(text), y, text, font, color);
+    pub fn text_right(&mut self, x: i32, y: i32, text: &str, font: Font, paint: impl Into<Paint>) {
+        self.text(x - font.width(text), y, text, font, paint);
     }
 
     /// Writes in the middle of `area`.
-    pub fn text_in(&mut self, area: Rect, text: &str, font: Font, color: Color) {
+    pub fn text_in(&mut self, area: Rect, text: &str, font: Font, paint: impl Into<Paint>) {
         let x = area.left + (area.width() - font.width(text)) / 2;
         let y = area.top + (area.height() - font.height()) / 2;
-        self.text(x, y, text, font, color);
+        self.text(x, y, text, font, paint);
     }
 
     /// Writes at an angle, in degrees against the clock, with the line's top left corner at `at`.
@@ -390,6 +526,40 @@ impl Canvas {
             });
             self.fill_path(&turned, color);
         }
+    }
+
+    /// Writes a font's letters `scale` times as large, from the top left corner of the line, and
+    /// says how wide it came.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn text_scaled(
+        &mut self,
+        at: Point,
+        text: &str,
+        font: Font,
+        scale: f32,
+        color: Color,
+    ) -> i32 {
+        let mut along = 0;
+        for letter in text.chars() {
+            let outline = self.fonts.outline(font, letter);
+            let start = (at.x + along) as f32;
+            let grown = outline.map(|(x, y)| (start + x * scale, at.y as f32 + y * scale));
+            self.fill_path(&grown, color);
+            along += Self::scaled_letter(letter, font, scale);
+        }
+        along
+    }
+
+    /// How wide a text comes out of [`Self::text_scaled`]: each letter's width grown and rounded.
+    pub fn scaled_width(&self, text: &str, font: Font, scale: f32) -> i32 {
+        text.chars()
+            .map(|letter| Self::scaled_letter(letter, font, scale))
+            .sum()
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn scaled_letter(letter: char, font: Font, scale: f32) -> i32 {
+        (font.letter_width(letter) as f32 * scale).round() as i32
     }
 
     /// Draws the `from` part of an image into `to`, smoothed.
@@ -413,6 +583,11 @@ impl Canvas {
         let real = self.real(to);
         let shown = real.intersect(self.clip);
         if from.is_empty() || real.is_empty() {
+            return;
+        }
+        // The places count unclipped, because they stretch the picture.
+        let what = (image.id(), from, real, PROBES.map(&recolor));
+        if self.lists(what, real) {
             return;
         }
         let ratio = (
@@ -443,23 +618,40 @@ impl Canvas {
         (y * self.size.width + x) as usize * 4
     }
 
+    /// The color of a brush at a real pixel, counted from the origin.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss
     )]
-    fn sample(&self, pattern: &Pattern, x: i32, y: i32) -> Option<Color> {
-        let cell = |at: i32| ((at as f32 + 0.5) / self.scale) as usize % 8;
-        if pattern.rows[cell(y)] & (0x80 >> cell(x)) != 0 {
-            Some(pattern.on)
-        } else {
-            pattern.off
+    fn sample(&self, paint: &Paint, x: i32, y: i32) -> Option<Color> {
+        let (column, row) = (
+            usize::from(self.cell(x, self.origin.x)),
+            usize::from(self.cell(y, self.origin.y)),
+        );
+        match paint {
+            Paint::Solid(color) => Some(*color),
+            Paint::Pattern(pattern) => {
+                if pattern.rows[row] & (0x80 >> column) != 0 {
+                    Some(pattern.on)
+                } else {
+                    pattern.off
+                }
+            }
+            Paint::Tile(tile) => Some(tile.0[row * 8 + column]),
         }
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn blend(&mut self, x: i32, y: i32, Color(r, g, b): Color, share: f32) {
+    fn blend(&mut self, x: i32, y: i32, color: Color, share: f32) {
         let at = self.index(x, y);
+        let Color(r, g, b) = match self.mix {
+            Mix::Over => color,
+            mix => {
+                let under = &self.pixels[at..at + 3];
+                mix.of(color, Color(under[0], under[1], under[2]))
+            }
+        };
         let share = (share.clamp(0.0, 1.0) * 256.0) as i32;
         for (under, over) in self.pixels[at..at + 3].iter_mut().zip([r, g, b]) {
             let there = i32::from(*under);
@@ -486,6 +678,10 @@ impl Canvas {
         if shown.is_empty() {
             return;
         }
+        if self.listed.is_some() {
+            self.lists((path, paint), bounds);
+            return;
+        }
         // What lies to the left still counts, because a row is filled from left to right.
         let area = Rect::new(shown.left, shown.top, shown.right, shown.bottom);
         let (width, height) = (area.width() as usize, area.height() as usize);
@@ -505,11 +701,7 @@ impl Canvas {
         rasterizer.for_each_pixel_2d(|x, y, share| {
             if share > 0.004 {
                 let (x, y) = (area.left + x as i32, area.top + y as i32);
-                let color = match &paint {
-                    Paint::Solid(color) => Some(*color),
-                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
-                };
-                if let Some(color) = color {
+                if let Some(color) = self.sample(&paint, x, y) {
                     self.blend(x, y, color, share);
                 }
             }
@@ -518,12 +710,20 @@ impl Canvas {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, color: Color) {
+    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, paint: Paint) {
         let left = (x + self.origin.x) as f32 * self.scale;
         let base = ((y + self.origin.y + font.baseline()) as f32 * self.scale).round() as i32;
         let mut fonts = std::mem::take(&mut self.fonts);
+        let left_part = left.fract().to_bits();
         let glyph = fonts.glyph(font, letter, self.scale, left.fract());
         let (left, top) = (left.floor() as i32 + glyph.left, base + glyph.top);
+        if self.listed.is_some() {
+            let height = glyph.shares.len() / glyph.width.max(1);
+            let area = Rect::at(left, top, glyph.width as i32, height as i32);
+            self.fonts = fonts;
+            self.lists((letter, font, paint, left_part), area);
+            return;
+        }
         for (row, shares) in glyph.shares.chunks_exact(glyph.width.max(1)).enumerate() {
             let y = top + row as i32;
             if y < self.clip.top || y >= self.clip.bottom {
@@ -531,11 +731,46 @@ impl Canvas {
             }
             for (column, share) in shares.iter().enumerate() {
                 let x = left + column as i32;
-                if *share > 0 && x >= self.clip.left && x < self.clip.right {
+                if *share == 0 || x < self.clip.left || x >= self.clip.right {
+                    continue;
+                }
+                if let Some(color) = self.sample(&paint, x, y) {
                     self.blend(x, y, color, f32::from(*share) / 255.0);
                 }
             }
         }
         self.fonts = fonts;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(canvas: &mut Canvas, name: &str, at: i32) {
+        canvas.fill(
+            Rect::at(0, 0, SCREEN.width, SCREEN.height),
+            Color::LIGHT_GRAY,
+        );
+        canvas.fill_ellipse(Rect::at(100, 100, 300, 200), Color::RED);
+        canvas.text(150, 180, name, Font::System, Color::BLUE);
+        canvas.within(Rect::at(at, 220, 80, 40), |canvas| {
+            canvas.fill(Rect::at(-10, -10, 200, 200), Color::YELLOW);
+            canvas.line(Point::new(0, 0), Point::new(70, 35), Color::BLACK);
+        });
+    }
+
+    #[test]
+    fn drawing_only_what_changed_gives_the_same_picture() {
+        let mut parts = Canvas::new(1300);
+        for (name, at) in [("Rim", 200), ("Rim", 200), ("Rigel", 200), ("Rigel", 260)] {
+            let changed = parts.redraw(|canvas| scene(canvas, name, at));
+            let mut whole = Canvas::new(1300);
+            scene(&mut whole, name, at);
+            assert!(parts.pixels() == whole.pixels(), "{name} {at} {changed:?}");
+        }
+        assert_eq!(parts.redraw(|canvas| scene(canvas, "Rigel", 260)), None);
+        let small = parts.redraw(|canvas| scene(canvas, "Rigil", 260)).unwrap();
+        assert!(small.width() < 20 && small.height() < 30, "{small:?}");
     }
 }

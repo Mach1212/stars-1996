@@ -55,6 +55,9 @@ pub struct ReplayReport {
     /// Ships moved between two of the player's fleets, which is what a split
     /// and a manual regroup both come down to.
     pub ship_moves: usize,
+    /// Fleets told to part with ships, which the ship move that follows makes a
+    /// new fleet of.
+    pub splits: usize,
     /// Fleets merged into another.
     pub merges: usize,
     /// Fleets renamed.
@@ -72,6 +75,8 @@ pub struct ReplayReport {
     pub message_filters: usize,
     /// Default production queues replaced.
     pub default_queues: usize,
+    /// Mine fields armed to go off, or disarmed.
+    pub minefields: usize,
     /// Messages to other players handed on for delivery.
     pub messages: usize,
     /// Operations dropped because they named something the player does not own,
@@ -92,6 +97,7 @@ impl ReplayReport {
             + self.designs
             + self.routing
             + self.ship_moves
+            + self.splits
             + self.merges
             + self.renames
             + self.fleet_settings
@@ -100,6 +106,7 @@ impl ReplayReport {
             + self.passwords
             + self.message_filters
             + self.default_queues
+            + self.minefields
             + self.messages
     }
 }
@@ -191,6 +198,7 @@ fn apply(
             if find_fleet(state, player, split.fleet_id).is_some() {
                 let split = crate::orders::split_fleet_id(split.fleet_id);
                 orders.regrouped.insert(split);
+                report.splits += 1;
             } else {
                 report.rejected += 1;
             }
@@ -399,6 +407,25 @@ fn apply(
         // The default production queue a player's new colonies start with.
         // The original applies this one only when generating a turn, which is
         // exactly the context a replay runs in.
+        LogRecordType::ThingByteParam => {
+            // `log.c`, `rtThing`: the mine field the record names is armed or
+            // disarmed. The original finds it by its full id alone — kind,
+            // owner and number — and asks only that it is a mine field.
+            let Some(order) = record.as_thing_param() else {
+                report.rejected += 1;
+                return;
+            };
+            let (kind, number) = (order.id_full >> 13, order.id_full & 0x1ff);
+            let owner = i16::try_from(order.id_full >> 9 & 0xf).unwrap_or(0);
+            let mut fields = state.minefields.iter_mut();
+            match fields.find(|f| kind == 0 && f.id == number && f.owner == owner) {
+                Some(field) => {
+                    field.detonating = order.param & 1 != 0;
+                    report.minefields += 1;
+                }
+                None => report.rejected += 1,
+            }
+        }
         LogRecordType::PlayerZpq1 => {
             let Some(queue) = stars_formats::DefaultQueue::decode(&record.data) else {
                 report.rejected += 1;
@@ -877,13 +904,17 @@ fn delete_waypoint(state: &mut GameState, player: usize, order: FleetOrderDelete
     if at == 0 || at >= fleet.waypoints.len() {
         return false;
     }
-    if order.delete_extra {
-        fleet.waypoints.truncate(at);
-    } else {
-        fleet.waypoints.remove(at);
+    // With the flag the one after it goes too (`FRunLogRecord`: the client sets it when a fleet
+    // would otherwise fly to the same place twice in a row).
+    let count = 1 + usize::from(order.delete_extra);
+    if at + count > fleet.waypoints.len() {
+        return false;
     }
-    if fleet.waypoints.len() < 2 {
-        fleet.warp = None;
+    fleet.waypoints.drain(at..at + count);
+    // The fleet travels at the warp of the leg it is on.
+    if at == 1 {
+        let next = fleet.waypoints.get(1).map(|next| next.warp);
+        fleet.warp = next.filter(|warp| *warp > 0);
     }
     true
 }
@@ -1160,6 +1191,52 @@ mod tests {
         replay(&mut state, 0, &log, &mut orders);
         assert_eq!(state.fleets[0].waypoints.len(), 1);
         assert_eq!(state.fleets[0].warp, None);
+    }
+
+    /// The flag of a delete takes out the waypoint after it as well, and no more than that.
+    #[test]
+    fn a_delete_can_take_the_next_waypoint_too() {
+        let mut state = a_game();
+        let mut orders = TurnOrders::default();
+        let order = |index: u16| WaypointOrder {
+            fleet_id: fleet_word(0, 3),
+            waypoint_index: index,
+            x: 1300 + 10 * i16::try_from(index).unwrap_or(0),
+            y: 1400,
+            target_id: -1,
+            task: 0,
+            warp: 7,
+            grobj: 4,
+            valid_task: false,
+            flags_high: 0,
+            task_data: Vec::new(),
+        };
+        let mut log = OrderLog::new(0, [0; 11]);
+        for index in 1..=4 {
+            log.records.push(LogRecord::waypoint(&order(index), true));
+        }
+        let both = |order_index| {
+            LogRecord::delete_waypoint(FleetOrderDelete {
+                fleet_id: fleet_word(0, 3),
+                order_index,
+                delete_extra: true,
+            })
+        };
+        log.records.push(both(1));
+        replay(&mut state, 0, &log, &mut orders);
+        let left: Vec<i16> = state.fleets[0]
+            .waypoints
+            .iter()
+            .map(|w| w.position.x)
+            .collect();
+        assert_eq!(left[1..], [1330, 1340]);
+
+        // The last waypoint has none after it to go with it.
+        let mut log = OrderLog::new(0, [0; 11]);
+        log.records.push(both(2));
+        let report = replay(&mut state, 0, &log, &mut orders);
+        assert_eq!(report.rejected, 1);
+        assert_eq!(state.fleets[0].waypoints.len(), 3);
     }
 
     /// Waypoint zero is where the fleet is, not an order, and cannot be deleted.
@@ -1658,6 +1735,42 @@ mod tests {
         let report = replay(&mut state, 0, &log, &mut orders);
         assert_eq!(report.passwords, 1);
         assert_eq!(state.players[0].password, 0);
+    }
+
+    /// The box below a mine field's summary arms it, and disarms it again.
+    #[test]
+    fn a_mine_field_is_armed_and_disarmed() {
+        use crate::minefield::Minefield;
+        use stars_formats::ThingParam;
+
+        let mut state = a_game();
+        let mut orders = TurnOrders::default();
+        state.minefields.push(Minefield {
+            id: 5,
+            owner: 0,
+            position: Point::new(1100, 1200),
+            mines: 400,
+            kind: 0,
+            detonating: false,
+            detected_by: 1,
+            visible_to: 1,
+            turn: 0,
+        });
+        for (param, armed) in [(1, true), (0, false)] {
+            let mut log = OrderLog::new(0, [0; 11]);
+            let order = ThingParam { id_full: 5, param };
+            log.records.push(LogRecord::thing_param(order));
+            let report = replay(&mut state, 0, &log, &mut orders);
+            assert_eq!((report.minefields, report.rejected), (1, 0));
+            assert_eq!(state.minefields[0].detonating, armed);
+        }
+        let mut log = OrderLog::new(0, [0; 11]);
+        let nothing = ThingParam {
+            id_full: 6,
+            param: 1,
+        };
+        log.records.push(LogRecord::thing_param(nothing));
+        assert_eq!(replay(&mut state, 0, &log, &mut orders).rejected, 1);
     }
 
     /// A plan is retuned, a new one appended, and one deleted — the three

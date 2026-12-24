@@ -87,9 +87,6 @@ const PLAYER_FIXED_LEN: usize = 0x70;
 /// Offset of `PLAYER.idPlanetHome` within that region.
 const HOME_PLANET_OFFSET: usize = 8;
 
-/// Offset of `PLAYER.lSalt`.
-const SALT_OFFSET: usize = 12;
-
 /// Where a player's rank is (`PLAYER.wScore`), and the byte with the flags for
 /// a player who is dead, crippled or has learned from wreckage this year.
 const RANK_OFFSET: usize = 10;
@@ -110,12 +107,16 @@ const DESIGN_FLAGS1: u8 = 1;
 /// [`FormatError::Malformed`] if a record does not fit its block — a name
 /// longer than a length byte can count, or a block over 1023 bytes.
 pub fn host_file(state: &GameState) -> Result<Vec<u8>> {
+    host_file_with_salt(state, salt_for(state.seed, HOST_PLAYER, state.turn))
+}
+
+pub(crate) fn host_file_with_salt(state: &GameState, salt: u16) -> Result<Vec<u8>> {
     let mut header = FileHeader::new(
         state.seed,
         FileType::Host,
         HOST_PLAYER,
         state.turn.unsigned_abs(),
-        salt_for(state.seed, HOST_PLAYER, state.turn),
+        salt,
     );
     // `fGameOverMan` goes into a host file's header alone (`WriteBOF`,
     // `1070:8ea4`: `dt == dtHost && gd.fGameOverMan`).
@@ -169,6 +170,16 @@ pub fn host_file(state: &GameState) -> Result<Vec<u8>> {
 /// [`FormatError::Malformed`] if `player` is not in the game, or if a record
 /// does not fit its block.
 pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
+    let number = u8::try_from(player)
+        .map_err(|_| FormatError::Malformed(format!("player {player} is out of range")))?;
+    player_file_with_salt(state, player, salt_for(state.seed, number, state.turn))
+}
+
+pub(crate) fn player_file_with_salt(
+    state: &GameState,
+    player: usize,
+    salt: u16,
+) -> Result<Vec<u8>> {
     let record = state
         .players
         .get(player)
@@ -181,7 +192,7 @@ pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
         FileType::Turn,
         number,
         state.turn.unsigned_abs(),
-        salt_for(state.seed, number, state.turn),
+        salt,
     );
     header.generation = state.generation;
     let owner = i16::from(number);
@@ -465,10 +476,6 @@ fn player_record(state: &GameState, index: usize, player: &Player) -> Result<Pla
     fixed[FLAGS_OFFSET] = u8::from(player.dead)
         | u8::from(player.crippled) << 1
         | u8::from(player.learned_tech_this_year) << 3;
-    if matches!(player.control, Control::Computer { .. }) {
-        fixed[SALT_OFFSET..SALT_OFFSET + 4].copy_from_slice(&AI_SALT.to_le_bytes());
-    }
-
     let designs = state.designs.get(index);
     let ship_designs = designs.map_or(0, |d| {
         d.iter()
@@ -505,7 +512,13 @@ fn player_record(state: &GameState, index: usize, player: &Player) -> Result<Pla
         plural_name: player.plural_name.clone(),
         research: Some(research_state(player)),
         default_queue: Some(player.default_queue.clone()),
-        password: Some(player.password),
+        password: Some(
+            if state.writing_initial_files && player.control.is_computer() {
+                AI_SALT
+            } else {
+                player.password
+            },
+        ),
         trader_parts: Some(player.trader_parts),
         fixed,
         // A player block whose plural name is empty carries one extra zero
@@ -1038,7 +1051,12 @@ fn push_designs_seen(
             record.total_built = None;
             record.total_remaining = None;
             record.slots.clear();
-            record.mass = Some(u16::try_from(design.mass().unwrap_or(0)).unwrap_or(u16::MAX));
+            // Starting designs have not had their mass computed yet.
+            record.mass = Some(if state.writing_initial_files {
+                0
+            } else {
+                u16::try_from(design.mass().unwrap_or(0)).unwrap_or(u16::MAX)
+            });
             // What the owner calls it is not known, only the hull.
             record.name = design.hull().map_or("", |hull| hull.name).to_string();
         }
@@ -1080,7 +1098,11 @@ fn push_fleet_seen(
     record.delta_y = Some(heading.map_or(0, |h| biased(h.dy)));
     record.warp = Some(heading.map_or(0, |h| h.warp & 0xf));
     record.warp_high = u8::from(scanned);
-    record.mass = Some(u32::try_from(fleet.mass(designs)).unwrap_or(0));
+    record.mass = Some(if state.writing_initial_files {
+        0
+    } else {
+        u32::try_from(fleet.mass(designs)).unwrap_or(0)
+    });
     body.push(block(17, record.encode(17))?);
     Ok(())
 }
@@ -1581,6 +1603,22 @@ pub fn record_from_race(
 /// [`FormatError::Malformed`] if a name is too long for its length byte or the
 /// record does not fit its block.
 pub fn race_file(race: &crate::Race, singular: &str, plural: &str, logo: u8) -> Result<Vec<u8>> {
+    race_file_with_password(race, singular, plural, logo, 0)
+}
+
+/// [`race_file`] for a race under a password: `password` is what the password folds to
+/// ([`stars_formats::password::salt`]), which the wizard writes at offset 12 of the player block,
+/// or 0 for none.
+///
+/// # Errors
+/// As [`race_file`].
+pub fn race_file_with_password(
+    race: &crate::Race,
+    singular: &str,
+    plural: &str,
+    logo: u8,
+    password: u32,
+) -> Result<Vec<u8>> {
     const RACE_TURN: u16 = 1;
     let game_id = name_seed(singular, plural);
     let header = FileHeader::new(
@@ -1591,7 +1629,11 @@ pub fn race_file(race: &crate::Race, singular: &str, plural: &str, logo: u8) -> 
         salt_for(game_id, HOST_PLAYER, RACE_TURN as i16),
     );
     let record = record_from_race(race, singular, plural);
-    race_file_with_header(&header, &record, logo)
+    let player = PlayerRecord {
+        password: (password != 0).then_some(password),
+        ..player_of_race(&record, logo)
+    };
+    StarsFile::build(&header, &[block(6, player.encode()?)?], Vec::new())
 }
 
 /// Write a race record out as a `.rN` file under a header of the caller's own.
@@ -1607,7 +1649,13 @@ pub fn race_file_with_header(
     record: &stars_formats::RaceRecord,
     logo: u8,
 ) -> Result<Vec<u8>> {
-    let player = PlayerRecord {
+    let player = player_of_race(record, logo);
+    StarsFile::build(header, &[block(6, player.encode()?)?], Vec::new())
+}
+
+/// The player block a race file holds: the race, its names and emblem, and nothing of a game.
+fn player_of_race(record: &stars_formats::RaceRecord, logo: u8) -> PlayerRecord {
+    PlayerRecord {
         player_number: record.player_id,
         ship_design_count: 0,
         starbase_design_count: 0,
@@ -1628,8 +1676,7 @@ pub fn race_file_with_header(
         trader_parts: None,
         fixed: Vec::new(),
         trailing: Vec::new(),
-    };
-    StarsFile::build(header, &[block(6, player.encode()?)?], Vec::new())
+    }
 }
 
 /// A stable game id for a race file, folded from its two names.

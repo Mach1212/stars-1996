@@ -127,6 +127,17 @@ pub fn opponent(personality: usize, level: usize) -> Option<&'static Opponent> {
         .find(|o| o.personality == personality && o.level == level)
 }
 
+/// Resolve the wizard's random choices in the order it draws them (15:6f91).
+pub fn choose(
+    kind: Option<usize>,
+    strength: Option<usize>,
+    rng: &mut crate::Rng,
+) -> Option<&'static Opponent> {
+    let level = strength.unwrap_or_else(|| usize::from(rng.random(4).unsigned_abs()));
+    let personality = kind.unwrap_or_else(|| usize::from(rng.random(6).unsigned_abs()));
+    opponent(personality, level)
+}
+
 /// Every built-in computer player, personality-major (`vrgplrComp`).
 pub static ALL: [Opponent; 24] = [
     Opponent {

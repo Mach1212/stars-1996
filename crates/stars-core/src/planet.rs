@@ -25,6 +25,9 @@ pub enum Detail {
     /// Environment and mineral concentrations, but no population or
     /// installations. This is a planet the player has scanned but does not own.
     Scanned,
+    /// What lies on its surface as well (`detMore`): one of the player's
+    /// scanners has looked at it from orbit or through it.
+    Surveyed,
     /// Everything: population, installations, surface minerals. Only a planet
     /// the player owns is recorded this way.
     Full,

@@ -1,0 +1,23 @@
+# The server at stars.mach12.net. deploy/mach12/deploy.sh installs it.
+url: https://stars.mach12.net
+
+original:
+  existingClaim: stars-1996-original
+
+existingSecret: stars-1996
+
+storage:
+  surreal:
+    enabled: true
+    user: root
+    namespace: stars
+    database: prod
+
+smtp:
+  host: smtp-relay.brevo.com
+  port: 587
+  from: Stars! <stars@mach12.net>
+
+# Traefik has a certificate for *.mach12.net.
+traefik:
+  enabled: true

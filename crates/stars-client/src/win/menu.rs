@@ -89,8 +89,11 @@ impl Menu {
         let width = |text: &str| Font::System.width(&without_mark(text));
         let labels = self.items.iter().map(|item| width(item.label()));
         let shortcuts = self.items.iter().map(|item| width(item.shortcut()));
-        let left = INDENT + labels.max().unwrap_or(0) + 8;
-        (left, left + shortcuts.max().unwrap_or(0))
+        let shortcuts = shortcuts.max().unwrap_or(0);
+        // Only a menu that names keys leaves room between the two columns.
+        let gap = if shortcuts > 0 { 8 } else { 0 };
+        let left = INDENT + labels.max().unwrap_or(0) + gap;
+        (left, left + shortcuts)
     }
 
     #[must_use]
@@ -131,12 +134,12 @@ impl Menu {
                 _ => (true, false),
             };
             let color = if enabled { TEXT } else { SHADOW };
-            let at = Point::new(area.left + INDENT, place.top + 1);
+            let at = Point::new(area.left + INDENT, place.top);
             marked_text(canvas, at, item.label(), Font::System, color);
             canvas.text(shortcuts, at.y, item.shortcut(), Font::System, color);
             if checked {
-                let (x, y) = (area.left + 5, place.top + 4);
-                let tick = [(0, 5), (2, 5), (4, 8), (8, 0), (9, 0), (5, 11), (3, 11)];
+                let (x, y) = (area.left + 5, place.top + 3);
+                let tick = [(0, 5), (1, 5), (3, 8), (7, 0), (8, 1), (4, 9), (3, 9)];
                 let tick = tick.map(|(dx, dy)| Point::new(x + dx, y + dy));
                 canvas.fill_polygon(&tick, color);
             }
@@ -158,6 +161,14 @@ impl Menu {
     }
 
     pub fn handle(&mut self, input: &Input) -> Outcome {
+        // Letting a button go beside the menu and what hangs from it puts it away.
+        if matches!(input.event, Event::Release(_)) && !self.contains(input.at) {
+            return Outcome::Closed;
+        }
+        self.hear(input)
+    }
+
+    fn hear(&mut self, input: &Input) -> Outcome {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
@@ -165,18 +176,35 @@ impl Menu {
             let below = self.child.as_ref().is_some_and(|c| c.contains(input.at));
             let by_mouse = !matches!(input.event, Event::Key(_));
             if on_line && !below && by_mouse {
+                // Letting the mouse go on the line a menu hangs from goes to that menu's first line.
+                let child = self.child.as_mut().filter(|child| child.selected.is_none());
+                if let Some(child) = child.filter(|_| matches!(input.event, Event::Release(_))) {
+                    child.key(Key::Down);
+                }
                 return Outcome::Open;
             }
+            let on_frame = self.area().contains(input.at);
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
+                // A button on the line that opened the child leaves it open.
+                let button = matches!(
+                    input.event,
+                    Event::Press(_) | Event::Double(_) | Event::Release(_)
+                );
+                if own.is_some() && button {
+                    return Outcome::Open;
+                }
                 let back = Event::Key(Key::Left);
                 if input.event == back && child.child.is_none() {
                     self.child = None;
                     return Outcome::Open;
                 }
-                match child.handle(input) {
+                match child.hear(input) {
                     Outcome::Closed if input.event == Event::Key(Key::Escape) => {
                         self.child = None;
+                        return Outcome::Open;
+                    }
+                    Outcome::Closed if on_frame && matches!(input.event, Event::Release(_)) => {
                         return Outcome::Open;
                     }
                     outcome => return outcome,
@@ -197,7 +225,12 @@ impl Menu {
             }
             Event::Release(_) => {
                 let hit = self.places().find(|(_, place)| place.contains(input.at));
-                hit.map_or(Outcome::Open, |(i, _)| self.choose(i))
+                match hit {
+                    Some((i, _)) => self.choose(i),
+                    None if self.area().contains(input.at) => Outcome::Open,
+                    // Away from the menu the button lets go of it.
+                    None => Outcome::Closed,
+                }
             }
             Event::Key(key) => self.key(key),
             _ => Outcome::Open,
@@ -217,8 +250,14 @@ impl Menu {
                 .find(|(at, _)| *at == i)
                 .map(|(_, place)| place);
             let place = place.unwrap_or_default();
-            let corner = Point::new(self.area().right - 3, place.top - 1);
-            self.child = Some(Box::new(Self::open(items.clone(), corner)));
+            let corner = Point::new(self.area().right - 8, place.top - 1);
+            let mut child = Self::open(items.clone(), corner);
+            // Where there is no room at the right, the child opens at the left instead.
+            let width = child.area().width();
+            if corner.x + width > SCREEN.width {
+                child.corner.x = (self.area().left + 1 - width).max(0);
+            }
+            self.child = Some(Box::new(child));
         }
     }
 
@@ -312,7 +351,7 @@ impl MenuBar {
             if self.open.as_ref().is_some_and(|(open, _)| *open == i) {
                 canvas.fill(place, ACTIVE);
             }
-            let at = Point::new(place.left + TITLE_MARGIN, top + 1);
+            let at = Point::new(place.left + TITLE_MARGIN, top);
             marked_text(canvas, at, &self.menus[i].0, Font::System, TEXT);
         }
     }
@@ -455,6 +494,19 @@ mod tests {
         assert_eq!(
             bar.handle(&input(release, 20, 25), 0),
             Some(Outcome::Chosen(1))
+        );
+        assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn letting_go_beside_an_open_menu_closes_it() {
+        let mut bar = bar();
+        bar.handle(&input(Event::Press(Button::Left), 5, 5), 0);
+        let release = Event::Release(Button::Left);
+        assert_eq!(bar.handle(&input(release, 5, 5), 0), Some(Outcome::Open));
+        assert_eq!(
+            bar.handle(&input(release, 500, 400), 0),
+            Some(Outcome::Closed)
         );
         assert!(!bar.is_open());
     }

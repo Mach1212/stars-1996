@@ -72,6 +72,14 @@ tools/reference/original.sh shot screen.png
 tools/reference/original.sh stop
 ```
 
+`pod.sh` does the same in a pod on a Kubernetes cluster, in a namespace of its own:
+
+```sh
+tools/reference/pod.sh up one <game folder> 'S:\GAME.M1'
+tools/reference/pod.sh do one key:F4 shot:screen.png
+tools/reference/pod.sh down
+```
+
 ## License
 
 The code is under the [MIT license](LICENSE). The engine, the file formats and `docs/` began as

@@ -855,16 +855,22 @@ pub fn inventory(
         }
     }
 
-    // The three installations, each limited by what the planet can run.
+    // The three installations, each limited by what the planet can run. Of
+    // factories and mines no more than a queue entry holds are on offer, which
+    // keeps them from being taken for unlimited (`InitProduction`).
+    let room = |most: i16, there: i16| (i32::from(most) - i32::from(there)).min(MOST_OF_ONE);
     push(
         item::FACTORY,
         false,
-        i32::from(crate::resources::max_factories(planet, race)) - i32::from(planet.factories),
+        room(
+            crate::resources::max_factories(planet, race),
+            planet.factories,
+        ),
     );
     push(
         item::MINE,
         false,
-        i32::from(crate::resources::max_mines(planet, race)) - i32::from(planet.mines),
+        room(crate::resources::max_mines(planet, race), planet.mines),
     );
     push(
         item::DEFENSE,
@@ -911,6 +917,9 @@ pub fn inventory(
     out.retain(|row| row.count > 0);
     out
 }
+
+/// The most of one item a queue entry asks for.
+const MOST_OF_ONE: i32 = 1020;
 
 /// How many starbase designs the inventory walks (`FillBuildDD`'s ten).
 const MAX_STARBASE_DESIGNS_SHOWN: usize = crate::design::MAX_STARBASE_DESIGNS;
@@ -1237,9 +1246,8 @@ pub fn eta(
 ) -> Eta {
     /// The century the original gives up after.
     const PASSES: i16 = 100;
-    /// What auto alchemy's count becomes when it is the last item in the
-    /// queue, and so is allowed to run flat out.
-    const ALCHEMY_FLAT_OUT: i32 = 1020;
+    /// The most an auto-build item is taken to want in a year (`cMax`).
+    const MOST_A_YEAR: i32 = 1000;
 
     let race = who.race;
     let tech = who.levels;
@@ -1249,23 +1257,24 @@ pub fn eta(
 
     let mut pl = planet.clone();
     let mut first: i16 = 0;
-    let mut last: i16 = 0;
+    // `prodPartial`: what a year left begun of an auto-build item, or of the
+    // alchemy that helped one. It is built before the queue the year after.
+    let mut begun: Option<QueueItem> = None;
+    let alchemy_cost = planetary_item_cost(item::ALCHEMY, race, who.tutorial).map(|c| c.resources);
 
     for pass in 1..PASSES {
-        // This year's minerals and resources. The estimate truncates the
-        // mining remainder rather than rolling for it, which is what
-        // `EstMineralsMined`'s `fTrue` means.
-        let mined = crate::mining::minerals_mined(&pl, race, None, None);
-        for (surface, add) in pl.surface_min.iter_mut().zip(mined.iter()) {
-            *surface += add;
-        }
-        let Some(budget) = planet_budget(
+        // The estimate mines without the chance of a kT more, and wears the
+        // concentrations down as the years go by.
+        crate::mining::mine_minerals_estimated(&mut pl, race);
+        let hull = starbase_hull(&pl, designs);
+        let Some(budget) = planet_budget_with_starbase(
             &pl,
             race,
             research_pct,
             0,
             pl.no_research,
             i16::from(tech[0]),
+            hull,
         ) else {
             break;
         };
@@ -1276,35 +1285,32 @@ pub fn eta(
             budget.production,
         ];
 
-        let mut queue = std::mem::take(&mut pl.queue);
-        let end = queue.len().saturating_sub(1);
-        let alchemy_cost = planetary_item_cost(item::ALCHEMY, race, false).map(|c| c.resources);
+        let end = pl.queue.len().saturating_sub(1);
         let mut alchemy: Option<i32> = None;
-        // The index is the point: it says whether this is the entry being
-        // asked about and whether it is the last in the queue.
-        #[allow(clippy::needless_range_loop)]
-        for i in 0..queue.len() {
-            let entry = queue[i];
-            if entry.count == 0 && !entry.is_auto() {
+        for at in std::iter::once(None).chain((0..pl.queue.len()).map(Some)) {
+            let entry = match at {
+                Some(i) => pl.queue[i],
+                None => match begun {
+                    Some(entry) => entry,
+                    None => continue,
+                },
+            };
+            if entry.count == 0 {
                 continue;
             }
 
-            // Auto alchemy stands aside unless it is the last item, in which
-            // case it runs flat out. An entry asked about while it is standing
-            // aside has no schedule at all.
-            let mut wanted = entry.count;
-            if !entry.ship && entry.item == item::AUTO_ALCHEMY {
-                if i != end {
-                    if i == index {
-                        return Eta {
-                            first: -1,
-                            last: -1,
-                        };
-                    }
-                    alchemy = alchemy_cost;
-                    continue;
+            // Auto alchemy stands aside unless it is the last item. Asked about
+            // while it stands aside, it has no schedule at all.
+            let auto_alchemy = !entry.ship && entry.item == item::AUTO_ALCHEMY;
+            if auto_alchemy && at.is_some_and(|i| i < end) {
+                if at == Some(index) {
+                    return Eta {
+                        first: -1,
+                        last: -1,
+                    };
                 }
-                wanted = ALCHEMY_FLAT_OUT;
+                alchemy = alchemy_cost;
+                continue;
             }
 
             let auto = entry.is_auto();
@@ -1313,15 +1319,17 @@ pub fn eta(
             } else {
                 item_cost(entry.item, who)
             };
-            let Some(cost) = cost else {
-                continue;
+            let wanted = if auto_alchemy {
+                MOST_A_YEAR
+            } else if auto {
+                let cap = auto_build_cap(&pl, race, tech, designs, entry.item);
+                entry.count.min(cap.min(MOST_A_YEAR))
+            } else {
+                entry.count
             };
-            if auto {
-                wanted = wanted.min(auto_build_cap(&pl, race, tech, designs, entry.item));
-            }
 
             let outcome = build_item(
-                cost,
+                cost.unwrap_or_default(),
                 wanted,
                 entry.completion,
                 &mut available,
@@ -1329,15 +1337,45 @@ pub fn eta(
                 alchemy.take(),
             );
 
-            if i == index {
+            if !auto {
+                let left = QueueItem {
+                    count: outcome.remaining,
+                    completion: outcome.completion_pct,
+                    ..entry
+                };
+                match at {
+                    Some(i) => pl.queue[i] = left,
+                    None => begun = Some(left).filter(|left| left.count > 0),
+                }
+            }
+            if at.is_some() {
+                if outcome.alchemy_pct > 0 {
+                    begun = Some(QueueItem {
+                        count: 1,
+                        item: item::ALCHEMY,
+                        ship: false,
+                        completion: outcome.alchemy_pct,
+                    });
+                }
+                if let Some(one) = item::auto_builds(entry.item).filter(|_| auto) {
+                    if begun.is_none() && outcome.completion_pct > 0 {
+                        begun = Some(QueueItem {
+                            count: 1,
+                            item: one,
+                            ship: false,
+                            completion: outcome.completion_pct,
+                        });
+                    }
+                }
+            }
+
+            if at == Some(index) {
                 if outcome.built > 0 && first == 0 {
                     first = pass;
                 }
                 match outcome.status {
                     BuildStatus::SkippedAuto => {
-                        if first != 0 {
-                            last = pass - 1;
-                        }
+                        let last = if first == 0 { 0 } else { pass - 1 };
                         return Eta { first, last };
                     }
                     status if status.is_complete() => {
@@ -1347,28 +1385,23 @@ pub fn eta(
                 }
             }
 
-            // The planet grows under the estimate, which is what lets a
-            // colony that cannot afford a factory this year afford one later.
-            if outcome.built > 0 {
+            // Mines and factories count for the years after, defenses do not.
+            if !entry.ship {
+                let built = i16::try_from(outcome.built).unwrap_or(0);
                 match item::auto_builds(entry.item).unwrap_or(entry.item) {
-                    item::MINE => pl.mines += i16::try_from(outcome.built).unwrap_or(0),
-                    item::FACTORY => pl.factories += i16::try_from(outcome.built).unwrap_or(0),
-                    item::DEFENSE => pl.defenses += i16::try_from(outcome.built).unwrap_or(0),
+                    item::MINE => pl.mines += built,
+                    item::FACTORY => pl.factories += built,
                     _ => {}
                 }
             }
-            if !auto {
-                queue[i].count = outcome.remaining;
-            }
-            queue[i].completion = outcome.completion_pct;
             if outcome.status.stops_the_queue() {
                 break;
             }
         }
-        pl.queue = queue;
 
         pl.surface_min = [available[0], available[1], available[2]];
-        if let Some(change) = crate::population::chg_pop_from_planet(&pl, race) {
+        let change = crate::population::chg_pop_from_planet_with_starbase(&pl, race, hull);
+        if let Some(change) = change {
             pl.pop += change.delta;
         }
     }

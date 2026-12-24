@@ -7,10 +7,18 @@ use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
-    battle_records_in_with, order_log, ActionLayout, BattleRecord, CargoTransfer, DesignRecord,
+    battle_records_in_with, order_log, ActionLayout, BattleRecord, DefaultQueue, DesignRecord,
     FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
     Result, StarsFile, Universe,
 };
+
+/// The kinds of things, as the highest bits of their numbers tell.
+pub mod thing {
+    pub const MINEFIELD: u16 = 0;
+    pub const PACKET: u16 = 1;
+    pub const WORMHOLE: u16 = 2;
+    pub const TRADER: u16 = 3;
+}
 
 /// The files of a player's turn.
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,8 +48,14 @@ pub struct Game {
     /// The turn each planet was last seen in.
     pub seen: BTreeMap<i16, u16>,
     pub log: Vec<LogRecord>,
+    /// How many of the orders in the log came from a file. The original never puts a new order in
+    /// the place of one of those.
+    resumed: usize,
     /// What the player has written to others this year.
     pub letters: Vec<PlayerMessage>,
+    /// What the player has new planets build in all their games. The host is told with the orders
+    /// when it has something else.
+    pub default_queue: Option<DefaultQueue>,
     /// Whether there are orders that are not in a file yet.
     pub changed: bool,
     pub submitted: bool,
@@ -81,7 +95,9 @@ impl Game {
             universe,
             battles,
             log: Vec::new(),
+            resumed: 0,
             letters: Vec::new(),
+            default_queue: None,
             changed: false,
             submitted: false,
         };
@@ -95,8 +111,14 @@ impl Game {
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
+        game.add_own_messages(&turn, old.as_ref());
         if let Some(orders) = files.orders {
-            game.resume(&StarsFile::decode(orders)?);
+            let orders = StarsFile::decode(orders)?;
+            let of = &orders.latest_segment().header;
+            // Orders of another year, or of a year generated anew, are left alone.
+            if of.turn == now && of.generation == header.generation {
+                game.resume(&orders);
+            }
         }
         Ok(game)
     }
@@ -109,12 +131,24 @@ impl Game {
         for (owner, slot, record) in report.designs_seen {
             self.designs_seen.insert((owner, slot), record);
         }
-        for (owner, designs) in old.designs.into_iter().enumerate() {
-            if owner != self.me && !designs.is_empty() {
+        // Others' designs once seen inside stay known inside.
+        for (owner, designs) in old
+            .designs
+            .iter()
+            .enumerate()
+            .filter(|(o, _)| *o != self.me)
+        {
+            for (slot, design) in designs.iter().enumerate().filter(|(_, d)| d.hull_id >= 0) {
                 if state.designs.len() <= owner {
                     state.designs.resize_with(owner + 1, Vec::new);
                 }
-                state.designs[owner] = designs;
+                let known = &mut state.designs[owner];
+                if known.len() <= slot {
+                    known.resize_with(slot + 1, ShipDesign::none);
+                }
+                if known[slot].hull_id < 0 {
+                    known[slot] = design.clone();
+                }
             }
         }
         if let Some(me) = state.players.get_mut(self.me) {
@@ -137,6 +171,7 @@ impl Game {
                     newer.env = planet.env;
                     newer.env_orig = planet.env_orig;
                     newer.min_conc = planet.min_conc;
+                    newer.surface_min = planet.surface_min;
                 }
             } else if state.planets.iter().all(|p| p.id != planet.id) {
                 let last = record.trailing.first_chunk::<2>();
@@ -173,21 +208,18 @@ impl Game {
         for record in order_log(orders).records {
             if let Some(letter) = record.as_player_message() {
                 self.letters.push(letter);
-            } else {
-                self.give(record);
+            } else if self.carry_out(&record) {
+                self.log.push(record);
             }
         }
+        self.resumed = self.log.len();
         self.changed = false;
         self.submitted = orders.latest_segment().header.flag_done;
     }
 
     /// Carries out an order as the host will, and keeps it for the host. Says whether it could be.
     pub fn give(&mut self, order: LogRecord) -> bool {
-        let mut single = OrderLog::new(0, [0; 11]);
-        single.records.push(order.clone());
-        let mut left_open = TurnOrders::default();
-        let report = replay(&mut self.state, self.me, &single, &mut left_open);
-        if report.applied() == 0 {
+        if !self.carry_out(&order) {
             return false;
         }
         self.keep(order);
@@ -195,10 +227,18 @@ impl Game {
         true
     }
 
+    fn carry_out(&mut self, order: &LogRecord) -> bool {
+        let mut single = OrderLog::new(0, [0; 11]);
+        single.records.push(order.clone());
+        let mut left_open = TurnOrders::default();
+        let report = replay(&mut self.state, self.me, &single, &mut left_open);
+        report.applied() != 0
+    }
+
     /// Adds an order to the log, in place of the one before if it says the same thing anew.
     fn keep(&mut self, order: LogRecord) {
         use LogRecordType::{FleetOrderUpdate, PlanetProdQueue, Relations};
-        let Some(last) = self.log.last() else {
+        let Some(last) = self.log.last().filter(|_| self.log.len() > self.resumed) else {
             self.log.push(order);
             return;
         };
@@ -213,10 +253,6 @@ impl Game {
             };
         if anew {
             self.log.pop();
-        } else if let Some(sum) = both_transfers(last, &order) {
-            self.log.pop();
-            self.log.extend(sum);
-            return;
         }
         self.log.push(order);
     }
@@ -228,6 +264,14 @@ impl Game {
     pub fn orders_file(&self, submitted: bool) -> Result<Vec<u8>> {
         let mut log = OrderLog::new(0, [0; 11]);
         log.records.clone_from(&self.log);
+        // The original leaves the computer's players what they build.
+        let human = self.player().control == stars_core::ai::Control::Human;
+        let wanted = self.default_queue.as_ref().filter(|_| human);
+        let wanted = wanted.filter(|queue| **queue != self.player().default_queue);
+        if let Some(queue) = wanted {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+            log.records.push(record);
+        }
         let letters = self.letters.iter().map(LogRecord::player_message);
         log.records.extend(letters);
         let player = u8::try_from(self.me).unwrap_or(0);
@@ -319,39 +363,6 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
     }
 }
 
-/// Two transfers between the same two, one after the other, as one, or as none when they cancel out.
-fn both_transfers(first: &LogRecord, second: &LogRecord) -> Option<Option<LogRecord>> {
-    use LogRecordType::{CargoXfer16, CargoXfer32, CargoXfer8};
-    let cargo = |r: &LogRecord| match r.record_type {
-        CargoXfer8 | CargoXfer16 | CargoXfer32 => r.as_cargo_transfer(),
-        _ => None,
-    };
-    let (first, second) = (cargo(first)?, cargo(second)?);
-    let ends = |t: &CargoTransfer| (t.id1, t.id2, t.grobj1, t.grobj2);
-    if ends(&first) != ends(&second) {
-        return None;
-    }
-    let mut sums = [0i32; 5];
-    for transfer in [&first, &second] {
-        let kinds = (0..sums.len()).filter(|kind| transfer.items_mask & (1 << kind) != 0);
-        for (kind, quantity) in kinds.zip(&transfer.quantities) {
-            sums[kind] += quantity;
-        }
-    }
-    let moved = (0..sums.len()).filter(|kind| sums[*kind] != 0);
-    let items_mask = moved.clone().fold(0, |mask, kind| mask | 1 << kind);
-    if items_mask == 0 {
-        return Some(None);
-    }
-    let sum = CargoTransfer {
-        items_mask,
-        quantities: moved.map(|kind| sums[kind]).collect(),
-        quantity_bytes: Vec::new(),
-        ..first
-    };
-    Some(Some(LogRecord::cargo(&sum)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,24 +431,5 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
-    }
-
-    #[test]
-    fn transfers_between_the_same_two_add_up() {
-        let transfer = |quantities: &[i32], items_mask| {
-            LogRecord::cargo(&CargoTransfer {
-                id1: 3,
-                id2: 7,
-                grobj1: 2,
-                grobj2: 1,
-                items_mask,
-                quantities: quantities.to_vec(),
-                quantity_bytes: Vec::new(),
-            })
-        };
-        let sum = both_transfers(&transfer(&[100, 5], 0b11), &transfer(&[60, -5], 0b11));
-        assert_eq!(sum, Some(Some(transfer(&[160], 0b1))));
-        let sum = both_transfers(&transfer(&[9], 0b1), &transfer(&[-9], 0b1));
-        assert_eq!(sum, Some(None));
     }
 }

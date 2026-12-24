@@ -141,6 +141,14 @@ impl RoomDialog {
         self.form.set_text(STATUS, &status);
     }
 
+    fn close(&self, world: &mut World) -> Answer {
+        let id = &self.game.id;
+        let lobby = world.online.lobby.as_ref();
+        let mine = lobby.is_some_and(|lobby| lobby.games.iter().any(|game| game.id == *id));
+        world.online.left_room = mine.then(|| id.clone());
+        Answer::Close(Reply::Ok)
+    }
+
     fn seat(&self) -> usize {
         self.form.selected(SEATS).unwrap_or(0)
     }
@@ -224,7 +232,7 @@ impl Window for RoomDialog {
                 return MessageBox::answer(why, Buttons::Ok);
             }
             if !self.waiting.is_on() && !self.refresh(world) {
-                return Answer::Close(Reply::Ok);
+                return self.close(world);
             }
         }
         let Some(act) = self.form.handle(input) else {
@@ -236,7 +244,7 @@ impl Window for RoomDialog {
         match act.id {
             SIT => {
                 self.asked = Some(Asked::Race);
-                return Answer::Open(Box::new(RaceDialog::new()));
+                return Answer::Open(Box::new(RaceDialog::new(world)));
             }
             COMPUTER => return self.computers(input.screen),
             FREE => self.set_seat(world, self.seat(), None),
@@ -271,7 +279,7 @@ impl Window for RoomDialog {
                 };
                 return MessageBox::answer(text, Buttons::YesNo);
             }
-            CANCEL => return Answer::Close(Reply::Ok),
+            CANCEL => return self.close(world),
             _ => {}
         }
         Answer::Nothing

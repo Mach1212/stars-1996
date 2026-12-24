@@ -22,7 +22,8 @@ storage:
   storageClassName: ""
   surreal:
     enabled: false
-    endpoint: wss://surreal.example.com
+    # Such as wss://surreal.example.com.
+    endpoint: ""
     user: root
     namespace: stars
     database: prod

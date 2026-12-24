@@ -216,6 +216,11 @@ fn fleet_cloak(state: &GameState, fleet: &Fleet, tachyon: i32) -> i32 {
 /// through (`1070:ab3c`): the starbase design's [`ShipDesign::cloak_pct`],
 /// or nothing without one.
 fn starbase_cloak(state: &GameState, planet: &Planet) -> i32 {
+    // Fresh designs have a zero visibility multiplier until the first turn
+    // computes (100-cloak)². Both penetrating scans and gate scans use it.
+    if state.writing_initial_files && planet.starbase {
+        return 100;
+    }
     let Some(owner) = planet.owner.and_then(|o| usize::try_from(o).ok()) else {
         return 0;
     };
@@ -253,6 +258,30 @@ fn fleet_tachyon(state: &GameState, fleet: &Fleet) -> i32 {
         .unwrap_or(100)
 }
 
+/// A design's scanner ranges as its owner's race and technology make them
+/// (`GetShdefScannerRange`, `1038:50d0`): a Jack of All Trades' hulls carry
+/// a scanner of their own, and No Advanced Scanners doubles the range.
+/// Asked about nobody's design, as for one seen on another player's ship,
+/// it gives what the parts alone do.
+#[must_use]
+pub fn design_scan(
+    state: &GameState,
+    owner: Option<usize>,
+    design: &crate::design::ShipDesign,
+) -> ScannerRange {
+    let player = owner.and_then(|owner| state.players.get(owner));
+    let joat = player.filter(|p| p.race.prt() == Some(Prt::Joat)).map(|p| {
+        if state.tutorial_game {
+            (40, 20)
+        } else {
+            let electronics = i32::from(p.research.levels[4]);
+            (20 * electronics, 10 * electronics)
+        }
+    });
+    let nas = player.is_some_and(|p| p.race.has_lrt(lrt::NO_ADV_SCANNER));
+    design.scanner_range_for(joat, nas)
+}
+
 /// A fleet's scanner ranges: the **largest** of its designs', each counted
 /// separately (`GetFleetScannerRange`, `1038:4fb8`).
 #[must_use]
@@ -264,16 +293,6 @@ pub fn fleet_scan(state: &GameState, fleet: &Fleet) -> ScannerRange {
     let Some(designs) = state.designs.get(owner) else {
         return out;
     };
-    let player = state.players.get(owner);
-    let joat = player.filter(|p| p.race.prt() == Some(Prt::Joat)).map(|p| {
-        if state.tutorial_game {
-            (40, 20)
-        } else {
-            let electronics = i32::from(p.research.levels[4]);
-            (20 * electronics, 10 * electronics)
-        }
-    });
-    let nas = player.is_some_and(|p| p.race.has_lrt(lrt::NO_ADV_SCANNER));
     for stack in &fleet.stacks {
         if stack.count <= 0 {
             continue;
@@ -281,7 +300,7 @@ pub fn fleet_scan(state: &GameState, fleet: &Fleet) -> ScannerRange {
         let Some(design) = designs.get(usize::from(stack.design)) else {
             continue;
         };
-        let range = design.scanner_range_for(joat, nas);
+        let range = design_scan(state, Some(owner), design);
         out.normal = out.normal.max(range.normal);
         out.penetrating = out.penetrating.max(range.penetrating);
     }

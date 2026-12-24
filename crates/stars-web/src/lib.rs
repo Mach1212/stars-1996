@@ -2,12 +2,11 @@
 
 use js_sys::{Object, Reflect, Uint8Array, Uint8ClampedArray};
 use stars_client::art::Art;
-use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point, SCREEN};
 use stars_client::input::{Button, Event, Input, Key, Mods};
-use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::{Line, Link};
+use stars_client::title::TitleScreen;
 use stars_client::win::Desk;
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -25,6 +24,21 @@ pub struct App {
     stale: bool,
 }
 
+/// Rows of the screen.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Changed {
+    pub top: i32,
+    /// Four bytes a pixel.
+    pub pixels: Uint8ClampedArray,
+}
+
+/// A file of the player's.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Kept {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 /// A picture for the pointer.
 #[wasm_bindgen(getter_with_clone)]
 pub struct Cursor {
@@ -40,11 +54,14 @@ pub struct Cursor {
 impl App {
     /// Starts from the pack the server made of the original.
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn new(pack: &[u8]) -> Result<Self, JsError> {
         console_error_panic_hook::set_once();
-        let world = World::new(Art::new(Pack::from_bytes(pack)?));
+        let mut world = World::new(Art::new(Pack::from_bytes(pack)?));
+        // The low bits change fastest.
+        world.chance = js_sys::Date::now() as u64 as u32;
         let mut desk = Desk::default();
-        desk.open(Box::new(MainWindow::new(&world)), &world);
+        desk.open(Box::new(TitleScreen::new()), &world);
         Ok(Self {
             desk,
             world,
@@ -61,23 +78,35 @@ impl App {
         self.stale = true;
     }
 
-    pub fn open_turn(
-        &mut self,
-        name: String,
-        universe: &[u8],
-        turn: &[u8],
-        history: Option<Vec<u8>>,
-        orders: Option<Vec<u8>>,
-    ) -> Result<(), JsError> {
-        let game = Game::open(&TurnFiles {
-            universe,
-            turn,
-            history: history.as_deref(),
-            orders: orders.as_deref(),
-        })?;
-        self.world.start(name, game);
-        self.stale = true;
+    /// Gives back a file the browser kept from the last visit.
+    pub fn put_file(&mut self, name: &str, bytes: Vec<u8>) {
+        self.world.files.write(name, bytes);
+        self.world.files.changed();
+    }
+
+    /// The files written since this was last asked.
+    pub fn changed_files(&mut self) -> Vec<Kept> {
+        let names = self.world.files.changed();
+        let kept = names.into_iter().filter_map(|name| {
+            let bytes = self.world.files.read(&name)?;
+            Some(Kept { name, bytes })
+        });
+        kept.collect()
+    }
+
+    /// Gives back the settings the browser kept from the last visit.
+    pub fn put_settings(&mut self, settings: &str) -> Result<(), JsError> {
+        self.world.settings.values = serde_json::from_str(settings)?;
         Ok(())
+    }
+
+    /// The settings, if any were set since this was last asked.
+    pub fn changed_settings(&mut self) -> Result<Option<String>, JsError> {
+        let settings = &mut self.world.settings;
+        let changed = settings.changed();
+        Ok(changed
+            .then(|| serde_json::to_string(&settings.values))
+            .transpose()?)
     }
 
     /// The pointer went to a place, in pixels of the canvas.
@@ -132,17 +161,31 @@ impl App {
         true
     }
 
+    /// Writes a text as if it was typed.
+    pub fn paste(&mut self, text: &str, now: f64) {
+        for letter in text.chars().filter(|letter| !letter.is_control()) {
+            self.tell(Event::Text(letter), now);
+        }
+    }
+
     pub fn tick(&mut self, now: f64) {
         self.tell(Event::Tick, now);
     }
 
-    /// Draws the screen if it may have changed, and gives its pixels.
-    pub fn draw(&mut self) -> Option<Uint8ClampedArray> {
+    /// Draws what has changed on the screen, and gives the rows it is in.
+    #[allow(clippy::cast_sign_loss)]
+    pub fn draw(&mut self) -> Option<Changed> {
         if !std::mem::take(&mut self.stale) {
             return None;
         }
-        self.desk.draw(&mut self.canvas, &self.world);
-        Some(Uint8ClampedArray::from(self.canvas.pixels()))
+        let (desk, world) = (&mut self.desk, &self.world);
+        let changed = self.canvas.redraw(|canvas| desk.draw(canvas, world))?;
+        let row = |y: i32| (y * self.canvas.size().width * 4) as usize;
+        let rows = &self.canvas.pixels()[row(changed.top)..row(changed.bottom)];
+        Some(Changed {
+            top: changed.top,
+            pixels: Uint8ClampedArray::from(rows),
+        })
     }
 
     /// How things stand with the server: `none`, `signed_out`, `connecting` or `open`.
@@ -215,8 +258,11 @@ impl App {
     }
 
     pub fn cursor(&self, name: &str) -> Option<Cursor> {
-        let cursor = self.world.art.pack().cursor(&Name::Text(name.to_string()));
-        let cursor = cursor.ok()?;
+        // The original's own pointers have numbers, the ones it shares with others names.
+        let name = name
+            .parse()
+            .map_or_else(|_| Name::Text(name.to_string()), Name::Id);
+        let cursor = self.world.art.pack().cursor(&name).ok()?;
         Some(Cursor {
             width: cursor.image.width,
             height: cursor.image.height,

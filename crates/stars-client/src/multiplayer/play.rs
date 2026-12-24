@@ -1,5 +1,6 @@
 //! Playing a turn that came from the server.
 
+use stars_core::history;
 use stars_protocol::{Answer as Told, Ask, Bytes, Turn};
 
 use super::waiting::Waiting;
@@ -8,7 +9,7 @@ use crate::win::message::{Buttons, MessageBox};
 use crate::win::{Answer, Reply};
 use crate::world::{Origin, World};
 
-/// Opens a turn in place of whatever is open.
+/// Opens a turn in place of whatever is open, and has the server keep what the player knows by now.
 pub fn open(world: &mut World, turn: &Turn) -> Result<(), String> {
     let game = Game::open(&TurnFiles {
         universe: &turn.universe.0,
@@ -24,6 +25,17 @@ pub fn open(world: &mut World, turn: &Turn) -> Result<(), String> {
             game: turn.game.clone(),
             year: turn.year,
         };
+    }
+    let old = turn.history.as_ref().map(|bytes| bytes.0.as_slice());
+    let write = |old| history::write(&turn.universe.0, &turn.turn.0, old, None);
+    // One that does not fit this turn is of no use any more.
+    let history = write(old).or_else(|_| write(None));
+    let history = history.map_err(|error| error.to_string())?;
+    if old != Some(history.as_slice()) {
+        world.online.tell(Ask::KeepHistory {
+            game: turn.game.clone(),
+            history: Bytes(history),
+        });
     }
     Ok(())
 }

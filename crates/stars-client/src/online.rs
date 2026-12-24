@@ -34,6 +34,8 @@ pub struct Online {
     pub discord: Option<String>,
     /// The link the player came by, until they are where it leads.
     pub link: Option<Link>,
+    /// A game of the player's whose room was closed, for the Multiplayer window to show.
+    pub left_room: Option<String>,
     /// Games that have a new year since the player last looked.
     pub new_years: Vec<(String, u16)>,
     last: u32,
@@ -46,11 +48,16 @@ pub struct Online {
 impl Online {
     /// Asks something of the server. The answer comes to whoever has the number.
     pub fn ask(&mut self, ask: Ask) -> u32 {
+        self.tell(ask);
+        self.waiting.insert(self.last);
+        self.last
+    }
+
+    /// Asks something whose answer nobody waits for.
+    pub fn tell(&mut self, ask: Ask) {
         self.last += 1;
         let id = self.last;
         self.outbox.push(Letter { id, ask });
-        self.waiting.insert(id);
-        id
     }
 
     /// The answer to something asked, once it is there.
@@ -64,17 +71,20 @@ impl Online {
     }
 
     pub fn hear(&mut self, message: FromServer) {
-        match message {
-            FromServer::Answer { id, answer } => {
-                self.waiting.remove(&id);
-                self.answers.insert(id, Ok(answer));
-            }
-            FromServer::Refused { id, why } => {
-                self.waiting.remove(&id);
-                self.answers.insert(id, Err(why));
-            }
-            FromServer::News(News::Lobby(lobby)) => self.lobby = Some(*lobby),
-            FromServer::News(News::Turn { game, year }) => self.new_years.push((game, year)),
+        let (id, answer) = match message {
+            FromServer::Answer { id, answer } => (id, Ok(answer)),
+            FromServer::Refused { id, why } => (id, Err(why)),
+            FromServer::News(news) => return self.take(news),
+        };
+        if self.waiting.remove(&id) {
+            self.answers.insert(id, answer);
+        }
+    }
+
+    fn take(&mut self, news: News) {
+        match news {
+            News::Lobby(lobby) => self.lobby = Some(*lobby),
+            News::Turn { game, year } => self.new_years.push((game, year)),
         }
     }
 

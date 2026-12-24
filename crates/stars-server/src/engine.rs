@@ -2,11 +2,13 @@
 
 use stars_core::ai::{AiPersonality, Control};
 use stars_core::host::{self, GameFiles, HostError, Standing};
-use stars_core::newgame::{stock_race, Density, NewGame, NewPlayer, Size, StartDistance};
-use stars_core::race::Prt;
+use stars_core::newgame::{Density, NewGame, Size, StartDistance};
+use stars_core::opponents;
 use stars_protocol::Computer;
 
 use crate::hall::{Game, Made, Refusal, Sitter};
+
+const NOBODY: &str = "There is no such computer player.";
 
 fn broken(error: &HostError) -> Refusal {
     Refusal(match error {
@@ -30,6 +32,7 @@ pub fn check_orders(turn: &[u8], orders: &[u8]) -> Result<(), Refusal> {
 }
 
 pub fn create(game: &Game, resources: &host::Resources) -> Result<(GameFiles, Made), Refusal> {
+    let mut rng = stars_core::Rng::randomize(rand::random());
     let (mut players, mut emblems) = (Vec::new(), Vec::new());
     for seat in &game.seats {
         let (player, emblem) = match &seat.sitter {
@@ -38,9 +41,13 @@ pub fn create(game: &Game, resources: &host::Resources) -> Result<(GameFiles, Ma
                 (player, Some(emblem))
             }
             Sitter::Computer(computer) => {
-                let mut player = NewPlayer::computer(stock_race(Prt::Joat));
-                player.control = control(*computer);
-                (player, None)
+                let opponent = opponents::choose(
+                    computer.kind.map(usize::from),
+                    Some(usize::from(computer.strength)),
+                    &mut rng,
+                );
+                let opponent = opponent.ok_or_else(|| Refusal(NOBODY.into()))?;
+                (opponent.as_player(), None)
             }
             Sitter::Free => continue,
         };
@@ -53,12 +60,13 @@ pub fn create(game: &Game, resources: &host::Resources) -> Result<(GameFiles, Ma
         id: rand::random(),
         size: Size::ALL[usize::from(of.size).min(4)],
         density: Density::ALL[usize::from(of.density).min(3)],
-        start_distance: StartDistance::ALL[usize::from(of.distance).min(2)],
+        start_distance: StartDistance::ALL[usize::from(of.distance).min(3)],
         clumping: of.clumping,
         random_events: !of.no_random_events,
         slow_tech: of.slow_tech,
         unlimited_minerals: of.max_minerals,
         public_scores: of.public_scores,
+        computer_alliances: of.computers_allied,
         accelerated: of.accelerated,
         players,
         victory: of
@@ -67,7 +75,7 @@ pub fn create(game: &Game, resources: &host::Resources) -> Result<(GameFiles, Ma
             .and_then(|bytes| bytes.as_slice().try_into().ok()),
         ..NewGame::default()
     };
-    let files = host::new_game(&new, &emblems, rand::random(), resources)
+    let files = host::new_game_with_rng(&new, &emblems, &mut rng, resources)
         .map_err(|error| broken(&error))?;
     Ok((files, Made::default()))
 }
