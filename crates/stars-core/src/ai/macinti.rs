@@ -1291,6 +1291,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         // 20:13ef and 20:13f9 set duration and repeat.
                         f.waypoints[0].task_data = vec![5, 0, 5, 0];
                         report.laying.push(fleet_id);
+                        // Saving the new layer order (20:1409) leaves
+                        // BP at 9:5d0a under the armada word at 20:2c42.
+                        armada_flags = 0xa0;
                     }
                     continue;
                 }
