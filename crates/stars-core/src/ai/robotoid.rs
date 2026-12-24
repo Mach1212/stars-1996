@@ -1185,7 +1185,14 @@ fn run(
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 18:0aa2 counts only destinations in waypoint one,
+                // not another fleet's current colonization task.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|w| w.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
@@ -1253,7 +1260,6 @@ fn run(
                 // starbase only one time in five.
                 if planet.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
-                    f.waypoints.truncate(1);
                     f.waypoints[0].task = stars_formats::task::SCRAP;
                     report.scrapped.push(fleet_id);
                     continue;

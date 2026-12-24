@@ -895,7 +895,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         let has_leg = fleet.waypoints.len() > 1;
         let scrap = |state: &mut GameState, report: &mut Report| {
             let f = &mut state.fleets[index];
-            f.waypoints.truncate(1);
             f.waypoints[0].task = stars_formats::task::SCRAP;
             f.waypoints[0].task_data = Vec::new();
             f.waypoints[0].transport = None;
@@ -1051,7 +1050,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 21:0a2f sets the claim only if a leg was added.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|w| w.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
@@ -1886,6 +1891,7 @@ fn cyber_packets(
     // A repeated scan before the first target can reuse a stack word
     // outside the map (21:18f5). Its cooldown lasts for this pass only.
     let mut scratch_cooldown = false;
+    let mut failed_scan = false;
     for index in order {
         let planet = state.planets[index].clone();
         let Ok(idx) = usize::try_from(planet.id) else {
@@ -2153,15 +2159,23 @@ fn cyber_packets(
                 let w = &mut state.players[player].cyber_words[idx];
                 *w = (*w & !lasting::DIRECTION) | (u16::try_from(dir).unwrap_or(0) & 7);
                 dest = best_scanner_dest(state, me, &planet, my_warp, dir, rng);
+                failed_scan = dest.is_none();
                 cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
             if more || dest.is_some() {
                 // The scanner returns the one-based routing word (21:1d71).
                 // 21:18f5 also uses it, unadjusted, as the cooldown index.
-                let cool = cooldown
-                    .and_then(|i| state.players[player].cyber_words.get(i))
-                    .map_or(scratch_cooldown, |word| word & lasting::COOLDOWN != 0);
+                // -1 from 21:1d67 indexes the length word immediately
+                // before planet zero on the next repeat (21:18f5).
+                let cool = if failed_scan {
+                    let length = (state.players[player].cyber_words.len() + 1) * 2;
+                    length & usize::from(lasting::COOLDOWN) != 0
+                } else {
+                    cooldown
+                        .and_then(|i| state.players[player].cyber_words.get(i))
+                        .map_or(scratch_cooldown, |word| word & lasting::COOLDOWN != 0)
+                };
                 if !cool {
                     let mut left = crate::ai::production::resources_available(
                         &planet,

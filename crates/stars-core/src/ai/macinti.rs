@@ -1515,7 +1515,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if let Some(p) = own {
                 if p.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
-                    f.waypoints.truncate(1);
                     f.waypoints[0].task = stars_formats::task::SCRAP;
                     report.scrapped.push(fleet_id);
                     continue;

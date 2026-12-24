@@ -29,6 +29,11 @@ for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
 another order for the same leg. It checks fuel and slows the fleet if this
 costs no time (`11:5650`).
 
+Scrapping an obsolete ship changes the current task, not the remaining
+route (`17:15ac`). A stationary colony order does not reserve a future
+destination. Two adjacent updates of the same fleet and waypoint leave
+only the last update (`9:5ca1`). An insert is never replaced this way.
+
 An existing ship order blocks more ship orders. An upgrade in a starbase
 slot does not (`17:0832`). The AI reserves the full price of each queued
 item, including ships already under construction (`18:3600`).
@@ -48,6 +53,8 @@ last pickup score or the saved fleet offset instead.
 Cyber reads the last armada thresholds set by another personality
 (`21:33d0`). Opening its turn file does not reset them. Two repeat
 scanner launches share a cooldown even before the first new target.
+After a failed search the target is −1. The next repeat reads the
+cooldown bits from the memory length word (`21:18f5`).
 Cyber clears the yearly words just past the map's lasting words.
 A longer history block saves the part of that table it overlaps.
 

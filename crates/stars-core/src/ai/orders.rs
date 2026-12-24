@@ -685,13 +685,13 @@ impl PlayerFiles<'_> {
                     previous = pass;
                 }
                 if kind == super::AiPersonality::Cyber {
-                    log.records.extend(fleet_orders);
+                    write_fleet_orders(&mut log, fleet_orders);
                     log.records.extend(production);
                 } else {
                     log.records.extend(production);
-                    log.records.extend(fleet_orders);
+                    write_fleet_orders(&mut log, fleet_orders);
                 }
-                log.records.extend(speed_orders);
+                write_fleet_orders(&mut log, speed_orders);
                 for (id, items) in report.new_bases {
                     if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
                         planet.queue = items;
@@ -849,6 +849,20 @@ fn routing(planet: &Planet) -> LogRecord {
         route_target: target(planet.route_dest),
         reserved: 0,
     })
+}
+
+fn write_fleet_orders(log: &mut OrderLog, records: Vec<LogRecord>) {
+    for record in records {
+        // 9:5ca1 rewinds an adjacent update, never the insert it follows.
+        if record.record_type == stars_formats::LogRecordType::FleetOrderUpdate
+            && log.records.last().is_some_and(|last| {
+                last.record_type == record.record_type && last.data[..4] == record.data[..4]
+            })
+        {
+            log.records.pop();
+        }
+        log.records.push(record);
+    }
 }
 
 fn write_queue(log: &mut OrderLog, record: LogRecord) {
