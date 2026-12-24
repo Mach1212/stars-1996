@@ -486,17 +486,51 @@ impl PlayerFiles<'_> {
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
                 let merged = !report.ship_transfers.is_empty();
+                // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
+                // name buffer at 14:0143. A nested replacement (17:3aed)
+                // goes through an extra frame instead.
+                let turin_direct = if kind == super::AiPersonality::TurinDrone && !merged {
+                    stars_formats::design_records(self.turn)?
+                        .iter()
+                        .rev()
+                        .find(|design| design.starbase)
+                        .and_then(|design| design.name.as_bytes().get(1))
+                        .map_or(0, |byte| byte >> 5)
+                } else {
+                    0
+                };
+                let mut after_merges = Vec::new();
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
                     if old.hull_id >= 0 && !old.obsolete && current.obsolete {
-                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                        // Cyber fits ships at 21:006e, then merges, then
+                        // retires old groups in the checks from 21:01a6.
+                        let late = kind == super::AiPersonality::Cyber && slot != 0;
+                        let sink = if late {
+                            &mut after_merges
+                        } else {
+                            &mut log.records
+                        };
+                        sink.push(LogRecord::ship_design(&ShipDesignChange {
                             mode: 0,
                             player: number,
                             design_index: slot,
                             // Robotoid's direct retirement at 17:05c6
                             // overlaps the BP saved by 7:1d74.
-                            header_high: if merged && kind == super::AiPersonality::Robotoid {
+                            header_high: if kind == super::AiPersonality::TurinDrone && slot <= 2 {
+                                turin_direct
+                            } else if kind == super::AiPersonality::Cyber
+                                && slot == 0
+                                && run
+                                    .factory_frame
+                                    .as_ref()
+                                    .is_some_and(|f| !f.reached_capacity_check)
+                            {
+                                // With the last queue over budget, 21:1ed7
+                                // returns before overwriting 18:3665.
+                                0b001
+                            } else if merged && (late || kind == super::AiPersonality::Robotoid) {
                                 STACK_POINTER_HIGH
                             } else {
                                 0
@@ -536,8 +570,6 @@ impl PlayerFiles<'_> {
                     });
                 }
                 let mut early = 0;
-                // The direct retirement at 17:39c6 uses the scratch word
-                // where 14:0143 decompressed the last base design name.
                 let mut retirement = if matches!(
                     kind,
                     super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
@@ -546,16 +578,16 @@ impl PlayerFiles<'_> {
                     // The merge leaves BP here (32:5308 or 10:795f).
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
-                    stars_formats::design_records(self.turn)?
-                        .iter()
-                        .rev()
-                        .find(|design| design.starbase)
-                        .and_then(|design| design.name.as_bytes().get(1))
-                        .map_or(0, |byte| byte >> 5)
+                    turin_direct
                 } else {
                     inherited
                 };
-                let mut creation = previous.as_ref().map_or(0, FactoryFrame::header_bits);
+                // 9:4c10 leaves the player pointer only on the early
+                // exit. The capacity path overwrites it at 7:0512.
+                let mut creation = previous
+                    .as_ref()
+                    .filter(|f| !f.reached_capacity_check)
+                    .map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
                     if before.designs[player]
@@ -566,7 +598,13 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: if slot < 16 { retirement } else { inherited },
+                            header_high: if slot < 16
+                                && !(kind == super::AiPersonality::TurinDrone && slot > 2)
+                            {
+                                retirement
+                            } else {
+                                inherited
+                            },
                             design: None,
                         })?);
                     }
@@ -637,6 +675,35 @@ impl PlayerFiles<'_> {
                     merge_at..merge_at,
                     report.ship_transfers.iter().map(LogRecord::ships),
                 );
+                log.records.extend(after_merges);
+                // 18:5ca3 copies the source route. Log the signed stack
+                // transfer before comparing later orders on the new fleet.
+                for ((source, _), split) in report.split.into_iter().zip(report.split_fleets) {
+                    let fleet_id = (u16::from(number) << 9) | source;
+                    log.records
+                        .push(LogRecord::split_fleet(stars_formats::FleetSplit {
+                            fleet_id,
+                        }));
+                    let mut counts = [0; 16];
+                    for stack in &split.stacks {
+                        counts[usize::from(stack.design)] -= stack.count;
+                    }
+                    let mut transfer = stars_formats::CargoTransfer {
+                        id1: fleet_id,
+                        id2: split.word(),
+                        grobj1: crate::fleet::grobj::FLEET,
+                        grobj2: crate::fleet::grobj::FLEET,
+                        items_mask: 0,
+                        quantities: Vec::new(),
+                        quantity_bytes: Vec::new(),
+                    };
+                    for (slot, n) in counts.into_iter().enumerate().filter(|(_, n)| *n != 0) {
+                        transfer.items_mask |= 1 << slot;
+                        transfer.quantities.push(n);
+                    }
+                    log.records.push(LogRecord::ships(&transfer));
+                    before.add_fleet(split);
+                }
                 if let Some(research) = research {
                     log.records.insert(early, research);
                 }
@@ -932,6 +999,15 @@ fn changes(
                 }));
             }
         }
+        // 18:26ea saves the shortened route before 18:2725 writes
+        // the replacement order at the fleet's current position.
+        if fleet.waypoints.len() < old.waypoints.len() {
+            records.push(LogRecord::delete_waypoint(FleetOrderDelete {
+                fleet_id,
+                order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
+                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
+            }));
+        }
         for (waypoint_index, wp) in (0u16..).zip(&fleet.waypoints) {
             let mut prior = old.waypoints.get(usize::from(waypoint_index));
             if waypoint_index == 1 {
@@ -944,13 +1020,6 @@ fn changes(
                 continue;
             }
             records.push(waypoint(fleet_id, waypoint_index, wp, prior.is_none()));
-        }
-        if fleet.waypoints.len() < old.waypoints.len() {
-            records.push(LogRecord::delete_waypoint(FleetOrderDelete {
-                fleet_id,
-                order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
-                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
-            }));
         }
     }
     records

@@ -41,6 +41,12 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+Cyber creates designs before merging, then retires obsolete groups.
+Splitting off old designs copies the fleet’s route and logs the split
+followed by a negative ship transfer from the source (`18:5ca3`).
+When retargeting to the current position, the computer deletes the
+old leg before replacing waypoint zero (`18:26ea`).
+
 A full enemy design seen in a previous year stays known until a
 replacement is seen. Cyber checks the remembered driver before firing.
 Freighters ignore zero-score salvage, including when their hold is full.
