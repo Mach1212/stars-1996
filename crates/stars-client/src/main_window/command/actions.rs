@@ -892,6 +892,7 @@ impl CommandPane {
 
     /// The menus that the right button of the mouse opens on the two diamonds.
     pub(super) fn menu(&mut self, input: &Input, world: &mut World) -> Answer {
+        self.focus = None;
         let mut zones = self.zones(world).into_iter();
         let Some((_, zone)) = zones.find(|(area, _)| area.contains(input.at)) else {
             return Answer::Nothing;
