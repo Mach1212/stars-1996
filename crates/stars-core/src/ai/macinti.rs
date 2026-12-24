@@ -1428,7 +1428,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 18:0aa2 only counts onward legs. A colony order at
+                // waypoint zero leaves this world open to the next fleet.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|leg| leg.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
