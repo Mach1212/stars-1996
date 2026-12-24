@@ -6,12 +6,12 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
-//! name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the player's fleet
-//! of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a setting,
-//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
-//! the server had sent that. A mouse step takes the keys held with it first, as in
+//! `release:x,y`, `rpress:x,y`, `mpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`,
+//! `wait:ms`, `shot:file.png` (a file the game offers to download is written beside `out.png`, under
+//! its own name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the
+//! player's fleet of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a
+//! setting, `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window
+//! as if the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
 //! `select:` with `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` says what is selected
@@ -27,11 +27,11 @@ use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
-use stars_client::main_window::{aim_at, MainWindow};
+use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
-use stars_client::view::{Aim, Command, Object};
+use stars_client::view::{Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -146,16 +146,6 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
-            "aim" => {
-                let (what, planet) = how
-                    .split_once(',')
-                    .ok_or("an aim is driver,id or route,id")?;
-                let aim = match what {
-                    "driver" => Aim::MassDriver,
-                    _ => Aim::Route,
-                };
-                aim_at(&mut self.world, aim, planet.parse()?);
-            }
             "select" => self.select(how)?,
             "pointer" => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
@@ -192,6 +182,8 @@ impl Player {
                     "press" => &[Event::Press(left)],
                     "rpress" => &[Event::Press(Button::Right)],
                     "rrelease" => &[Event::Release(Button::Right)],
+                    "mpress" => &[Event::Press(Button::Middle)],
+                    "mrelease" => &[Event::Release(Button::Middle)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],
@@ -294,6 +286,7 @@ fn key(name: &str) -> Result<Key, Failure> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Alt" => Key::Alt,
         name if name.len() == 1 => Key::Char(name.chars().next().unwrap_or(' ')),
         name => match name.strip_prefix('F') {
             Some(number) => Key::F(number.parse()?),

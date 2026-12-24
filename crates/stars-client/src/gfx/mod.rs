@@ -186,6 +186,23 @@ pub struct Pattern {
     pub off: Option<Color>,
 }
 
+impl Pattern {
+    /// Every other pixel, beginning with the one at `first`.
+    #[must_use]
+    pub fn every_other(first: Point, on: Color) -> Self {
+        let rows = if (first.x + first.y) % 2 == 0 {
+            [0xAA, 0x55]
+        } else {
+            [0x55, 0xAA]
+        };
+        Self {
+            rows: std::array::from_fn(|row| rows[row % 2]),
+            on,
+            off: None,
+        }
+    }
+}
+
 /// An 8 by 8 brush of any colors, row by row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tile(pub [Color; 64]);
@@ -298,6 +315,12 @@ impl Canvas {
         self.size
     }
 
+    /// Where the origin of what is drawn is on the screen.
+    #[must_use]
+    pub fn origin(&self) -> Point {
+        self.origin
+    }
+
     /// Four bytes a pixel: red, green, blue and 255.
     #[must_use]
     pub fn pixels(&self) -> &[u8] {
@@ -394,28 +417,17 @@ impl Canvas {
         self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), paint);
     }
 
-    /// The dotted rectangle that shows what has the keyboard.
-    pub fn focus_frame(&mut self, area: Rect) {
-        self.frame(area, Self::DOTS);
+    /// Every other pixel, counted from the corner of the screen wherever the window is: what the
+    /// game's own brush of dots gives.
+    #[must_use]
+    pub fn screen_dots(&self, on: Color) -> Pattern {
+        Pattern::every_other(Point::new(-self.origin.x, -self.origin.y), on)
     }
-
-    /// Every other pixel, black.
-    pub const DOTS: Pattern = Pattern {
-        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-        on: Color::BLACK,
-        off: None,
-    };
 
     /// The dotted rectangle around what has the keyboard as Windows draws it: every other pixel of
     /// its edge, counted from the `corner` of its control, and none at its own corners.
     pub fn dotted_frame(&mut self, area: Rect, corner: Point, color: Color) {
-        let even = (self.origin.x + corner.x + self.origin.y + corner.y) % 2 == 0;
-        let (first, second) = if even { (0x55, 0xAA) } else { (0xAA, 0x55) };
-        let dots = Pattern {
-            rows: [first, second, first, second, first, second, first, second],
-            on: color,
-            off: None,
-        };
+        let dots = Pattern::every_other(Point::new(corner.x + 1, corner.y), color);
         self.on_edge(area, |canvas| canvas.fill(area, dots));
     }
 
@@ -489,16 +501,16 @@ impl Canvas {
         at - x
     }
 
-    /// The dots Windows grays a text with that starts at `at`: every other pixel of it, counted from
-    /// its corner.
+    /// A brush laid from the screen's corner, as Windows lays all of them, instead of from the
+    /// place that is drawn in.
     #[must_use]
-    pub fn grayed(&self, at: Point, color: Color) -> Pattern {
-        let even = (at.x + self.origin.x + at.y + self.origin.y) % 2 == 0;
-        let rows = if even { [0xAA, 0x55] } else { [0x55, 0xAA] };
+    #[allow(clippy::cast_sign_loss)]
+    pub fn from_screen(&self, pattern: Pattern) -> Pattern {
+        let [right, down] = [self.origin.x, self.origin.y].map(|at| at.rem_euclid(8) as usize);
+        let row = |at: usize| pattern.rows[(at + down) % 8].rotate_left(right as u32);
         Pattern {
-            rows: std::array::from_fn(|row| rows[row % 2]),
-            on: color,
-            off: None,
+            rows: std::array::from_fn(row),
+            ..pattern
         }
     }
 

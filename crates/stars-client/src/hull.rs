@@ -15,7 +15,7 @@ use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size, Tile};
 use crate::names::MINERALS;
-use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{widest_amount, FACE, HILITE, SHADOW, TEXT};
 use crate::win::popup::Popup;
 use crate::win::text::fill;
 use crate::win::Answer;
@@ -287,9 +287,17 @@ pub enum Whose {
     Mine,
     /// A bare hull: its price and armor, nothing more.
     Hull,
+    /// The same at the price of the tables, however much the player knows.
+    ListedHull,
     /// Another player's. Its file knows no price and no mass when it was seen inside, and
     /// nothing but its hull when it was not.
     Theirs { known_inside: bool },
+}
+
+impl Whose {
+    fn is_bare(self) -> bool {
+        matches!(self, Self::Hull | Self::ListedHull)
+    }
 }
 
 /// How many ships of a design are hurt, and how badly: `percent` in 500ths of the armor, as the
@@ -321,14 +329,14 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
     let kt = world.text(KT);
     let (bold, plain) = (Font::Arial8Bold, Font::Arial8);
     let (width_kt, width_mineral) = (plain.width(kt), bold.width(MINERALS[2]) + 6);
-    let width_amount = plain.width("888888kT");
+    let width_amount = widest_amount();
     let starbase = design.is_starbase();
     let mut top = area.top;
     let heading = if in_popup && starbase {
         top += line;
         world.text(COST).to_string()
     } else {
-        let hull = if shown.whose == Whose::Hull {
+        let hull = if shown.whose.is_bare() {
             world.text(HULL)
         } else {
             ""
@@ -339,6 +347,7 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
     let (left, right) = (area.left + 8, area.right - 8);
     let cost = match shown.whose {
         Whose::Theirs { known_inside: true } => stars_core::design::Cost::default(),
+        Whose::ListedHull => design.list_cost(&game.player().race).unwrap_or_default(),
         _ => design
             .true_cost(&Builder::player(game.player()))
             .unwrap_or_default(),
@@ -421,7 +430,7 @@ fn stats(canvas: &mut Canvas, world: &World, game: &Game, shown: Shown, mut colu
         _ => design.armor(regenerating).unwrap_or(0),
     };
     row(canvas, ARMOR, &format!("{armor}dp"));
-    if shown.whose == Whose::Hull {
+    if shown.whose.is_bare() {
         return;
     }
     let shields = match design.shields(regenerating) {
@@ -588,8 +597,26 @@ pub fn design_popup_with(
         let exist = game.state.ships_of(game.me, slot);
         (exist, design.built.max(exist))
     });
+    popup(design, whose, damage, counts, pointer)
+}
+
+/// The pop-up that shows a hull with its slots empty, as the Technology Browser does.
+#[must_use]
+pub fn hull_popup(hull: &Hull, pointer: Point) -> Answer {
+    popup(bare_design(hull), Whose::ListedHull, None, None, pointer)
+}
+
+/// The pop-up of a design. `counts` are the ships there are of it, and those ever built.
+fn popup(
+    design: ShipDesign,
+    whose: Whose,
+    damage: Option<Damage>,
+    counts: Option<(u32, u32)>,
+    pointer: Point,
+) -> Answer {
     let line = Font::Arial8.height();
-    let size = Size::new(POPUP_WIDTH, line + 306 + 6 * line + 8 + 3 * line);
+    let rows = if whose.is_bare() { 6 } else { 9 };
+    let size = Size::new(POPUP_WIDTH, line + 306 + rows * line + 8);
     Popup::answer(pointer, size, FACE, move |canvas, world| {
         let inside = size.width - 2;
         picture(

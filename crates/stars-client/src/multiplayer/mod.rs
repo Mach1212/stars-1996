@@ -200,7 +200,7 @@ impl MultiplayerWindow {
         let leave = match (self.shelf, stage) {
             (Shelf::Mine, Some(Stage::Playing { .. })) => Some("&Leave"),
             (Shelf::Mine, Some(_)) if makes => Some("D&elete"),
-            (Shelf::Mine, Some(Stage::Forming)) => Some("&Leave"),
+            (Shelf::Mine, Some(_)) => Some("&Leave"),
             (Shelf::Invitations, Some(_)) => Some("&Decline"),
             _ => None,
         };

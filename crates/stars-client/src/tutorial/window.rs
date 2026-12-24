@@ -1,6 +1,6 @@
 //! The tutor's window (`TutorDlg`) and the Panic! dialog behind its third button.
 
-use super::{game, Tutorial};
+use super::Tutorial;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Event, Input};
@@ -19,6 +19,7 @@ const COMPLETE_TURN: u16 = 2506;
 const PAGE_TITLE: u16 = 0x4bd;
 /// Where the window was left, as the original's `ptStickyTutorDlg`.
 const PLACE: &str = "TutorDlg";
+const MIDDLE: Point = Point::new(380, 220);
 /// The text's font, and how far the box and the text stand from the edges, in its line height.
 const FONT: Font = Font::Arial8;
 
@@ -109,38 +110,6 @@ impl TutorWindow {
             }
         });
     }
-
-    fn panic_done(&mut self, chosen: u16, world: &mut World) -> Answer {
-        let Some(session) = &world.session else {
-            return Answer::Nothing;
-        };
-        let turn = u16::try_from(session.game.state.turn).unwrap_or(0);
-        let Some(run) = &world.tutorial.run else {
-            return Answer::Nothing;
-        };
-        let Some(year) = run.years.iter().find(|y| y.turn == turn).cloned() else {
-            return Answer::Nothing;
-        };
-        if let Err(why) = game::restart(world, &year) {
-            return MessageBox::answer(why, Buttons::Ok);
-        }
-        if chosen == COMPLETE_TURN {
-            if let Some(session) = &mut world.session {
-                for record in year.orders {
-                    session.game.give(record);
-                }
-            }
-        }
-        let Some(run) = &mut world.tutorial.run else {
-            return Answer::Nothing;
-        };
-        run.auto = chosen == COMPLETE_TURN;
-        run.waiting = false;
-        run.idt = super::pages::first_page_of(i16::try_from(turn).unwrap_or(0)).unwrap_or(run.idt);
-        run.seen = false;
-        super::skip_done_pages(world);
-        Answer::Nothing
-    }
 }
 
 /// A dialog of the pack, or an empty one when the pack has none.
@@ -177,9 +146,11 @@ fn wrapped(canvas: &mut Canvas, at: Point, inside: Rect, text: &str, inverted: b
 }
 
 impl Window for TutorWindow {
+    /// The template's title until the page or its emphasis changes, which names the page; the
+    /// tutorial's start names it at once unless it starts on the first page.
     fn title(&self, world: &World) -> String {
         match world.tutorial.page() {
-            Some(shown) if Some(shown) != self.opened_on => {
+            Some(shown) if Some(shown) != self.opened_on || shown.0 != 1 => {
                 world.text(PAGE_TITLE).replace("%d", &shown.0.to_string())
             }
             _ => template(world, TUTOR).caption,
@@ -191,20 +162,26 @@ impl Window for TutorWindow {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        world.settings.place(PLACE)
+        Some(corner(world))
     }
 
     fn is_modal(&self) -> bool {
         false
     }
 
-    /// Topmost in the original, and what is typed into it goes to the game.
+    /// Topmost in the original.
     fn stays_on_top(&self) -> bool {
         true
     }
 
-    fn activates(&self) -> bool {
-        false
+    /// What is typed into it goes to the game, as its dialog passes the keys on to the frame.
+    fn passes_keys(&self, _input: &Input) -> bool {
+        true
+    }
+
+    /// Shown afresh for a new year, it takes the place of the one before.
+    fn only_one(&self) -> Option<&'static str> {
+        Some("tutor")
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
@@ -246,7 +223,12 @@ impl Window for TutorWindow {
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         match reply {
-            Reply::Number(chosen) => self.panic_done(u16::try_from(chosen).unwrap_or(0), world),
+            Reply::Number(chosen) => {
+                match super::redo_turn(world, chosen == i32::from(COMPLETE_TURN)) {
+                    Ok(()) => Answer::Nothing,
+                    Err(why) => MessageBox::answer(why, Buttons::Ok),
+                }
+            }
             _ => Answer::Nothing,
         }
     }
@@ -256,6 +238,11 @@ impl Window for TutorWindow {
     }
 }
 
+/// Where the tutor's window stands: where it was left, or in the middle of the screen.
+fn corner(world: &World) -> Point {
+    world.settings.place(PLACE).unwrap_or(MIDDLE)
+}
+
 /// "Something's Really Gone Wrong!": a way out of a page the player cannot get past.
 pub struct PanicWindow {
     form: Form,
@@ -263,9 +250,9 @@ pub struct PanicWindow {
 
 impl PanicWindow {
     pub fn new(world: &World) -> Self {
-        Self {
-            form: Form::new(&template(world, PANIC)),
-        }
+        let mut form = Form::new(&template(world, PANIC));
+        form.keep_own_default();
+        Self { form }
     }
 }
 
@@ -280,6 +267,11 @@ impl Window for PanicWindow {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    /// The original's opens at the corner of the tutor's, which owns it.
+    fn place(&self, world: &World) -> Option<Point> {
+        Some(corner(world))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

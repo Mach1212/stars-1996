@@ -243,51 +243,11 @@ overlay on**, because there is no sense in choosing a design and seeing nothing
 change. Unticking the last one does *not* turn it off again, and the "none"
 command does not either — the original only ever switches it on.
 
-## What is reproduced
+## What this project does
 
-The row and its exact layout — every gap, every width, the combo where the
-table puts it — the eighteen pictures out of the game's own bitmap when a copy
-of the original has been found, the bevel rectangle for rectangle in the
-Windows 3.1 button colours, the three-step press with its one- and two-pixel
-nudges, the
-radio group, every overlay toggle this project models, all three menus — mine
-fields and the two ship filters — the zoom menu with the nine sizes the
-original offers, the combo's parsing and clamping, the tooltips — the game's own
-strings, its 700ms wait, its 400ms follow-on, its ten-second life and its
-placement — and the state the toolbar starts in.
+`crates/stars-client/src/main_window/toolbar.rs`, and `win/menu.rs` for the menus.
 
-Without the game's pictures each button falls back to a short label, so the
-toolbar works either way.
-
-## What is not
-
-Nothing, now. This section listed four gaps and every one of them has since
-been closed elsewhere, which is worth recording because three of them were
-closed by work that was not about the toolbar at all:
-
-* the filters narrow the **orbit rings** as well as the ship counts, which
-  is what `MANUAL.PDF` p. 5-13 means — `App::orbit_rings` counts a fleet
-  through `filtered_ship_count`, and `orbit_rings.rs` tests both filters;
-* the view, the overlays, all three masks, the coverage percentage, the
-  zoom and whether the row shows at all are **kept in `stars.ini`**, in
-  `[Windows]` — see `menus.md`, and `the_whole_toolbar_survives_a_restart`
-  in `toolbar.rs`, which puts every button through the round trip;
-* **View (Toolbar)** hides the row, from the View menu the frontend now
-  has;
-* the coverage overlay **does** vary with the percentage —
-  `App::coverage_scaled` is applied to every disc, rounding to nearest the
-  way `MulDiv` does, and `scanner_coverage.rs` asserts the discs shrink
-  rather than only the helper.
-
-A note for anyone reading `scanner_coverage`: a planet's penetrating disc
-is drawn at `range.penetrating`, which always works out to half its normal
-range — a penetrating scanner's stored ability is negative and halved, and
-an Alternate Reality starbase's is set from the normal range the same way.
-The two branches used to say it differently; they say it the same way now.
-
-## Where Find went
-
-The original keeps Find in the **View menu** (`&Find...\tCtrl+F`), not on the
-toolbar. This project used to have a Find box on its own approximation of the
-toolbar; with the real row in place that box moved to the frontend's menu bar,
-where it does not misrepresent what the original's toolbar holds.
+Reproduced: everything above, compared with 2.60i: the row and its pictures, the
+buttons up, latched and held, the list of percentages and what can be written
+there, the four menus, the tooltips and their timing, and what is kept in
+`STARS.INI` (see `scanner.md`).

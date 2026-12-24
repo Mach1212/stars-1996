@@ -3,9 +3,9 @@
 use stars_core::ai::{AiPersonality, Control};
 use stars_core::GameState;
 use stars_formats::resources::Name;
-use stars_formats::{FileType, StarsFile, Universe};
+use stars_formats::{password, FileType, StarsFile, Universe};
 
-use super::password::{salt_of, NewPasswordDialog, PasswordDialog};
+use super::password::{NewPasswordDialog, PasswordDialog};
 use crate::files::{next_year, orders_in, set_host_password};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
@@ -13,7 +13,7 @@ use crate::input::{Event, Input};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{diamond, TEXT};
 use crate::win::menu::{Item, Menu};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -90,7 +90,8 @@ enum Asked {
     Menu(usize),
     /// Whether to generate while players are out, and then how many years.
     Generate(u32),
-    OldPassword,
+    /// The password the host file is under, at the dialog's corner, and then a new one.
+    OldPassword(Point),
     NewPassword,
 }
 
@@ -212,7 +213,7 @@ impl HostDialog {
     fn generate(&mut self, years: u32, world: &mut World) -> Answer {
         for _ in 0..years {
             if let Err(message) = next_year(world, &self.base.clone(), &self.controls) {
-                return MessageBox::answer(message, Buttons::Ok);
+                return MessageBox::stop(message);
             }
             self.turn += 1;
         }
@@ -224,7 +225,7 @@ impl HostDialog {
                 self.look(world, true);
                 Answer::Nothing
             }
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => MessageBox::stop(message),
         }
     }
 
@@ -425,23 +426,23 @@ impl Window for HostDialog {
                     let text = world
                         .text(FORCE_GENERATE)
                         .replacen("%d", &years.to_string(), 1);
-                    return MessageBox::answer(text, Buttons::YesNo);
+                    return MessageBox::question(text);
                 }
                 if self.outstanding() > 0 {
                     self.asked = Some(Asked::Generate(1));
-                    return MessageBox::answer(world.text(SURE_TO_GENERATE), Buttons::YesNo);
+                    return MessageBox::question(world.text(SURE_TO_GENERATE));
                 }
                 self.generate(1, world)
             }
             AUTO_GENERATE => self.generate(1, world),
             PASSWORD => {
-                if self.password != 0 {
-                    self.asked = Some(Asked::OldPassword);
-                    let asking = PasswordDialog::new(world, self.password, corner);
+                if world.is_locked(self.password) {
+                    self.asked = Some(Asked::OldPassword(corner));
+                    let asking = PasswordDialog::new(world, self.password);
                     return Answer::Open(Box::new(asking));
                 }
                 self.asked = Some(Asked::NewPassword);
-                Answer::Open(Box::new(NewPasswordDialog::new(world, true)))
+                Answer::Open(Box::new(NewPasswordDialog::new(world, Some(corner))))
             }
             _ => Answer::Nothing,
         }
@@ -463,20 +464,20 @@ impl Window for HostDialog {
                 Answer::Nothing
             }
             (Some(Asked::Generate(years)), Reply::Yes) => self.generate(years, world),
-            (Some(Asked::OldPassword), Reply::Ok) => {
+            (Some(Asked::OldPassword(corner)), Reply::Ok) => {
                 self.asked = Some(Asked::NewPassword);
-                Answer::Open(Box::new(NewPasswordDialog::new(world, true)))
+                Answer::Open(Box::new(NewPasswordDialog::new(world, Some(corner))))
             }
-            (Some(Asked::NewPassword), reply) => match salt_of(&reply) {
-                Some(salt) => match set_host_password(world, &self.base, salt) {
+            (Some(Asked::NewPassword), Reply::Text(password)) => {
+                let salt = password::salt(&password);
+                match set_host_password(world, &self.base, salt) {
                     Ok(()) => {
-                        self.password = salt;
+                        (self.password, world.password) = (salt, password);
                         Answer::Nothing
                     }
-                    Err(message) => MessageBox::answer(message, Buttons::Ok),
-                },
-                None => Answer::Nothing,
-            },
+                    Err(message) => MessageBox::stop(message),
+                }
+            }
             _ => Answer::Nothing,
         }
     }

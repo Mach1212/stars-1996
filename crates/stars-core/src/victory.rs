@@ -91,9 +91,10 @@ pub fn met(
         }
     };
 
-    // Owns a share of every planet in the galaxy.
-    let wanted =
-        i64::from(state.galaxy_planets) * i64::from(info.value(victory::PLANET_CONTROL)) / 100;
+    // 23:3c88 uses GDI MulDiv: the required count rounds to the nearest planet.
+    let wanted = (i64::from(state.galaxy_planets) * i64::from(info.value(victory::PLANET_CONTROL))
+        + 50)
+        / 100;
     mark(
         victory::PLANET_CONTROL,
         state.galaxy_planets > 0 && i64::from(score.planets) >= wanted,
@@ -255,6 +256,18 @@ mod tests {
         assert_eq!(flags[0].count, 1);
         assert_eq!(winners, vec![0]);
         assert_eq!(flags[1].count, 0);
+    }
+
+    #[test]
+    fn planet_control_rounds_to_the_nearest_whole_planet() {
+        let mut state = a_game();
+        state.galaxy_planets = 38;
+        let (flags, _) = resolve(&state, &[score(100, 7), score(100, 8)]);
+        assert_eq!(flags[0].bits & bit(victory::PLANET_CONTROL), 0);
+        assert_ne!(flags[1].bits & bit(victory::PLANET_CONTROL), 0);
+        state.galaxy_planets = 36;
+        let (flags, _) = resolve(&state, &[score(100, 7), score(100, 6)]);
+        assert_ne!(flags[0].bits & bit(victory::PLANET_CONTROL), 0);
     }
 
     /// A condition the game is not playing for still shows on the scoreboard,

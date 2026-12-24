@@ -64,6 +64,7 @@ impl Hall {
             code: random_word(12),
             invited: BTreeSet::new(),
             made: now,
+            years: Vec::new(),
         };
         self.games.insert(id.clone(), game);
         self.answer_with_game(who, &id, vec![Work::KeepGame(id.clone())])
@@ -280,11 +281,11 @@ impl Hall {
                 kind: None,
                 strength: 1,
             }),
-            Stage::Over { .. } => return refuse("The game is over."),
+            Stage::Over { .. } => game.seats[seat].put_away = true,
         }
         if game.stage != Stage::Forming && game.maker == who {
-            let next = game.people().next().map(str::to_string);
-            if let Some(next) = next {
+            let next = game.people().find(|other| game.is_played_by(other));
+            if let Some(next) = next.map(str::to_string) {
                 game.maker = next;
             }
         }
@@ -332,6 +333,13 @@ impl Hall {
         };
         if !game.anyone_plays() {
             return refuse("Nobody is left to play it.");
+        }
+        for seat in game.seats.iter_mut().filter(|seat| seat.put_away) {
+            seat.put_away = false;
+            seat.take_over(Computer {
+                kind: None,
+                strength: 1,
+            });
         }
         game.stage = Stage::Playing { year, since: now };
         Outcome::done([Work::KeepGame(id.to_string())])
@@ -434,11 +442,14 @@ impl Hall {
     /// The universe or a year is made and stored.
     pub fn year_made(&mut self, id: &str, made: &Made, now: Time) -> Vec<Work> {
         self.busy.remove(id);
-        self.count_year(now);
         let Some(game) = self.games.get_mut(id) else {
             return Vec::new();
         };
         let first = game.stage == Stage::Forming;
+        if !first {
+            game.years.retain(|at| at + DAY > now);
+            game.years.push(now);
+        }
         game.invited.clear();
         for (i, seat) in game.seats.iter_mut().enumerate() {
             seat.done = false;
@@ -523,6 +534,12 @@ impl Game {
         self.seats.iter().position(theirs)
     }
 
+    /// Whether it is one of a person's games: one they sit in and did not put away.
+    pub fn is_played_by(&self, who: &str) -> bool {
+        let seat = self.seat_of(who).map(|seat| &self.seats[seat]);
+        seat.is_some_and(|seat| !seat.put_away)
+    }
+
     /// The ids of the people in it.
     pub fn people(&self) -> impl Iterator<Item = &str> {
         self.seats.iter().filter_map(|seat| match &seat.sitter {
@@ -545,7 +562,7 @@ impl Game {
     }
 
     fn anyone_plays(&self) -> bool {
-        let plays = |s: &Seat| matches!(s.sitter, Sitter::Person { .. }) && !s.dead;
+        let plays = |s: &Seat| matches!(s.sitter, Sitter::Person { .. }) && !s.dead && !s.put_away;
         self.seats.iter().any(plays)
     }
 

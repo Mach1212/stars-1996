@@ -89,7 +89,7 @@ pub trait Window {
 
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports.
-    fn passes_keys(&self) -> bool {
+    fn passes_keys(&self, _input: &Input) -> bool {
         false
     }
 
@@ -130,11 +130,18 @@ impl Frame {
 
 struct Open {
     window: Box<dyn Window>,
+    /// Tells it from every other window there was, and the same of the one that opened it, which
+    /// hears of its end.
+    number: u32,
+    opener: Option<u32>,
     corner: Point,
     /// What a [`Frame::Sizable`] window was before it was made as large as it gets.
     before: Option<(Point, Size)>,
     /// The window in use when this modal one opened, to go back to.
     came_from: Option<usize>,
+    /// Lies above the windows that do not stay on top: it stays on top itself, or was opened for one
+    /// that does, and goes on lying over it when it is raised again.
+    on_top: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -163,6 +170,8 @@ pub struct Desk {
     held: Option<Held>,
     /// The window pressed last, or opened last among those that are not modal.
     used: usize,
+    /// How many windows were opened so far.
+    opened: u32,
 }
 
 impl Open {
@@ -283,8 +292,14 @@ impl Open {
                 }
             }
         }
+        // The last pixel before a dialog's frame is its light line, which Windows leaves out when
+        // it centers the title.
+        let mut middle = writing;
+        if self.window.frame() == Frame::Dialog {
+            middle.right -= 1;
+        }
         let text = self.window.title(world);
-        canvas.clipped(writing, |canvas| write_title(canvas, writing, &text));
+        canvas.clipped(writing, |canvas| write_title(canvas, middle, &text));
     }
 }
 
@@ -322,6 +337,8 @@ impl Desk {
     /// Opens a window for the one at `from`, which it stays on top with if that one does, in place of
     /// one that may not be open beside it.
     fn open_from(&mut self, window: Box<dyn Window>, world: &World, mut from: Option<usize>) {
+        self.opened += 1;
+        let opener = from.map(|at| self.windows[at].number);
         if let Some(name) = window.only_one() {
             let same = |open: &Open| open.window.only_one() == Some(name);
             while let Some(at) = self.windows.iter().position(same) {
@@ -331,8 +348,12 @@ impl Desk {
             }
         }
         let place = window.place(world);
+        let opener_on_top = from.is_some_and(|at| self.windows[at].on_top);
         let mut open = Open {
+            on_top: window.stays_on_top() || opener_on_top,
             window,
+            number: self.opened,
+            opener,
             corner: Point::default(),
             before: None,
             came_from: None,
@@ -348,10 +369,8 @@ impl Desk {
             corner.y.min(SCREEN.height - area.height()).max(0),
         );
         self.held = None;
-        let opener_on_top = from.is_some_and(|at| self.windows[at].window.stays_on_top());
-        let on_top = open.window.stays_on_top() || opener_on_top;
         let (modal, activates) = (open.window.is_modal(), open.window.activates());
-        let at = self.put(open, on_top);
+        let at = self.put(open);
         if modal {
             self.windows[at].came_from = Some(self.used);
         }
@@ -361,12 +380,9 @@ impl Desk {
     }
 
     /// Puts a window above the others of its kind and says where it went.
-    fn put(&mut self, open: Open, on_top: bool) -> usize {
-        let first_on_top = self
-            .windows
-            .iter()
-            .position(|open| open.window.stays_on_top());
-        let at = if on_top {
+    fn put(&mut self, open: Open) -> usize {
+        let first_on_top = self.windows.iter().position(|open| open.on_top);
+        let at = if open.on_top {
             self.windows.len()
         } else {
             first_on_top.unwrap_or(self.windows.len())
@@ -389,6 +405,15 @@ impl Desk {
             _ => self.used,
         };
         open
+    }
+
+    /// Where the window is that opened another, if it is still open: for one that the page opened
+    /// itself, the window below where that was.
+    fn opener(&self, opened: &Open, at: usize) -> Option<usize> {
+        match opened.opener {
+            Some(opener) => self.windows.iter().position(|open| open.number == opener),
+            None => at.checked_sub(1),
+        }
     }
 
     /// The lowest window that can be used: the highest modal one, or the first.
@@ -500,15 +525,16 @@ impl Desk {
         let frame = self.windows[at].window.frame();
         let sits_below = matches!(frame, Frame::Bare | Frame::Main);
         if pressed && !sits_below {
-            let on_top = self.windows[at].window.stays_on_top();
             let raised = self.take(at);
-            at = self.put(raised, on_top);
+            at = self.put(raised);
         }
         if pressed && self.windows[at].window.activates() {
             self.used = at;
         }
         let open = &self.windows[at];
         let inside = open.inside();
+        let menu = open.window.is_modal() && !open.window.activates();
+        let count = self.windows.len();
         if !pointed || captured || inside.contains(input.at) {
             if pressed {
                 self.held = Some(Held::Inside(at));
@@ -517,13 +543,17 @@ impl Desk {
             let mut at = at;
             while !self.tell(at, input, world) && key && at > 0 {
                 let open = &self.windows[at].window;
-                if open.is_modal() || !open.passes_keys() {
+                if open.is_modal() || !open.passes_keys(input) {
                     break;
                 }
                 at -= 1;
             }
         } else if input.pressed() {
             self.press_frame(at, input, world);
+        }
+        // A press closes a menu or a list only beside it, and is for what lies there too.
+        if pressed && menu && self.windows.len() < count {
+            self.handle(input, world);
         }
     }
 
@@ -686,6 +716,10 @@ impl Desk {
     /// Says whether the window made anything of it.
     fn tell(&mut self, at: usize, input: &Input, world: &mut World) -> bool {
         let open = &mut self.windows[at];
+        // The controls and menus of Windows leave the middle button alone.
+        if input.is_middle() && open.window.frame() != Frame::Main {
+            return false;
+        }
         let inside = open.inside();
         let corner = Point::new(inside.left, inside.top);
         let answer = open.window.handle(&input.relative_to(corner), world);
@@ -699,15 +733,16 @@ impl Desk {
             Answer::Nothing => {}
             Answer::Open(window) => self.open_from(window, world, Some(at)),
             Answer::Replace(window) => {
-                self.take(at);
-                self.open(window, world);
+                let replaced = self.take(at);
+                let from = self.opener(&replaced, at);
+                self.open_from(window, world, from);
             }
             Answer::Close(reply) => {
-                self.take(at);
+                let closed = self.take(at);
                 self.held = None;
-                if let Some(below) = at.checked_sub(1) {
-                    let answer = self.windows[below].window.reply(reply, world);
-                    self.follow(below, answer, world);
+                if let Some(at) = self.opener(&closed, at) {
+                    let answer = self.windows[at].window.reply(reply, world);
+                    self.follow(at, answer, world);
                 }
             }
         }
@@ -770,8 +805,8 @@ mod tests {
     use crate::art::Art;
     use crate::input::Mods;
 
-    /// Writes down what it is told; closes when told Escape, opens a modal "panic" on a double click,
-    /// and on the right button a "menu" that leaves it looking active.
+    /// Writes down what it is told; closes when told Escape, and opens a modal "panic" on a double click.
+    /// A "menu" covers the screen and closes when it is pressed.
     struct Note {
         name: &'static str,
         modal: bool,
@@ -781,10 +816,10 @@ mod tests {
 
     impl Window for Note {
         fn frame(&self) -> Frame {
-            if self.name == "main" {
-                Frame::Main
-            } else {
-                Frame::Dialog
+            match self.name {
+                "main" => Frame::Main,
+                "menu" => Frame::Bare,
+                _ => Frame::Dialog,
             }
         }
 
@@ -794,7 +829,7 @@ mod tests {
 
         fn size(&self) -> Size {
             match self.name {
-                "main" => SCREEN,
+                "main" | "menu" => SCREEN,
                 "dialog" => Size::new(300, 200),
                 _ => Size::new(200, 100),
             }
@@ -818,16 +853,17 @@ mod tests {
 
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
 
+        fn reply(&mut self, _reply: Reply, _world: &mut World) -> Answer {
+            self.heard.borrow_mut().push("reply");
+            self.heard.borrow_mut().push(self.name);
+            Answer::Nothing
+        }
+
         fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
-                Event::Press(Button::Right) => Answer::Open(Box::new(Note {
-                    name: "menu",
-                    modal: true,
-                    on_top: true,
-                    heard: Rc::clone(&self.heard),
-                })),
+                Event::Press(_) if self.name == "menu" => Answer::Close(Reply::Cancel),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -895,6 +931,32 @@ mod tests {
     }
 
     #[test]
+    fn a_window_answers_the_one_that_opened_it_whatever_lies_between() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for name in ["main", "report"] {
+            let note = Note {
+                name,
+                modal: false,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let corner = Point::new(5, 300);
+        for event in [
+            Event::Double(Button::Left),
+            Event::Release(Button::Left),
+            Event::Key(Key::Escape),
+        ] {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, corner), &mut world);
+        }
+        assert_eq!(heard.borrow().join(" "), "panic reply main");
+    }
+
+    #[test]
     fn a_menu_gets_keys_and_releases_while_the_window_below_looks_in_use() {
         let mut world = World::new(Art::new(Pack::default()));
         let mut desk = Desk::default();
@@ -909,10 +971,19 @@ mod tests {
             desk.open(Box::new(note), &world);
         }
         assert_eq!(desk.active(), 0);
-        for event in [Event::Release(Button::Right), Event::Key(Key::Down)] {
+        for (event, hears) in [
+            (Event::Release(Button::Right), "menu"),
+            (Event::Key(Key::Down), "menu"),
+            (Event::Press(Button::Middle), ""),
+            (Event::Release(Button::Middle), ""),
+            (Event::Press(Button::Left), "menu reply main main"),
+            (Event::Release(Button::Left), "main"),
+            (Event::Press(Button::Middle), "main"),
+            (Event::Release(Button::Middle), "main"),
+        ] {
             heard.borrow_mut().clear();
             desk.handle(&input(event, Point::new(5, 300)), &mut world);
-            assert_eq!(heard.borrow().join(" "), "menu");
+            assert_eq!(heard.borrow().join(" "), hears, "{event:?}");
         }
     }
 
@@ -1012,7 +1083,18 @@ mod tests {
         tell(&mut desk, &mut world, release, middle);
         assert_eq!(titles(&desk, &world), "main dialog tutor panic");
         assert_eq!(tell(&mut desk, &mut world, key, middle), "panic");
-        tell(&mut desk, &mut world, Event::Key(Key::Escape), middle);
+        tell(&mut desk, &mut world, press, middle);
+        tell(&mut desk, &mut world, release, middle);
+        assert_eq!(
+            titles(&desk, &world),
+            "main dialog tutor panic",
+            "pressed, what the tutor opened stays over it"
+        );
+        assert_eq!(
+            tell(&mut desk, &mut world, Event::Key(Key::Escape), middle),
+            "panic reply tutor",
+            "and answers to the tutor"
+        );
         assert_eq!(tell(&mut desk, &mut world, key, middle), "dialog");
         tell(&mut desk, &mut world, press, edge);
         tell(&mut desk, &mut world, release, edge);

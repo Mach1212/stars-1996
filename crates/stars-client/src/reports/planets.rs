@@ -14,6 +14,9 @@ use crate::gfx::{Color, Font};
 use crate::view::{Command, View};
 use crate::win::look::TEXT;
 
+/// The column of the defenses.
+pub const DEFENSES: usize = 8;
+
 /// The widest figures of the Value and Resources columns, which their first figure ends at.
 const FULL_VALUE: u16 = 0x458;
 const FULL_RESOURCES: u16 = 0x45a;
@@ -77,12 +80,13 @@ fn best_value(game: &Game, planet: &Planet) -> i16 {
     stars_core::ai::colonise::pct_planet_opt_value(planet, race, reach)
 }
 
-/// The share of the planet's people bombs would not reach, as the original's `float` has it.
+/// The share of the planet's people bombs would not reach. In the original what bombs do reach is
+/// a `float` already, which decides the last digit.
 fn coverage(game: &Game, planet: &Planet) -> f32 {
     let (survive, _) = stars_core::bombing::pct_survive(planet, &game.player().race, tech(game));
     #[allow(clippy::cast_possible_truncation)]
-    let coverage = (1.0 - survive) as f32;
-    coverage
+    let survive = survive as f32;
+    1.0 - survive
 }
 
 /// The coverage written in hundredths of a percent, the way the original writes a `float`: the
@@ -286,7 +290,7 @@ pub fn cell(game: &Game, art: &Art, view: &View, row: u32, column: usize) -> Cel
             let (have, most) = (i64::from(planet.factories), i64::from(most));
             Cell::right(with_commas(have), staffed(have, most))
         }
-        8 => {
+        DEFENSES => {
             let race = &game.player().race;
             let most = stars_core::resources::max_operable_defenses(planet, race);
             let (have, most) = (i64::from(planet.defenses), i64::from(most));
@@ -357,7 +361,7 @@ pub fn key(game: &Game, art: &Art, row: u32, column: usize, mineral: usize) -> K
         5 => Key::Text(queue_top(game, planet, art).chars().skip(6).collect()),
         6 => Key::Number(i64::from(planet.mines)),
         7 => Key::Number(i64::from(planet.factories)),
-        8 => {
+        DEFENSES => {
             let coverage = if planet.defenses > 0 {
                 coverage(game, planet)
             } else {

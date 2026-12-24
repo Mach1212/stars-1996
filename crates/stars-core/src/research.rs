@@ -369,6 +369,27 @@ pub fn pay_for_level(research: &mut Research, race: &Race, slow_tech: bool, fiel
 mod tests {
     use super::*;
 
+    #[test]
+    fn total_terraforming_is_not_told_of_terraforming_one_value() {
+        let told = |race: &Race| {
+            let benefits = expected_benefits(&crate::parts::Builder {
+                race,
+                levels: [4, 3, 3, 3, 3, 6],
+                researching: 1,
+                trader_parts: 0,
+                starbase: false,
+                tutorial: false,
+                recycling: false,
+            });
+            let mut parts = benefits.iter();
+            parts.any(|b| b.category == crate::components::slot::TERRA)
+        };
+        let mut race = Race::humanoid();
+        assert!(told(&race), "radiation waits for weapons");
+        race.lrt_bits |= 1 << crate::race::lrt::TT;
+        assert!(!told(&race));
+    }
+
     /// A level the Mystery Trader gives is paid for, not written down — and the
     /// payment is arranged so that part-finished research survives it.
     #[test]
@@ -385,6 +406,24 @@ mod tests {
         assert_eq!(research.levels[0], 1);
         // The half-level of progress is still there afterwards.
         assert_eq!(research.points[0], cost / 2);
+    }
+
+    /// Read off the Technology Browser of 2.60i, as a player at these levels sees it: the
+    /// Temperature Terraforming 11, the Flux Capacitor, and what is within reach.
+    #[test]
+    fn a_part_costs_every_level_on_the_way_to_it() {
+        let mut race = Race::humanoid();
+        race.attrs[8..14].copy_from_slice(&[1, 2, 1, 2, 1, 0]);
+        let research = Research {
+            levels: [9, 14, 15, 16, 10, 4],
+            points: [925, 0, 26_804, 0, 0, 0],
+            ..Research::default()
+        };
+        let cost = |need| cost_of_developing(&need, &research, &race, false);
+        assert_eq!(cost([10, 0, 0, 0, 0, 3]), Some(3525));
+        assert_eq!(cost([14, 0, 0, 0, 8, 0]), Some(54_205));
+        assert_eq!(cost([9, 14, 0, 0, 0, 0]), Some(0));
+        assert_eq!(cost([27, 0, 0, 0, 0, 0]), None);
     }
 }
 
@@ -409,6 +448,45 @@ pub fn remaining_cost(
     }
     let cost = tech_level_cost(field, level + 1, research, race, slow_tech);
     Some((cost - research.points[field]).max(0))
+}
+
+/// What it still costs to reach every level a part asks for, or `None` when it asks for a level
+/// there is not.
+///
+/// Each level gained on the way makes the next dearer, in whatever field, so the fields are
+/// taken in their order with the levels before them already counted. What a field has banked is
+/// taken off its own share, twice over with slow advances, and never makes a share less than
+/// nothing.
+///
+/// Source: `CostOfDevelopingItem` (`research.c`), which the Technology Browser's `Cost:` line
+/// shows.
+#[must_use]
+pub fn cost_of_developing(
+    need: &[i8; TECH_FIELDS],
+    research: &Research,
+    race: &Race,
+    slow_tech: bool,
+) -> Option<i32> {
+    if need.iter().any(|level| *level > 26) {
+        return None;
+    }
+    let mut reached = research.clone();
+    let mut total = 0;
+    for (field, level) in need.iter().enumerate() {
+        let wanted = u8::try_from(*level).unwrap_or(0);
+        if wanted <= reached.levels[field] {
+            continue;
+        }
+        let banked = research.points[field];
+        let mut owed = if slow_tech { -banked * 2 } else { -banked };
+        while reached.levels[field] < wanted {
+            let next = reached.levels[field] + 1;
+            owed += tech_level_cost(field, next, &reached, race, slow_tech);
+            reached.levels[field] = next;
+        }
+        total += owed.max(0);
+    }
+    Some(total)
 }
 
 /// How long the level being researched will take, in years.
@@ -468,18 +546,15 @@ pub struct Benefit {
 /// so a component one level away comes back as `1`; everything ten or more
 /// levels off is reported as nine, which is the group the dialog draws last.
 ///
-/// **It is not a preview of one field.** The original sets the player's
-/// current field to whichever radio button is selected before it asks, and
-/// puts it back afterwards — but that makes no difference to the answer.
-/// `TechStatus` only consults the current field to decide between its
-/// `LookupNear` (2) and the general `(need - have) + 1`, and for a component
-/// one level short those are the same number; anything short in more than one
-/// field is reported as unreachable whatever is being studied. So the list is
-/// the same for every field, and it is a list of what research in general is
-/// about to bring, sorted by how soon.
+/// **It is a preview of one field**, the one `who` is researching: the dialog
+/// sets the player's field to the choice that is on before it asks, and a
+/// component that waits for any other field is not counted down
+/// ([`crate::parts::tech_status`]).
 ///
 /// A component the player's traits forbid outright never appears, however
-/// close its technology is.
+/// close its technology is. Neither does, for a race with Total Terraforming,
+/// terraforming of one of a planet's values alone, which comes after that
+/// race's own.
 #[must_use]
 pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
     use crate::components::slot;
@@ -487,8 +562,11 @@ pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
 
     /// How far ahead the dialog looks before lumping the rest together.
     const HORIZON: i16 = 9;
+    /// The first terraforming part for one of a planet's values alone.
+    const ONE_VALUE: usize = 8;
 
     let who = *who;
+    let total_terraforming = who.race.has_lrt(crate::race::lrt::TT);
     let mut out = Vec::new();
     for category in crate::parts::CATEGORY_ORDER.iter().copied().chain([
         slot::HULL,
@@ -496,6 +574,9 @@ pub fn expected_benefits(who: &crate::parts::Builder<'_>) -> Vec<Benefit> {
         slot::PLANETARY,
     ]) {
         for item in 0.. {
+            if total_terraforming && category == slot::TERRA && item == ONE_VALUE {
+                break;
+            }
             let away = match crate::parts::availability(&who, category, item) {
                 Availability::Missing => break,
                 // One level off in the field being studied.

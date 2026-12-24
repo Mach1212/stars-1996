@@ -5,11 +5,14 @@ use std::time::Duration;
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::PoolConfig;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::config::SmtpConfig;
 
 const TRIES: u32 = 4;
+/// A mail server may turn away someone who logs in once for each player of a game.
+const CONNECTIONS: u32 = 2;
 
 pub struct Mailer {
     from: Mailbox,
@@ -51,6 +54,7 @@ impl Mailer {
             .port(config.port)
             .credentials(Credentials::new(config.username, config.password))
             .timeout(Some(Duration::from_secs(30)))
+            .pool_config(PoolConfig::new().max_size(CONNECTIONS))
             .build();
         Ok(Self {
             from: config.from,
@@ -122,10 +126,10 @@ impl Letter {
             )
         });
         format!(
-            "<!doctype html><html><body style=\"margin:0;padding:24px;background:#000;\
-             font:15px/1.5 Arial,Helvetica,sans-serif;color:#000\">\
+            "<!doctype html><html><body style=\"margin:0;padding:24px;background:#000\">\
              <table role=\"presentation\" align=\"center\" width=\"480\" cellspacing=\"0\" cellpadding=\"0\" \
-             style=\"max-width:480px;width:100%;background:#c0c0c0;border:2px solid;\
+             style=\"max-width:480px;width:100%;background:#c0c0c0;color:#000;\
+             font:15px/1.5 Arial,Helvetica,sans-serif;border:2px solid;\
              border-color:#fff #808080 #808080 #fff\">\
              <tr><td style=\"background:#000080;color:#fff;font-weight:bold;text-align:center;\
              padding:4px\">Stars!</td></tr>\
@@ -133,13 +137,14 @@ impl Letter {
              <p style=\"text-align:center;margin:20px 0 8px\"><a href=\"{}\" style=\"display:inline-block;\
              padding:6px 20px;background:#c0c0c0;border:2px solid;border-color:#fff #808080 #808080 #fff;\
              outline:1px solid #000;color:#000;font-weight:bold;text-decoration:none\">{}</a></p></td></tr>\
-             </table><p style=\"max-width:480px;margin:16px auto;font-size:12px;color:#c0c0c0;\
+             </table><p style=\"max-width:480px;margin:16px auto;color:#808080;\
+             font:12px/1.5 Arial,Helvetica,sans-serif;\
              text-align:center\">{}{}</p></body></html>",
             paragraphs.collect::<String>(),
             escape(link),
             escape(label),
             escape(self.because),
-            stop.replace("<a ", "<a style=\"color:#c0c0c0\" "),
+            stop.replace("<a ", "<a style=\"color:#808080\" "),
         )
     }
 }

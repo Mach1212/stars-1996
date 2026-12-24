@@ -7,6 +7,7 @@ use super::rename::RenameDialog;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{from_units, CANCEL, HELP, OK};
 use crate::win::look::{group_frame, HILITE, TEXT};
 use crate::win::text::fill;
@@ -38,11 +39,17 @@ const ITEM_NAMES: u16 = 0x7e;
 /// Where the settings keep the place of the dialog.
 const PLACE: &str = "ZipProdDlg";
 
+/// Where the settings keep a template, the first being the default one.
+fn key(world: &World, slot: usize) -> String {
+    let default = world.tutorial.default_template();
+    ProductionTemplate::ini_key(if slot == 0 { default } else { slot })
+}
+
 /// The player's templates. The first is what new planets build, and is always there.
 #[must_use]
 pub fn templates(world: &World) -> Vec<ProductionTemplate> {
     let kept = |slot: usize| {
-        let text: Option<String> = world.settings.get(&ProductionTemplate::ini_key(slot));
+        let text: Option<String> = world.settings.get(&key(world, slot));
         text.and_then(|text| ProductionTemplate::decode_ini(&text))
     };
     let mut all: Vec<_> = (0..TEMPLATE_SLOTS)
@@ -170,7 +177,7 @@ impl TemplatesDialog {
     /// Keeps the templates, and tells the open game what new planets are to build.
     fn keep(&self, world: &mut World) {
         for (slot, template) in self.all.iter().enumerate() {
-            let key = ProductionTemplate::ini_key(slot);
+            let key = key(world, slot);
             world.settings.set(&key, template.encode_ini());
         }
         if let Some(session) = &mut world.session {
@@ -209,35 +216,15 @@ impl Window for TemplatesDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        let Some(act) = self.form.handle(input) else {
-            return Answer::Nothing;
-        };
-        match act.id {
-            OK => {
-                self.keep(world);
-                return Answer::Close(Reply::Ok);
-            }
-            CANCEL => return Answer::Close(Reply::Cancel),
-            HELP => return guide::open(world, Some(TOPIC)),
-            // The first template keeps its name.
-            IMPORT if self.chosen == 0 => {
-                self.import(world);
-                self.form.focus_first();
-            }
-            IMPORT | RENAME => return self.ask_name(world, act.id == IMPORT),
-            DELETE => {
-                self.all[self.chosen].queue = None;
-                self.label(world, self.chosen);
-                self.fill(world);
-            }
-            id @ FIRST..=LAST => self.choose(world, usize::from(id - FIRST)),
-            _ => {}
-        }
-        Answer::Nothing
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::Templates, &answer);
+        answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        self.form.focus_first();
+        // The original sets the focus to the dialog itself after its orders, asked or not.
+        self.form.settle();
+        self.form.refocus();
         let Reply::Text(name) = reply else {
             return Answer::Nothing;
         };
@@ -252,6 +239,36 @@ impl Window for TemplatesDialog {
             self.import(world);
         }
         self.enable();
+        Answer::Nothing
+    }
+}
+
+impl TemplatesDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
+        let Some(act) = self.form.handle(input) else {
+            return Answer::Nothing;
+        };
+        match act.id {
+            OK => {
+                self.keep(world);
+                return Answer::Close(Reply::Ok);
+            }
+            CANCEL => return Answer::Close(Reply::Cancel),
+            HELP => return guide::open(world, Some(TOPIC)),
+            // The first template keeps its name.
+            IMPORT if self.chosen == 0 => {
+                self.import(world);
+                self.form.refocus();
+            }
+            IMPORT | RENAME => return self.ask_name(world, act.id == IMPORT),
+            DELETE => {
+                self.all[self.chosen].queue = None;
+                self.label(world, self.chosen);
+                self.fill(world);
+            }
+            id @ FIRST..=LAST => self.choose(world, usize::from(id - FIRST)),
+            _ => {}
+        }
         Answer::Nothing
     }
 }

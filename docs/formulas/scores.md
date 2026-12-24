@@ -37,6 +37,11 @@ if the player is not dead:
 The planet itself is worth nothing: only its people count, and only in hundred
 thousands.
 
+For Alternate Reality the resource term uses the current station's capacity,
+just as production does. In a 2.60i turn ending with 1,560,900 people on a
+perfect world with a Space Station, energy 4 and resource divisor 10, the
+scoreboard counted 716 resources, not the 791 from uncapped population.
+
 Then the ships. Every design is classified once by its power (below) as
 **unarmed**, **escort** or **capital**, the ships of each class are counted
 across the player's fleets, and — this is the part worth knowing — the counts
@@ -98,6 +103,9 @@ game is playing for it (`GetVCCheck`, `1078:b60c`) and the low seven bits are a
 | 7 | holds the highest score after | `n × 10 + 30` years |
 | 8 | how many must be met | `n`, capped by how many are switched on |
 | 9 | the earliest year a win counts | `n × 10 + 30` |
+
+For planet control, multiply the galaxy's planet count by the percentage
+and round to the nearest whole planet (`23:3c88`). Half a planet rounds up.
 
 Five things about how they are applied are worth stating, because none of them
 is obvious:

@@ -12,6 +12,8 @@ pub struct Mods {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Left,
+    /// It measures on the map, and does nothing anywhere else.
+    Middle,
     Right,
 }
 
@@ -31,6 +33,8 @@ pub enum Key {
     Right,
     Up,
     Down,
+    /// Alt pressed and let go with nothing else in between.
+    Alt,
     F(u8),
     /// A key with a letter, a digit or a sign on it, in lower case.
     Char(char),
@@ -83,5 +87,16 @@ impl Input {
     #[must_use]
     pub fn released(&self) -> bool {
         self.event == Event::Release(Button::Left)
+    }
+
+    /// Whether it is about the middle button.
+    #[must_use]
+    pub fn is_middle(&self) -> bool {
+        matches!(
+            self.event,
+            Event::Press(Button::Middle)
+                | Event::Double(Button::Middle)
+                | Event::Release(Button::Middle)
+        )
     }
 }

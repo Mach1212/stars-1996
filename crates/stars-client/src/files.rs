@@ -7,8 +7,10 @@ use stars_core::ai::{AiPersonality, Control};
 use stars_core::host::{self, GameFiles, Resources, Standing};
 use stars_core::newgame::{self, NewPlayer, StartDistance};
 use stars_core::rng::Rng;
-use stars_core::{opponents, presets, save};
-use stars_formats::{game_flag, StarsFile};
+use stars_core::{opponents, presets, save, GameState};
+use stars_formats::{
+    game_flag, player_records_in, FileType, PlayerRecord, ProductionTemplate, StarsFile,
+};
 
 use crate::dialogs::host::HostDialog;
 use crate::game::{Game, TurnFiles};
@@ -161,18 +163,16 @@ pub enum Opened {
 }
 
 /// Opens a file of the folder as the original opens it: a player's turn, a host file, or a race.
-/// `unlocked` says that its password was typed already.
 ///
 /// # Errors
 /// With what to tell the player when the file cannot be opened.
-pub fn open_file(world: &mut World, name: &str, unlocked: bool) -> Result<Opened, String> {
+pub fn open_file(world: &mut World, name: &str) -> Result<Opened, String> {
     let (base, extension) = split(name);
     let cant_open = || world.text(CANT_OPEN).replacen("\\w", name, 1);
     let bytes = world.files.read(name).ok_or_else(cant_open)?;
-    if !unlocked {
-        if let Some(salt) = lock_of(&bytes) {
-            return Ok(Opened::Locked(salt));
-        }
+    let salt = lock_of(&bytes);
+    if world.is_locked(salt) {
+        return Ok(Opened::Locked(salt));
     }
     match extension.as_str() {
         "hst" => {
@@ -195,26 +195,26 @@ pub fn open_file(world: &mut World, name: &str, unlocked: bool) -> Result<Opened
     }
 }
 
-/// The password a turn or host file is under, as the original checks it when loading one: the
-/// player's own salt, or the host's.
-fn lock_of(bytes: &[u8]) -> Option<u32> {
-    let file = StarsFile::decode(bytes).ok()?;
-    let header = &file.latest_segment().header;
-    let blocks = file.segment_blocks(file.latest_segment());
-    let salt = match header.file_type {
-        stars_formats::FileType::Host => {
-            let (mut state, _) = stars_core::GameState::from_file(&file);
-            std::mem::take(&mut state.host_password)
-        }
-        stars_formats::FileType::Turn => stars_formats::player_records_in(blocks)
-            .ok()?
-            .into_iter()
-            .find(|record| record.player_number == header.player)?
-            .password
-            .unwrap_or(0),
-        _ => 0,
+/// The password a file is under, as the original checks it when loading one: the player's own, the
+/// race's, or the host's. 0 stands for none.
+fn lock_of(bytes: &[u8]) -> u32 {
+    let Ok(file) = StarsFile::decode(bytes) else {
+        return 0;
     };
-    (salt != 0).then_some(salt)
+    let segment = file.latest_segment();
+    let blocks = file.segment_blocks(segment);
+    let player = segment.header.player;
+    let of_record = |found: &dyn Fn(&PlayerRecord) -> bool| {
+        let records = player_records_in(blocks).unwrap_or_default();
+        let record = records.into_iter().find(found);
+        record.and_then(|record| record.password).unwrap_or(0)
+    };
+    match segment.header.file_type {
+        FileType::Host => GameState::from_file(&file).0.host_password,
+        FileType::Turn => of_record(&|record| record.player_number == player),
+        FileType::Race => of_record(&|_| true),
+        _ => 0,
+    }
 }
 
 /// Gives the host file of the game called `base` a new password, or none for 0.
@@ -226,7 +226,7 @@ pub fn set_host_password(world: &mut World, base: &str, salt: u32) -> Result<(),
     let cant_open = || world.text(CANT_OPEN).replacen("\\w", &name, 1);
     let bytes = world.files.read(&name).ok_or_else(cant_open)?;
     let file = StarsFile::decode(&bytes).map_err(|e| e.to_string())?;
-    let (mut state, _) = stars_core::GameState::from_file(&file);
+    let (mut state, _) = GameState::from_file(&file);
     state.host_password = salt;
     let written = save::host_file(&state).map_err(|e| e.to_string())?;
     world.files.write(&name, written);
@@ -249,8 +249,13 @@ fn open_turn(world: &mut World, base: &str, player: usize, name: &str) -> Result
         orders: orders.as_deref(),
     })
     .map_err(|e| e.to_string())?;
+    let tutorial_game = game.state.tutorial_game;
     world.start(name.to_string(), game);
     world.settings.set(LAST_FILE, name);
+    // The tutorial's game, opened by its player, starts the tutorial unless it runs already.
+    if tutorial_game && player == 1 && !world.tutorial.is_running() {
+        crate::tutorial::start(world)?;
+    }
     Ok(())
 }
 
@@ -298,10 +303,9 @@ fn game_files(world: &World, base: &str) -> Result<GameFiles, String> {
     let host = read("hst").ok_or_else(|| cant_open(&format!("{base}.hst")))?;
     let universe = read("xy").ok_or_else(|| cant_open(&format!("{base}.xy")))?;
     let decoded = StarsFile::decode(&host).map_err(|e| e.to_string())?;
-    let players =
-        stars_formats::player_records_in(decoded.segment_blocks(decoded.latest_segment()))
-            .map_err(|e| e.to_string())?
-            .len();
+    let players = player_records_in(decoded.segment_blocks(decoded.latest_segment()))
+        .map_err(|e| e.to_string())?
+        .len();
     let turns = (1..=players)
         .map(|player| {
             read(&format!("m{player}")).ok_or_else(|| cant_open(&format!("{base}.m{player}")))
@@ -347,9 +351,16 @@ pub fn next_year(
 ) -> Result<Standing, String> {
     let before = game_files(world, base)?;
     let orders = orders_in(world, base, &before.turns);
-    let (after, standing) =
-        host::next_year(&before, &orders, controls, seed(world), &resources(world)?)
-            .map_err(|e| e.to_string())?;
+    let tutorial = world.tutorial.is_running();
+    let (after, standing) = host::next_year(
+        &before,
+        &orders,
+        controls,
+        seed(world),
+        &resources(world)?,
+        tutorial,
+    )
+    .map_err(|e| e.to_string())?;
     write_game(world, base, &after);
     Ok(standing)
 }
@@ -384,16 +395,19 @@ fn write_game(world: &mut World, base: &str, files: &GameFiles) {
     }
 }
 
-/// Makes the game a setup describes, under the name of a `.xy` file, and opens its one person's
-/// turn, or hands back the host dialog when there are several.
+/// What a new game goes on with.
+pub enum Begun {
+    /// The turn of the one person who plays it: a file to open.
+    Turn(String),
+    /// The dialog to host it with, when several people play.
+    Host(Box<dyn Window>),
+}
+
+/// Makes the game a setup describes, under the name of a `.xy` file, in place of the open one.
 ///
 /// # Errors
 /// When a seat's race file is no good, or the game cannot be made.
-pub fn create_game(
-    world: &mut World,
-    setup: &Setup,
-    file: &str,
-) -> Result<Option<Box<dyn Window>>, String> {
+pub fn create_game(world: &mut World, setup: &Setup, file: &str) -> Result<Begun, String> {
     let (base, _) = split(file);
     let mut rng = setup
         .after_deal
@@ -428,14 +442,13 @@ pub fn create_game(
     let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
     write_new_game(world, &base, &files);
+    world.session = None;
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
-        let name = format!("{base}.m{}", me.unwrap_or(0) + 1);
-        open_turn(world, &base, me.unwrap_or(0) + 1, &name)?;
-        return Ok(None);
+        return Ok(Begun::Turn(format!("{base}.m{}", me.unwrap_or(0) + 1)));
     }
     let dialog = HostDialog::new(world, &base)?;
-    Ok(Some(Box::new(dialog)))
+    Ok(Begun::Host(Box::new(dialog)))
 }
 
 /// The player a seat holds, and the emblem they chose if any.
@@ -451,6 +464,7 @@ fn seat(
             control: Control::Human,
             name: preset.name.to_string(),
             plural_name: preset.plural.to_string(),
+            password: 0,
         }
     };
     Ok(match slot {
@@ -491,7 +505,7 @@ pub fn tutorial_exists(world: &World) -> bool {
     world.files.read(&format!("{TUTORIAL_BASE}.xy")).is_some()
 }
 
-/// Makes the tutorial's game afresh and opens its first turn.
+/// Makes the tutorial's game afresh and opens its first turn, which starts the tutorial.
 ///
 /// # Errors
 /// When the game cannot be made.
@@ -500,6 +514,8 @@ pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
     let files =
         host::new_game(&config, &[], seed, &resources(world)?).map_err(|e| e.to_string())?;
     write_new_game(world, TUTORIAL_BASE, &files);
+    let template = ProductionTemplate::ini_key(crate::tutorial::TEMPLATE);
+    world.settings.set(&template, "");
     open_turn(world, TUTORIAL_BASE, 1, &format!("{TUTORIAL_BASE}.m1"))
 }
 

@@ -1,6 +1,5 @@
 //! What the presses, drags and keys in the tiles do.
 
-use stars_core::bombing::best_defence_part;
 use stars_core::components::{best_planetary_scanner, slot, PLANETARY};
 use stars_core::fleet::{grobj, Fleet, Waypoint};
 use stars_core::production::mass_driver;
@@ -24,6 +23,7 @@ use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::tutorial::Deed;
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -38,7 +38,6 @@ const MOST_AMOUNT: i32 = 4000;
 const MOST_PERCENT: i32 = 100;
 /// The first mass driver among the parts of starbases is two below the warp it throws at.
 const DRIVER_BELOW_WARP: usize = 2;
-const FIRST_DEFENSE: usize = 9;
 /// The settings the planet and fleet reports keep their order in, and the bit for rising order.
 const PLANET_SORT: u16 = 0x0b6;
 const FLEET_SORT: u16 = 0x0b8;
@@ -71,10 +70,7 @@ pub fn part(ctx: &Ctx, info: Info, planet: &Planet) -> Option<(u16, usize)> {
             let best = best_planetary_scanner(&player.race, &levels)?;
             Some((slot::PLANETARY, number(best)?))
         }
-        Info::Defense => {
-            let best = best_defence_part(levels)?;
-            Some((slot::PLANETARY, number(best).unwrap_or(FIRST_DEFENSE)))
-        }
+        Info::Defense => Some(crate::part::best_defense(player)),
         Info::Driver => {
             let warp = mass_driver(planet, ctx.game.designs()).warp;
             let item = usize::try_from(warp).ok()? + DRIVER_BELOW_WARP;
@@ -487,7 +483,10 @@ impl CommandPane {
         };
         match list {
             List::Waypoints => session.view.waypoint = item,
-            List::Queue => self.state.queue.0 = Some(item),
+            List::Queue => {
+                self.state.queue.0 = Some(item);
+                world.tutorial.did(Deed::QueueLinePicked);
+            }
             List::Ships => {
                 self.state.ships.0 = Some(item);
                 return self.open_ship_note(world);
@@ -737,6 +736,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    world.tutorial.did(Deed::QueueLinePicked);
                 }
             }
             Focus::List(List::Ships) => {
@@ -839,6 +839,7 @@ impl CommandPane {
         };
         match button {
             MouseButton::Left => self.press(&input, world),
+            MouseButton::Middle => Answer::Nothing,
             MouseButton::Right => self.menu(&input, world),
         }
     }
@@ -863,7 +864,10 @@ impl CommandPane {
         let game = &mut session.game;
         let value = u16::try_from(item).unwrap_or(0);
         match drop {
-            Drop::Plan if item == 0 => return open_battle_plans(world),
+            Drop::Plan if item == 0 => {
+                self.asked = Some(Asked::Plans);
+                return open_battle_plans(world);
+            }
             Drop::Plan => {
                 orders::battle_plan(game, word, u8::try_from(item - 1).unwrap_or(0));
             }
@@ -1010,6 +1014,11 @@ impl CommandPane {
             (Some(Asked::Ships), Reply::Ok, _) => {
                 self.state.other = 0;
                 self.state.ships.0 = None;
+            }
+            (Some(Asked::Plans), Reply::Number(_), Command::Fleet(word)) => {
+                if let Some(plan) = number.and_then(|plan| u8::try_from(plan).ok()) {
+                    orders::battle_plan(game, word, plan);
+                }
             }
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>

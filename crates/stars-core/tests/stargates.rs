@@ -256,6 +256,22 @@ fn cargo_is_unloaded_before_the_jump() {
     assert_eq!(told[0].params, vec![1, 5, 0, 60, 0, 1]);
 }
 
+#[test]
+fn a_single_unloaded_cargo_names_the_source_planet_after_the_quantity() {
+    for (id, minerals, colonists) in [
+        (id::STARGATE_UNLOADED_MINERALS, 300, 0),
+        (id::STARGATE_UNLOADED_COLONISTS, 0, 300),
+    ] {
+        let mut state = a_jump(100, 2, 6);
+        state.fleets[0].cargo.minerals[0] = minerals;
+        state.fleets[0].cargo.colonists = colonists;
+        generate_turn(&mut state, &mut Rng::randomize(1));
+        let notice = messages(&state, id)[0];
+        assert_eq!(notice.record().params, [1, 300, 0, 1]);
+        assert!(notice.summary().contains("planet 1"));
+    }
+}
+
 /// No gate at the far end: the fleet stays and hears why.
 #[test]
 fn a_destination_without_a_gate_refuses_the_jump() {

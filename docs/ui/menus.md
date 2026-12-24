@@ -164,13 +164,33 @@ Ticked, rather than greyed:
 |------|-------------|
 | `Toolbar` (`0xb3`) | the toolbar is showing |
 | `Player Colors` (`0x98d`) | `grbitScan & 0x2000` |
-| `Zoom` ▸ one of six | by **position**, `iScanZoom + 4` |
-| `Window Layout` ▸ one of five | by position, `iWindowLayout` |
+| `Zoom` ▸ one of nine | by **position**, `iScanZoom + 4` |
+| `Window Layout` ▸ one of three | by position, `iWindowLayout` |
 | the open report | see `&Report` above |
 
 And the whole **`&View` menu is greyed** — by position on the bar, not by id
 — while there is no scanner window. With one, every item of the Zoom submenu
 is re-enabled on the way past.
+
+## How a menu follows the mouse
+
+These are the menus of Windows 3.1, and those that pop up beside a button or on
+the map are too (`TrackPopupMenu`). Later versions differ in most of this:
+
+* the lines follow the pointer **only while a button is held**. With a menu open
+  and no button down, moving the mouse changes nothing, on the bar's titles
+  neither;
+* **pressing** a title opens its menu with no line chosen. Letting go there leaves
+  it open and goes to the **first line**, as a key does that opens a menu.
+  Pressing the same title again and letting go closes it;
+* with the button held, going to another title opens that menu;
+* letting go on a line chooses it, and letting go anywhere else closes the menu;
+* a press beside an open menu closes it and is **for what lies there** as well: a
+  planet clicked on the map while a menu is open is selected by that click;
+* a pale grey line lies outside the black frame at the right and below. It begins
+  a pixel further down and to the right than the frame.
+
+`crates/stars-client/src/win/menu.rs` does the same.
 
 ## `&Help`
 

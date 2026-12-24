@@ -1,7 +1,7 @@
 # The scanner
 
-Status: **controls and geometry recovered**; the map is drawn from them, the
-original's artwork is not.
+Status: **reproduced**, and compared with release 2.60i picture by picture: the
+six views at the nine zooms, the overlays and filters, and what the mouse does.
 
 The largest window, and the one the game is actually played on: the galaxy, the
 things in it, and the toolbar that decides how much of that you are looking at.
@@ -28,8 +28,8 @@ but `PtToScan` does not multiply by those numbers. It shifts:
 -1  (d * 3) >> 2  4  d << 2
 ```
 
-So the menu's **38% is really three eighths**, 37.5%, and every step truncates
-towards zero. The percentages are labels; the shifts are the geometry.
+So the menu's **38% is really three eighths**, 37.5%, and every step rounds
+down, below zero too. The percentages are labels; the shifts are the geometry.
 
 **The map is drawn upside down.** `LogicalToScan` is
 
@@ -69,8 +69,8 @@ planet stored near `y = 0` appears at the *bottom* of the scanner.
 | `Enemy Ship Class Filter` | show only chosen classes, in everybody else's |
 | `Add Way Points Mode` | clicking the map adds a waypoint instead of selecting — the same thing shift-click does |
 
-There is also a `Scanner Effective %` slider (`vpctRadarView`) and a
-`Zoom Menu`.
+There is also a `Scanner Effective %` list one can write in (`vpctRadarView`)
+and a `Zoom Menu`.
 
 ## Which way a fleet's arrow points
 
@@ -203,10 +203,11 @@ disappear in those three views.
 
 ### The planet names
 
-The names are not drawn with the planets. They come in a **second pass** over
-every planet, after the fleets, which also draws the base dots — the "thousand
-dim points of light" — and it is that pass, not the first, which the **Planet
-Names** bit (`grbitScan & 0x400`) turns on.
+The names are not drawn with the planets' marks. They come in the pass over
+every planet that draws the base dots — the "thousand dim points of light" —
+which the **Planet Names** bit (`grbitScan & 0x400`) turns on. That pass comes
+**before** the arrow at the selection, the planets' marks and the fleets, all
+of which cover a name they fall on.
 
 **Where.** `CtrTextOut(hdc, pt.x, pt.y + 5 + iVar21, name, 0)`, and
 `CtrTextOut` (`1040:2534`) is `TextOut(hdc, x - width/2, y, …)` — so the name
@@ -230,9 +231,7 @@ the string table at `idsArial2 + i`, and the constant `0x0537` is there in our
 own binary. It never sets `lfWeight`, so the weight is carried by the **face
 name**: index 0 is `Arial` and index 1 `Arial Bold`. The point size becomes
 pixels through `MulDiv(points, LOGPIXELSY, 72)` — four thirds of a pixel per
-point at the 96 dpi the game ran on. egui has no bold family loaded, so this
-project fakes the two bold sizes by writing the name twice half a pixel apart;
-everything else is transcribed.
+point at the 96 dpi the game ran on.
 
 The background is left alone: `SetBkMode(hdc, TRANSPARENT)` before the loop,
 so a name never carries a box.
@@ -243,8 +242,7 @@ are on, in which case it carries on to the name with the dot suppressed, and
 draws it as long as the planet is within **50 units left or right** and **20
 above or below** the edges (`1058:2f6d` onwards). Names also stop entirely
 below `iScanZoom > -2` (`1058:2f63`), where the dots are too close together for
-a name to sit beside one. This project fits the whole galaxy in the window, so
-the margin has nothing to do; the zoom cut-off is reproduced.
+a name to sit beside one.
 
 ## Orbit rings
 
@@ -286,8 +284,6 @@ rather than over them.
 
 The pen is `hpenStarbase`: solid, one pixel, `0x00ff0000`. **Blue for every
 fleet**, whoever owns it — a path is not tinted the way an arrow or a name is.
-(The pen's name is the cross-check: a starbase's own square on the map is blue
-too. See [the colours](#the-colours).)
 The line starts at **waypoint 0**, which is where the fleet is, and joins each
 waypoint after it in turn.
 
@@ -309,8 +305,7 @@ Not this: `DrawShipScanPath` (`1058:540c`) is a **different** overlay, drawn
 for whatever the scanner has selected rather than for every fleet. It XORs a
 scale line through the selection along its heading — length `warp² × 5`, with
 ticks every tenth and an arrow head — to show a year's travel, and it is
-toggled by `fOrdersVis` rather than by `grbitScan`. This project does not draw
-it yet.
+toggled by `fOrdersVis` rather than by `grbitScan`. It is what comes next.
 
 ### What the selection draws for itself
 
@@ -350,6 +345,11 @@ index apart, which would colour a leg either side of the doubled one; the
 reading that makes them agree, and that matches what the game draws, is that
 the entry belongs to the leg **into** waypoint `i`.
 
+All of these pens draw with **XOR**, and on a screen of 256 colours that works
+on the *numbers* of the colours: green over the blue of the Ship Paths overlay
+is colour 2 over 4, which is 6, **dark cyan**. That is the colour the selected
+fleet's path really has on the map while the overlay is on.
+
 ### The waypoint markers
 
 There are none — and that is the finding rather than an omission. Nothing in
@@ -374,8 +374,8 @@ too.
 
 The blue **Ship Paths** overlay, drawn for every fleet, has no holes: it is
 drawn before the planets and never touches the clip. So a selected fleet whose
-overlay is on shows a continuous blue line with the green one broken over it at
-each waypoint.
+overlay is on shows a dark cyan line that is blue for five pixels around each
+waypoint.
 
 **A selected planet's lines.** A dark purple one to the planet its starbase's
 **mass driver** is aimed at, and a dark green one to the planet it **routes**
@@ -398,12 +398,11 @@ So a click selects **what is under the pointer** — the planet when the pointer
 is on the planet, whatever orbits it notwithstanding — and it is the *second*
 click on the same spot that cycles.
 
-> Getting that round the wrong way is what this project did at first: every
-> click went through the cycle, so clicking a planet with fleets in orbit
-> selected a fleet. Worse, the hit test ran off egui's `interact_pointer_pos`,
-> which is `Some` on every frame the button is **held**, so holding the button
-> down spun through everything on the spot several times a second. The hit test
-> now runs only on the frame of a click.
+The second click takes **command** first: of the player's own planet there, or
+of the player's fleet when the planet is somebody else's or commanded already.
+Only where the commanded planet or fleet itself is does it go on through the
+cycle, and what it comes to is commanded as well. A double click is no more
+than the two clicks it is made of.
 
 The cycle is the planet, then each fleet in fleet order, then round to the
 planet. Two restrictions make it narrower than it looks, and both come from the
@@ -428,7 +427,8 @@ cycling swaps between the planet's tiles and the fleet's as it goes.
 ## The right-click menu
 
 `WM_RBUTTONDOWN`, without the tape's modifier, puts up a popup of everything at
-the point clicked and selects whatever is chosen from it.
+the place nearest to the point pressed. It selects whatever is chosen from it,
+and takes command of that when it is the player's own.
 
 The list is built in a fixed order: the **planet** at that point, a separator,
 then **every fleet there — whoever owns it**. This is not the ours-only cycle
@@ -449,7 +449,9 @@ is how you get to one, which is what it is for.
 All four kinds are listed, the Mystery Trader included.
 
 The menu is placed on the object rather than on the pointer, so it stays with
-what it is about; Escape or a click elsewhere puts it away.
+what it is about. It is used with the button held: press, go to a line, let go.
+Letting go anywhere else puts it away, and so do Escape and a click beside it,
+which then also does what it would have done there without the menu.
 
 ### The planets
 
@@ -483,13 +485,13 @@ planet is the selected one:
 
 | flag | where | colour |
 |------|-------|--------|
-| starbase | `pt + (3, -4)` | **blue**, or **yellow** when the design's hull is `0x20` — hull 32, the Orbital Fort, so a fort is yellow and anything built beyond one is blue |
-| stargate | `pt + (-5, -4)` | green |
+| starbase | `pt + (3, -4)` | **yellow**, or **dark blue** when the design's hull is `0x20` — hull 32, the Orbital Fort |
+| stargate | `pt + (-5, -4)` | dark green |
 | mass driver | `pt + (-1, -6)` | purple |
 
-Only the starbase flag is drawn here: this engine has no equivalent of
-`IStargateFromLppl` or `IWarpMAFromLppl`, which look through a starbase's slots
-for the two parts.
+The starbase's flag has no black edge, and the other two are crosses in a black
+square. A stargate and a mass driver of somebody else's show only where the
+player knows the starbase's design in full.
 
 ### Planet Value
 
@@ -500,9 +502,9 @@ plain value is negative.
 
 | value | outer | inner | radius |
 |-------|-------|-------|--------|
-| `>= 0` | green | white | `value / 11 + 2`, capped at 10 |
+| `>= 0` | dark green | green | `value / 11 + 2`, capped at 10 |
 | `>= 0` only after terraforming | dark yellow | yellow | as above |
-| `< 0` | grey | red | `-value / 5 + 2`, capped at 10 |
+| `< 0` | dark red | red | `-value / 5 + 2`, capped at 10 |
 
 The inner disc is `r - 2`, or `r - 1` when that would be under 3, and at least
 1. A **Claim Adjuster** takes the terraformed value straight and is never shown
@@ -552,13 +554,14 @@ all — and holds, in the hundreds of colonists the files count in:
 4000  5000  6000  7500  9000  11000  14000  18000  25000
 ```
 
-So 2,500 colonists is radius 2 and 2,500,000 is radius 20. The colours are the
-manual's: green for this player's planets, yellow for a friend's, red for
-everybody else's, and a planet nobody lives on is "small and grey".
+So 2,500 colonists is radius 3 and 2,500,000 is radius 21. **Below 200%** that
+is halved, and half a pixel counts as a whole one. The colours are the manual's:
+green for this player's planets with a dark green edge, yellow with a dark
+yellow edge for a friend's, red for everybody else's, and a planet nobody lives
+on is "small and grey".
 
-Another player's population is a **guess** in the original — the planet's
-`uGuesses` field shifted left twice — which this engine does not keep, so their
-planets are drawn at the smallest size rather than guessed at.
+Another player's population is a **guess**: the planet's `uGuesses` field
+shifted left twice.
 
 ### No Player Information
 
@@ -636,19 +639,27 @@ one with a **pattern brush**:
 
 * **the fill** is `rghbrPat[kind]`, one of three 8x8 monochrome brushes
   (resources 460, 461 and 462), so the hatch says whether the field is
-  standard, heavy or a speed bump. `SetBrushOrg` anchors it to the map's
-  origin, so the dots hold still when the map moves rather than sliding with
-  each circle;
+  standard, heavy or a speed bump. `SetBrushOrg` anchors it to the universe,
+  so the dots hold still when the map moves rather than sliding with each
+  circle. Windows 3.1 counts a brush from the corner of the **screen**, not of
+  the window: hiding the toolbar moves the dots against the map;
+* **the circle has no edge**: it is drawn with the null pen, and Windows then
+  leaves out the last column and row. A field of radius `r` covers `x - r` up
+  to but not `x + r`, where a scanner's circle, which has a pen, covers
+  `x + r` too;
 * **the colour** is `rgcrScanMine[group]`, and `MANUAL.PDF` p. 5-14 names the
   three: **yours blue, a friend's yellow, and anybody else's red**. The map
   shares one colour between neutrals and enemies where the menu keeps them
   apart;
-* a field **armed to detonate** is drawn **red** whoever owns it. That is the
-  second pass the loop makes over kind 0 — and only kind 0, since a standard
-  field is the only one that can be armed;
-* the centre gets a small mark of its own, but only when **no planet is
-  sitting on it** (`rgptPlan` is searched for the point first), since a planet
-  would cover it anyway.
+* a field **armed to detonate** is drawn **magenta** (`0x00ff00ff`) whoever
+  owns it. That is the second pass the loop makes over kind 0 — and only kind
+  0, since a standard field is the only one that can be armed;
+* the centre gets a small square of its own in the owner's colour, a
+  detonating field's too, but only when **no planet is sitting on it**
+  (`rgptPlan` is searched for the point first), since a planet would cover it
+  anyway;
+* the **selected** field is painted once more over all the others in **cyan**
+  (`0x00ffff00`).
 
 Not reproduced: `DrawRadarCircle`'s `fHollowOut`, which hollows each circle out
 of the ones already drawn so a pattern brush cannot paint an overlap twice.
@@ -670,20 +681,17 @@ this player's.
 **A wormhole** is a nine-pixel blit out of `ScannerBmp` at `(0, 0x5c)` with its
 mask beside it at `(9, 0x5c)`, centred on the hole — the mask `AND`ed in
 (`0x8800c6`) and then the image `OR`ed (`0xee0086`), which is the ordinary way
-of putting a shaped glyph on a background. `Art::sprite_masked_at` does that
-pair in one texture. A **line joins a pair**, drawn from the lower of the two
-ids so it is drawn once, and only for a player who has **been through it**
-(`grbitPlr`, this engine's `traversed_by`).
+of putting a shaped glyph on a background. A dark purple **line joins a pair**,
+drawn from the lower of the two ids so it is drawn once, and only for a player
+who has **been through it** (`grbitPlr`, this engine's `traversed_by`).
 
 **The Mystery Trader** is not a glyph of its own at all: `DrawScanner` selects
-`hbmpScanShip` — the fleets' own eight-way arrow sheet — tints it **yellow**
-and orients it with `GetDxDyOrientation` along the way to its destination. So
-it is a fleet arrow in another colour, and it goes through the same code here.
+`hbmpScanShip` — the fleets' own eight-way arrow sheet — tints it **cyan**
+(`0x00ffff00`) and orients it with `GetDxDyOrientation` along the way to its
+destination. So it is a fleet arrow in another colour.
 
 Planets and fleets outrank all three under the pointer, which is the order
-`FFindNearestObject`'s mask implies. Without a copy of the original the
-wormhole falls back to two rings, as everything else falls back when the
-artwork is missing.
+`FFindNearestObject`'s mask implies.
 
 ## The colours
 
@@ -723,13 +731,7 @@ The ones this file uses:
 Two things on the map — a minefield's fill and a fleet's arrow — take their
 colour not from a player but from `rgcrScanMine` (`1058:0026`, file offset
 `0x58526`, which reads `00 00 ff 00 | ff ff 00 00 | ff 00 00 00`): three
-COLORREFs, pure blue, pure yellow and pure red, keyed by **relation**. This
-project keeps the keying and **lightens all three by the same amount**
-(`SCAN_YOURS`, `SCAN_FRIEND`, `SCAN_OTHER`), which is the one deliberate
-departure here: a pure blue arrow a few pixels across is hard to see against
-the map's black on a modern display. The same three stand in for the
-selected-point glyph and the orbit rings when no copy of the game is found and
-the sprites are missing.
+COLORREFs, pure blue, pure yellow and pure red, keyed by **relation**.
 
 `grbitScan & 0x2000` is **Player Colors**, the **View menu's** own item
 (`0x98d`, in submenu 1) and the one bit of `grbitScan` no toolbar button
@@ -739,6 +741,13 @@ it.
 It colours exactly two things, and the handler says so itself — after toggling
 the bit it redraws the scanner only when `grbitScan & 0x1400` is set, which is
 planet names or ship counts.
+
+**Sixteen players share twelve colours.** `rgcrPlrHistory` asks for sixteen
+different ones, but Windows writes text in a *solid* colour of its palette, so
+on a screen of 256 colours each is the nearest of the twenty static ones. By the
+players' numbers from 0 they are yellow, red, green, blue, yellow, magenta, cyan,
+dark red, dark green, dark blue, grey, dark cyan, red, blue, dark yellow and
+grey.
 
 **Planet names.** An owned planet's name takes its owner's colour out of
 `rgcrPlrHistory` and this player's own is written as literal white rather than
@@ -811,7 +820,8 @@ if (r*r < dx*dx + dy*dy) {          /* too far: deep space */
 `ScanToPt` (`1058:0fc2`) is the zoom applied backwards, so the reach is
 **twenty screen pixels** whatever the zoom — about 20 light years at 100%, 5 at
 400%, 80 at 25%. Within it the waypoint takes the object's **own** position;
-outside it, the raw point, and the status bar says `Deep Space Waypoint`.
+outside it, the raw point. In 2.60i the status bar names such a waypoint not at
+all: it shows its number and its place.
 
 The snap is not decoration. The waypoint stores what it landed on — the id, and
 the `grobj` class beside it, because a bare id cannot say whether it means
@@ -983,56 +993,52 @@ the answer is warp 8; at ninety-eight it is warp 7. A leg already set to
 Colonize skips this step and keeps its speed. A leg the fleet can take through
 a stargate is warp 11, the pseudo-warp that means "use the gate".
 
-`App::suggested_warp` is all of that but three things: the stargate answer;
-the year-by-year costing and the reset at a dock, where this sums each
-earlier leg as a whole; and the client's ignorance of unexplored planets,
-above.
+`GameState::best_warp` is this rule. The client tells it which of the unowned
+planets the player has a report of.
 
 ## Scrolling
 
-The original's scanner is a scrolled window: past 100% the map is bigger
-than the panel and `CtrPointScan` (`1058:0f6e`) scrolls it so that a point is
-in view — `SelectAdjFleet`, `SelectAdjPlanet` and the message pane's Goto
-all call it, so whatever they just selected is on screen. This map keeps a
-`scan_center` for the same purpose: the walkers and Gotos set it to what
-they selected, the wheel moves it, and the map is drawn about it, clamped so
-the panel never shows past the galaxy's edge while there is galaxy enough to
-fill it. At 100% the whole galaxy fits and nothing scrolls. Past that the
-window's own scroll bars appear, as they do on the original's
-`WS_HSCROLL | WS_VSCROLL` scanner: one along the foot and one down the right
-edge, sixteen pixels each (`SM_CXVSCROLL`), an arrow button at either end
-that moves a tenth of a page, a thumb the size of what is in view that drags,
-and a track that pages when clicked — `views::scrollbar`. Each moves
-`scan_center`, and the map is redrawn from the new place in the same frame.
-Everything the map draws is clipped to the map: zoomed in, its marks would
-otherwise run over the toolbar and the status bar. Before this the map had no
-scroll at all, and at the zoom the tutorial picks for a wide screen half its
-planets could not be clicked.
+The scanner is a window with two scroll bars, and each shows only while the
+universe does not fit along its side. `SetScanScrollBars` (`1058:1002`) ranges
+them over the **whole universe**, from `1000` to `1000 + dGal` each way,
+whether or not the player has seen its corners.
 
-What scrolls is the **whole universe**: `SetScanScrollBars` (`1058:1002`)
-ranges the bars over `dGal`, from `1000` to `1000 + dGal` each way, whether
-or not the player has seen its corners. `App::extent` says the same. It used
-to be the bounding box of the planets the player knew, and a first-year
-player file — three planets of twenty-four — came up fitted to those three:
-zoomed onto a corner, the rest of the universe drawn off the panel's left and
-top with no bar to reach it. `tests/scanner_scroll.rs::
-the_map_spans_the_universe_not_the_known_planets`.
+The map moves in steps of **four light years**. A page is a third of what the
+shorter side shows, an arrow about an eighth of that, both rounded to such
+steps, and both the same for the two bars. A thumb that is dragged takes the map
+along.
+
+What else moves it:
+
+* a new **zoom**, a new size of the pane, the toolbar and the window layout put
+  the **selection** in the middle;
+* `CtrPointScan` (`1058:0f6e`) puts a point in the middle: `SelectAdjFleet` and
+  `SelectAdjPlanet` call it for whatever they take command of, the message
+  pane's Goto and the reports among those who use them;
+* `FEnsurePointOnScreen` moves the map **no further than it has to**, and not at
+  all for a point that is ten light years inside the left, upper and lower edges
+  and twenty inside the right one. It serves Find, a waypoint that is chosen,
+  added, dropped or deleted, and the enemy fleets' report.
+
+Nothing moves it while a waypoint is dragged to its edge or beyond: there the
+pointer counts as if it were on the edge. The arrow keys do not move it either,
+and there is no wheel.
 
 ## The measuring tape
 
-A **right-drag** across the map stretches a rubber-band line, drawn in XOR so
-it can be rubbed out again, and the status bar reports what is at the far end
-and how far that is (`FHandleMeasuringTape`, `1058:9974`). Three details:
+Dragging with the **middle** button, or with **Shift** and the right one
+(`msg == WM_MBUTTONDOWN || (WM_RBUTTONDOWN && (wParam & MK_SHIFT))`), stretches
+a green rubber-band line, drawn in XOR so it can be rubbed out again, and the
+status bar reports what is at the far end and how far that is
+(`FHandleMeasuringTape`, `1058:9974`). Three details:
 
 * the far end **snaps** to whatever is nearest — the original re-runs
   `FFindNearestObject` on every mouse move and moves the end onto what it
   finds;
-* holding **Shift** widens the search mask from `0x4f` to `0x8f`, so the tape
-  catches more;
-* the original's gesture is a **middle**-drag or **Shift**-and-right-drag
-  (`msg == WM_MBUTTONDOWN || (WM_RBUTTONDOWN && (wParam & MK_SHIFT))`), because
-  a plain right-click is the menu above. Here a right-*drag* is the tape and a
-  right-*click* is the menu, which keeps both gestures without a modifier;
+* holding **Shift** changes the search mask from `0x4f` to `0x8f`, which sets
+  the reach to **zero**: the end then stays exactly where the pointer is. The
+  loop goes round while the button is held, so pressing or letting go of Shift
+  alone moves the end;
 * nothing is drawn until the pointer has moved **more than two units** from
   where it started, which stops a stray right-click leaving a mark.
 
@@ -1081,7 +1087,7 @@ information": below it the name has the whole row.
 | id | `"ID #000"` + 6 | `ID #%d` with `idpl + 1` for a planet, `WP #%d` with `iwp` for a waypoint, **nothing** for a fleet or an object |
 | x | `"X: 8888"` + 6 | `X: %d`, and only when the coordinate is positive |
 | y | the same width again | `Y: %d`, likewise |
-| name | the rest of the row | the object's name, or `Deep Space Waypoint` |
+| name | the rest of the row | the object's name, nothing for a waypoint in empty space, and `Deep Space` while one is dragged or a distance measured there |
 
 The two samples are literals in the data segment (`DS:0x5a2` and `DS:0x5b8`)
 and the cells are sized from **them**, not from the text about to go in, so
@@ -1093,17 +1099,19 @@ name" — and the binary agrees, because only `grobjPlanet` and `grobjOther` eve
 reach the id cell.
 
 The name comes from `sel.scan.grobjFull` rather than `grobj` when the scan is a
-waypoint, so a waypoint that has landed on a planet is named for the planet and
-a bare one falls back to `idsDeepSpaceWaypoint`. And **a fleet in orbit shows
-the planet**: `ChangeScanSel` sets `sel.scan.grobj = grobjPlanet` whenever
-`grobjFull` has the planet bit, which is the manual's "when you select a fleet
-orbiting a planet, only the planet's information is displayed".
+waypoint, so a waypoint that has landed on a planet is named for the planet. And
+**a fleet in orbit shows the planet**: `ChangeScanSel` sets
+`sel.scan.grobj = grobjPlanet` whenever `grobjFull` has the planet bit, which is
+the manual's "when you select a fleet orbiting a planet, only the planet's
+information is displayed".
 
 ### The bottom row
 
 One cell the whole way across, holding a distance — but only when the bar has
-two different points to measure between. It has them in two cases:
+two different points to measure between. It has them in three cases:
 
+* a **selection** away from the commanded planet or fleet, which is measured
+  from there: `30.68 light years from Grouse`;
 * the **measuring tape**, which hands `DrawScannerSBar` an `SBAR` whose `pscan`
   is the anchor's own scan (`FHandleMeasuringTape`, `1058:9b8b`);
 * a **waypoint being dragged**, which leaves `pscan` null
@@ -1111,7 +1119,8 @@ two different points to measure between. It has them in two cases:
   `sel.pt` — the fleet.
 
 A null `pscan` is exactly what adds the `from <name>` clause, so the tape says
-`50.0 ly` and a waypoint drag says `100.0 light years from Long Range Scout #1`.
+`50.0 light years` and a waypoint drag says `100.0 light years from Long Range
+Scout #1`.
 The name is `PszGetLocName` (`1038:3b08`): the planet's, the fleet's or the
 object's, `Deep Space` when the point is `(-1, -1)`, and `Space (%d, %d)`
 otherwise.
@@ -1282,9 +1291,28 @@ stored id **plus one**: a fleet stored as 0 is `Long Range Scout #1` on screen.
 A fleet with no design at all falls back to the word `Fleet`, and somebody
 else's fleet is prefixed with their race name.
 
-## What else the window does
+## The keys
 
-Everything the scanner does is now reproduced or recorded above.
+The frame takes these whatever pane is in use (`FHandleKey`, and `WM_CHAR` of the
+frame). None of them is in the accelerator table, resource 116, which holds the
+menus' own.
+
+| key | does |
+|-----|------|
+| `-` and `+` | a zoom out and in |
+| `v` | draws the yellow cross at the selection for 150 ms |
+| `1` to `6` | the six views |
+| `7` | the scanner coverage |
+| `8` | the Mine Fields menu, at the pointer |
+| `9` | the fleet paths |
+| `0`, Shift+`0` | the planet names, the ship counts |
+| `,` and `.` | the chosen waypoint's warp, one down and one up |
+| Delete, Backspace | take the chosen waypoint out |
+| `[` and `]` | the enemy fleet before and after, only while the Enemy Fleets report is open |
+
+Shift alone changes the pointer over the map while a fleet is commanded, from the
+arrow `SCANNERCUR` to the cross `SCANNERADD`, without the mouse being moved. Near
+a waypoint of that fleet it is the open hand `OPENGRABCUR`.
 
 ## What survives a restart
 
@@ -1307,8 +1335,8 @@ rectangles all the way down to the mineral scale, and only moves on to
 Three of those are worth reading twice.
 
 `0xe0` is **coverage, minefields and fleet paths** — not the planet names
-and ship counts a first guess would put there. The bit order is in
-`App::grbit_scan`.
+and ship counts a first guess would put there. The bit order is at the top of
+`crates/stars-client/src/view.rs`.
 
 The **zoom is one character**, the digit `iScanZoom + 5`, so that it is
 always printable; and a stored `0` is **rejected** rather than read as the
@@ -1325,57 +1353,28 @@ The filter going with it is the surprise; it is one `if`, and it clears
 `grbitScan` also carries the **Add Way Points mode**, bit `0x10`, so that
 survives a restart along with the overlays.
 
-One thing here is not stored because this project has nowhere to put it:
-`MineralScale` (`cMinGrafMax`), which is a constant rather than a setting —
-see `mine-survey-pane.md`.
+`MineralScale` (`cMinGrafMax`) is kept too, see `mine-survey-pane.md`, and so
+are the sizes of the panes, see `view-menu.md`.
+
+`DrawScanner` begins by clearing the bits of `grbitScanShip` whose design is
+**gone** (`rgshdef[i].fFree`). So "All Designs" means those there are when the
+map is next painted, a design made later is not among them, and what is written
+to `ScanFilterV25` has only bits of designs that exist.
 
 ## What this project does
 
-`crates/stars-ui/src/views/galaxy.rs`, with the status bar in
-`crates/stars-ui/src/statusbar.rs` and `crates/stars-ui/src/views/statusbar.rs`
-and the pop-up summary in `crates/stars-ui/src/popup.rs` and
-`crates/stars-ui/src/views/popup.rs`.
+`crates/stars-client/src/main_window/map/`: `mod.rs` is the pane with its bars,
+`geometry.rs` the zooms and the scrolling, `draw.rs` draws the map and `lines.rs`
+what lies over it — paths, courses, the lines that follow the mouse and the
+cross of `v` — `marks.rs` cuts out the original's pictures, `find.rs` looks for
+what is nearest to a place, `mouse.rs` is what the mouse does, `status.rs` the
+two lines below and `note.rs` what pops up from them.
 
-Reproduced: the nine zoom steps with the original's shift arithmetic; the y
-flip; all six views and their names; the names, scanner coverage, mine fields,
-fleet paths, ship counts and idle-fleets overlays; the **orbit rings**, in the
-game's own three colours and narrowed by the ship filters as the original
-narrows them; the **fleet arrows**, in all eight directions and from both
-sources; **Player Colors** and the two things it colours, with the counts
-gathered per location as the original gathers them; click-to-select, and
-**clicking the same spot again** to walk what is on it; and
-**waypoint dragging** — adding a leg, moving one, dropping one, and the warp the
-client suggests, both halves of it. Every edit writes the order record the real
-client writes, so a host replaying the log reaches the same orders. And the
-**measuring tape**, with its snapping, its Shift and its two-unit threshold.
+Reproduced: everything above. Marks, letters and circles lie where 2.60i puts
+them at 1024 by 768, to the pixel; lines, circles and letters have smooth edges
+instead of steps.
 
-The **status bar** is reproduced whole: the strip taken out of the map rather
-than drawn over it, the two rows, the sunken cells and their fixed widths, the
-three cells that appear only past 359 pixels, `ID #` on a planet and `WP #` on a
-waypoint and nothing on a fleet, the planet that a fleet in orbit is named for,
-the distance from the tape and from a waypoint drag with the `from <name>`
-clause on exactly one of them, and the unit chosen by the window's width — down
-to the missing leading zero in the figure. Space objects are named the way
-`PszGetThingName` names them, owner prefix and minefield kind and all. And the
-**pop-up summary** a press in its upper row raises: press-and-hold, white with
-a one-pixel frame, its bottom-right corner at the pointer and clamped to the
-screen, the planet's four labelled rows or the fleet's ship list, the damage
-column and its `%d@%d%%` where the original would draw one, and nothing at all
-for a space object.
-
-**Find**, in the original's search order and with its fleet-number grammar, and
-fleet names written the way `PszGetFleetName` writes them.
-
-Not reproduced in the warp rule: the push *up* for a comfortable leg to
-somebody else's planet, which needs the fuel model applied leg by leg; the
-ram-scoop and stargate special cases; and the AI's own ceiling.
-
-Not reproduced: the artwork — the original draws planets, fleets and objects as
-bitmaps where this draws dots and marks, and the mineral views as small wedges
-where this colours the dot by whichever mineral reads highest; scrolling with
-`xScanTop`/`yScanTop` (the map is fitted to the panel and zoomed about its
-centre); the design and enemy-class filters; the thirteen other `grPopup`
-kinds, which belong to the panes that raise them; scrolling the map to what
-Find found, since the map is always fully fitted; and cycling through objects
-at one point. Find is a box on the toolbar rather than the original's modal
-dialog.
+Not reproduced is what 2.60i leaves behind until it paints the whole map again,
+because it paints over what is there. After a waypoint is added in between, the
+leg that was there stays in blue, and the arrow at a selection covers a planet
+just below, which lies over the arrow once the map is painted anew.

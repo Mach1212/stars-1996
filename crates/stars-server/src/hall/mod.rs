@@ -48,6 +48,9 @@ pub struct Game {
     pub code: String,
     pub invited: BTreeSet<Guest>,
     pub made: Time,
+    /// When its years of the last day were generated.
+    #[serde(default)]
+    pub years: Vec<Time>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -60,6 +63,8 @@ pub struct Seat {
     pub taken_over: bool,
     /// When an email last said that there is a new year, unless it was opened since.
     pub told: Option<Time>,
+    /// Whether the person no longer wants to see the game, which is over.
+    pub put_away: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -162,8 +167,6 @@ pub struct Hall {
     busy: BTreeSet<Id>,
     /// Games whose year could not be made, and until when they are left alone.
     resting: BTreeMap<Id, Time>,
-    /// When the years of the last day were generated.
-    years: Vec<Time>,
     /// The day, and how many strangers each person had emails sent to on it.
     strangers: (Time, BTreeMap<Id, u32>),
 }

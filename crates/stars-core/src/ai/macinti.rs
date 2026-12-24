@@ -228,12 +228,17 @@ fn ensure_designs(
             .and_then(|d| d.get(slot))
             .is_none_or(|d| d.obsolete || d.hull().is_none())
     };
-    let designed = |state: &GameState, slot: usize| {
+    // 20:1fcd subtracts in a word and branches unsigned. An opening
+    // design dated year one is therefore old enough in year zero.
+    let design_age = |state: &GameState, slot: usize| {
         state
             .designs
             .get(player)
             .and_then(|d| d.get(slot))
-            .map_or(i16::MIN / 2, |d| d.designed)
+            .map_or(u16::MAX, |d| {
+                turn.cast_unsigned()
+                    .wrapping_sub(d.designed.cast_unsigned())
+            })
     };
     let exists = |state: &GameState, slot: u8| {
         state
@@ -343,7 +348,7 @@ fn ensure_designs(
         if !retired(state, slot) {
             continue;
         }
-        if slot != 2 && turn - designed(state, slot - 1) <= 20 {
+        if slot != 2 && design_age(state, slot - 1) <= 20 {
             continue;
         }
         for _ in 0..5 {
@@ -374,7 +379,7 @@ fn ensure_designs(
         if !retired(state, slot) {
             continue;
         }
-        if slot != 5 && (retired(state, slot - 1) || turn - designed(state, slot - 1) <= 20) {
+        if slot != 5 && (retired(state, slot - 1) || design_age(state, slot - 1) <= 20) {
             continue;
         }
         let mut base = if slot == 5 { 0 } else { 4 };
@@ -406,7 +411,7 @@ fn ensure_designs(
         if !retired(state, slot) || !above(1, 13) {
             continue;
         }
-        if slot != 8 && (retired(state, slot - 1) || turn - designed(state, slot - 1) <= 15) {
+        if slot != 8 && (retired(state, slot - 1) || design_age(state, slot - 1) <= 15) {
             continue;
         }
         if !draw(
@@ -753,22 +758,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         } else {
             0
         };
-    let mut worth_marks: Vec<u8> = vec![0; planet_count];
-    for planet in &state.planets {
-        let Ok(id) = usize::try_from(planet.id) else {
-            continue;
-        };
-        if planet.owner.is_some_and(|o| o != me) {
-            let mut v = ((planet.pop / 4) & 0xfff) / 250 + 1;
-            if v > 6 {
-                v = 6;
-            }
-            if planet.starbase {
-                v += 1;
-            }
-            worth_marks[id] = u8::try_from(v).unwrap_or(7);
-        }
-    }
+    let mut claims = std::collections::BTreeSet::new();
     let mut marks = marks(state, player, me, &explored, AiPersonality::Macinti);
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
@@ -1250,13 +1240,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     } else {
                         orbiting
                     };
-                    if let Some(w) = dest
-                        .and_then(|d| usize::try_from(d).ok())
-                        .and_then(|i| worth_marks.get_mut(i))
-                    {
-                        if *w != 0 {
-                            *w |= 0x80;
-                        }
+                    if let Some(id) = dest.filter(|id| {
+                        state
+                            .planets
+                            .iter()
+                            .any(|p| p.id == *id && p.owner.is_some_and(|o| o != me))
+                    }) {
+                        claims.insert(id.unsigned_abs());
                     }
                 }
             } else if is_transport(state, player, &fleet) {
@@ -1557,9 +1547,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 skill,
                 weight_word,
                 bombers_aboard,
-                None,
+                &claims,
                 rng,
             ) {
+                if let Some(leg) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .filter(|leg| leg.target_class == grobj::PLANET)
+                {
+                    claims.extend(leg.target);
+                }
                 report.attacking.push((fleet_id, to));
             }
             continue;

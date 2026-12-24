@@ -231,6 +231,10 @@ impl Game {
     }
 
     fn carry_out(&mut self, order: &LogRecord) -> bool {
+        // The turn stays under its password. Only the host changes that, for the next one.
+        if order.record_type == LogRecordType::ChangePassword {
+            return true;
+        }
         let mut single = OrderLog::new(0, [0; 11]);
         single.records.push(order.clone());
         let mut left_open = TurnOrders::default();
@@ -370,7 +374,7 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stars_formats::{Relations, ResearchOrder};
+    use stars_formats::{PasswordChange, Relations, ResearchOrder};
 
     fn folder() -> Option<std::path::PathBuf> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
@@ -477,5 +481,20 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
+    }
+
+    #[test]
+    fn a_new_password_waits_for_the_host() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let now = game.player().password;
+        for salt in [5, 6] {
+            assert!(game.give(LogRecord::change_password(PasswordChange { salt })));
+        }
+        assert_eq!(game.player().password, now);
+        let again = open(&folder, Some(&game.orders_file(false).unwrap()));
+        let kept = again.log.iter().filter_map(LogRecord::as_password_change);
+        assert_eq!(kept.map(|change| change.salt).collect::<Vec<_>>(), [5, 6]);
+        assert_eq!(again.player().password, now);
     }
 }
