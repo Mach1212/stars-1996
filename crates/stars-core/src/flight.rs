@@ -60,12 +60,11 @@ pub(crate) fn move_fleets(
         fleet.marks.here_all_turn = true;
         fleet.heading = None;
     }
-    // One that is already gone is not waited for.
     let mut progress: Vec<Progress> = state
         .fleets
         .iter()
         .map(|fleet| Progress {
-            done: fleet.is_empty(),
+            done: fleet.is_empty() && fleet.marks.byte_counts,
             ..Progress::default()
         })
         .collect();
@@ -77,7 +76,8 @@ pub(crate) fn move_fleets(
             progress[index].done = true;
             fly(state, (index, pass), &mut progress, report, rng);
         }
-        if progress.iter().all(|p| p.done) {
+        let mut fleets = state.fleets.iter().zip(&progress);
+        if fleets.all(|(fleet, p)| p.done || fleet.is_empty()) {
             break;
         }
     }
@@ -95,6 +95,7 @@ fn fly(
 ) {
     let fleet = &state.fleets[index];
     let (key, from) = ((fleet.owner, fleet.id), fleet.position);
+    let word = fleet.word();
     let Ok(player) = usize::try_from(fleet.owner) else {
         return;
     };
@@ -111,8 +112,8 @@ fn fly(
         state.messages.push(Message {
             player,
             id,
-            object: fleet_object(key.1),
-            params: [&[key.1 as i16], more].concat(),
+            object: fleet_object(word),
+            params: [&[word as i16], more].concat(),
         });
     };
     let race = &state.players[player].race;
@@ -298,13 +299,13 @@ fn kill_used_waypoints(state: &mut GameState, following: &BTreeSet<(i16, u16)>) 
         if fleet.waypoints.len() < 2 {
             continue;
         }
-        let key = (fleet.owner, fleet.id);
+        let (key, word) = ((fleet.owner, fleet.id), fleet.word());
         let mut tell = |id: u16| {
             state.messages.push(Message {
                 player: usize::try_from(key.0).unwrap_or(0),
                 id,
-                object: fleet_object(key.1),
-                params: vec![key.1 as i16],
+                object: fleet_object(word),
+                params: vec![word as i16],
             });
         };
         if following.contains(&key) {
@@ -384,18 +385,18 @@ fn strain(state: &mut GameState, index: usize, rng: &mut Rng) {
     let Ok(owner) = usize::try_from(fleet.owner) else {
         return;
     };
-    let fleet_id = fleet.id;
+    let fleet_word = fleet.word();
     let alternate = state.players[owner].race.prt() == Some(crate::race::Prt::Ar);
     let designs = state.designs.get(owner).cloned().unwrap_or_default();
     let tell = |state: &mut GameState, id: u16, params: Vec<i16>| {
         state.messages.push(Message {
             player: owner,
             id,
-            object: fleet_object(fleet_id),
+            object: fleet_object(fleet_word),
             params,
         });
     };
-    let fleet_param = fleet_id as i16;
+    let fleet_param = fleet_word as i16;
 
     if alternate && state.fleets[index].cargo.colonists > 10 {
         let colonists = i64::from(state.fleets[index].cargo.colonists);
@@ -518,7 +519,7 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
     let Ok(owner) = usize::try_from(fleet.owner) else {
         return None;
     };
-    let fleet_id = fleet.id;
+    let fleet_word = fleet.word();
     let from = fleet.position;
     let here = fleet.waypoints.first()?;
     let leg = fleet.waypoints.get(1)?.clone();
@@ -545,11 +546,11 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
         state.messages.push(Message {
             player: owner,
             id,
-            object: fleet_object(fleet_id),
+            object: fleet_object(fleet_word),
             params,
         });
     };
-    let fleet_param = fleet_id as i16;
+    let fleet_param = fleet_word as i16;
 
     // The gate the fleet leaves from: the planet it stands at.
     let source = if here.target_class == grobj::PLANET {
@@ -896,15 +897,15 @@ fn ramscoop_gain(
     let taken = gain.min(i64::from(room)) as i32;
     let fleet = &mut state.fleets[index];
     fleet.cargo.fuel += taken;
-    let (owner, fleet_id) = (fleet.owner, fleet.id);
+    let (owner, fleet_word) = (fleet.owner, fleet.word());
     #[allow(clippy::cast_possible_truncation)]
     let said = gain.min(32_500) as i16;
     if let Ok(player) = usize::try_from(owner) {
         state.messages.push(Message {
             player,
             id: id::RAMSCOOP_FUEL,
-            object: fleet_object(fleet_id),
-            params: vec![fleet_id as i16, said],
+            object: fleet_object(fleet_word),
+            params: vec![fleet_word as i16, said],
         });
     }
 }
@@ -947,13 +948,13 @@ fn radiation_deaths(state: &mut GameState, index: usize, designs: &[ShipDesign])
     let mid = (low + high) / 2;
     let colonists = fleet.cargo.colonists;
     let dead = (((86 - mid) >> 1) * colonists / 100).max(1).min(colonists);
-    let fleet_id = fleet.id;
+    let fleet_word = fleet.word();
     #[allow(clippy::cast_possible_truncation)]
     state.messages.push(Message {
         player: owner,
         id: id::ENGINE_RADIATION_KILLED,
-        object: fleet_object(fleet_id),
-        params: vec![dead as i16, fleet_id as i16],
+        object: fleet_object(fleet_word),
+        params: vec![dead as i16, fleet_word as i16],
     });
     state.fleets[index].cargo.colonists -= dead;
 }

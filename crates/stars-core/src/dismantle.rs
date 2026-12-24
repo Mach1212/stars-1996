@@ -50,7 +50,7 @@ struct Worth {
 /// Why a fleet with orders to colonize does not.
 fn refusal(state: &GameState, index: usize, worth: &Worth) -> Option<(u16, Vec<i16>)> {
     let fleet = &state.fleets[index];
-    let number = fleet.id as i16;
+    let number = fleet.word() as i16;
     let Some(planet) = fleet.orbiting.and_then(|p| i16::try_from(p).ok()) else {
         return Some((id::COLONIZE_IN_DEEP_SPACE, vec![number, 0]));
     };
@@ -107,7 +107,7 @@ pub(crate) fn dismantle(
     recycled: &mut Recycled,
 ) -> (bool, Option<ColonistDrop>) {
     let fleet = &state.fleets[index];
-    let (owner, number, at) = (fleet.owner, fleet.id, fleet.position);
+    let (owner, number, at) = (fleet.owner, fleet.word(), fleet.position);
     let colonizes = fleet
         .waypoints
         .first()

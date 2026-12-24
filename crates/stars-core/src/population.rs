@@ -52,15 +52,15 @@ pub(crate) fn breed_in_transit(state: &mut GameState, rng: &mut Rng) {
         let room = fleet.cargo_capacity(&state.designs[player]) - fleet.cargo.mass();
         let aboard = born.min(room);
         fleet.cargo.colonists += aboard;
+        let number = fleet.word() as i16;
         let mut tell = |id: u16, params: Vec<i16>| {
             state.messages.push(Message {
                 player,
                 id,
-                object: fleet_object(fleet.id),
+                object: fleet_object(fleet.word()),
                 params,
             });
         };
-        let number = fleet.id as i16;
         if aboard > 0 {
             tell(id::BRED_IN_TRANSIT, vec![number, aboard as i16]);
         }

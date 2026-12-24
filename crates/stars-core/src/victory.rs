@@ -69,16 +69,15 @@ pub fn value(settings: &[u8; victory::COUNT], condition: usize) -> i32 {
 /// `GetVCCheck` second, which is why a scoreboard can show a condition met in a
 /// game that is not playing for it.
 ///
-/// `second_score` is the runner-up's score, which only the "exceeds second
-/// place" condition needs; pass the leader's own score when there is no second
-/// player, as the original does.
+/// `leader` is for the one player with the highest score, and `second_score` is
+/// what it has to beat by a margin, which is not asked once the game is over.
 #[must_use]
 pub fn met(
     state: &GameState,
     player: usize,
     score: &PlayerScore,
     leader: bool,
-    second_score: i32,
+    second_score: Option<i32>,
 ) -> Met {
     let info = Settings(&state.victory);
     let mut out = Met::default();
@@ -116,12 +115,12 @@ pub fn met(
 
     mark(victory::SCORE, score.score >= info.value(victory::SCORE));
 
-    // Exceeds the second player by a margin. The original only asks this of the
-    // leader, and only while more than one player is still alive.
-    let margin = i64::from(second_score) * i64::from(100 + info.value(victory::SCORE_EXCESS)) / 100;
+    // Exceeds the second player by a margin.
+    let percent = i64::from(100 + info.value(victory::SCORE_EXCESS));
+    let beaten = |second| i64::from(score.score) >= i64::from(second) * percent / 100;
     mark(
         victory::SCORE_EXCESS,
-        leader && i64::from(score.score) >= margin,
+        leader && second_score.is_some_and(beaten),
     );
 
     mark(
@@ -144,12 +143,18 @@ pub fn met(
     out
 }
 
+/// Whether a game of several has at most one player left, which ends it.
+#[must_use]
+pub fn decided(state: &GameState) -> bool {
+    state.players.len() > 1 && state.players.iter().filter(|p| !p.dead).count() <= 1
+}
+
 /// Work out the whole scoreboard's victory flags, and who has won.
 ///
 /// A win needs three things: the year to have reached the game's "least years",
 /// the game to require at least one condition, and the player to meet that
-/// many. The original also ends the game when only one player is left alive,
-/// which is checked here too.
+/// many, dead or not. Nobody wins alone: not in a game of one, and not by being
+/// the last one left.
 ///
 /// Returns the flags per player and the winners.
 #[must_use]
@@ -157,12 +162,9 @@ pub fn resolve(state: &GameState, scores: &[PlayerScore]) -> (Vec<Met>, Vec<usiz
     let info = Settings(&state.victory);
     let best = scores.iter().map(|s| s.score).max().unwrap_or(0);
     let leaders = scores.iter().filter(|s| s.score == best).count();
-    let second = scores
-        .iter()
-        .map(|s| s.score)
-        .filter(|s| *s != best)
-        .max()
-        .unwrap_or(best);
+    let over = state.players.len() < 2 || decided(state);
+    let others = scores.iter().map(|s| s.score).filter(|s| *s != best);
+    let second = (!over).then(|| others.max().unwrap_or(best));
 
     let flags: Vec<Met> = scores
         .iter()
@@ -170,28 +172,17 @@ pub fn resolve(state: &GameState, scores: &[PlayerScore]) -> (Vec<Met>, Vec<usiz
         .map(|(player, score)| {
             // Only a sole leader can "exceed second place" or "hold the highest
             // score": a tie is nobody's win.
-            let leader = score.score == best && leaders == 1;
+            let leader = score.score == best && leaders == 1 && scores.len() > 1;
             met(state, player, score, leader, second)
         })
         .collect();
 
-    let alive = state.players.iter().filter(|p| !p.dead).count();
+    let needed = info.value(victory::MUST_MEET);
+    let old_enough = i32::from(state.turn) >= info.value(victory::LEAST_YEARS);
     let mut winners: Vec<usize> = Vec::new();
-    if alive == 1 && state.players.len() > 1 {
-        // Everybody else is dead, so the survivor has won however the game was
-        // set up.
-        winners.extend(state.players.iter().position(|p| !p.dead));
-    } else {
-        let needed = info.value(victory::MUST_MEET);
-        if needed > 0 && i32::from(state.turn) >= info.value(victory::LEAST_YEARS) {
-            for (player, flag) in flags.iter().enumerate() {
-                if i32::from(flag.count) >= needed
-                    && state.players.get(player).is_some_and(|p| !p.dead)
-                {
-                    winners.push(player);
-                }
-            }
-        }
+    if !over && needed > 0 && old_enough {
+        let enough = |(_, flag): &(usize, &Met)| i32::from(flag.count) >= needed;
+        winners.extend(flags.iter().enumerate().filter(enough).map(|(p, _)| p));
     }
     (flags, winners)
 }
@@ -303,14 +294,15 @@ mod tests {
         assert_eq!(flags[1].bits & (1 << 12), 0);
     }
 
-    /// The last player standing wins whatever the game was set up for.
+    /// The last player standing ends the game, but has not won it.
     #[test]
-    fn the_survivor_wins() {
+    fn the_last_one_left_has_not_won() {
         let mut state = a_game();
-        state.victory = [0; victory::COUNT]; // nothing to play for
         state.players[1].dead = true;
-        let scores = vec![score(10, 1), score(0, 0)];
-        let (_, winners) = resolve(&state, &scores);
-        assert_eq!(winners, vec![0]);
+        let scores = vec![score(1200, 1), score(0, 0)];
+        let (flags, winners) = resolve(&state, &scores);
+        assert!(decided(&state));
+        assert_eq!(flags[0].count, 1);
+        assert!(winners.is_empty());
     }
 }

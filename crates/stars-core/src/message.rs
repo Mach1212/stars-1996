@@ -325,6 +325,9 @@ pub mod id {
     /// was no room aboard for all of them, and the rest went down to the planet
     /// (the fleet, how many hundred, the planet).
     pub const BRED_BEYOND_ROOM: u16 = 0x158;
+    /// `idmRaceDefinitionHasTamperedStatisticsHaveAltered` (`0x117`): the race
+    /// has more than it could have paid for, and was cut down.
+    pub const RACE_ALTERED: u16 = 0x117;
     // `UpdatePlayerScores` (`10b8:6258`), put at the front of the year's
     // news (`FSendPrependedPlrMsg`).
     /// `idmForcesHaveDeclaredWinnerGameAdvisedAccept` (`0xb5`): somebody
@@ -374,6 +377,44 @@ pub mod id {
     pub const FLEET_SWEPT: u16 = 0xc2;
     /// `idmHasDispersedMines`: your fleet laid mines (`10b0:999e`).
     pub const MINES_LAID: u16 = 0xc3;
+    /// `idmHasIncreasedMinefieldMines`: the same, into a field already there.
+    pub const MINEFIELD_GROWN: u16 = 0xc4;
+    /// `idmHasAttemptedLayMinesOrderHasCanceled`: none of the ships can.
+    pub const NO_MINES_TO_LAY: u16 = 0xbf;
+    /// `idmHadOrdersMineFleetDoesntHaveAny`: remote mining without robots.
+    pub const MINING_WITHOUT_ROBOTS: u16 = 0x75;
+    /// `idmRemoteMiningRobotsHadOrdersMinePlanet`: over an inhabited planet.
+    pub const MINING_INHABITED: u16 = 0x76;
+    /// `idmRemoteMiningRobotsHadOrdersMineDeep`: with no planet below.
+    pub const MINING_IN_DEEP_SPACE: u16 = 0x77;
+    /// `idmUnableCompleteMergeOrdersWaypointDestinationWasn`: there is no
+    /// fleet where the waypoint says.
+    pub const MERGE_NOT_A_FLEET: u16 = 0xf5;
+    /// `idmUnableCompleteMergeOrdersDestinationFleetWasnt`: it is another
+    /// player's.
+    pub const MERGE_NOT_YOURS: u16 = 0xf6;
+    /// `idmHasMerged` (the fleet that is gone, by name, and the other).
+    pub const MERGED: u16 = 0xf7;
+    /// `idmPopulationHasDecreased`: a hostile planet's (it, before, after).
+    pub const POPULATION_FELL: u16 = 0x25;
+    /// `idmPopulationHasDecreasedColonistsDueOvercrowding` (the planet, how
+    /// many).
+    pub const POPULATION_OVERCROWDED: u16 = 0x26;
+    /// `idmHasImprovedValue`: remote terraforming (the fleet, the planet, its
+    /// value before and after), sent to both players.
+    pub const PLANET_IMPROVED: u16 = 0x12c;
+    /// `idmCurrentlyUnableImproveValueBeyond` (the fleet, the planet, its
+    /// value).
+    pub const PLANET_AT_ITS_BEST: u16 = 0x12d;
+    /// `idmHasDegradedValue`: as [`PLANET_IMPROVED`], an enemy's.
+    pub const PLANET_DEGRADED: u16 = 0x15a;
+    /// `idmCurrentlyUnableDegradeValueBeyond`.
+    pub const PLANET_AT_ITS_WORST: u16 = 0x15b;
+    /// `idmHasAutoTerraformedValue`: a Claim Adjuster's planet (its value).
+    pub const AUTO_TERRAFORMED: u16 = 0x156;
+    /// `idmEngineersHaveManagedImproveUnderlying1`: a variable's original
+    /// value came a click closer (which).
+    pub const ENGINEERS_IMPROVED: u16 = 0x15c;
     /// `idmStarbaseHasSweptMinesMineField`: a starbase of yours cleared mines.
     pub const STARBASE_SWEPT: u16 = 0xf4;
     // `SendBattleMessages` words a battle for everybody in it by how it was
@@ -453,6 +494,9 @@ pub mod id {
     /// `idmColonyReportsBattleTookPlaceOrbitForces` (`0xf9`): a battle in
     /// orbit of a planet of the player's, without them (the planet).
     pub const BATTLE_SEEN_FROM_PLANET: u16 = 0xf9;
+    /// `idmDueExcessiveFleetManeuveringBattleAreaFleets` (`0x180`): there was
+    /// no room on the board for all of the player's fleets (the place).
+    pub const NO_ROOM_IN_BATTLE: u16 = 0x180;
     // `DoBombing` (`10f0:b9d4`) words a bombing two dozen ways: the fleet
     // and the planet first, then the colonists killed (in hundreds) when
     // any were, the installations destroyed when any were, and the
@@ -1282,6 +1326,10 @@ impl Message {
                     format!("({}, {})", param(1), param(2))
                 }
             ),
+            id::NO_ROOM_IN_BATTLE => format!(
+                "The battle at {} was too crowded for some of your fleets to take part.",
+                place()
+            ),
             id::BATTLE_SEEN_FROM_PLANET => format!(
                 "Your colony on {} reports a battle in orbit; your forces were not involved.",
                 planet(param(0))
@@ -1566,6 +1614,72 @@ impl Message {
             ),
             id::FLEET_SWEPT => format!("{} swept {} mines.", fleet(), long(1)),
             id::MINES_LAID => format!("{} laid {} mines.", fleet(), long(1)),
+            id::MINEFIELD_GROWN => format!(
+                "{} added {} mines to a minefield of yours.",
+                fleet(),
+                long(1)
+            ),
+            id::NO_MINES_TO_LAY => format!(
+                "{} was to lay mines, but none of its ships can; the order is cancelled.",
+                fleet()
+            ),
+            id::MINING_WITHOUT_ROBOTS => format!(
+                "{} was to mine {}, but has no mining robots; the order is cancelled.",
+                fleet(),
+                planet(param(1))
+            ),
+            id::MINING_INHABITED => format!(
+                "{} was to mine {}, which is inhabited; the order is cancelled.",
+                fleet(),
+                planet(param(1))
+            ),
+            id::MINING_IN_DEEP_SPACE => format!(
+                "{} was to mine where there is no planet; the order is cancelled.",
+                fleet()
+            ),
+            id::MERGE_NOT_A_FLEET => format!(
+                "{} could not merge: there is no fleet at the end of its orders.",
+                fleet()
+            ),
+            id::MERGE_NOT_YOURS => format!(
+                "{} could not merge with a fleet that is not yours.",
+                fleet()
+            ),
+            id::MERGED => format!("{} has joined {}.", fleet(), object_fleet()),
+            id::POPULATION_FELL => format!(
+                "The population of {} has fallen from {} to {}.",
+                planet(param(0)),
+                i64::from(long(1)) * 100,
+                i64::from(long(3)) * 100
+            ),
+            id::POPULATION_OVERCROWDED => format!(
+                "{} is overcrowded and has lost {} colonists.",
+                planet(param(0)),
+                i64::from(long(1)) * 100
+            ),
+            id::PLANET_IMPROVED | id::PLANET_DEGRADED => format!(
+                "{} has changed the value of {} from {}% to {}%.",
+                fleet(),
+                planet(param(1)),
+                param(2),
+                param(3)
+            ),
+            id::PLANET_AT_ITS_BEST | id::PLANET_AT_ITS_WORST => format!(
+                "{} cannot change the value of {} from {}% for now.",
+                fleet(),
+                planet(param(1)),
+                param(2)
+            ),
+            id::AUTO_TERRAFORMED => format!(
+                "{} has been terraformed to a value of {}%.",
+                planet(param(0)),
+                param(1)
+            ),
+            id::ENGINEERS_IMPROVED => format!(
+                "The underlying {} of {} is one click better.",
+                environment(param(1)),
+                planet(param(0))
+            ),
             id::STARBASE_SWEPT => format!(
                 "Your starbase at {} swept {} mines.",
                 planet(param(0)),
@@ -2001,7 +2115,7 @@ impl Message {
             id::PLANS_LOST => format!(
                 "{} has no plans left for the ship of type {} it was to build.",
                 object_planet(),
-                param(1)
+                param(0)
             ),
             id::TERRAFORMED => format!(
                 "Terraforming on {} has {} its {} by one step, to {}.",
@@ -2234,6 +2348,10 @@ impl Message {
                 "The game has been won by {}. You may play on, but the outcome is settled.",
                 players(param(0))
             ),
+            id::RACE_ALTERED => {
+                "Your race has more than its advantage points can pay for. Its statistics have been altered."
+                    .to_string()
+            }
             id::GAME_WON => {
                 "You have been declared the winner of this game. You may play on if you wish."
                     .to_string()

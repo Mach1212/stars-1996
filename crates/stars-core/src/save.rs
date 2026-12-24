@@ -735,8 +735,7 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
     partial.installations = None;
     partial.route_dest = None;
     partial.artifact = false;
-    partial.has_surface_minerals =
-        partial.detail >= 4 && planet.owner.is_some() && planet.surface_min.iter().any(|m| *m > 0);
+    partial.has_surface_minerals = partial.detail >= 4 && planet.surface_min.iter().any(|m| *m > 0);
     if !partial.has_surface_minerals {
         partial.surface_minerals = None;
     }
@@ -950,7 +949,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             out.design(owner, usize::from(stack.design), war_monger);
         }
     }
-    for (&id, &detail) in &view.planets {
+    for &id in view.planets.keys() {
         let Some(planet) = all_planets(state).find(|p| p.id == id) else {
             continue;
         };
@@ -961,7 +960,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             continue;
         }
         out.players.insert(owner);
-        if detail != Detail::Obscure && planet.starbase {
+        if view.stations.contains(&id) && planet.starbase {
             if let Some(base) = planet.starbase_design {
                 out.design(owner, first_base + usize::from(base), war_monger);
             }
@@ -978,15 +977,12 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             }
         }
     }
-    for &index in &view.minefields {
-        if let Some(owner) = state
-            .minefields
-            .get(index)
-            .and_then(|f| usize::try_from(f.owner).ok())
-        {
-            if owner != player {
-                out.players.insert(owner);
-            }
+    // The fields a fleet ran into are known without a scanner.
+    let fields = state.minefields.iter().enumerate();
+    for (_, field) in fields.filter(|(i, f)| f.visible_to & bit != 0 || view.minefields.contains(i))
+    {
+        if let Some(owner) = usize::try_from(field.owner).ok().filter(|o| *o != player) {
+            out.players.insert(owner);
         }
     }
     for &(seer, owner, slot) in &state.revealed_designs {

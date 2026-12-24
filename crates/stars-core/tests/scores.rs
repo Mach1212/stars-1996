@@ -214,13 +214,12 @@ fn victory_flags_match_the_scoreboards() {
             continue;
         }
         let computed = stars_core::score::scores(&state);
-        // `leader` is passed false: from a player file nobody can be shown to
-        // lead, so the two galaxy-wide conditions are left out of the
-        // comparison above.
+        // From a player file nobody can be shown to lead, so the two
+        // conditions that take a leader are left out of the comparison.
         let flags: Vec<stars_core::victory::Met> = computed
             .iter()
             .enumerate()
-            .map(|(player, score)| stars_core::victory::met(&state, player, score, false, 0))
+            .map(|(player, score)| stars_core::victory::met(&state, player, score, false, None))
             .collect();
 
         for row in rows {

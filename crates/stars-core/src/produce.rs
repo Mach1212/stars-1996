@@ -7,7 +7,6 @@
 //! too. What building one item takes is in [`crate::production`]; this is the
 //! queue, and what happens when something in it is finished (`FBuildObject`).
 
-use crate::design::ShipDesign;
 use crate::fleet::{Cargo, Fleet, ShipStack, Waypoint};
 use crate::message::{design_word, fleet_object, id, Message};
 use crate::parts::Builder;
@@ -324,9 +323,9 @@ fn build(
     }
 }
 
-/// Mines, factories or defences, no more than the planet can have. The planet
-/// says so once a year: a message of the same kind from earlier in the queue is
-/// taken back and its count folded in (`FRemovePlayerMessage`).
+/// Mines, factories or defences, no more than the planet can have. A message
+/// that one was built earlier in the year is taken back and counted in
+/// (`FRemovePlayerMessage`); one about several stays, and there are two.
 fn install(state: &mut GameState, index: usize, owner: usize, kind: u16, count: i32) -> bool {
     let race = &state.players[owner].race;
     let planet = &mut state.planets[index];
@@ -346,18 +345,10 @@ fn install(state: &mut GameState, index: usize, owner: usize, kind: u16, count: 
     }
     *have += count;
     let planet_id = planet.id;
-    let same = |m: &Message| {
-        m.player == owner && m.object == planet_id && (m.id == one || m.id == one + 1)
-    };
-    let mut total = count;
-    if let Some(at) = state.messages.iter().position(same) {
-        let earlier = state.messages.remove(at);
-        total += if earlier.id == one {
-            1
-        } else {
-            earlier.params[0]
-        };
-    }
+    let told = state.messages.len();
+    let single = |m: &Message| (m.player, m.object, m.id) == (owner, planet_id, one);
+    state.messages.retain(|m| !single(m));
+    let total = count + n_i16((told - state.messages.len()) as i32);
     if total > 1 {
         tell(state, owner, one + 1, planet_id, vec![total, planet_id]);
     } else {
@@ -401,7 +392,7 @@ fn build_ships(
     let who = Builder::player(&state.players[owner]).in_tutorial(state.tutorial);
     let design = state.designs[owner].get(usize::from(slot));
     let Some(design) = design.filter(|d| d.can_be_built(&who)) else {
-        let params = vec![planet_id, i16::from(slot) + 1];
+        let params = vec![i16::from(slot) + 1, 0];
         tell(state, owner, id::PLANS_LOST, planet_id, params);
         return false;
     };
@@ -425,7 +416,7 @@ fn build_ships(
             return false;
         };
         add_ships(fleet, slot, count, armor);
-        let number = fleet.id;
+        let number = fleet.word();
         let params = vec![planet_id, n_i16(count), word, number as i16];
         let object = fleet_object(number);
         tell(state, owner, id::SHIPS_BUILT_AND_MERGED, object, params);
@@ -479,7 +470,8 @@ fn build_ships(
             id::SHIP_BUILT
         };
         let message = one + u16::from(count > 1);
-        tell(state, owner, message, fleet_object(number), params);
+        let object = fleet_object(state.fleets[at].word());
+        tell(state, owner, message, object, params);
     }
     let ships = u32::try_from(count).unwrap_or(0);
     state.count_built(owner, usize::from(slot), ships);
@@ -523,22 +515,16 @@ fn install_starbase(state: &mut GameState, index: usize, owner: usize, slot: u8)
     let first = usize::from(FIRST_STARBASE_SLOT);
     let at = first + usize::from(slot);
     let who = Builder::player(&state.players[owner]).in_tutorial(state.tutorial);
-    let Some(hull) = state.designs[owner]
-        .get(at)
-        .filter(|d| d.can_be_built(&who))
-        .and_then(ShipDesign::hull)
-    else {
+    let design = state.designs[owner].get(at);
+    if !design.is_some_and(|d| d.can_be_built(&who)) {
         return false;
-    };
+    }
     let planet_id = state.planets[index].id;
     let word = design_word(owner as i16, FIRST_STARBASE_SLOT + slot);
-    let (message, dock) = match hull.cargo_max {
-        0 => (id::STARBASE_BUILT, None),
-        u16::MAX => (id::STARBASE_BUILT_ANY_SIZE, None),
-        dock => (id::STARBASE_BUILT_WITH_DOCK, i16::try_from(dock).ok()),
-    };
-    let params = [planet_id, word].into_iter().chain(dock).collect();
-    tell(state, owner, message, planet_id, params);
+    // The original means to say what its dock holds as well, but asks the design
+    // instead of the hull, and never gets an answer (`23:0ecf` in 2.60i).
+    let params = vec![planet_id, word];
+    tell(state, owner, id::STARBASE_BUILT, planet_id, params);
 
     let designs = &state.designs[owner];
     let planet = &mut state.planets[index];

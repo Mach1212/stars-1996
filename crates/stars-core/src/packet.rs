@@ -649,21 +649,24 @@ fn packet_terraform(
                 }
             };
             if delta != 0 {
-                state.messages.push(Message {
-                    player: thrower,
-                    id: if theirs {
-                        id::PACKET_TERRAFORMED_ORIG_THEIRS
-                    } else {
-                        id::PACKET_TERRAFORMED_ORIG
-                    },
-                    object: planet_id,
-                    params: vec![
-                        i16::from(delta > 0),
-                        n_i16(v as i32),
-                        planet_id,
-                        n_i16(delta.abs()),
-                    ],
-                });
+                // The thrower hears of somebody else's planet twice.
+                let told = [
+                    Some(id::PACKET_TERRAFORMED_ORIG),
+                    theirs.then_some(id::PACKET_TERRAFORMED_ORIG_THEIRS),
+                ];
+                for id in told.into_iter().flatten() {
+                    state.messages.push(Message {
+                        player: thrower,
+                        id,
+                        object: planet_id,
+                        params: vec![
+                            i16::from(delta > 0),
+                            n_i16(v as i32),
+                            planet_id,
+                            n_i16(delta.abs()),
+                        ],
+                    });
+                }
                 let planet = &mut state.planets[index];
                 let orig = planet.env_orig.get_or_insert(planet.env);
                 orig[v] =
@@ -706,21 +709,23 @@ fn packet_terraform(
                 let now = (env + delta).clamp(i32::from(ENV_MIN), i32::from(ENV_MAX));
                 planet.env[v] = i8::try_from(now).unwrap_or(planet.env[v]);
                 moved[v] = delta;
-                state.messages.push(Message {
-                    player: thrower,
-                    id: if theirs {
-                        id::PACKET_TERRAFORMED_THEIRS
-                    } else {
-                        id::PACKET_TERRAFORMED
-                    },
-                    object: planet_id,
-                    params: vec![
-                        i16::from(delta > 0),
-                        n_i16(v as i32),
-                        planet_id,
-                        n_i16((v as i32) << 8 | now),
-                    ],
-                });
+                let told = [
+                    Some(id::PACKET_TERRAFORMED),
+                    theirs.then_some(id::PACKET_TERRAFORMED_THEIRS),
+                ];
+                for id in told.into_iter().flatten() {
+                    state.messages.push(Message {
+                        player: thrower,
+                        id,
+                        object: planet_id,
+                        params: vec![
+                            i16::from(delta > 0),
+                            n_i16(v as i32),
+                            planet_id,
+                            n_i16((v as i32) << 8 | now),
+                        ],
+                    });
+                }
             }
         }
     }

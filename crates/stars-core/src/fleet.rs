@@ -132,6 +132,14 @@ pub struct Marks {
     pub no_heal: bool,
     /// It has bombed, or been caught in a minefield going off (`fBombed`).
     pub bombed: bool,
+    /// There was no room for it in this year's battle (`fSkipped`), and it does
+    /// nothing after it.
+    pub skipped: bool,
+    /// Its record counts its ships in bytes (`fByteCsh`). The original reads
+    /// that bit into the one that says a fleet has finished its move
+    /// (`fDone`), so a fleet that is gone before anything moves has finished if
+    /// this is set, and never does otherwise.
+    pub byte_counts: bool,
 }
 
 /// A fleet.

@@ -269,7 +269,9 @@ fn a_chase_ends_where_the_quarry_was_last_seen() {
     assert!(state
         .messages
         .iter()
-        .any(|m| m.id == id::CHASED_FLEET_DUCKED && m.player == 1 && m.params == vec![1, 3]));
+        .any(|m| m.id == id::CHASED_FLEET_DUCKED
+            && m.player == 1
+            && m.params == vec![(1 << 9) | 1, 3]));
 }
 
 /// A quarry that goes through a wormhole is not followed: the chaser's leg

@@ -52,6 +52,9 @@ pub struct Encounter {
     pub planet: Option<usize>,
     /// The fleets there, as indices into [`GameState::fleets`].
     pub fleets: Vec<usize>,
+    /// Those of them that are kept out for want of room on the board
+    /// (`FLEET.fSkipped`).
+    pub skipped: Vec<usize>,
     /// For each player, the players they attack (`rggrfAttack`).
     pub attack: [u16; 16],
     /// The players in the battle (`grfPlayer`).
@@ -182,8 +185,6 @@ fn plan_of(state: &GameState, owner: usize, plan: u8) -> Option<&stars_formats::
 /// by nobody joins on a **friend's** side, taking that friend's targets,
 /// unless one of those targets is a friend too. Everyone else present is
 /// a spectator, and so is the owner of a planet with no starbase.
-///
-/// The exclusion of fleets past 255 tokens is not written.
 #[must_use]
 pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) -> Option<Encounter> {
     let count = state.players.len().min(16);
@@ -242,8 +243,6 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
     if !anyone_attacks {
         return None;
     }
-    let _ = starbase_owner;
-
     // Who is attacked by someone present.
     let mut fighting = 0u16;
     for mask in attack.iter().take(count) {
@@ -316,14 +315,64 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
         .first()
         .map(|&i| state.fleets[i].position)
         .or_else(|| planet.and_then(|i| state.planets[i].position))?;
+    let bases = usize::from(starbase_owner.is_some_and(|o| present & (1 << o) != 0));
+    let skipped = kept_out(
+        state,
+        fleets,
+        present,
+        bases,
+        fighting.count_ones() as usize,
+    );
     Some(Encounter {
         position,
         planet,
         fleets: fleets.to_vec(),
+        skipped,
         attack,
         present,
         spectators,
     })
+}
+
+/// The fleets of the players in a battle that there is no room for on its board,
+/// which holds 255 tokens (`CplrBattle`): everybody gets an equal share, and
+/// what is left of it then goes to those still out, first come, first served.
+fn kept_out(
+    state: &GameState,
+    fleets: &[usize],
+    present: u16,
+    bases: usize,
+    players: usize,
+) -> Vec<usize> {
+    const TOKENS: usize = 255;
+    let tokens = |index: usize| {
+        let stacks = state.fleets[index].stacks.iter();
+        stacks.filter(|s| s.count != 0).count()
+    };
+    let owner = |index: usize| usize::try_from(state.fleets[index].owner).unwrap_or(0) & 15;
+    let mut coming = fleets.to_vec();
+    coming.retain(|&f| present & (1 << owner(f)) != 0);
+    if bases + coming.iter().map(|&f| tokens(f)).sum::<usize>() <= TOKENS {
+        return Vec::new();
+    }
+    let mut taken = [0; 16];
+    let mut on_board = bases;
+    let mut out = Vec::new();
+    for fleet in coming {
+        let of_player = &mut taken[owner(fleet)];
+        if *of_player + tokens(fleet) > TOKENS / players {
+            out.push(fleet);
+        } else {
+            *of_player += tokens(fleet);
+            on_board += tokens(fleet);
+        }
+    }
+    out.retain(|&fleet| {
+        let fits = on_board + tokens(fleet) <= TOKENS;
+        on_board += if fits { tokens(fleet) } else { 0 };
+        !fits
+    });
+    out
 }
 
 /// `SpdOfShip` (`10f0:339c`): a design's battle speed, as the stored
@@ -531,7 +580,10 @@ fn class_of(design: &crate::design::ShipDesign) -> TargetClass {
     use crate::components::slot;
     if design.is_armed() {
         TargetClass::ArmedShips
-    } else if design.slots.iter().any(|s| s.count > 0 && s.is(slot::BOMB)) {
+    } else if design.slots.iter().any(|s| {
+        // An Orbital Construction Module falls on a planet like a bomb.
+        s.count > 0 && (s.is(slot::BOMB) || s.is(slot::SPECIAL_M) && s.item == 1)
+    }) {
         TargetClass::BombersFreighters
     } else if design.is_fuel_transport() {
         TargetClass::FuelTransports
@@ -591,6 +643,10 @@ fn dump_cargo(
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
+        let fights = encounter.present & (1 << (owner & 15)) != 0;
+        if !fights || encounter.skipped.contains(&index) {
+            continue;
+        }
         if fleet.cargo.minerals.iter().all(|m| *m == 0) {
             continue;
         }
@@ -717,6 +773,9 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
 
     // The fleets.
     for &index in &encounter.fleets {
+        if encounter.skipped.contains(&index) {
+            continue;
+        }
         let fleet = &state.fleets[index];
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
@@ -1045,7 +1104,7 @@ fn fight(
     let record = BattleRecord {
         id: battle_id,
         players: encounter.players(),
-        player_mask: encounter.present | encounter.spectators,
+        player_mask: encounter.present,
         planet: encounter
             .planet
             .and_then(|i| u16::try_from(state.planets[i].id).ok())
@@ -1557,7 +1616,7 @@ fn send_messages(
             let Some(witness) = there.find(|f| f.owner == me) else {
                 continue;
             };
-            let (number, at) = (witness.id, witness.position);
+            let (number, at) = (witness.word(), witness.position);
             state.messages.push(Message {
                 player,
                 id: id::BATTLE_SEEN,
@@ -1565,6 +1624,21 @@ fn send_messages(
                 params: vec![number as i16, at.x, at.y],
             });
             learn(state, player, id::WRECKAGE_IN_ORBIT_BOOSTED_RESEARCH, rng);
+        }
+    }
+
+    let mut told = 0u16;
+    for &index in &encounter.skipped {
+        let fleet = &state.fleets[index];
+        let player = usize::try_from(fleet.owner).unwrap_or(0);
+        if told & (1 << player) == 0 {
+            told |= 1 << player;
+            state.messages.push(Message {
+                player,
+                id: id::NO_ROOM_IN_BATTLE,
+                object: crate::message::fleet_object(fleet.word()),
+                params: place.to_vec(),
+            });
         }
     }
 }
@@ -1642,6 +1716,11 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         let Some(encounter) = who_fights(state, &fleets, planet) else {
             continue;
         };
+        // Those kept out of a battle do not bomb after it either.
+        for &fleet in &encounter.skipped {
+            let marks = &mut state.fleets[fleet].marks;
+            (marks.bombed, marks.skipped) = (true, true);
+        }
         let mut salvage = None;
         let dumped = dump_cargo(state, &encounter, &mut salvage, rng);
         let mut board = build_board(state, &encounter, &dumped, rng);

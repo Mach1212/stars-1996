@@ -371,6 +371,15 @@ pub const AUTO_TERRAFORM_PRT: crate::race::Prt = crate::race::Prt::Ca;
 /// drift is certain rather than a roll (`10b8:4a99` compares against `0x3e8`).
 pub const DRIFT_CERTAIN_POP: i32 = 1000;
 
+/// What a year of a Claim Adjuster's free terraforming did to a planet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AutoTerraformed {
+    /// The variable whose original value moved a click toward the ideal.
+    pub underlying: Option<usize>,
+    /// Whether the environment was moved to where it is best.
+    pub terraformed: bool,
+}
+
 /// One turn of free Claim Adjuster terraforming.
 ///
 /// Source: `AutoTerraform` (`10b8:48f6`), step 16 of the turn pipeline. It runs
@@ -413,18 +422,17 @@ pub const DRIFT_CERTAIN_POP: i32 = 1000;
 /// and `InitProduction` puts no terraform item in the production catalogue at
 /// all. See `docs/formulas/terraforming.md`.
 ///
-/// Returns whether anything moved. The generator is stepped exactly as the
-/// original steps it, so a future RNG-exact replay lines up.
+/// The generator is stepped exactly as the original steps it.
 pub fn auto_terraform(
     planet: &mut Planet,
     race: &Race,
     tech: [u8; VARIABLES + 3],
     rng: &mut crate::rng::Rng,
-) -> bool {
+) -> AutoTerraformed {
+    let mut done = AutoTerraformed::default();
     if race.prt() != Some(AUTO_TERRAFORM_PRT) {
-        return false;
+        return done;
     }
-    let mut moved = false;
 
     // The drift, on the original environment, which is today's on a planet
     // nobody has terraformed.
@@ -446,16 +454,16 @@ pub fn auto_terraform(
             orig[v] += 1;
         }
         planet.env_orig = Some(orig);
-        moved = true;
+        done.underlying = Some(v);
     }
 
     // The terraforming, all the way to the reachable bound.
     let target = optimal_env(planet, race, tech);
     if target != planet.env {
         planet.env = target;
-        moved = true;
+        done.terraformed = true;
     }
-    moved
+    done
 }
 
 /// Index of the Orbital Adjuster in [`crate::components::MINING`].
@@ -673,7 +681,7 @@ mod tests {
         planet.env_orig = Some([40, 50, 50]);
         let mut rng = crate::rng::Rng::randomize(1);
 
-        assert!(auto_terraform(&mut planet, &race, [0; 6], &mut rng));
+        assert!(auto_terraform(&mut planet, &race, [0; 6], &mut rng).terraformed);
         // Total Terraform 3 from an origin of 40 reaches 43, short of the
         // ideal of 50, and the whole three clicks are applied at once.
         assert_eq!(planet.env[0], 43);
@@ -688,7 +696,10 @@ mod tests {
         let mut rng = crate::rng::Rng::randomize(1);
         let untouched = rng.clone();
 
-        assert!(!auto_terraform(&mut planet, &race, [0; 6], &mut rng));
+        assert_eq!(
+            auto_terraform(&mut planet, &race, [0; 6], &mut rng),
+            AutoTerraformed::default()
+        );
         assert_eq!(planet.env, [40, 50, 50]);
         assert_eq!(rng, untouched, "a non-CA race must not consume a draw");
     }

@@ -93,6 +93,9 @@ pub struct View {
     /// each: their own in full, and every one within penetrating range or
     /// with one of their fleets at it.
     pub planets: BTreeMap<i16, Detail>,
+    /// Those of them that something sees other than obscurely, and so knows
+    /// what kind of starbase is there.
+    pub stations: BTreeSet<i16>,
     /// The fleets on the player's map, as indices into
     /// [`GameState::fleets`], and how much of each: their own in full, and
     /// every other player's within range.
@@ -119,6 +122,9 @@ impl View {
     pub fn mark_planet(&mut self, id: i16, detail: Detail) {
         let entry = self.planets.entry(id).or_insert(detail);
         *entry = (*entry).max(detail);
+        if detail != Detail::Obscure {
+            self.stations.insert(id);
+        }
     }
 
     /// `MarkFleet` (`1070:885e`): likewise for a fleet.
@@ -533,10 +539,9 @@ pub(crate) fn view_with(
         if steal > 1 {
             detail = Detail::More;
         }
-        let mining = fleet
-            .waypoints
-            .first()
-            .is_some_and(|w| w.task == stars_formats::task::REMOTE_MINING)
+        let first = fleet.waypoints.first();
+        let mining = fleet.marks.here_all_turn
+            && first.is_some_and(|w| w.task == stars_formats::task::REMOTE_MINING)
             && state
                 .planets
                 .iter()

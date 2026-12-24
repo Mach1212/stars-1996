@@ -198,6 +198,7 @@ pub fn generate_turn_with_orders(
     }
     for fleet in &mut state.fleets {
         fleet.marks.no_heal = false;
+        fleet.marks.skipped = false;
     }
     for planet in &mut state.planets {
         planet.starbase_attacked = false;
@@ -243,8 +244,7 @@ pub fn generate_turn_with_orders(
     let mut recycled = crate::dismantle::Recycled::new();
     let mut landings = orders.landings.clone();
     for pass in [1u8, 2] {
-        let (done, drops) = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled);
-        report.tasks_done.extend(done);
+        let drops = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled, &mut report);
         landings.extend(drops);
         let settled = crate::orders::resolve_colonist_drops_with(state, &landings, Some(rng));
         landings.clear();
@@ -253,6 +253,8 @@ pub fn generate_turn_with_orders(
             update_research(state, false, &mut report);
         }
     }
+
+    check_races(state);
 
     // --- UnmarkMineFields (`10b8:7638`): who can see each field *now*
     // starts the year empty; the scanners fill it in again at the end.
@@ -344,8 +346,27 @@ pub fn generate_turn_with_orders(
             hull,
         );
         if let Some(change) = change {
-            let id = state.planets[index].id;
-            report.population.push((id, change.delta));
+            let planet = &state.planets[index];
+            report.population.push((planet.id, change.delta));
+            let owner = planet.owner.and_then(|o| usize::try_from(o).ok());
+            if let (Some(player), true) = (owner, change.delta < 0 && planet.pop > 0) {
+                use crate::message::{id, Message};
+                let lost = Message::long(-change.delta);
+                let desirability = crate::hab::pct_planet_desirability(planet, &race);
+                let (id, more) = if desirability < 0 {
+                    let before = Message::long(planet.pop - change.delta);
+                    let after = Message::long(planet.pop);
+                    (id::POPULATION_FELL, [before, after].concat())
+                } else {
+                    (id::POPULATION_OVERCROWDED, lost.to_vec())
+                };
+                state.messages.push(Message {
+                    player,
+                    id,
+                    object: planet.id,
+                    params: [vec![planet.id], more].concat(),
+                });
+            }
         }
         // `UpdatePopulations` (`10b8:50a0`): a planet with an owner and
         // nobody left on it is given up — "died off" when this year's
@@ -424,12 +445,7 @@ pub fn generate_turn_with_orders(
     // been reached reads 0. Laying mines and remote mining are tasks of the
     // first of the two passes.
     for pass in [3u8, 4] {
-        let (done, drops) = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled);
-        report.tasks_done.extend(done);
-        if pass == 3 {
-            lay_mines(state, &mut report);
-            remote_mine(state, rng, &mut report);
-        }
+        let drops = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled, &mut report);
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
         report.colonised.extend(settled);
         if pass == 3 {
@@ -467,13 +483,31 @@ pub fn generate_turn_with_orders(
             continue;
         };
         let (race, tech) = (player.race.clone(), player.research.levels);
-        if crate::terraform::auto_terraform(&mut state.planets[index], &race, tech, rng) {
-            report.terraformed.push(state.planets[index].id);
+        let planet = &mut state.planets[index];
+        let done = crate::terraform::auto_terraform(planet, &race, tech, rng);
+        let mut tell = |id: u16, param: i16| {
+            state.messages.push(crate::message::Message {
+                player: usize::try_from(owner).unwrap_or(0),
+                id,
+                object: planet.id,
+                params: vec![planet.id, param],
+            });
+        };
+        if let Some(variable) = done.underlying {
+            tell(crate::message::id::ENGINEERS_IMPROVED, variable as i16);
+        }
+        if done.terraformed {
+            let value = crate::hab::pct_planet_desirability(planet, &race);
+            tell(crate::message::id::AUTO_TERRAFORMED, value);
+        }
+        if done.underlying.is_some() || done.terraformed {
+            report.terraformed.push(planet.id);
         }
     }
 
     // --- RemoteTerraforming: Orbital Adjusters acting from orbit, step 17.
     for index in 0..state.fleets.len() {
+        use crate::message::{fleet_object, id, Message};
         let fleet = &state.fleets[index];
         let Some(orbiting) = fleet.orbiting else {
             continue;
@@ -527,6 +561,9 @@ pub fn generate_turn_with_orders(
         };
         let race = crate::terraform::remote_race(&fleet_player.race, &planet_player.race);
         let tech = fleet_player.research.levels;
+        let inhabitants = planet_player.race.clone();
+        let value = |planet: &Planet| crate::hab::pct_planet_desirability(planet, &inhabitants);
+        let before = value(planet);
         let done = crate::terraform::remote_terraform(
             &mut state.planets[planet_index],
             &race,
@@ -534,10 +571,29 @@ pub fn generate_turn_with_orders(
             clicks,
             intent,
         );
+        let planet = &state.planets[planet_index];
         if done > 0 {
-            report
-                .remote_terraformed
-                .push((state.planets[planet_index].id, done));
+            report.remote_terraformed.push((planet.id, done));
+        }
+        let after = value(planet);
+        let (changed, unable) = match intent {
+            crate::terraform::Intent::Help => (id::PLANET_IMPROVED, id::PLANET_AT_ITS_BEST),
+            crate::terraform::Intent::Harm => (id::PLANET_DEGRADED, id::PLANET_AT_ITS_WORST),
+        };
+        let word = state.fleets[index].word();
+        let mut news = vec![(owner, fleet_object(word))];
+        if after != before && !same_owner {
+            news.push((planet_owner, planet.id));
+        }
+        for (player, object) in news {
+            let mut params = vec![word as i16, planet.id, before];
+            params.extend((after != before).then_some(after));
+            state.messages.push(Message {
+                player: usize::try_from(player).unwrap_or(0),
+                id: if after == before { unable } else { changed },
+                object,
+                params,
+            });
         }
     }
 
@@ -551,6 +607,9 @@ pub fn generate_turn_with_orders(
     // inhabited planet next year.
     update_guesses(state, rng);
 
+    state.turn += 1;
+    report.year = state.year();
+
     // --- UpdatePlayerScores, which the original runs near the end of the
     // year, once everything that could change a score has happened.
     report.scores = crate::score::scores(state);
@@ -560,11 +619,15 @@ pub fn generate_turn_with_orders(
     report.winners = winners;
     declare_the_winners(state, &report.scores, &report.winners);
 
-    state.turn += 1;
-    report.year = state.year();
-    // The scoreboard is stamped with the year just finished, so it is filled
-    // in after the turn has been counted.
     crate::score::update_standings(state, &report.scores, &report.victory, &report.winners);
+
+    // A design its owner could not build counts as a gift.
+    for (player, designs) in state.players.iter().zip(&mut state.designs) {
+        let who = crate::parts::Builder::player(player).in_tutorial(state.tutorial);
+        for design in designs.iter_mut().filter(|d| d.hull_id >= 0) {
+            design.gift |= !design.can_be_built(&who);
+        }
+    }
 
     // --- SetVisiblePlanFleet, run for each player as their file is written:
     // what their scanners found among the space objects is remembered on
@@ -633,7 +696,7 @@ fn tell_of_research(state: &mut GameState, index: usize, gained: &[Breakthrough]
         .race
         .has_lrt(crate::race::lrt::GENERALIZED_RESEARCH);
     let tutorial = state.tutorial;
-    for gain in gained {
+    for (nth, gain) in gained.iter().enumerate() {
         state.messages.push(crate::message::Message {
             player: index,
             id: if general {
@@ -655,7 +718,12 @@ fn tell_of_research(state: &mut GameState, index: usize, gained: &[Breakthrough]
         // its browser word as the object for a component, the Ship
         // Design dialog for a hull. A Total Terraforming race skips
         // the three terraforming modules its trait replaces.
-        let builder = crate::parts::Builder::player(&state.players[index]).in_tutorial(tutorial);
+        let mut builder =
+            crate::parts::Builder::player(&state.players[index]).in_tutorial(tutorial);
+        // The levels that came after this one are not known of yet.
+        for later in &gained[nth + 1..] {
+            builder.levels[later.field] -= 1;
+        }
         let total_terraforming = builder.race.has_lrt(crate::race::lrt::TT);
         for (category_index, category) in (0..16u16).map(|i| (i, 1u16 << i)) {
             let mut item = 0usize;
@@ -700,43 +768,6 @@ fn tell_of_research(state: &mut GameState, index: usize, gained: &[Breakthrough]
                 item += 1;
             }
         }
-    }
-}
-
-/// Laying mines, a task of `SatisfyOrders` on its third pass: a fleet ordered
-/// to lay does so where it now is, into its own field if one reaches that far.
-fn lay_mines(state: &mut GameState, report: &mut TurnReport) {
-    for index in 0..state.fleets.len() {
-        let laid = lay_mines_for_fleet(state, index);
-        let id = state.fleets[index].id;
-        let owner = usize::try_from(state.fleets[index].owner).ok();
-        let total: i32 = laid.iter().map(|(_, mines)| mines).sum();
-        for (kind, mines) in laid {
-            report.mines_laid.push((id, kind, mines));
-        }
-        if let (Some(player), true) = (owner, total > 0) {
-            let mut params = vec![i16::try_from(id).unwrap_or(0)];
-            params.extend_from_slice(&crate::message::Message::long(total));
-            state.messages.push(crate::message::Message {
-                player,
-                id: crate::message::id::MINES_LAID,
-                object: crate::message::fleet_object(id),
-                params,
-            });
-        }
-    }
-}
-
-/// Remote mining, a task of `SatisfyOrders` on its third pass: a fleet that
-/// stayed put all turn over an unowned planet, carrying mining robots and
-/// ordered to mine, digs as `CMineFromLpfl` mines would and leaves the
-/// minerals on the surface.
-fn remote_mine(state: &mut GameState, rng: &mut Rng, report: &mut TurnReport) {
-    for index in 0..state.fleets.len() {
-        let Some(mined) = remote_mine_for_fleet(state, index, rng) else {
-            continue;
-        };
-        report.remote_mined.push(mined);
     }
 }
 
@@ -793,18 +824,14 @@ fn declare_the_winners(
     winners: &[usize],
 ) {
     use crate::message::id;
-    if state.players.len() < 2 || winners.is_empty() {
+    let decided = crate::victory::decided(state);
+    state.game_over = decided || !winners.is_empty();
+    if !state.game_over {
         return;
     }
-    state.game_over = true;
-    let alive = state.players.iter().filter(|p| !p.dead).count();
-    if alive <= 1 {
+    if decided {
         // The leader is the one the original congratulates, dead or not.
-        let leader = scores
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, s)| s.rank)
-            .map_or(0, |(i, _)| i);
+        let leader = scores.iter().rposition(|s| s.rank == 1).unwrap_or(0);
         for player in 0..state.players.len() {
             if player == leader {
                 if !state.players[player].dead {
@@ -834,6 +861,32 @@ fn declare_the_winners(
             (id::GAME_WON_SHARED, vec![word(mask & !mine)])
         };
         prepend_message(state, player, which, params);
+    }
+}
+
+/// Holds every race to the bounds of the race wizard, and a person's to its
+/// budget as well, once the orders are in (`22:06e0` in 2.60i).
+fn check_races(state: &mut GameState) {
+    use crate::message::{id, Message};
+    use crate::race::{STAT_MAX, STAT_MIN};
+    for (index, player) in state.players.iter_mut().enumerate() {
+        let bounds = STAT_MIN.iter().zip(STAT_MAX);
+        for (value, (least, most)) in player.race.attrs.iter_mut().zip(bounds) {
+            *value = (*value).clamp(*least, most);
+        }
+        if player.research_pct > 100 {
+            player.research_pct = 15;
+        }
+        player.race.pct_ideal_growth = player.race.pct_ideal_growth.clamp(1, 20);
+        let person = !player.control.is_computer();
+        if person && crate::advantage::cut_to_budget(&mut player.race) {
+            state.messages.push(Message {
+                player: index,
+                id: id::RACE_ALTERED,
+                object: -1,
+                params: Vec::new(),
+            });
+        }
     }
 }
 
@@ -1077,117 +1130,116 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
 /// The waypoint task ordering a fleet to mine from orbit (`grTaskMine`).
 const TASK_REMOTE_MINE: u8 = 3;
 
-/// Run one fleet's remote mining order, if it has one it can act on.
-///
-/// Source: the `grTaskMine` arm of `SatisfyOrders` (`turn3.c` in the
-/// reconstructed sources), which runs at `iPass == 3` — the first pass after
-/// movement:
-///
-/// ```c
-/// if (ord.grTask == grTaskMine && iPass == 3 && lpfl->fHereAllTurn) {
-///     cMine = CMineFromLpfl(lpfl);
-///     if (cMine != 0) {
-///         if (lppl->iPlayer == -1) EstMineralsMined(lppl, &l, cMine, 1);
-///         else if (majorAdv != raMacintosh) { message; cancel the order; }
-///     }
-/// }
-/// ```
-///
-/// Three gates, all of which matter: the fleet must have **stayed put the whole
-/// turn**, it must be over a planet rather than deep space, and that planet must
-/// be **unowned**. Mining someone's planet is refused outright and the order
+/// Remote mining, a task of `SatisfyOrders` on its third pass (`10b0:8fc5`):
+/// mining robots that stayed put all turn over a planet nobody owns dig there,
+/// and leave the minerals on the surface. At an inhabited planet the order is
 /// cancelled, unless the miner is an Alternate Reality race, which is the one
-/// case the routine lets pass.
-///
-/// The minerals land on the planet's surface, not in the fleet — collecting
-/// them is a separate cargo transfer.
-fn remote_mine_for_fleet(
+/// that mines its own planets this way and does so while it produces.
+pub(crate) fn mine_remotely(
     state: &mut GameState,
     index: usize,
     rng: &mut Rng,
-) -> Option<(i16, [i32; 3])> {
+    report: &mut TurnReport,
+) {
+    use crate::message::{fleet_object, id, Message};
     let fleet = &state.fleets[index];
-    let ordered = fleet.waypoints.first().map(|w| w.task) == Some(TASK_REMOTE_MINE);
-    if !ordered || !fleet.marks.here_all_turn {
-        return None;
+    let Some(owner) = usize::try_from(fleet.owner).ok() else {
+        return;
+    };
+    if !fleet.marks.here_all_turn {
+        return;
     }
-    let planet_id = i16::try_from(fleet.orbiting?).ok()?;
-    let owner = usize::try_from(fleet.owner).ok()?;
-    let designs = state.designs.get(owner)?.clone();
-    let mines = crate::mining::remote_mines(&designs, &state.fleets[index].stacks);
-    if mines == 0 {
-        return None;
-    }
-    let planet_index = state.planets.iter().position(|p| p.id == planet_id)?;
-    // An owned planet is refused; only the unowned ones may be mined.
-    if state.planets[planet_index].owner.is_some() {
-        return None;
-    }
-    let race = state.players.get(owner)?.race.clone();
-    let mined =
-        crate::mining::mine_minerals(&mut state.planets[planet_index], &race, Some(mines), rng);
-    Some((planet_id, mined))
+    let mines = crate::mining::remote_mines(&state.designs[owner], &fleet.stacks);
+    let below = fleet.orbiting.and_then(|p| i16::try_from(p).ok());
+    let planet = below.and_then(|id| state.planets.iter().position(|p| p.id == id));
+    let race = state.players[owner].race.clone();
+    let (refused, whither) = match planet {
+        None => (id::MINING_IN_DEEP_SPACE, None),
+        Some(at) if mines == 0 => (id::MINING_WITHOUT_ROBOTS, Some(at)),
+        Some(at) if state.planets[at].owner.is_some() => {
+            if race.is_ar() {
+                return;
+            }
+            (id::MINING_INHABITED, Some(at))
+        }
+        Some(at) => {
+            let mined =
+                crate::mining::mine_minerals(&mut state.planets[at], &race, Some(mines), rng);
+            report.remote_mined.push((state.planets[at].id, mined));
+            return;
+        }
+    };
+    let word = fleet.word();
+    let mut params = vec![word as i16];
+    params.extend(whither.map(|at| state.planets[at].id));
+    state.messages.push(Message {
+        player: owner,
+        id: refused,
+        object: fleet_object(word),
+        params,
+    });
+    crate::orders::cancel_task(state, index);
 }
 
-/// Lay one fleet's mines, if it was ordered to.
+/// Laying mines, a task of `SatisfyOrders` on its third pass (`10b0:999e`).
 ///
-/// `SatisfyOrders` at `10b0:999e`. A fleet must have been **here all turn** to
-/// lay, unless its player is Space Demolition, who lay while moving at half
-/// rate. The task's payload counts the years down: `5` means *indefinitely* and
-/// is never spent, `0` clears the order, and anything else loses a year.
-///
-/// Returns what was laid, as `(kind, mines)`.
-fn lay_mines_for_fleet(state: &mut GameState, index: usize) -> Vec<(u8, i32)> {
+/// A fleet must have been **here all turn** to lay, unless its player is Space
+/// Demolition, who lays while moving at half rate, and also on the way to a
+/// waypoint where it is to lay. The task's payload counts the years down: `5`
+/// means *indefinitely* and is never spent, `0` clears the order, and anything
+/// else loses a year.
+pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnReport) {
+    use crate::message::{fleet_object, id, Message};
+    use stars_formats::task::{LAY_MINES, NONE};
     let fleet = &state.fleets[index];
     let Ok(owner) = usize::try_from(fleet.owner) else {
-        return Vec::new();
+        return;
     };
-    let demolition = state
-        .players
-        .get(owner)
-        .is_some_and(|p| p.race.prt() == Some(crate::race::Prt::Sd));
-    let laying_here =
-        fleet.waypoints.first().map(|w| w.task) == Some(stars_formats::task::LAY_MINES);
-    // Space Demolition lays **on the way** to a waypoint whose task is to
-    // lay (`SatisfyOrders`, `10b0:999e`: a current order with no task, a
-    // next one with the lay task), at the half rate of a mover.
-    let laying_en_route = !laying_here
-        && demolition
-        && fleet.waypoints.first().map(|w| w.task) == Some(stars_formats::task::NONE)
-        && fleet.waypoints.get(1).map(|w| w.task) == Some(stars_formats::task::LAY_MINES);
+    let demolition = state.players[owner].race.prt() == Some(crate::race::Prt::Sd);
+    let laying_here = fleet.waypoints[0].task == LAY_MINES;
+    let on_the_way = demolition && fleet.waypoints.get(1).is_some_and(|w| w.task == LAY_MINES);
     let moved = !fleet.marks.here_all_turn;
-    if !laying_here && !laying_en_route {
-        return Vec::new();
+    if !(laying_here || on_the_way) || moved && !demolition {
+        return;
     }
-    if moved && !demolition {
-        return Vec::new();
-    }
-    let Some(designs) = state.designs.get(owner).cloned() else {
-        return Vec::new();
+    let (number, word) = (fleet.id, fleet.word());
+    let laid = crate::minefield::lay(&mut state.minefields, fleet, &state.designs[owner], moved);
+    let mut tell = |id: u16, more: &[i16]| {
+        state.messages.push(Message {
+            player: owner,
+            id,
+            object: fleet_object(word),
+            params: [&[word as i16], more].concat(),
+        });
     };
-
-    let laid = crate::minefield::lay(&mut state.minefields, &state.fleets[index], &designs, moved);
-    if laying_en_route {
-        return laid;
+    if laid.is_empty() {
+        tell(id::NO_MINES_TO_LAY, &[]);
+        crate::orders::cancel_task(state, index);
+        return;
+    }
+    // Once some have gone into a field of their kind, all of them are said to.
+    let mut joined = false;
+    for field in laid {
+        joined |= field.joined;
+        let kind_of_news = if joined {
+            id::MINEFIELD_GROWN
+        } else {
+            id::MINES_LAID
+        };
+        tell(kind_of_news, &Message::long(field.mines));
+        report.mines_laid.push((number, field.kind, field.mines));
     }
 
-    // The countdown: 5 lays forever, 0 ends the order, anything else counts
-    // down a year.
-    let waypoint = &mut state.fleets[index].waypoints[0];
-    let years = waypoint
-        .task_data
-        .get(0..2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]));
-    match years {
-        Some(0) => waypoint.task = stars_formats::task::NONE,
-        Some(5) | None => {}
-        Some(left) => {
-            let next = (left - 1).to_le_bytes();
-            waypoint.task_data[0] = next[0];
-            waypoint.task_data[1] = next[1];
-        }
+    let here = &mut state.fleets[index].waypoints[0];
+    if here.task != LAY_MINES {
+        return;
     }
-    laid
+    let settings = here.task_data.get(0..2);
+    match settings.map_or(0, |b| u16::from_le_bytes([b[0], b[1]])) {
+        0 => here.task = NONE,
+        5 => {}
+        years => here.task_data[..2].copy_from_slice(&(years - 1).to_le_bytes()),
+    }
 }
 
 /// What a minefield does to a fleet once it has it: the damage
@@ -1274,7 +1326,7 @@ pub(crate) fn mine_hit(
     }
 
     // Both sides hear of it.
-    let fleet_id = state.fleets[index].id;
+    let word = state.fleets[index].word();
     let field_owner = usize::try_from(field.owner).ok();
     // A Space Demolition player's field reads every design of what it hits
     // (`10b0:6174`), which their file this year then describes in full.
@@ -1297,7 +1349,7 @@ pub(crate) fn mine_hit(
     };
     let damage = i16::try_from(hit.damage).unwrap_or(i16::MAX);
     let lost = i16::try_from(hit.ships_lost).unwrap_or(i16::MAX);
-    let object = fleet_object(fleet_id);
+    let object = fleet_object(word);
     let mut push = |player: usize, id: u16, object: i16, params: Vec<i16>| {
         state.messages.push(Message {
             player,
@@ -1371,7 +1423,7 @@ pub(crate) fn mine_hit(
                             THING_OBJECT,
                             vec![
                                 thing_full(0, field.owner, field.id),
-                                fleet_id as i16,
+                                word as i16,
                                 kind,
                                 at.x,
                                 at.y,
@@ -1395,7 +1447,7 @@ pub(crate) fn mine_hit(
                         fo,
                         id::YOUR_FIELD_DESTROYED_FLEET,
                         THING_OBJECT,
-                        vec![salvage_full, fleet_id as i16, kind, at.x, at.y],
+                        vec![salvage_full, word as i16, kind, at.x, at.y],
                     );
                 }
             }
@@ -1546,8 +1598,8 @@ fn sweep_minefields(state: &mut GameState) -> Vec<(u16, i16, i32)> {
             owner,
             position: fleet.position,
             sweep,
-            word: fleet.id as i16,
-            object: fleet_object(fleet.id),
+            word: fleet.word() as i16,
+            object: fleet_object(fleet.word()),
             message: id::FLEET_SWEPT,
             marked: owner,
         };
@@ -1790,7 +1842,7 @@ fn move_traders(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, crate::wormho
                     player,
                     id,
                     object: -6,
-                    params: vec![trader as i16],
+                    params: vec![(ITH_TRADER << 13 | trader) as i16],
                 });
             }
         };
@@ -2029,8 +2081,8 @@ fn trade_with_one(
         if state.players.len() <= owner {
             continue;
         }
-        let fleet_id = fleet.id;
-        let object = fleet_object(fleet_id);
+        let (fleet_id, word) = (fleet.id, fleet.word());
+        let object = fleet_object(word);
         let cargo: i32 = fleet.cargo.minerals.iter().sum();
 
         if cargo < TRADE_GOODS {
@@ -2042,7 +2094,7 @@ fn trade_with_one(
                     player: owner,
                     id: id::TRADER_REFUSED,
                     object,
-                    params: vec![fleet_id as i16, 0],
+                    params: vec![word as i16, 0],
                 });
                 done.push((fleet_id, Gift::Refused));
             }
@@ -2055,7 +2107,7 @@ fn trade_with_one(
                 player: owner,
                 id: id::TRADER_ALREADY_MET,
                 object,
-                params: vec![fleet_id as i16, 0],
+                params: vec![word as i16, 0],
             });
             done.push((fleet_id, Gift::AlreadyMet));
             continue;
@@ -2330,12 +2382,13 @@ fn give_trader_ship(
     };
     // Full tanks.
     fleet.cargo.fuel = fleet.fuel_capacity(&designs);
+    let object = crate::message::fleet_object(fleet.word());
     state.add_fleet(fleet);
 
     state.messages.push(Message {
         player: owner,
         id: id::TRADER_GAVE_SHIP,
-        object: crate::message::fleet_object(id),
+        object,
         params: vec![named, i16::try_from(ships).unwrap_or(i16::MAX)],
     });
     Some(Gift::Ship {
@@ -2740,7 +2793,7 @@ fn follow_fleets(
                     state.messages.push(crate::message::Message {
                         player: usize::try_from(key.0).unwrap_or(0),
                         id: crate::message::id::FOLLOWED_FLEET_STAYED,
-                        object: crate::message::fleet_object(key.1),
+                        object: crate::message::fleet_object(state.fleets[index].word()),
                         params: vec![state.fleets[index].word() as i16],
                     });
                 }
@@ -2799,7 +2852,7 @@ fn validate_waypoints(
                 };
             }
         }
-        let (owner, fleet_id) = (fleet.owner, fleet.id);
+        let (owner, fleet_word) = (fleet.owner, fleet.word());
         let plan = usize::from(fleet.battle_plan);
         let Ok(player) = usize::try_from(owner) else {
             continue;
@@ -2842,8 +2895,8 @@ fn validate_waypoints(
                                 state.messages.push(Message {
                                     player,
                                     id: id::WORMHOLE_VANISHED,
-                                    object: fleet_object(fleet_id),
-                                    params: vec![fleet_id as i16],
+                                    object: fleet_object(fleet_word),
+                                    params: vec![fleet_word as i16],
                                 });
                             }
                         }

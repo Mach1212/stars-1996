@@ -169,8 +169,9 @@ pub(crate) fn look_over_fleets(
             if let Some(target) = find_target(state, index, view, marked) {
                 let quarry = &state.fleets[target];
                 let (word, at) = (quarry.word(), quarry.position);
-                let number = state.fleets[index].id;
-                ordered.push((number, quarry.id));
+                let patrol = &state.fleets[index];
+                let number = patrol.word();
+                ordered.push((patrol.id, quarry.id));
                 intercept(state, index, word, at);
                 state.messages.push(Message {
                     player,
@@ -320,7 +321,7 @@ fn check_leg(
     let Some(target) = waypoint.target else {
         return;
     };
-    let (number, at) = (fleet.id, waypoint.position);
+    let (number, at) = (fleet.word(), waypoint.position);
     let mut news: Option<(u16, Vec<i16>)> = None;
     let planet = match waypoint.target_class {
         grobj::THING => {

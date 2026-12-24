@@ -1368,9 +1368,10 @@ fn a_queued_starbase_goes_up_over_the_planet() {
     assert_eq!(planet.fling_warp, 7 - 4, "the driver sets the fling warp");
     assert!(state.fleets.is_empty(), "no fleet was made of it");
     assert_eq!(state.designs[0][16].built, 1);
-    assert!(state.messages.iter().any(|m| {
-        m.id == stars_core::message::id::STARBASE_BUILT_WITH_DOCK && m.params == vec![7, 16, 200]
-    }));
+    assert!(state
+        .messages
+        .iter()
+        .any(|m| { m.id == stars_core::message::id::STARBASE_BUILT && m.params == vec![7, 16] }));
 
     // With the driver up, a packet in the queue is costed
     // (`GetProductionCosts`) and thrown when it is paid for

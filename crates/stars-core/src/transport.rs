@@ -68,8 +68,6 @@ pub struct Outcome {
     /// Colonists put down on somebody else's planet, to be settled with
     /// the year's other landings.
     pub drops: Vec<ColonistDrop>,
-    /// Whether the task was cancelled with a message rather than done.
-    pub cancelled: bool,
 }
 
 /// The far side of a transfer.
@@ -225,8 +223,8 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     let mut items = waypoint.transport?.items;
     let owner = fleet.owner;
     let owner_index = usize::try_from(owner).ok()?;
-    let fleet_id = fleet.id;
-    let fleet_param = fleet_id as i16;
+    let fleet_word = fleet.word();
+    let fleet_param = fleet_word as i16;
     let target_class = waypoint.target_class;
     let target_id = waypoint.target;
     let target_point = waypoint.position;
@@ -248,7 +246,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         state.messages.push(Message {
             player: owner_index,
             id: which,
-            object: fleet_object(fleet_id),
+            object: fleet_object(fleet_word),
             params,
         });
     };
@@ -298,7 +296,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                             steal = 1;
                             miner = Some(i);
                             target = Target::Fleet(i);
-                            place = (-1, (state.fleets[i].id | 0x8000) as i16);
+                            place = (-1, fleet_object(state.fleets[i].word()));
                         }
                     }
                 } else {
@@ -317,11 +315,10 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                 // Nothing of the sort here: the original walks into a
                 // null fleet; this engine gives the order up.
                 out.keep = false;
-                out.cancelled = true;
                 return Some(out);
             };
             target = Target::Fleet(far);
-            place = (-1, (number | 0x8000) as i16);
+            place = (-1, fleet_object(word));
             let theirs = state.fleets[far].owner != owner;
             steal = i16::from(!theirs);
             if theirs {
@@ -355,7 +352,6 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                     vec![fleet_param, (word >> 13) as i16],
                 );
                 out.keep = false;
-                out.cancelled = true;
                 return Some(out);
             };
             target = Target::Packet(i);
@@ -364,10 +360,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         _ => {}
     }
     let planet_target = Target::Planet(planet_id.unwrap_or(-1));
-    let far_fleet_id = match target {
-        Target::Fleet(i) => Some(state.fleets[i].id),
-        _ => None,
-    };
+    let from_fleet = matches!(target, Target::Fleet(_));
 
     let loading = pass.loads();
     let mut done = true;
@@ -556,7 +549,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
             match way {
                 Way::Skip => {}
                 Way::Load(mut amount) => {
-                    if !loading || amount == 0 {
+                    if !loading {
                         continue;
                     }
                     amount = amount.min(room(state, index, kind));
@@ -600,7 +593,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                             out.acted = true;
                             let [lo, hi] = Message::long(got);
                             #[allow(clippy::cast_possible_truncation)]
-                            if far_fleet_id.is_some() && stealing {
+                            if from_fleet && stealing {
                                 tell(
                                     state,
                                     id::HAS_STOLEN,
@@ -643,7 +636,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                                     vec![fleet_param, lo, hi, kind as i16, -1, pid],
                                 );
                             } else {
-                                let robots = miner.map_or(0, |m| state.fleets[m].id as i16);
+                                let robots = miner.map_or(0, |m| state.fleets[m].word() as i16);
                                 tell(
                                     state,
                                     id::MINING_ROBOTS_LOADED,
@@ -895,7 +888,6 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
 
     if cancel {
         out.keep = false;
-        out.cancelled = true;
         return Some(out);
     }
     // An unload pass keeps the task with its done items marked; a load

@@ -148,6 +148,17 @@ pub fn mines_laid(fleet: &Fleet, designs: &[ShipDesign], kind: u8) -> i32 {
     i32::try_from(total * 10).unwrap_or(i32::MAX)
 }
 
+/// The mines of one kind a fleet laid in a year.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Laid {
+    /// Standard, heavy or speed bump.
+    pub kind: u8,
+    /// How many.
+    pub mines: i32,
+    /// Whether they went into a field that was there already.
+    pub joined: bool,
+}
+
 /// Lay a fleet's mines, of every kind it can.
 ///
 /// The placement rule is the loop at `10b0:9aa9`. For each kind in turn:
@@ -159,13 +170,13 @@ pub fn mines_laid(fleet: &Fleet, designs: &[ShipDesign], kind: u8) -> i32 {
 ///   mines. Its centre moves toward the fleet, weighted by the two mine counts;
 /// * otherwise a new field starts where the fleet is.
 ///
-/// Returns what was laid, as `(kind, mines)` per kind that laid anything.
+/// Returns what was laid, for each kind that laid anything.
 pub fn lay(
     minefields: &mut Vec<Minefield>,
     fleet: &Fleet,
     designs: &[ShipDesign],
     moved: bool,
-) -> Vec<(u8, i32)> {
+) -> Vec<Laid> {
     let mut laid = Vec::new();
     for kind in 0..MINE_KINDS {
         let kind = u8::try_from(kind).unwrap_or(0);
@@ -179,21 +190,25 @@ pub fn lay(
         if mines == 0 {
             continue;
         }
-        add_mines(minefields, fleet.owner, fleet.position, kind, mines);
-        laid.push((kind, mines));
+        let joined = add_mines(minefields, fleet.owner, fleet.position, kind, mines);
+        laid.push(Laid {
+            kind,
+            mines,
+            joined,
+        });
     }
     laid
 }
 
 /// Put `mines` of one kind at a point, growing the nearest field that holds
-/// them or starting a new one.
+/// them or starting a new one. Returns whether there was one.
 pub fn add_mines(
     minefields: &mut Vec<Minefield>,
     owner: i16,
     position: Point,
     kind: u8,
     mines: i32,
-) {
+) -> bool {
     let target = minefields
         .iter()
         .enumerate()
@@ -243,6 +258,7 @@ pub fn add_mines(
             );
         }
     }
+    target.is_some()
 }
 
 /// One year's flying: where the fleet started, where it ended up, and how far

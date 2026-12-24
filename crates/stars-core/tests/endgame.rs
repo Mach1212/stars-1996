@@ -112,7 +112,8 @@ fn a_win_is_declared_to_everybody() {
 fn winners_together_are_told_of_each_other() {
     let mut state = a_game();
     state.players[2].dead = true;
-    // A fifth of the planets each: both of them hold half.
+    // A fifth of the planets each, which the dead player does not have.
+    state.galaxy_planets = 5;
     state.victory = [0; victory::COUNT];
     state.victory[victory::PLANET_CONTROL] = 0x80;
     state.victory[victory::MUST_MEET] = 1;

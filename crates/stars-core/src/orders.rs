@@ -243,8 +243,8 @@ pub fn apply_cargo_transfer(
         let Some(player) = player else { return };
         let (object, name) = match source {
             End::Fleet(index) => {
-                let number = state.fleets[index].id;
-                (crate::message::fleet_object(number), number as i16)
+                let word = state.fleets[index].word();
+                (crate::message::fleet_object(word), word as i16)
             }
             _ => (record.source as i16, record.source as i16),
         };
@@ -582,70 +582,28 @@ pub fn apply_default_queue(state: &mut GameState, planet: usize) {
     planet.queue = queue;
 }
 
-/// Run the waypoint tasks of every fleet that has arrived somewhere.
-///
-/// Source: `SatisfyOrders` (`10b0:6798`), which the turn pipeline runs after
-/// movement. Five of the ten tasks are performed here; remote mining runs in
-/// its own pass, and the other four are recognised and left alone — see
-/// `docs/formulas/waypoint-tasks.md` for what each of those still needs.
-///
-/// **Colonize.** The fleet puts its whole colonist load on the planet it
-/// orbits. The original's own arm does nothing but validate and cancel,
-/// because the *client* had already performed the transfer and logged it — but
-/// this crate is both client and host, so the transfer is made here. It goes
-/// through the ordinary cargo path so the landing is settled by
-/// [`resolve_colonist_drops`] exactly as a hand-made transfer would be.
-///
-/// **Transport.** Each of the five cargo kinds carries its own instruction
-/// (`ITEMACTION`: `cQuan:12, iAction:4`). `LoadAll`, `UnloadAll`, `LoadExact`,
-/// `UnloadExact` and `FillPercent` are performed. `LoadDunnage`, `WaitPercent`,
-/// `SetAmount` and `SetWaypoint` are **not**: their behaviour depends on parts
-/// of the routine that could not be read confidently, and none of them appears
-/// in this repository's fixtures.
-///
-/// **Merge.** The waypoint must name a *fleet* — the class nibble decides, since
-/// a bare id cannot tell planet 7 from fleet 7 — belonging to the same player,
-/// alive, and not this fleet. Its ships and cargo move into that fleet and this
-/// one ceases to exist, which is `Merge2Fleets(dest, this, 1)` in the original:
-/// the fleet **carrying** the order is the one that disappears.
-///
-/// **Scrap.** Each ship gives back a third of each mineral it cost to build
-/// — re-costed at today's levels for a Bleeding Edge Technology race — and
-/// everything in the hold is added to that. At a planet the planet keeps
-/// **80%** of the total if it has a starbase and **50%** if it does not; in
-/// deep space three quarters of it is left as salvage. Fuel and colonists
-/// aboard are not recovered either way. Transcribed from `CreateSalvage`
-/// (`10f0:7ee8`).
-///
-/// **Route.** A fleet sitting at one of its owner's planets that has a route
-/// destination set is given a waypoint to that planet, which is
-/// `AutoRouteFleet` (`1080:1e52`).
-///
-/// **Transport** is `crate::transport`, and a task is **consumed** once it
-/// runs, which is why every waypoint in a saved game that has already been
-/// reached reads `0`.
+/// Performs the tasks on the waypoints the fleets stand at: a whole year of
+/// [`execute_tasks_pass`], nothing having moved.
 ///
 /// Returns the tasks performed and the colonist landings they caused.
 pub fn execute_arrival_tasks(state: &mut GameState) -> (Vec<(u16, u8)>, Vec<ColonistDrop>) {
-    let mut all_done = Vec::new();
+    let mut report = crate::turn::TurnReport::default();
     let mut all_drops = Vec::new();
     let mut rng = crate::rng::Rng::randomize(state.seed);
     let mut recycled = crate::dismantle::Recycled::new();
-    // A whole year's worth of passes, nothing having moved.
     for fleet in &mut state.fleets {
         fleet.marks.here_all_turn = true;
     }
     for pass in 1..=4 {
-        let (done, drops) = execute_tasks_pass(state, pass, &mut rng, &mut recycled);
-        all_done.extend(done);
+        let drops = execute_tasks_pass(state, pass, &mut rng, &mut recycled, &mut report);
         all_drops.extend(drops);
     }
-    (all_done, all_drops)
+    (report.tasks_done, all_drops)
 }
 
 /// One of `SatisfyOrders`' four passes over every fleet's current
-/// waypoint (`10b0:6798`, `iPass` 1 to 4: two before the fleets move,
-/// two after). Which task acts on which pass:
+/// waypoint (`10b0:6798`; `22:3ec2` in 2.60i, `iPass` 1 to 4: two before the
+/// fleets move, two after). Which task acts on which pass:
 ///
 /// | task | passes |
 /// |---|---|
@@ -653,21 +611,20 @@ pub fn execute_arrival_tasks(state: &mut GameState) -> (Vec<(u16, u8)>, Vec<Colo
 /// | Colonize | the first it is seen on |
 /// | Scrap | 1 only |
 /// | Merge | 2 and 4 |
+/// | Remote Mining, Lay Mines | 3 |
 /// | Route, Give | 4 |
 ///
-/// Remote mining and laying mines have their own places in the year, and
-/// patrol runs at its end. Returns the tasks performed and the colonist
-/// landings they caused, which the caller settles (`DropColonists`) before
-/// the next pass.
+/// Patrol runs at the year's end. Returns the colonist landings the tasks
+/// caused, which the caller settles (`DropColonists`) before the next pass.
 pub fn execute_tasks_pass(
     state: &mut GameState,
     pass: u8,
     rng: &mut crate::rng::Rng,
     recycled: &mut crate::dismantle::Recycled,
-) -> (Vec<(u16, u8)>, Vec<ColonistDrop>) {
+    report: &mut crate::turn::TurnReport,
+) -> Vec<ColonistDrop> {
     use stars_formats::task;
 
-    let mut done = Vec::new();
     let mut drops: Vec<ColonistDrop> = Vec::new();
 
     let mut next = 0;
@@ -678,22 +635,18 @@ pub fn execute_tasks_pass(
         let Some(waypoint) = fleet.waypoints.first() else {
             continue;
         };
-        let job = waypoint.task;
-        if job == task::NONE || fleet.is_empty() {
+        if fleet.is_empty() || fleet.marks.skipped {
             continue;
         }
-        // Three tasks do not need a planet under the fleet, so they are settled
-        // before the orbit check the rest share.
+        let (number, job) = (fleet.id, waypoint.task);
         match job {
             task::MERGE => {
-                if pass & 1 != 0 {
-                    continue;
+                if pass & 1 == 0 {
+                    if merge_into_target(state, index) {
+                        report.tasks_done.push((number, job));
+                    }
+                    cancel_task(state, index);
                 }
-                if merge_into_target(state, index) {
-                    done.push((state.fleets[index].id, job));
-                }
-                state.fleets[index].waypoints[0].task = task::NONE;
-                continue;
             }
             task::SCRAP | task::COLONIZE => {
                 if job == task::SCRAP && pass != 1 {
@@ -702,18 +655,16 @@ pub fn execute_tasks_pass(
                 let (gone, landed) = crate::dismantle::dismantle(state, index, rng, recycled);
                 drops.extend(landed);
                 if gone {
-                    done.push((state.fleets[index].id, job));
-                } else {
-                    state.fleets[index].waypoints[0].task = task::NONE;
+                    report.tasks_done.push((number, job));
                 }
-                continue;
+                cancel_task(state, index);
             }
             task::ROUTE => {
                 // A fleet with nothing beyond this waypoint, at a planet
                 // of its own with a route, is sent on (any pass); one
                 // with nowhere to go is given work on the last pass.
                 if route_fleet(state, index) {
-                    done.push((state.fleets[index].id, job));
+                    report.tasks_done.push((number, job));
                     state.fleets[index].waypoints[0].task = task::NONE;
                     continue;
                 }
@@ -722,27 +673,26 @@ pub fn execute_tasks_pass(
                 }
                 state.fleets[index].waypoints[0].task = task::NONE;
                 if let Some(given) = auto_fleet_order(state, index) {
-                    done.push((state.fleets[index].id, job));
-                    if given == task::MERGE && merge_into_target(state, index) {
-                        state.fleets[index].waypoints[0].task = task::NONE;
+                    report.tasks_done.push((number, job));
+                    if given == task::MERGE {
+                        merge_into_target(state, index);
+                        cancel_task(state, index);
                     }
                 }
-                continue;
             }
             task::TRANSFER => {
                 if pass != 4 {
                     continue;
                 }
-                // Reported under the number it had while it was still theirs:
-                // a fleet that changes hands is renumbered.
-                state.fleets[index].waypoints[0].task = task::NONE;
-                let was = state.fleets[index].id;
                 if let Some(theirs) = give_fleet(state, index) {
-                    done.push((was, job));
+                    // Reported under the number it had while it was still
+                    // the giver's.
+                    report.tasks_done.push((number, job));
                     // It has come in before this one, and moved it up.
                     next += usize::from(theirs <= index);
+                } else {
+                    cancel_task(state, index);
                 }
-                continue;
             }
             task::TRANSPORT => {
                 let Some(outcome) =
@@ -752,71 +702,93 @@ pub fn execute_tasks_pass(
                 };
                 drops.extend(outcome.drops);
                 if outcome.acted {
-                    done.push((state.fleets[index].id, job));
+                    report.tasks_done.push((number, job));
                 }
                 if !outcome.keep {
-                    let fleet = &mut state.fleets[index];
-                    fleet.waypoints[0].task = task::NONE;
-                    // Orders finished, with nowhere further to go, are
-                    // reported (`idmHasCompletedAssignedOrders`) — unless
-                    // the task was refused with a message of its own.
-                    if !outcome.cancelled && fleet.waypoints.len() == 1 {
-                        let id = fleet.id;
-                        state.messages.push(crate::message::Message {
-                            player: usize::try_from(fleet.owner).unwrap_or(0),
-                            id: crate::message::id::ORDERS_COMPLETE,
-                            object: crate::message::fleet_object(id),
-                            params: vec![id as i16],
-                        });
-                    }
+                    cancel_task(state, index);
                 }
-                continue;
             }
-            // Everything else is somebody else's pass: remote mining and
-            // laying mines run later in the year, patrol at the end of it.
-            // None of them is cancelled here, and none of them needs a
-            // planet.
+            task::REMOTE_MINING if pass == 3 => {
+                crate::turn::mine_remotely(state, index, rng, report);
+            }
+            // Space Demolition also lays on the way to where it is to lay.
+            task::LAY_MINES | task::NONE if pass == 3 => {
+                crate::turn::lay_mines(state, index, report);
+            }
             _ => {}
         }
     }
 
-    (done, drops)
+    drops
+}
+
+/// The end of a task, done or not (`CancelOrder` in `SatisfyOrders`,
+/// `22:5f8a` in 2.60i): a fleet with nowhere further to go has completed its
+/// orders, and says so once.
+pub(crate) fn cancel_task(state: &mut GameState, index: usize) {
+    use crate::message::{fleet_object, id, Message};
+    let fleet = &mut state.fleets[index];
+    let word = fleet.word();
+    let was = std::mem::replace(&mut fleet.waypoints[0].task, stars_formats::task::NONE);
+    if fleet.waypoints.len() > 1 || fleet.is_empty() || was == stars_formats::task::NONE {
+        return;
+    }
+    let done = Message {
+        player: usize::try_from(fleet.owner).unwrap_or(0),
+        id: id::ORDERS_COMPLETE,
+        object: fleet_object(word),
+        params: vec![word as i16],
+    };
+    state.messages.retain(|m| *m != done);
+    state.messages.push(done);
 }
 
 /// Move a fleet's ships and cargo into the fleet its waypoint names.
 ///
-/// `Merge2Fleets(dest, this, 1)` in `SatisfyOrders`: the destination must be a
-/// **fleet** the same player owns, and must not be this fleet. The one carrying
-/// the order is the one that goes.
+/// `Merge2Fleets(dest, this, 1)` in `SatisfyOrders` (`22:4f92` in 2.60i): the
+/// destination must be a **fleet** the same player owns, and must not be this
+/// fleet. The one carrying the order is the one that goes.
 ///
 /// Returns whether the merge happened; the source is left with no ships for the
 /// caller to sweep up.
 fn merge_into_target(state: &mut GameState, index: usize) -> bool {
-    use crate::fleet::grobj::FLEET as GROBJ_FLEET;
+    use crate::message::{fleet_object, id, Message};
 
-    let Some(waypoint) = state.fleets[index].waypoints.first() else {
+    let fleet = &state.fleets[index];
+    let word = fleet.word();
+    let player = usize::try_from(fleet.owner).unwrap_or(0);
+    let waypoint = &fleet.waypoints[0];
+    let target = waypoint
+        .target
+        .filter(|_| waypoint.target_class == crate::fleet::grobj::FLEET);
+    let mut fleets = state.fleets.iter();
+    let destination = fleets.position(|f| Some(f.word()) == target && !f.is_empty());
+    let refused = match destination {
+        None => id::MERGE_NOT_A_FLEET,
+        Some(destination) if destination == index => return false,
+        Some(destination) if state.fleets[destination].owner != fleet.owner => id::MERGE_NOT_YOURS,
+        Some(_) => id::MERGED,
+    };
+    let Some(destination) = destination.filter(|_| refused == id::MERGED) else {
+        state.messages.push(Message {
+            player,
+            id: refused,
+            object: fleet_object(word),
+            params: vec![word as i16],
+        });
         return false;
     };
-    if waypoint.target_class != GROBJ_FLEET {
-        return false;
-    }
-    let Some(target) = waypoint.target else {
-        return false;
-    };
-    let owner = state.fleets[index].owner;
-    // The waypoint holds a full object id: the fleet number in the low nine
-    // bits, the owner above it.
-    let wanted = target & 0x1FF;
-    let Some(destination) = state
-        .fleets
-        .iter()
-        .position(|f| f.owner == owner && f.id & 0x1FF == wanted)
-    else {
-        return false;
-    };
-    if destination == index {
-        return false;
-    }
+    let into = state.fleets[destination].word();
+    state.messages.push(Message {
+        player,
+        id: id::MERGED,
+        object: fleet_object(into),
+        params: vec![state.fleet_name_word(index), into as i16],
+    });
+    // It cannot have completed orders any more.
+    state
+        .messages
+        .retain(|m| (m.id, m.object) != (id::ORDERS_COMPLETE, fleet_object(word)));
 
     let taken = state.fleets[index].clone();
     let before_into = state.fleets[destination].stacks.clone();
@@ -885,7 +857,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     use crate::message::{fleet_object, id, Message};
     let fleet = &state.fleets[index];
     let owner = fleet.owner;
-    let fleet_id = fleet.id;
+    let word = fleet.word();
     let Ok(from) = usize::try_from(owner) else {
         return None;
     };
@@ -894,14 +866,14 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
             player,
             id: which,
             object: if player == from {
-                fleet_object(fleet_id)
+                fleet_object(word)
             } else {
                 -1
             },
             params,
         });
     };
-    let fleet_param = i16::try_from(fleet_id).unwrap_or(0);
+    let fleet_param = word as i16;
     let player_word = |p: usize| i16::try_from(p).unwrap_or(0) | 0x30;
 
     // The waypoint names a player, numbered among everyone but the giver.
@@ -994,17 +966,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     }
 
     let id = crate::turn::next_fleet_id(state, recipient);
-    #[allow(clippy::cast_possible_wrap)]
-    let old_word = ((u16::try_from(from).unwrap_or(0) << 9) | (fleet_id & 0x1ff)) as i16;
-    #[allow(clippy::cast_possible_wrap)]
-    let new_word = ((u16::try_from(to).unwrap_or(0) << 9) | (id & 0x1ff)) as i16;
-    tell(state, from, id::GIFT_GIVEN, vec![old_word, player_word(to)]);
-    tell(
-        state,
-        to,
-        id::GIFT_RECEIVED,
-        vec![player_word(from), new_word],
-    );
+    let old_name = state.fleet_name_word(index);
     let mut fleet = state.fleets[index].clone();
     state.fleets[index].stacks.clear();
     fleet.stacks.clear();
@@ -1032,7 +994,21 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
         transport: None,
         task_data: Vec::new(),
     }];
-    Some(state.add_fleet(fleet))
+    let object = fleet_object(fleet.word());
+    let at = state.add_fleet(fleet);
+    let new_name = state.fleet_name_word(at);
+    for (player, id, params) in [
+        (from, id::GIFT_GIVEN, vec![old_name, player_word(to)]),
+        (to, id::GIFT_RECEIVED, vec![player_word(from), new_name]),
+    ] {
+        state.messages.push(Message {
+            player,
+            id,
+            object,
+            params,
+        });
+    }
+    Some(at)
 }
 
 /// Send a fleet on to the route its planet sets.
@@ -1075,13 +1051,13 @@ fn route_fleet(state: &mut GameState, index: usize) -> bool {
     } else {
         crate::message::id::REROUTED
     };
-    let fleet_id = fleet.id;
+    let word = fleet.word();
     if let Ok(player) = usize::try_from(owner) {
         state.messages.push(crate::message::Message {
             player,
             id: which,
-            object: crate::message::fleet_object(fleet_id),
-            params: vec![fleet_id as i16, here, destination],
+            object: crate::message::fleet_object(word),
+            params: vec![word as i16, here, destination],
         });
     }
     true
@@ -1442,7 +1418,7 @@ mod tests {
         assert_eq!(state.designs[1].len(), 1);
         assert_eq!(state.designs[1][0].name, "Scout");
         assert_eq!(given.stacks[0].design, 0);
-        // Both are told, the fleet named by its owner and number.
+        // Both are told, each with the number the fleet has for them.
         let ids: Vec<(usize, u16, Vec<i16>)> = state
             .messages
             .iter()
@@ -1452,7 +1428,7 @@ mod tests {
             ids,
             vec![
                 (0, id::GIFT_GIVEN, vec![3, 1 | 0x30]),
-                (1, id::GIFT_RECEIVED, vec![0x30, 1 << 9]),
+                (1, id::GIFT_RECEIVED, vec![0x30, 0]),
             ]
         );
     }
@@ -1519,6 +1495,7 @@ mod tests {
             vec![
                 (0, id::GIFT_NO_ROOM, vec![3, 1 | 0x30]),
                 (1, id::GIFT_NO_ROOM_THEIRS, vec![0x30]),
+                (0, id::ORDERS_COMPLETE, vec![3]),
             ]
         );
 
@@ -1544,7 +1521,7 @@ mod tests {
             assert!(done.is_empty(), "snubbed");
             assert_eq!(state.fleets[0].owner, 0);
             assert_eq!(
-                state.messages.last().map(|m| (m.id, m.params.clone())),
+                state.messages.first().map(|m| (m.id, m.params.clone())),
                 Some((id::GIFT_SNUBBED, vec![1 | 0x30]))
             );
         }
@@ -1561,18 +1538,22 @@ mod tests {
         let (done, _) = execute_arrival_tasks(&mut state);
         assert!(done.is_empty());
         assert_eq!(
-            state.messages.last().map(|m| (m.id, m.params.clone())),
+            state.messages.first().map(|m| (m.id, m.params.clone())),
             Some((id::GIFT_PLAYER_DEAD, vec![3]))
         );
     }
 
-    /// A task that has nothing to do with a planet is not cancelled for want of
-    /// one: laying mines and patrolling both happen in deep space.
+    /// Patrolling has nothing to do with a planet and goes on without one, but
+    /// a fleet without the parts to lay mines or to mine is relieved of it.
     #[test]
     fn a_deep_space_task_survives_the_arrival_pass() {
         use stars_formats::task;
 
-        for job in [task::LAY_MINES, task::PATROL, task::REMOTE_MINING] {
+        for (job, left) in [
+            (task::LAY_MINES, task::NONE),
+            (task::PATROL, task::PATROL),
+            (task::REMOTE_MINING, task::NONE),
+        ] {
             let mut state = game();
             state.planets = vec![Planet::unowned(1)];
             let mut mine = fleet(0, 3, Cargo::default());
@@ -1581,11 +1562,8 @@ mod tests {
             state.fleets = vec![mine];
 
             let (done, _) = execute_arrival_tasks(&mut state);
-            assert!(done.is_empty(), "task {job} is settled elsewhere");
-            assert_eq!(
-                state.fleets[0].waypoints[0].task, job,
-                "task {job} is still there"
-            );
+            assert!(done.is_empty(), "task {job} does nothing here");
+            assert_eq!(state.fleets[0].waypoints[0].task, left, "task {job}");
         }
     }
 

@@ -22,7 +22,7 @@
 
 use crate::hab::pct_planet_desirability;
 use crate::planet::Planet;
-use crate::race::{lrt, Prt, Race, RaceStat};
+use crate::race::{lrt, Prt, Race, RaceStat, STAT_MAX};
 
 /// Points charged for each primary racial trait, indexed by [`Prt`]
 /// (`rgRacePrimaryTrait`, `1078:b58c`).
@@ -408,9 +408,49 @@ pub fn advantage_points(race: &Race) -> i16 {
     }
 }
 
+/// Cuts a race that costs more than its budget down until it does not, and says
+/// whether it had to: the growth rate goes first, then the research settings,
+/// each to expensive, and then its people make fewer resources
+/// (`FGenerateTurn`, `22:0773` in 2.60i).
+pub(crate) fn cut_to_budget(race: &mut Race) -> bool {
+    if advantage_points(race) >= 0 {
+        return false;
+    }
+    let affordable = |race: &Race| advantage_points(race) >= 0;
+    while race.pct_ideal_growth > 1 && !affordable(race) {
+        race.pct_ideal_growth -= 1;
+    }
+    for field in 0..crate::components::TECH_FIELDS {
+        if affordable(race) {
+            break;
+        }
+        race.attrs[TECH_BONUS_FIRST + field] = 0;
+    }
+    let people = RaceStat::ResGen as usize;
+    while race.attrs[people] < STAT_MAX[people] && !affordable(race) {
+        race.attrs[people] += 1;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A race with more than it can pay for loses growth until it can.
+    #[test]
+    fn a_race_beyond_its_budget_is_cut_down() {
+        let mut race = Race::humanoid();
+        assert!(!cut_to_budget(&mut race));
+        assert_eq!(race, Race::humanoid());
+        race.pct_ideal_growth = 20;
+        assert!(advantage_points(&race) < 0);
+        assert!(cut_to_budget(&mut race));
+        assert!(advantage_points(&race) >= 0);
+        assert!((15..20).contains(&race.pct_ideal_growth));
+        race.pct_ideal_growth += 1;
+        assert!(advantage_points(&race) < 0, "no further than it has to");
+    }
 
     /// The stock Humanoid, whose leftover balance the turn-0 fixture pins at 25.
     #[test]

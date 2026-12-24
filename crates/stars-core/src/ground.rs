@@ -254,7 +254,7 @@ pub fn resolve_landings(ground: Ground, landings: &[Landing]) -> Resolution {
                     );
                 } else {
                     #[allow(clippy::cast_possible_truncation)]
-                    let pct = (10000.0 * (troops_survive - 1.0)) as i16;
+                    let pct = (10000.0 * (1.0 - troops_survive)) as i16;
                     tell(
                         attacker,
                         id::LANDING_SHOT_DOWN,
@@ -894,7 +894,7 @@ mod tests {
         // And a repelled landing says how much the defences shot down.
         let out = resolve_landings(ground, &[landing(2, 100, Prt::Joat)]);
         assert_eq!(out.messages[0].id, crate::message::id::LANDING_SHOT_DOWN);
-        assert_eq!(out.messages[0].params, vec![100, 0, 7, -3000, 0x30]);
+        assert_eq!(out.messages[0].params, vec![100, 0, 7, 3000, 0x30]);
     }
 
     /// The two races that filter their inherited queue, and what they drop.
