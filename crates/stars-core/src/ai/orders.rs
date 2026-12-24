@@ -380,6 +380,7 @@ impl PlayerFiles<'_> {
         let (mut state, sightings) = self.load(player)?;
         let mut log = OrderLog::new(0, [0; 11]);
         let mut vacated = Vec::new();
+        let mut planet_work = Vec::new();
         if let Control::Computer {
             personality: Some(kind),
             ..
@@ -515,6 +516,7 @@ impl PlayerFiles<'_> {
                     }
                 }
                 vacated = report.vacated;
+                planet_work = report.planet_work;
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
                 }
@@ -1009,6 +1011,7 @@ impl PlayerFiles<'_> {
             info.players.unsigned_abs() as usize,
             info.planets.unsigned_abs() as usize,
             run.fleet_heaps,
+            &planet_work,
         );
         let bytes = self.remember(
             &state.players[player],
@@ -1045,6 +1048,7 @@ impl PlayerFiles<'_> {
         seats: usize,
         planets: usize,
         fleet_heaps: usize,
+        planet_work: &[[u8; 16]],
     ) -> usize {
         fn block(heap: &mut Vec<u8>, end: &mut usize, size: usize) -> usize {
             let start = *end + 2;
@@ -1100,7 +1104,16 @@ impl PlayerFiles<'_> {
                 }
             }
         }
-        block(heap, &mut end, 16 * planets);
+        let marks = block(heap, &mut end, 16 * planets);
+        heap[marks..end].fill(0);
+        for (out, row) in heap[marks..end]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(planet_work)
+        {
+            *out = *row;
+        }
         block(heap, &mut end, 4 * planets);
         memory.unwrap_or_else(|| block(heap, &mut end, 8192))
     }
