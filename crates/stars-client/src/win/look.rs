@@ -8,6 +8,8 @@ pub const HILITE: Color = Color::WHITE;
 pub const TEXT: Color = Color::BLACK;
 /// The bar and frame of the window that has the keyboard, and what is selected in a list.
 pub const ACTIVE: Color = Color(166, 202, 240);
+/// The dots around what is selected in the list that has the keyboard.
+pub const CREAM: Color = Color(255, 251, 240);
 
 /// How wide a scroll bar is, and the button of a list that drops down.
 pub const BAR: i32 = 17;
@@ -58,12 +60,35 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
 
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
-    push_button_in(canvas, area, label, state, Font::Dialog);
+    draw_push_button(canvas, area, label, Font::Dialog, state, FACE);
 }
 
-/// A push button with its label in a font of the caller's choosing.
-pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, state: State, font: Font) {
+/// A push button with its label in another font, as a message box has the system's.
+pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, font: Font, state: State) {
+    draw_push_button(canvas, area, label, font, state, FACE);
+}
+
+/// A push button of a dialog that gives its controls `paper` to stand on: [`FACE`], or
+/// [`HILITE`] when it leaves that to Windows. The corners of the button have that color, and the
+/// dots around its label go by it.
+pub fn push_button_on(canvas: &mut Canvas, area: Rect, label: &str, state: State, paper: Color) {
+    draw_push_button(canvas, area, label, Font::Dialog, state, paper);
+}
+
+fn draw_push_button(
+    canvas: &mut Canvas,
+    area: Rect,
+    label: &str,
+    font: Font,
+    state: State,
+    paper: Color,
+) {
     let thick = if state.default { 2 } else { 1 };
+    let (right, bottom) = (area.right - 1, area.bottom - 1);
+    for x in [area.left, right] {
+        canvas.fill(Rect::at(x, area.top, 1, 1), paper);
+        canvas.fill(Rect::at(x, bottom, 1, 1), paper);
+    }
     outline(canvas, area, thick);
     let inner = area.grow(-thick, -thick);
     if state.down {
@@ -80,14 +105,45 @@ pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, state: State
         raise(canvas, inner, 2, 2);
     }
     let plain = without_mark(label);
-    let width = font.width(&plain);
+    // Windows makes the bold font of dialogs itself, which makes a text a pixel wider than its
+    // letters say, and it takes two pixels more for a label than that.
+    let width = font.width(&plain) + i32::from(font == Font::Dialog);
     let shift = i32::from(state.down);
-    let x = area.left + (area.width() - width) / 2 + shift;
+    let x = area.left + (area.width() - width - 2) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
-    let color = if state.disabled { SHADOW } else { TEXT };
-    marked_text(canvas, Point::new(x, y), label, font, color);
+    let at = Point::new(x, y);
+    if state.disabled {
+        let grayed = canvas.grayed(at, TEXT);
+        marked_text(canvas, at, label, font, grayed);
+    } else {
+        marked_text(canvas, at, label, font, TEXT);
+    }
     if state.focused {
-        canvas.focus_frame(Rect::at(x - 2, y - 1, width + 4, font.height() + 2));
+        // The dots end where the face of the button does.
+        let bottom = (y + font.height() + 2).min(area.bottom - 4);
+        let around = Rect::new(x - 2, y - 1, x + width + 2, bottom);
+        let corner = Point::new(area.left, area.top);
+        let (on_face, on_light) = if paper == FACE {
+            (TEXT, SHADOW)
+        } else {
+            (SHADOW, TEXT)
+        };
+        canvas.dotted_frame(around, corner, on_face);
+        if !state.down {
+            // Those of a wide or high label lie on the light edges.
+            let above = Rect::new(inner.left, inner.top, inner.right, inner.top + 2);
+            let beside = Rect::new(inner.left, inner.top, inner.left + 2, inner.bottom);
+            for light in [above, beside] {
+                canvas.clipped(light, |canvas| {
+                    canvas.dotted_frame(around, corner, on_light);
+                });
+            }
+        }
+        // Where the dots lie on the letters, those have the color of the paper.
+        let on_letters = canvas.grayed(Point::new(corner.x + 1, corner.y), paper);
+        canvas.on_edge(around, |canvas| {
+            marked_text(canvas, at, label, font, on_letters);
+        });
     }
 }
 
@@ -111,11 +167,11 @@ pub fn game_button_blank(canvas: &mut Canvas, area: Rect, down: bool) {
     if down {
         canvas.fill(inner, FACE);
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.right - 1, inner.top + 1),
+            Rect::new(inner.left, inner.top, inner.right, inner.top + 1),
             SHADOW,
         );
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom - 1),
+            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom),
             SHADOW,
         );
     } else {
@@ -128,6 +184,12 @@ pub fn game_arrow(canvas: &mut Canvas, area: Rect, arrow: Arrow, state: State) {
     // How high the arrow is in each of its seven columns, from its shaft to its point.
     const COLUMNS: [i32; 7] = [3, 3, 3, 7, 5, 3, 1];
     game_button_blank(canvas, area, state.down);
+    if state.down {
+        // The shadow of a button the game draws itself ends a pixel before the far edges.
+        let inner = area.grow(-1, -1);
+        canvas.fill(Rect::at(inner.right - 1, inner.top, 1, 1), FACE);
+        canvas.fill(Rect::at(inner.left, inner.bottom - 1, 1, 1), FACE);
+    }
     let shift = i32::from(state.down);
     let corner = Point::new(
         area.left + (area.width() - 6) / 2 + shift,
@@ -243,6 +305,56 @@ fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: C
     }
     if arrow == Arrow::Drop {
         canvas.fill(Rect::at(x + 1, y + 9, 7, 1), color);
+    }
+}
+
+/// A button of the game's own with a plain triangle on it, like the pair under the designer's
+/// picture. The triangle is 8 by 4 on an eleventh of the button's face, as the game scales it.
+pub fn triangle_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool) {
+    game_button_blank(canvas, area, down);
+    let face = area.width() - 5;
+    let scale = |v: i32| v * face / 11;
+    // The point, one corner of the base, and that corner mirrored.
+    let mut points = [(scale(4), 0), (0, scale(4)), (0, scale(4))];
+    points[2].0 = points[0].0 * 2 - points[1].0;
+    let (wide, high) = (scale(8), scale(4));
+    let shift = i32::from(down);
+    let mut offset = (
+        (area.width() - wide) / 2 + shift,
+        (area.height() - high) / 2 + shift,
+    );
+    let sideways = matches!(arrow, Arrow::Left | Arrow::Right);
+    if sideways {
+        offset = (offset.1, offset.0);
+    }
+    for (x, y) in &mut points {
+        if matches!(arrow, Arrow::Down | Arrow::Drop) {
+            *y = high - *y;
+        }
+        if sideways {
+            (*x, *y) = (*y, wide - *x);
+            if arrow == Arrow::Right {
+                *x = high - *x;
+            }
+        }
+        *x += area.left + offset.0;
+        *y += area.top + offset.1;
+    }
+    let [_, base, mirror] = points;
+    if sideways {
+        let step = if arrow == Arrow::Left { -1 } else { 1 };
+        let (mut x, mut y, mut length) = (base.0, mirror.1, base.1 - mirror.1 + 1);
+        while length > 0 {
+            canvas.fill(Rect::at(x, y, 1, length), TEXT);
+            (x, y, length) = (x + step, y + 1, length - 2);
+        }
+    } else {
+        let step = if arrow == Arrow::Up { -1 } else { 1 };
+        let (mut x, mut y, mut length) = (base.0, base.1, mirror.0 - base.0 + 1);
+        while length > 0 {
+            canvas.fill(Rect::at(x, y, length, 1), TEXT);
+            (x, y, length) = (x + 1, y + step, length - 2);
+        }
     }
 }
 
@@ -528,7 +640,9 @@ pub fn marked_text(
         let width = canvas.text(x, at.y, letter.encode_utf8(&mut [0; 4]), font, color);
         if marked {
             let y = at.y + font.baseline() + 1;
-            canvas.fill(Rect::at(x, y, width, 1), color);
+            // Windows makes the bold font of dialogs itself, a pixel wider than its letters say.
+            let wider = i32::from(font == Font::Dialog);
+            canvas.fill(Rect::at(x, y, width + wider, 1), color);
         }
         x += width;
     }

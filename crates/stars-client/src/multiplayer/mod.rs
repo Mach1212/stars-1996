@@ -165,6 +165,23 @@ impl MultiplayerWindow {
         }
         self.line = world.online.line;
         self.show_buttons(lobby);
+        if let (Line::SignedOut, Some(link)) = (self.line, &world.online.link) {
+            let status = match link {
+                Link::Join(_) => "Sign in to join the game you were invited to.",
+                Link::Play(_) => "Sign in to play your turn.",
+            };
+            self.form.set_text(STATUS, status);
+        }
+    }
+
+    /// Lists other games, with one of them or the first selected.
+    fn turn_to(&mut self, shelf: Shelf, game: Option<String>, world: &World) {
+        for (id, other, _) in SHELVES {
+            self.form.check(id, other == shelf);
+        }
+        self.games.clear();
+        (self.shelf, self.game) = (shelf, game);
+        self.refresh(world);
     }
 
     fn show_buttons(&mut self, lobby: &Lobby) {
@@ -398,6 +415,9 @@ impl Window for MultiplayerWindow {
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         if input.event == Event::Tick {
+            if let Some(game) = world.online.left_room.take() {
+                self.turn_to(Shelf::Mine, Some(game), world);
+            }
             self.refresh(world);
             match self.waiting.check(world) {
                 Some(Ok(Told::Turn(turn))) => {
@@ -466,11 +486,7 @@ impl Window for MultiplayerWindow {
             (CANCEL, _) => Answer::Close(Reply::Ok),
             (id, _) => {
                 if let Some((_, shelf, _)) = SHELVES.iter().find(|(shelf, ..)| *shelf == id) {
-                    for (other, ..) in SHELVES {
-                        self.form.check(other, other == id);
-                    }
-                    (self.shelf, self.game) = (*shelf, None);
-                    self.refresh(world);
+                    self.turn_to(*shelf, None, world);
                 }
                 Answer::Nothing
             }

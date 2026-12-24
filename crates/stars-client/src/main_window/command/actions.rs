@@ -7,7 +7,9 @@ use stars_core::production::mass_driver;
 use stars_core::Planet;
 use stars_formats::{task as tasks, TransportTask, XferAction};
 
-use super::controls::{list_bar, list_item_at, ListLook, Style};
+use super::controls::{
+    drop_rows, key_choice, list_bar, list_item_at, moved_by, Chose, Item, ListLook, Style,
+};
 use super::orbit::Other;
 use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
 use super::{
@@ -16,11 +18,12 @@ use super::{
     Asked, CommandPane, Held,
 };
 use crate::dialogs::rename::RenameDialog;
+use crate::dialogs::split::split_all;
 use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
-use crate::input::{Input, Key, Mods};
-use crate::view::{Command, Object, View};
+use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
@@ -35,6 +38,16 @@ const MOST_PERCENT: i32 = 100;
 /// The first mass driver among the parts of starbases is two below the warp it throws at.
 const DRIVER_BELOW_WARP: usize = 2;
 const FIRST_DEFENSE: usize = 9;
+/// The settings the planet and fleet reports keep their order in, and the bit for rising order.
+const PLANET_SORT: u16 = 0x0b6;
+const FLEET_SORT: u16 = 0x0b8;
+const RISING: i32 = 0x100;
+
+/// Scrolls a list as little as brings one of its rows into sight.
+fn show_row(scroll: &mut Scroll, row: usize) {
+    let row = i32::try_from(row).unwrap_or(0);
+    scroll.go(scroll.at.clamp(row - scroll.shown + 1, row));
+}
 
 /// The steps of a bar, how far it can be set, and what it is at.
 pub struct Range {
@@ -136,17 +149,30 @@ fn merge_target(game: &Game, fleet: &Fleet, waypoint: &Waypoint) -> Option<u16> 
     best.map(Fleet::word)
 }
 
-/// The player's planets and fleets in the order Prev and Next go through them: by name.
-fn planets_in_order(game: &Game) -> Vec<i16> {
-    let mut planets: Vec<i16> = game.own_planets().map(|planet| planet.id).collect();
-    planets.sort_by_key(|id| game.planet_name(*id).to_string());
-    planets
+/// Puts names in the order of a report, which Prev and Next go through: by name, falling unless
+/// the report's setting has the bit for rising order. The setting is named by a text of the
+/// original, and what else a report can be sorted by is the report's to know.
+fn in_report_order<T>(world: &World, setting: u16, mut named: Vec<(String, T)>) -> Vec<T> {
+    let sort: i32 = world.settings.get(world.text(setting)).unwrap_or(0);
+    named.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    if sort & RISING == 0 {
+        named.reverse();
+    }
+    named.into_iter().map(|(_, item)| item).collect()
+}
+
+fn planets_in_order(world: &World, game: &Game) -> Vec<i16> {
+    let known = game.own_planets().filter(|planet| planet.detail.is_full());
+    let named = known.map(|planet| (game.planet_name(planet.id).to_string(), planet.id));
+    in_report_order(world, PLANET_SORT, named.collect())
 }
 
 fn fleets_in_order(world: &World, game: &Game) -> Vec<u16> {
-    let mut fleets: Vec<u16> = game.own_fleets().map(Fleet::word).collect();
-    fleets.sort_by_key(|word| game.fleet_name(*word, &world.art));
-    fleets
+    let named = game.own_fleets().map(|fleet| {
+        let word = fleet.word();
+        (game.fleet_name(word, &world.art), word)
+    });
+    in_report_order(world, FLEET_SORT, named.collect())
 }
 
 fn neighbor<T: Copy + PartialEq>(all: &[T], of: T, step: i32) -> Option<T> {
@@ -219,7 +245,9 @@ impl CommandPane {
             Command::Planet(id) if starbases => {
                 starbase_neighbor(game, id, step > 0).map(Command::Planet)
             }
-            Command::Planet(id) => neighbor(&planets_in_order(game), id, step).map(Command::Planet),
+            Command::Planet(id) => {
+                neighbor(&planets_in_order(world, game), id, step).map(Command::Planet)
+            }
             Command::Fleet(word) => {
                 neighbor(&fleets_in_order(world, game), word, step).map(Command::Fleet)
             }
@@ -243,11 +271,8 @@ impl CommandPane {
             .own_fleets()
             .next()
             .map(|fleet| Command::Fleet(fleet.word()));
-        let first = [planet, fleet]
-            .into_iter()
-            .flatten()
-            .find(|first| *first != now);
-        if let Some(first) = first.filter(|_| planet != Some(now) || fleet.is_some()) {
+        let mut both = [planet, fleet].into_iter().flatten();
+        if let Some(first) = both.find(|first| *first != now) {
             self.command(world, first, false);
         }
     }
@@ -358,6 +383,7 @@ impl CommandPane {
         let look = |style, always_bar| ListLook {
             style,
             selected: None,
+            focused: false,
             always_bar,
         };
         match list {
@@ -518,6 +544,7 @@ impl CommandPane {
             }
             (Button::Merge, Command::Fleet(word)) => {
                 if let Some(Other::Fleet(other)) = other {
+                    self.asked = Some(Asked::Ships);
                     return open_ship_transfer(world, word, other);
                 }
             }
@@ -538,11 +565,18 @@ impl CommandPane {
                 }
             }
             (Button::Transfer, _) => return self.open_hold(false, world),
-            (Button::Split, Command::Fleet(word)) => return open_split(world, word),
-            (Button::SplitAll, Command::Fleet(word)) => {
-                orders::split_all(&mut session.game, word);
+            (Button::Split, Command::Fleet(word)) => {
+                self.asked = Some(Asked::Ships);
+                return open_split(world, word);
             }
-            (Button::MergeAll, Command::Fleet(word)) => return open_merge(world, word),
+            (Button::SplitAll, Command::Fleet(word)) => {
+                split_all(world, word);
+                self.state.other = 0;
+            }
+            (Button::MergeAll, Command::Fleet(word)) => {
+                self.asked = Some(Asked::Ships);
+                return open_merge(world, word);
+            }
             _ => {}
         }
         Answer::Nothing
@@ -576,8 +610,6 @@ impl CommandPane {
         });
     }
 
-    /// Takes the chosen waypoint out of the fleet's orders, and the one after it if the fleet
-    /// would fly to the same place twice in a row.
     fn delete_waypoint(world: &mut World) {
         let Some(session) = &mut world.session else {
             return;
@@ -586,32 +618,45 @@ impl CommandPane {
         let (Command::Fleet(word), chosen) = (view.command, view.waypoint) else {
             return;
         };
-        if chosen == 0 || !orders::delete_waypoint(game, word, chosen) {
-            return;
-        }
-        view.waypoint = chosen - 1;
-        let twice = game.fleet(word).is_some_and(|fleet| {
-            let stops = fleet
-                .waypoints
-                .get(chosen - 1)
-                .zip(fleet.waypoints.get(chosen));
-            stops.is_some_and(|(before, after)| before.position == after.position)
-        });
-        if twice {
-            orders::delete_waypoint(game, word, chosen);
+        if chosen > 0 && orders::delete_waypoint(game, word, chosen) {
+            view.waypoint = chosen - 1;
         }
     }
 
     pub(super) fn key(&mut self, key: Key, mods: Mods, world: &mut World) -> Answer {
-        if let Some(focus) = self.focus {
-            return self.focused_key(focus, key, world);
-        }
-        if mods.ctrl || mods.alt {
+        // The window takes these keys before a control sees them, except from the controls
+        // that it leaves all keys to. The waypoint list keeps the keys that move its choice.
+        let early = matches!(
+            key,
+            Key::Backspace
+                | Key::Delete
+                | Key::Up
+                | Key::Down
+                | Key::Home
+                | Key::End
+                | Key::Char('0'..='9' | ',' | '.' | '<' | '>' | '[' | ']')
+        );
+        let moves = matches!(key, Key::Up | Key::Down | Key::Home | Key::End);
+        let for_window = match self.focus {
+            None => true,
+            Some(Focus::Drop(Drop::Plan)) => early,
+            Some(Focus::List(List::Waypoints)) => early && !moves,
+            Some(_) => false,
+        };
+        if mods.alt {
             return Answer::Nothing;
+        }
+        match self.focus {
+            Some(focus) if !for_window => return self.control_key(focus, key, mods, world),
+            _ => {}
         }
         let command = world.session.as_ref().map(|session| session.view.command);
         match (key, command) {
             (Key::Delete | Key::Backspace, Some(Command::Fleet(_))) => Self::delete_waypoint(world),
+            (Key::Char(',' | '<'), _) => Self::nudge_warp(world, -1),
+            (Key::Char('.' | '>'), _) => Self::nudge_warp(world, 1),
+            // Letters reach the window only while it has the keyboard itself.
+            _ if self.focus.is_some() || mods.ctrl => {}
             (Key::Char('f'), _) => self.first(world),
             (Key::Char('q'), Some(Command::Planet(id))) => return open_production(world, id),
             (Key::Char('n'), _) => self.step(world, 1, mods.shift),
@@ -619,56 +664,73 @@ impl CommandPane {
             (Key::Char('r'), Some(Command::Fleet(_))) => {
                 return self.button(Button::Rename, false, world);
             }
-            (Key::Char(','), _) => Self::nudge_warp(world, -1),
-            (Key::Char('.'), _) => Self::nudge_warp(world, 1),
             _ => {}
         }
         Answer::Nothing
     }
 
-    fn focused_key(&mut self, focus: Focus, key: Key, world: &mut World) -> Answer {
-        let step: i32 = match key {
-            Key::Up | Key::Left => -1,
-            Key::Down | Key::Right => 1,
-            Key::Backspace if focus == Focus::Quantity => {
-                self.state.quantity.write(crate::input::Event::Key(key));
-                return self.set_quantity(world);
-            }
-            _ => return Answer::Nothing,
-        };
-        let moved = |at: usize, count: usize| {
-            let next = i32::try_from(at).unwrap_or(0) + step;
-            usize::try_from(next).ok().filter(|next| *next < count)
-        };
+    /// A key for the control that has the keyboard.
+    fn control_key(&mut self, focus: Focus, key: Key, mods: Mods, world: &mut World) -> Answer {
+        let small = world
+            .session
+            .as_ref()
+            .is_some_and(|session| session.view.layout == Layout::Small);
         match focus {
+            Focus::Quantity => {
+                if self.state.quantity.key(key, mods.shift) {
+                    return self.set_quantity(world);
+                }
+            }
             Focus::Drop(drop) => {
+                let Some(area) = self.drop_area(drop, world) else {
+                    return Answer::Nothing;
+                };
                 let items = self.ctx(world).and_then(|ctx| self.drop_items(&ctx, drop));
-                let next = items.and_then(|(items, chosen, ..)| moved(chosen?, items.len()));
-                if let Some(next) = next {
+                let Some((items, chosen, style, full)) = items else {
+                    return Answer::Nothing;
+                };
+                let page = drop_rows(area, full, style);
+                let next = key_choice(key, &items, chosen, page);
+                if let Some(next) = next.filter(|next| Some(*next) != chosen) {
                     return self.choose(drop, next, world);
                 }
             }
             Focus::List(List::Waypoints) => {
-                if let Some(session) = &mut world.session {
-                    let count = self.state.waypoints.total.max(0).unsigned_abs() as usize;
-                    let next = moved(session.view.waypoint, count);
-                    session.view.waypoint = next.unwrap_or(session.view.waypoint);
+                let Some(ctx) = self.ctx(world) else {
+                    return Answer::Nothing;
+                };
+                let names = ctx.fleet().map_or_else(Vec::new, |fleet| {
+                    let names = fleet.waypoints.iter();
+                    names.map(|w| Item::new(waypoints::name(&ctx, w))).collect()
+                });
+                let page = waypoints::rows(small);
+                let next = key_choice(key, &names, Some(ctx.view.waypoint), page);
+                if let (Some(next), Some(session)) = (next, &mut world.session) {
+                    session.view.waypoint = next;
                 }
             }
             Focus::List(List::Queue) => {
-                let count = self.state.queue.1.total.max(0).unsigned_abs() as usize;
-                self.state.queue.0 = moved(self.state.queue.0, count).unwrap_or(self.state.queue.0);
+                let (chosen, scroll) = &mut self.state.queue;
+                let count = usize::try_from(scroll.total).unwrap_or(0);
+                if let Some(next) = moved_by(key, Some(*chosen), count, scroll.shown) {
+                    *chosen = next;
+                    show_row(scroll, next);
+                }
             }
-            Focus::List(List::Ships) | Focus::Quantity => {}
+            Focus::List(List::Ships) => {
+                let (chosen, scroll) = &mut self.state.ships;
+                let count = usize::try_from(scroll.total).unwrap_or(0);
+                if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
+                    *chosen = Some(next);
+                    show_row(scroll, next);
+                }
+            }
         }
         Answer::Nothing
     }
 
     pub(super) fn write(&mut self, letter: char, world: &mut World) -> Answer {
-        if self.focus != Some(Focus::Quantity) {
-            return Answer::Nothing;
-        }
-        if self.state.quantity.write(crate::input::Event::Text(letter)) {
+        if self.focus == Some(Focus::Quantity) && self.state.quantity.write(letter) {
             return self.set_quantity(world);
         }
         Answer::Nothing
@@ -704,6 +766,58 @@ impl CommandPane {
         }
         self.state.quantity.set(amount);
         MessageBox::answer(world.text(AMOUNT_LIMITS), Buttons::Ok)
+    }
+
+    /// What follows from what an open list told as it closed.
+    fn list_told(&mut self, drop: Drop, chose: Chose, world: &mut World) -> Answer {
+        self.focus = Some(Focus::Drop(drop));
+        let (item, again) = match chose {
+            Chose::Item(item) => (item, None),
+            // The list of what a task needs is filled anew, which brings the choice to its top.
+            Chose::Kept(item, _) if drop == Drop::Second => (item, i32::try_from(item).ok()),
+            Chose::Kept(item, top) => (item, Some(top)),
+            Chose::Beside(screen, button) => return self.press_beside(drop, screen, button, world),
+        };
+        let answer = self.choose(drop, item, world);
+        // A key chose: the list stays open, unless the choice opened something itself.
+        let field = again.and_then(|_| self.drop_area(drop, world));
+        match (answer, field) {
+            (Answer::Nothing, Some(field)) => {
+                self.focus = None;
+                self.open_drop(drop, field, again, world)
+            }
+            (answer, _) => answer,
+        }
+    }
+
+    /// A press beside an open list closes it and goes on to what it hits in the pane. A press
+    /// on the list's own field does no more than close it.
+    fn press_beside(
+        &mut self,
+        drop: Drop,
+        screen: Point,
+        button: MouseButton,
+        world: &mut World,
+    ) -> Answer {
+        let at = Point::new(screen.x - self.corner.x, screen.y - self.corner.y);
+        let inside = Rect::at(0, 0, self.size.width, self.size.height).contains(at);
+        let own = self
+            .drop_area(drop, world)
+            .is_some_and(|field| field.contains(at));
+        if own || !inside {
+            return Answer::Nothing;
+        }
+        let input = Input {
+            event: Event::Press(button),
+            at,
+            screen,
+            mods: Mods::default(),
+            now: world.now,
+        };
+        match button {
+            MouseButton::Left => self.press(&input, world),
+            MouseButton::Right => self.menu(&input, world),
+        }
     }
 
     /// What choosing an item of a list that drops down does.
@@ -743,7 +857,7 @@ impl CommandPane {
                 }
                 if let Some(changed) = changed {
                     orders::change_waypoint(game, word, chosen, |waypoint| *waypoint = changed);
-                    self.shown = None;
+                    self.waypoint = None;
                 }
             }
             Drop::Second => {
@@ -813,9 +927,10 @@ impl CommandPane {
         };
         let (game, view) = (&mut session.game, &session.view);
         match (asked, reply, view.command) {
-            (Some(Asked::Drop(drop)), Reply::Number(_), _) => {
-                return number.map_or(Answer::Nothing, |item| self.choose(drop, item, world));
+            (Some(Asked::Drop(drop)), Reply::Number(number), _) => {
+                return self.list_told(drop, Chose::of(number), world);
             }
+            (Some(Asked::Drop(drop)), _, _) => self.focus = Some(Focus::Drop(drop)),
             (Some(Asked::Target(targets)), Reply::Number(_), Command::Fleet(word)) => {
                 if let Some(target) = number.and_then(|at| targets.get(at)) {
                     orders::change_waypoint(game, word, view.waypoint, |waypoint| {
@@ -839,7 +954,7 @@ impl CommandPane {
                             menus::apply(&mut orders, *zip, &kept);
                             set_transport(waypoint, &orders);
                         });
-                        self.shown = None;
+                        self.waypoint = None;
                     }
                     None => {}
                 }
@@ -847,6 +962,7 @@ impl CommandPane {
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
             }
+            (Some(Asked::Ships), Reply::Ok, _) => self.state.other = 0,
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>
             {

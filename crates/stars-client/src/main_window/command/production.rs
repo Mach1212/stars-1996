@@ -8,7 +8,7 @@ use super::controls::{list_rows, Item, ListLook, Style, BOLD, BUTTON, ITEM, LINE
 use super::picture::BUTTON_TEXTS;
 use super::status::NONE;
 use super::tile;
-use super::ui::{Button, Ctx, List, Ui};
+use super::ui::{Button, Ctx, Focus, List, Ui};
 use crate::game::Game;
 use crate::gfx::{Color, Rect};
 use crate::view::Aim;
@@ -104,6 +104,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
     let look = ListLook {
         style: Style::Plain,
         selected: Some(*selected),
+        focused: ui.focus == Some(Focus::List(List::Queue)),
         always_bar: false,
     };
     ui.list(list, List::Queue, &lines(ctx, planet), scroll, look);

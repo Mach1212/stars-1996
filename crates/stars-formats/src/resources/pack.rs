@@ -64,7 +64,7 @@ fn host_entries(exe: &[u8]) -> Option<Vec<(u16, Name, Vec<u8>)>> {
 }
 
 /// The original's pictures, windows and texts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pack {
     resources: Vec<(u16, Name, Vec<u8>)>,
     strings: Vec<String>,

@@ -59,10 +59,8 @@ impl Button {
 /// What the title screen is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
-    NewGame,
     File,
     Password(String),
-    Multiplayer,
 }
 
 pub struct TitleScreen {
@@ -117,10 +115,7 @@ impl TitleScreen {
 
     fn press(&mut self, button: Button, world: &mut World) -> Answer {
         match button {
-            Button::New => {
-                self.asked = Some(Asked::NewGame);
-                Answer::Open(Box::new(NewGameDialog::new(world)))
-            }
+            Button::New => Answer::Open(Box::new(NewGameDialog::new(world))),
             Button::Open => {
                 self.asked = Some(Asked::File);
                 FileDialog::open(world, &GAME_FILTERS, Point::default())
@@ -129,10 +124,7 @@ impl TitleScreen {
                 Some(name) => self.open(&name, false, world),
                 None => Answer::Nothing,
             },
-            Button::Multiplayer => {
-                self.asked = Some(Asked::Multiplayer);
-                Answer::Open(Box::new(MultiplayerWindow::new(world)))
-            }
+            Button::Multiplayer => Answer::Open(Box::new(MultiplayerWindow::new(world))),
             Button::Exit => Answer::Nothing,
         }
     }
@@ -197,7 +189,7 @@ impl Window for TitleScreen {
                 disabled: !Self::enabled(button, world),
                 ..State::default()
             };
-            push_button_in(canvas, place, &button.label(world), state, Font::System);
+            push_button_in(canvas, place, &button.label(world), Font::System, state);
         }
     }
 
@@ -236,10 +228,10 @@ impl Window for TitleScreen {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        if world.session.is_some() {
+            return Answer::Replace(Box::new(MainWindow::new(world)));
+        }
         match (self.asked.take(), reply) {
-            (Some(Asked::NewGame | Asked::Multiplayer), _) if world.session.is_some() => {
-                Answer::Replace(Box::new(MainWindow::new(world)))
-            }
             (Some(Asked::File), Reply::Text(name)) => self.open(&name, false, world),
             (Some(Asked::Password(name)), Reply::Ok) => self.open(&name, true, world),
             _ => Answer::Nothing,

@@ -198,7 +198,7 @@ pub fn remember(world: &mut World, key: &str, input: &Input) {
 pub fn seed(world: &World) -> u32 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let now = world.now as u64;
-    (now & 0xffff_ffff) as u32
+    world.chance.wrapping_add(now as u32)
 }
 
 /// Writes a text in as many lines of a font as it takes, and says how high it came.

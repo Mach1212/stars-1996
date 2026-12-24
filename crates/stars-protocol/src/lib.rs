@@ -175,7 +175,7 @@ pub struct Lobby {
     pub invitations: Vec<Invitation>,
     /// Games anyone may join or look at.
     pub public: Vec<Game>,
-    /// Other games that friends are in.
+    /// Other games that friends are in or made. Those that are public too are in both lists.
     pub of_friends: Vec<Game>,
 }
 

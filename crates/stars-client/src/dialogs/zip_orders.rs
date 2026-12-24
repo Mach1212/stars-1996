@@ -7,6 +7,7 @@ use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::names::MINERALS;
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::{group_frame, TEXT};
 use crate::win::{Answer, Form, Reply, Window};
@@ -113,18 +114,13 @@ impl ZipOrdersDialog {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         form.show(QUEUE, false);
         form.check(FIRST, true);
-        let place: Option<String> = world.settings.get(PLACE);
-        let place = place.and_then(|text| {
-            let (x, y) = text.split_once(',')?;
-            Some(Point::new(x.parse().ok()?, y.parse().ok()?))
-        });
         let mut dialog = Self {
             form,
             orders: kept(&world.settings),
             selected: 0,
             now,
             importing: false,
-            place,
+            place: world.settings.place(PLACE),
         };
         dialog.name_choices(world);
         Some(dialog)
@@ -202,27 +198,9 @@ impl Window for ZipOrdersDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        let Some(act) = self.form.handle(input) else {
-            return Answer::Nothing;
-        };
-        match act.id {
-            OK => {
-                keep(&mut world.settings, &self.orders);
-                return Answer::Close(Reply::Ok);
-            }
-            CANCEL => return Answer::Close(Reply::Cancel),
-            HELP => return guide::open(world, Some(TOPIC)),
-            IMPORT => return self.ask_name(world, true),
-            RENAME => return self.ask_name(world, false),
-            DELETE => self.orders[self.selected] = None,
-            id => {
-                if let Some(slot) = (FIRST..).take(SLOTS).position(|choice| choice == id) {
-                    self.selected = slot;
-                }
-            }
-        }
-        self.name_choices(world);
-        Answer::Nothing
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::ZipOrders, &answer);
+        answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
@@ -245,9 +223,33 @@ impl Window for ZipOrdersDialog {
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        world
-            .settings
-            .set(PLACE, format!("{},{}", corner.x, corner.y));
+        world.settings.set_place(PLACE, corner);
+    }
+}
+
+impl ZipOrdersDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
+        let Some(act) = self.form.handle(input) else {
+            return Answer::Nothing;
+        };
+        match act.id {
+            OK => {
+                keep(&mut world.settings, &self.orders);
+                return Answer::Close(Reply::Ok);
+            }
+            CANCEL => return Answer::Close(Reply::Cancel),
+            HELP => return guide::open(world, Some(TOPIC)),
+            IMPORT => return self.ask_name(world, true),
+            RENAME => return self.ask_name(world, false),
+            DELETE => self.orders[self.selected] = None,
+            id => {
+                if let Some(slot) = (FIRST..).take(SLOTS).position(|choice| choice == id) {
+                    self.selected = slot;
+                }
+            }
+        }
+        self.name_choices(world);
+        Answer::Nothing
     }
 }
 

@@ -133,7 +133,7 @@ impl SplitDialog {
                 .map(|(slot, _)| ships_of(fleet, *slot))
                 .collect()
         });
-        let mut form = Form::new(&world.art.pack().dialog(board::TEMPLATE).ok()?);
+        let mut form = board::form(world)?;
         if designs.len() > ROWS {
             grow(&mut form);
         }
@@ -234,11 +234,11 @@ impl Window for SplitDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        board::place(world)
+        world.settings.place(board::PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        board::keep_place(world, corner);
+        world.settings.set_place(board::PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

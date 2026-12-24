@@ -7,8 +7,10 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -78,25 +80,29 @@ impl MergeDialog {
         })
     }
 
+    /// Selects all fleets, which leaves the keys on the last of them, or none.
     fn mark_all(&mut self, marked: bool) {
         let list = self.form.list_mut(LIST);
         list.marked = Some(vec![marked; list.items.len()]);
-        list.selected = list.items.len().checked_sub(1);
+        if marked {
+            list.selected = list.items.len().checked_sub(1);
+            list.reveal();
+        }
     }
 
     /// Merges the marked fleets into the one in command, or into the first of them when that is
-    /// not among them, which the player then commands.
-    fn order(&self, world: &mut World) {
+    /// not among them, which the player then commands. Says whether there was anything to merge.
+    fn order(&self, world: &mut World) -> bool {
         let marks = self.form.list(LIST).marked.clone().unwrap_or_default();
         let marked = self.fleets.iter().zip(marks).filter(|(_, on)| *on);
         let marked: Vec<u16> = marked.map(|(fleet, _)| *fleet).collect();
         let first = marked.iter().find(|f| **f == self.fleet).or(marked.first());
         let (Some(into), Some(session)) = (first.copied(), &mut world.session) else {
-            return;
+            return false;
         };
         let others: Vec<u16> = marked.into_iter().filter(|f| *f != into).collect();
         if others.is_empty() {
-            return;
+            return false;
         }
         if session.view.command != Command::Fleet(into) {
             session.view.take_command(Command::Fleet(into));
@@ -107,6 +113,7 @@ impl MergeDialog {
                 .game
                 .give(LogRecord::merge_fleets(&FleetMerge { fleets }));
         }
+        true
     }
 }
 
@@ -125,13 +132,24 @@ impl Window for MergeDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::MergeFleets, &answer);
+        answer
+    }
+}
+
+impl MergeDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;
         };
         match act.id {
             OK => {
-                self.order(world);
-                return Answer::Close(Reply::Ok);
+                if let Some(refused) = self.refused(world) {
+                    return refused;
+                }
+                let merged = self.order(world);
+                return Answer::Close(if merged { Reply::Ok } else { Reply::Cancel });
             }
             CANCEL => return Answer::Close(Reply::Cancel),
             HELP => return guide::open(world, Some(TOPIC)),
@@ -139,5 +157,22 @@ impl Window for MergeDialog {
             _ => {}
         }
         Answer::Nothing
+    }
+
+    /// The tutorial's objection to merging what is marked, if it has one.
+    fn refused(&self, world: &World) -> Option<Answer> {
+        let turn = world.session.as_ref()?.game.state.turn;
+        let marks = self.form.list(LIST).marked.clone().unwrap_or_default();
+        let marked: Vec<usize> = (0..)
+            .zip(marks)
+            .filter(|(_, on)| *on)
+            .map(|(i, _)| i)
+            .collect();
+        let text = world.tutorial.merge_allows(turn, &marked).err()?;
+        Some(
+            MessageBox::new(world.text(text), Buttons::Ok)
+                .with_icon(Icon::Hand)
+                .open(),
+        )
     }
 }

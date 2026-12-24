@@ -49,7 +49,7 @@ impl Art {
             .filter(|(id, _)| Name::Id(*id) == *name);
         let colours: Vec<_> = of_system.map(|(_, entry)| (*entry, [r, g, b])).collect();
         let picture = match name {
-            Name::Text(text) if text.ends_with("Ico") => self.pack.icon(text),
+            Name::Text(text) if text.to_ascii_lowercase().ends_with("ico") => self.pack.icon(text),
             _ => self.pack.bitmap_recoloured(name, &colours),
         };
         let image = Rc::new(picture.map_or_else(|_| nothing(), |picture| convert(&picture)));
@@ -82,4 +82,15 @@ pub fn convert(picture: &resources::Image) -> Image {
     let (pixels, _) = picture.pixels.as_chunks::<4>();
     let size = Size::new(size(picture.width), size(picture.height));
     Image::new(size, pixels.to_vec()).unwrap_or_else(nothing)
+}
+
+/// The game's own pointers, by the numbers they have among the original's cursors.
+pub mod pointer {
+    /// The arrow with a question mark, over what says more when it is pressed.
+    pub const HELP: &str = "264";
+    /// The hand that takes something along.
+    pub const HAND: &str = "265";
+    /// Where what is dragged cannot go.
+    pub const NO_WAY: &str = "121";
+    pub const TRASH_CAN: &str = "122";
 }

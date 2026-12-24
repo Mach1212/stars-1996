@@ -21,6 +21,10 @@ pub struct Scroll {
     pub at: i32,
     pub shown: i32,
     pub total: i32,
+    /// How far an arrow moves it, where that is more than one.
+    pub line: i32,
+    /// Whether the bar is told how far it is in hundredths, as the lists of Windows tell theirs.
+    pub hundredths: bool,
     held: Option<Held>,
     again: f64,
 }
@@ -44,11 +48,11 @@ impl Scroll {
     }
 
     fn thumb(&self, area: Rect) -> Rect {
-        let (start, length) = along(area);
-        let room = (length - 3 * BAR + 1).max(0);
+        let (start, room) = (along(area).0, room(area));
         let at = match self.furthest() {
             0 => 0,
-            furthest => room * self.at / furthest,
+            furthest if self.hundredths => rounded(room * rounded(self.at * 100, furthest), 100),
+            furthest => rounded(room * self.at, furthest),
         };
         let start = start + BAR - 1 + at;
         if is_upright(area) {
@@ -91,10 +95,9 @@ impl Scroll {
         } else if input.released() {
             self.held = None;
         } else if let (Some(Held::Thumb(offset)), Event::Move) = (self.held, input.event) {
-            let (start, length) = along(area);
-            let room = (length - 3 * BAR + 1).max(1);
+            let (start, room) = (along(area).0, room(area).max(1));
             let at = position(area, input.at) - offset - start - BAR + 1;
-            self.go((at * self.furthest() + room / 2) / room);
+            self.go(rounded(at * self.furthest(), room));
         } else if input.event == Event::Tick && self.held.is_some() && input.now >= self.again {
             self.again = input.now + REPEAT;
             if self.part(area, input.at) == self.held {
@@ -124,15 +127,25 @@ impl Scroll {
     }
 
     fn step(&mut self) {
-        let page = (self.shown - 1).max(1);
+        let (line, page) = (self.line.max(1), (self.shown - 1).max(1));
         match self.held {
-            Some(Held::Back) => self.go(self.at - 1),
-            Some(Held::Forth) => self.go(self.at + 1),
+            Some(Held::Back) => self.go(self.at - line),
+            Some(Held::Forth) => self.go(self.at + line),
             Some(Held::PageBack) => self.go(self.at - page),
             Some(Held::PageForth) => self.go(self.at + page),
             Some(Held::Thumb(_)) | None => {}
         }
     }
+}
+
+/// How far the thumb can go: at each end it lies on the edge of the button there.
+fn room(area: Rect) -> i32 {
+    (along(area).1 - 3 * BAR + 2).max(0)
+}
+
+/// `part` in `whole`s, to the nearest.
+fn rounded(part: i32, whole: i32) -> i32 {
+    (part + whole / 2).div_euclid(whole)
 }
 
 fn is_upright(area: Rect) -> bool {
