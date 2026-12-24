@@ -141,6 +141,7 @@ fn main() -> Result<ExitCode, Failure> {
                 name: p.name.into(),
                 plural_name: p.plural.into(),
                 control: stars_core::ai::Control::Human,
+                password: 0,
             });
             emblems.push(Some(p.emblem));
         } else if slot & 3 == 2 {

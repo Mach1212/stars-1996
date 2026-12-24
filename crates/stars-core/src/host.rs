@@ -99,6 +99,7 @@ pub fn read_race(file: &[u8]) -> Result<(NewPlayer, u8)> {
         control: Control::Human,
         name: record.singular_name,
         plural_name: record.plural_name,
+        password: record.password.unwrap_or(0),
     };
     Ok((player, record.logo))
 }
