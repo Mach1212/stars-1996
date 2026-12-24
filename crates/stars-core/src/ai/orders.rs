@@ -523,7 +523,7 @@ impl PlayerFiles<'_> {
                     })
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
-                let previous_fitting = std::mem::take(&mut run.fitting_header);
+                let previous_fitting = run.fitting_header;
                 let previous_hab = std::mem::take(&mut run.production_hab_header);
                 if let Some(last) = report
                     .planet_order
@@ -542,6 +542,11 @@ impl PlayerFiles<'_> {
                     }
                 }
                 let merged = !report.ship_transfers.is_empty();
+                if merged || kind == super::AiPersonality::Cyber {
+                    // 7:1676 uses this word during a merge. Cyber's
+                    // final production costing reaches it at 34:0df4.
+                    run.fitting_header = 0;
+                }
                 // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
                 // name buffer at 14:0143. A nested replacement (17:3aed)
                 // goes through an extra frame instead.
@@ -737,6 +742,13 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
+                    if kind == super::AiPersonality::TurinDrone && slot < 16 {
+                        // 14:351b leaves its far return offset here.
+                        // Shallower passes do not overwrite this word.
+                        run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
+                    } else if kind == super::AiPersonality::Macinti && slot >= 16 {
+                        run.fitting_header = 0;
+                    }
                     if slot < 16
                         && matches!(
                             kind,
