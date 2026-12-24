@@ -56,7 +56,7 @@ pub struct MessageBox {
 
 const FONT: Font = Font::System;
 const BUTTON: Size = Size::new(58, 28);
-const GAP: i32 = 18;
+const GAP: i32 = 17;
 const MARGIN: i32 = 18;
 const ICON: i32 = 32;
 /// The text is this far from the top, and the buttons this far below it.
@@ -166,11 +166,11 @@ impl MessageBox {
     fn button(&self, i: usize) -> Rect {
         let count = i32::try_from(self.buttons.len()).unwrap_or(1);
         let all = count * BUTTON.width + (count - 1) * GAP;
-        // On the grid of two pixels, like the rest of the box.
-        let left = ((self.size().width - all) / 2 + 1) / 2 * 2;
         let i = i32::try_from(i).unwrap_or(0);
+        let left = (self.size().width - all) / 2 + i * (BUTTON.width + GAP);
         Rect::at(
-            left + i * (BUTTON.width + GAP),
+            // On the grid of two pixels, like the rest of the box.
+            (left + 1) / 2 * 2,
             self.buttons_top(),
             BUTTON.width,
             BUTTON.height,
