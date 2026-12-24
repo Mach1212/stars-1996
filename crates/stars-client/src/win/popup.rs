@@ -3,7 +3,8 @@
 use super::desk::{Answer, Frame, Reply, Window};
 use super::look::TEXT;
 use super::menu::{Item, Menu, Outcome};
-use crate::gfx::{Canvas, Color, Point, Rect, Size, SCREEN};
+use super::text::lines;
+use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input};
 use crate::world::World;
 
@@ -33,6 +34,21 @@ impl Popup {
             paper,
             draw: Box::new(draw),
         }))
+    }
+
+    /// A note that says something on white, in lines no wider than `width` less its margins.
+    #[must_use]
+    pub fn text(pointer: Point, text: &str, width: i32) -> Answer {
+        let font = Font::Arial8;
+        let lines = lines(text, font, width - 8);
+        let widest = lines.iter().map(|line| font.width(line)).max();
+        let count = i32::try_from(lines.len()).unwrap_or(1);
+        let size = Size::new(widest.unwrap_or(0) + 10, count * font.height() + 6);
+        Self::answer(pointer, size, Color::WHITE, move |canvas, _| {
+            for (i, line) in (0..).zip(&lines) {
+                canvas.text(4, 2 + i * font.height(), line, font, TEXT);
+            }
+        })
     }
 }
 

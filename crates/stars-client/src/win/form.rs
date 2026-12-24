@@ -80,6 +80,8 @@ pub struct Control {
     pub area: Rect,
     pub text: String,
     pub kind: Kind,
+    /// What the caption of a box or a choice is written in.
+    pub font: Font,
     pub visible: bool,
     pub enabled: bool,
     starts_group: bool,
@@ -630,6 +632,7 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
         area,
         text: template.text.clone(),
         kind,
+        font: Font::Dialog,
         visible: style & VISIBLE != 0,
         enabled: style & DISABLED == 0,
         starts_group: style & GROUP != 0,
@@ -719,10 +722,15 @@ impl Control {
     }
 
     fn caption(&self, canvas: &mut Canvas, y: i32, focused: bool, color: Color) {
-        let at = Point::new(self.area.left + 18, y + 1);
-        let width = marked_text(canvas, at, &self.text, Font::Dialog, color);
+        // The letters of the dialogs' own font start a pixel into their places, and it is lower.
+        let (start, wider, height) = match self.font {
+            Font::Dialog => (18, 2, LINE + 2),
+            font => (17, 4, font.height() + 3),
+        };
+        let at = Point::new(self.area.left + start, y + 1);
+        let width = marked_text(canvas, at, &self.text, self.font, color);
         if focused && width > 0 {
-            canvas.focus_frame(Rect::at(at.x - 1, at.y - 1, width + 2, LINE + 2));
+            canvas.focus_frame(Rect::at(at.x - 1, at.y - 1, width + wider, height));
         }
     }
 }

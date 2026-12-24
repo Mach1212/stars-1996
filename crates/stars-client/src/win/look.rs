@@ -208,6 +208,58 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
     }
 }
 
+/// A button of the game's own windows with a triangle on it, such as the two beside a number that
+/// make it more or less.
+pub fn triangle_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool) {
+    game_button_blank(canvas, area, down);
+    // The original draws its triangles for a button 16 wide and makes them as large as this one's.
+    let scaled = |n: i32| n * (area.width() - 5) / 11;
+    let (long, short) = (scaled(8), scaled(4));
+    let shift = i32::from(down);
+    let across = ((area.width() - long) >> 1) + shift;
+    let along = ((area.height() - short) >> 1) + shift;
+    // One that points sideways is placed as if the button were as high as it is wide.
+    let (left, top) = match arrow {
+        Arrow::Up | Arrow::Down | Arrow::Drop => (area.left + across, area.top + along),
+        Arrow::Left | Arrow::Right => (area.left + along, area.top + across + long - 2 * short),
+    };
+    for row in 0..=short {
+        let (from, length) = (short - row, 2 * row + 1);
+        let line = match arrow {
+            Arrow::Up => Rect::at(left + from, top + row, length, 1),
+            Arrow::Down | Arrow::Drop => Rect::at(left + from, top + short - row, length, 1),
+            Arrow::Left => Rect::at(left + row, top + from, 1, length),
+            Arrow::Right => Rect::at(left + short - row, top + from, 1, length),
+        };
+        canvas.fill(line, TEXT);
+    }
+}
+
+/// The raised diamond that marks something to press for more.
+pub fn diamond(canvas: &mut Canvas, area: Rect, color: Color) {
+    let center = area.left + area.width() / 2;
+    let (top, bottom) = (area.top + 1, area.bottom - 2);
+    let rows = (bottom - top) / 2;
+    for row in 0..=rows {
+        for y in [top + row, bottom - row] {
+            canvas.fill(Rect::at(center - 1 - row, y, 2, 1), HILITE);
+        }
+    }
+    canvas.fill(Rect::at(center, area.top, 1, 1), SHADOW);
+    canvas.fill(Rect::at(center, area.bottom - 1, 1, 1), SHADOW);
+    for row in 0..=rows {
+        for y in [top + row, bottom - row] {
+            canvas.fill(Rect::at(center + row, y, 2, 1), SHADOW);
+        }
+    }
+    let (top, bottom) = (area.top + 4, area.bottom - 5);
+    for row in 0..=(bottom - top) / 2 {
+        for y in [top + row, bottom - row] {
+            canvas.fill(Rect::at(center - row, y, 2 * row + 1, 1), color);
+        }
+    }
+}
+
 /// The raised part of a scroll bar that shows how far it is.
 pub fn thumb(canvas: &mut Canvas, area: Rect) {
     canvas.frame(area, TEXT);
