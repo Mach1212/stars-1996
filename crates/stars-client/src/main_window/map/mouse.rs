@@ -138,7 +138,7 @@ fn next_here(game: &Game, view: &View, scan: &mut Scan) -> bool {
 
 impl MapPane {
     /// Scrolls no further than it takes to show a place away from the map's edges.
-    fn reveal(&mut self, at: Place, map: Size, view: &mut View) {
+    pub(super) fn reveal(&mut self, at: Place, map: Size, view: &mut View) {
         self.frame.reveal(at, map);
         self.scrolled(map, view);
     }

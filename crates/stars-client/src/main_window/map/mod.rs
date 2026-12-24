@@ -308,7 +308,11 @@ impl Pane for MapPane {
             return Answer::Nothing;
         };
         let parts = self.settle(session, size);
-        self.follow(session, Size::new(parts.map.width(), parts.map.height()));
+        let map = Size::new(parts.map.width(), parts.map.height());
+        self.follow(session, map);
+        if let Some(at) = session.view.reveal.take() {
+            self.reveal(at, map, &mut session.view);
+        }
         self.mods = input.mods;
         if self.hold.is_none() && self.scroll(input, &parts, world) {
             return Answer::Nothing;

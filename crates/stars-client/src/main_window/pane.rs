@@ -12,10 +12,12 @@ pub enum Request {
     Command(u16),
     /// A key, as if the player had pressed it with nothing in the way.
     Key(Key),
-    /// The recording of one of the year's battles, by its number.
+    /// The recording of one of the year's battles, by its place among them.
     Recording(usize),
     /// A part in the Technology Browser, by its kind and its number among them.
     Part(u16, usize),
+    /// The cross the map shows for a moment where the selection is.
+    PointOut,
 }
 
 /// A part of the main window. All places are relative to its corner.
