@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use stars_formats::ProductionTemplate;
+use stars_formats::{DefaultQueue, ProductionTemplate};
 
 use crate::art::Art;
 use crate::files::{Files, MemoryFiles};
@@ -196,11 +196,17 @@ impl World {
         }
     }
 
-    pub fn start(&mut self, name: String, mut game: Game) {
-        // The first of the player's templates for queues is what new planets build, in every game.
-        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(0));
+    /// What new planets build, in every game: the first of the templates for queues that are kept.
+    #[must_use]
+    pub fn default_queue(&self) -> Option<DefaultQueue> {
+        let slot = self.tutorial.default_template();
+        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(slot));
         let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
-        game.default_queue = Some(kept.and_then(|t| t.queue).unwrap_or_default());
+        Some(kept.and_then(|t| t.queue).unwrap_or_default())
+    }
+
+    pub fn start(&mut self, name: String, mut game: Game) {
+        game.default_queue = self.default_queue();
         game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
         view.recall(&self.settings);

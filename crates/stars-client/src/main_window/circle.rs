@@ -115,7 +115,7 @@ impl Circle {
                     .with_icon(Icon::Question)
                     .open();
             }
-            Self::end_tutorial(world);
+            tutorial::end(world);
         }
         let owner = Point::new(0, super::TOP);
         match command {
@@ -208,10 +208,6 @@ impl Circle {
         }
     }
 
-    fn end_tutorial(world: &mut World) {
-        world.tutorial.end(world.session.as_mut());
-    }
-
     /// Begins the tutorial afresh, or goes on with the one played before: opening its game starts
     /// it.
     fn tutorial(world: &mut World, afresh: bool) -> Answer {
@@ -284,7 +280,7 @@ impl Circle {
         let asked = self.asked.take()?;
         Some(match (asked, reply) {
             (Asked::LeavingTutorial(command), Reply::Yes) => {
-                Self::end_tutorial(world);
+                tutorial::end(world);
                 self.choose(command, world, play)
             }
             (Asked::LeavingTutorial(_), _) => Answer::Nothing,

@@ -8,6 +8,7 @@ use stars_core::host::{self, GameFiles, Resources, Standing};
 use stars_core::newgame::{self, NewPlayer, StartDistance};
 use stars_core::rng::Rng;
 use stars_core::{opponents, presets, save};
+use stars_formats::ProductionTemplate;
 use stars_formats::{game_flag, StarsFile};
 
 use crate::dialogs::host::HostDialog;
@@ -512,6 +513,8 @@ pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
     let files =
         host::new_game(&config, &[], seed, &resources(world)?).map_err(|e| e.to_string())?;
     write_new_game(world, TUTORIAL_BASE, &files);
+    let template = ProductionTemplate::ini_key(crate::tutorial::TEMPLATE);
+    world.settings.set(&template, "");
     open_turn(world, TUTORIAL_BASE, 1, &format!("{TUTORIAL_BASE}.m1"))
 }
 

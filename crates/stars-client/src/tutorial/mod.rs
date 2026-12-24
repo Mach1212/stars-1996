@@ -15,7 +15,8 @@ use self::window::TutorWindow;
 use crate::art::Art;
 use crate::dialogs::zip_orders;
 use crate::main_window::read_all;
-use crate::view::{Command, Layout, MapMode, Object, ZOOMS};
+use crate::reports;
+use crate::view::{Command, MapMode, Object, View, ZOOMS};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::Answer;
 use crate::world::{Session, Settings, World};
@@ -50,6 +51,8 @@ const GATER: u16 = 0x4c3;
 const MINE_LAYER: u16 = 0x201;
 /// What the Hint opens while the page waits for the turn, and when nothing else was asked for.
 const WAITING_TOPIC: u16 = 0xdb6;
+/// Where the tutorial keeps its default production template, after the player's four.
+pub const TEMPLATE: usize = 4;
 /// Past this year the tutorial lets the player leave without asking.
 const FREE_TO_LEAVE: i16 = 30;
 
@@ -137,19 +140,16 @@ struct Moment {
     deeds: Deeds,
 }
 
-/// What the view was before the tutorial set it its own way.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the player had set before the tutorial set it its own way (`SaveGameState`).
+#[derive(Debug, Clone, PartialEq)]
 struct Saved {
-    coverage: bool,
-    minefields: u8,
-    fleet_paths: bool,
-    planet_names: bool,
-    zoom: usize,
-    toolbar: bool,
+    view: View,
+    /// How the report on the player's fleets was sorted.
+    fleets_sorted: Option<String>,
 }
 
 /// A running tutorial: `tutor` of the original.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Run {
     /// The first paragraph of the page.
     idt: usize,
@@ -176,12 +176,11 @@ struct Run {
     finished: bool,
     moment: Option<Moment>,
     deeds: Deeds,
-    saved: Saved,
     years: Vec<Year>,
 }
 
 impl Run {
-    fn new(saved: Saved, years: Vec<Year>) -> Self {
+    fn new(years: Vec<Year>) -> Self {
         Self {
             idt: 0,
             bold: 0,
@@ -198,7 +197,6 @@ impl Run {
             finished: false,
             moment: None,
             deeds: Deeds::default(),
-            saved,
             years,
         }
     }
@@ -260,9 +258,10 @@ impl Run {
 }
 
 /// Where the tutorial has got to, if it runs.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tutorial {
     run: Option<Run>,
+    saved: Option<Saved>,
 }
 
 impl Tutorial {
@@ -383,22 +382,33 @@ impl Tutorial {
         (marked == wanted).then_some(()).ok_or(WRONG_FLEETS_MERGED)
     }
 
-    /// Leaves the tutorial (`EndTutor`): the game prices as any other again, and the view gets back
-    /// what it had.
-    pub fn end(&mut self, session: Option<&mut crate::world::Session>) {
-        let Some(run) = self.run.take() else {
-            return;
-        };
-        if let Some(session) = session {
-            session.game.state.tutorial = false;
-            let view = &mut session.view;
-            view.coverage = run.saved.coverage;
-            view.minefields = run.saved.minefields;
-            view.fleet_paths = run.saved.fleet_paths;
-            view.planet_names = run.saved.planet_names;
-            view.zoom = run.saved.zoom;
-            view.toolbar = run.saved.toolbar;
+    /// Which of the production templates that are kept is the default one. The tutorial has its own
+    /// after the player's four, so that what its pages ask for does not take the place of theirs.
+    #[must_use]
+    pub fn default_template(&self) -> usize {
+        if self.is_running() {
+            TEMPLATE
+        } else {
+            0
         }
+    }
+}
+
+/// Leaves the tutorial (`EndTutor`): the game prices as any other again, and the player gets back what
+/// was set before.
+pub fn end(world: &mut World) {
+    let Some(saved) = std::mem::take(&mut world.tutorial).saved else {
+        return;
+    };
+    let setting = reports::sort_setting(reports::Kind::Fleets, world);
+    let sorted = saved.fleets_sorted.unwrap_or_default();
+    world.settings.set(&setting, sorted);
+    let template = world.default_queue();
+    if let Some(session) = &mut world.session {
+        session.game.state.tutorial = false;
+        session.game.default_queue = template;
+        session.view.look_like(&saved.view);
+        session.view.remember(&mut world.settings);
     }
 }
 
@@ -648,7 +658,7 @@ fn complete_turn(world: &mut World, orders: Vec<LogRecord>) {
     for check in steps.flat_map(pages::Step::checks) {
         match check {
             Check::Template(index) => {
-                let key = ProductionTemplate::ini_key(0);
+                let key = ProductionTemplate::ini_key(TEMPLATE);
                 let kept: Option<String> = world.settings.get(&key);
                 let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
                 let queue = pages::template(*index);
@@ -700,27 +710,41 @@ pub fn open(world: &mut World) -> Answer {
 /// When the program's files of the tutorial's years cannot be read.
 pub fn start(world: &mut World) -> Result<(), String> {
     let years = game::years(&world.art)?;
+    let setting = reports::sort_setting(reports::Kind::Fleets, world);
+    let fleets_sorted = world.settings.get(&setting);
+    world.settings.set(&setting, reports::FIRST_COLUMN_UPWARDS);
     let Some(session) = &mut world.session else {
         return Err("there is no game open".to_string());
     };
     session.game.state.tutorial = true;
-    let view = &mut session.view;
-    let saved = Saved {
-        coverage: view.coverage,
-        minefields: view.minefields,
-        fleet_paths: view.fleet_paths,
-        planet_names: view.planet_names,
-        zoom: view.zoom,
-        toolbar: view.toolbar,
+    let view = session.view.clone();
+    session.view = View {
+        mode: MapMode::Normal,
+        zoom: ZOOMS.iter().position(|z| *z == 150).unwrap_or(view.zoom),
+        add_waypoints: false,
+        coverage: true,
+        fleet_paths: true,
+        planet_names: true,
+        ship_counts: false,
+        idle_fleets: false,
+        filter_designs: false,
+        filter_classes: false,
+        minefields: 0xf,
+        player_colors: false,
+        toolbar: true,
+        ..view.clone()
     };
-    view.coverage = true;
-    view.minefields = 0xf;
-    view.fleet_paths = true;
-    view.planet_names = true;
-    view.zoom = ZOOMS.iter().position(|z| *z == 150).unwrap_or(view.zoom);
-    view.toolbar = true;
-    view.layout = Layout::default();
-    world.tutorial.run = Some(Run::new(saved, years));
+    world.tutorial = Tutorial {
+        run: Some(Run::new(years)),
+        saved: Some(Saved {
+            view,
+            fleets_sorted,
+        }),
+    };
+    let template = world.default_queue();
+    if let Some(session) = &mut world.session {
+        session.game.default_queue = template;
+    }
     advance(world);
     Ok(())
 }
@@ -742,7 +766,11 @@ pub fn tick(world: &mut World) -> Answer {
             .open()
     };
     if run.finished {
-        world.tutorial.run = None;
+        // The game goes on as the tutorial had it, its template now the player's own.
+        let kept: Option<String> = world.settings.get(&ProductionTemplate::ini_key(TEMPLATE));
+        let default = ProductionTemplate::ini_key(0);
+        world.settings.set(&default, kept.unwrap_or_default());
+        world.tutorial = Tutorial::default();
         if let Some(session) = &mut world.session {
             (
                 session.game.state.tutorial,
@@ -804,6 +832,7 @@ mod tests {
     use crate::art::Art;
     use crate::view::Command;
     use stars_formats::resources::pack::Pack;
+    use stars_formats::DefaultQueue;
 
     /// A world with the original's pack, when `STARS_REFERENCE` names a copy of it.
     fn world() -> Option<World> {
@@ -857,18 +886,11 @@ mod tests {
     fn the_program_carries_every_year() {
         let Some(world) = world() else { return };
         let years = game::years(&world.art).expect("the years");
-        assert_eq!(years.len(), 37);
-        assert!(years
-            .iter()
-            .all(|y| usize::from(y.turn) == years.iter().position(|o| o == y).unwrap()));
-        // The last file of each resource is cut short in the program itself: year 31 has no start.
-        let without_start: Vec<u16> = years
-            .iter()
-            .filter(|y| y.start.is_none())
-            .map(|y| y.turn)
-            .collect();
-        assert_eq!(without_start, [31]);
+        let turns: Vec<u16> = years.iter().map(|year| year.turn).collect();
+        assert_eq!(turns, (0..=36).collect::<Vec<u16>>());
         assert_eq!(years[2].orders.len(), 19);
+        let with_host = years.iter().filter(|year| year.host.is_some());
+        assert_eq!(with_host.map(|y| y.turn).collect::<Vec<_>>(), [36]);
     }
 
     #[test]
@@ -883,18 +905,10 @@ mod tests {
         };
         let (copy, delete) = (DesignerAction::Copy, DesignerAction::Delete);
         assert_eq!(tutorial.designer_allows(13, delete, &hulls), Ok(()));
-        let saved = Saved {
-            coverage: true,
-            minefields: 0xf,
-            fleet_paths: true,
-            planet_names: false,
-            zoom: 4,
-            toolbar: true,
-        };
         tutorial.run = Some(Run {
             idt: 328,
             turn: 13,
-            ..Run::new(saved, Vec::new())
+            ..Run::new(Vec::new())
         });
         assert_eq!(
             tutorial.designer_allows(13, delete, &hulls),
@@ -989,7 +1003,7 @@ mod tests {
         let Some(mut world) = world() else { return };
         crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
         let years = game::years(&world.art).expect("the years");
-        for year in years.iter().filter(|year| year.start.is_some()) {
+        for year in &years {
             game::restart(&mut world, year).expect("the year opens");
             redo_turn(&mut world, true).expect("the year is done again");
             let turn = i16::try_from(year.turn).unwrap();
@@ -1067,5 +1081,56 @@ mod tests {
             "Black Cat Bomb",
         ];
         assert_eq!(names, wanted);
+    }
+
+    /// The map, the default template and the sorting of the fleets' report are the player's again
+    /// after the tutorial, whatever its pages had them do.
+    #[test]
+    fn the_tutorial_gives_back_what_it_changed() {
+        let Some(mut world) = world() else { return };
+        let queue = pages::template(1);
+        let own = ProductionTemplate {
+            queue: queue.clone(),
+            ..ProductionTemplate::default()
+        };
+        let key = ProductionTemplate::ini_key(0);
+        world.settings.set(&key, own.encode_ini());
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        let default = |world: &World| world.session.as_ref().unwrap().game.default_queue.clone();
+        assert_eq!(default(&world), Some(DefaultQueue::default()));
+        let years = game::years(&world.art).expect("the years");
+        game::restart(&mut world, &years[10]).expect("the year opens");
+        redo_turn(&mut world, true).expect("the year is done again");
+        assert_eq!(default(&world), pages::template(0));
+        let view = |world: &World| world.session.as_ref().unwrap().view.clone();
+        assert!(
+            view(&world).planet_names,
+            "the map is as the tutorial has it"
+        );
+        end(&mut world);
+        assert!(!world.tutorial.is_running());
+        assert_eq!(default(&world), queue);
+        assert_eq!(world.settings.get(&key), Some(own.encode_ini()));
+        assert!(!view(&world).planet_names);
+    }
+
+    /// The last year is the host's to make, with the computer player's file still that of the
+    /// first. Then the player is on their own.
+    #[test]
+    fn the_game_goes_on_after_the_tutorial() {
+        let Some(mut world) = world() else { return };
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        let years = game::years(&world.art).expect("the years");
+        game::restart(&mut world, &years[35]).expect("the year opens");
+        assert_eq!(game::next_year(&mut world), Ok(true));
+        redo_turn(&mut world, true).expect("the year is done again");
+        assert_eq!(world.tutorial.may_generate(), Ok(()));
+        assert_eq!(game::next_year(&mut world), Ok(false));
+        crate::files::next_year(&mut world, "tutorial", &[None, None]).expect("a year");
+        crate::files::open_file(&mut world, game::NAME, true).expect("the turn opens");
+        assert!(matches!(tick(&mut world), Answer::Open(_)), "it says so");
+        assert!(!world.tutorial.is_running());
+        let state = &world.session.as_ref().unwrap().game.state;
+        assert_eq!((state.turn, state.tutorial), (37, false));
     }
 }

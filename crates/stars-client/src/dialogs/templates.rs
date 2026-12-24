@@ -39,11 +39,17 @@ const ITEM_NAMES: u16 = 0x7e;
 /// Where the settings keep the place of the dialog.
 const PLACE: &str = "ZipProdDlg";
 
+/// Where the settings keep a template, the first being the default one.
+fn key(world: &World, slot: usize) -> String {
+    let default = world.tutorial.default_template();
+    ProductionTemplate::ini_key(if slot == 0 { default } else { slot })
+}
+
 /// The player's templates. The first is what new planets build, and is always there.
 #[must_use]
 pub fn templates(world: &World) -> Vec<ProductionTemplate> {
     let kept = |slot: usize| {
-        let text: Option<String> = world.settings.get(&ProductionTemplate::ini_key(slot));
+        let text: Option<String> = world.settings.get(&key(world, slot));
         text.and_then(|text| ProductionTemplate::decode_ini(&text))
     };
     let mut all: Vec<_> = (0..TEMPLATE_SLOTS)
@@ -171,7 +177,7 @@ impl TemplatesDialog {
     /// Keeps the templates, and tells the open game what new planets are to build.
     fn keep(&self, world: &mut World) {
         for (slot, template) in self.all.iter().enumerate() {
-            let key = ProductionTemplate::ini_key(slot);
+            let key = key(world, slot);
             world.settings.set(&key, template.encode_ini());
         }
         if let Some(session) = &mut world.session {
