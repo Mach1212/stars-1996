@@ -62,7 +62,8 @@ impl World {
     }
 
     pub fn start(&mut self, name: String, game: Game) {
-        let view = View::new(&game);
+        let mut view = View::new(&game);
+        view.recall(&self.settings);
         self.session = Some(Session { name, game, view });
     }
 
