@@ -285,6 +285,19 @@ treats specially, and the one all four `RPT` blocks start at, beside a size
 of 600 by 400. `WM_GETMINMAXINFO` will not let one get smaller than
 300 by 220.
 
+### The frame
+
+The window is created with a caption, a system menu, a sizing frame and both buttons
+at the right of its title (`mdi.c`), and Windows 3.1 does the rest. Made as large as
+it gets it covers the whole screen, the main window's title and menu too: its frame
+then lies off the screen, so that the title begins in the top row and nothing is drawn
+around what is inside. The button at the right then shows two arrows, up over down,
+and puts the window back. A second click on the title does the same either way, and
+the title no longer moves the window. A button of the title looks pressed only while
+the pointer is on it: flat, dark along its top and left, with what it shows a pixel
+further right and two lower. The button with the arrow down makes an icon of the
+window at the lower left of the screen, which a second click opens again.
+
 The client keeps the same settings under the same names. It also keeps what the
 original forgets, under names of its own: the mineral of the sort, the first column
 and the first row shown (`ReportPlanSub`, `ReportPlanFirst`, `ReportPlanRow`), and the sort before
@@ -437,6 +450,8 @@ What differs from 2.60i:
 * The queue's dialog writes to the planet in its title, whatever was pressed since.
 * When the upper of two dialogs closes, the main window stays out of use until the
   lower one closes too.
+* The frame (`win/desk.rs`, which the Player's Guide has too) has no system menu,
+  and its button with the arrow down does nothing.
 
 ## What the tutorial asks of it
 

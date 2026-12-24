@@ -1,6 +1,6 @@
 //! The windows on the screen, one above the other.
 
-use super::look::{raise, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
+use super::look::{raise, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key, Mods};
 use crate::world::World;
@@ -178,7 +178,17 @@ enum Held {
     /// By an edge or a corner: which sides follow the pointer, left, top, right, bottom, and how
     /// far from them it was taken hold of.
     Edge([bool; 4], Point),
-    Button(FrameButton),
+    /// A button of the title, and whether the pointer is on it: it is down only then.
+    Button(FrameButton, bool),
+}
+
+/// What a button at the right of a title shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Glyph {
+    Down,
+    Up,
+    /// Both: the window is as large as it gets, and the button puts it back.
+    Both,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,14 +314,19 @@ impl Open {
             canvas.frame(dash, TEXT);
             writing.left = right.right;
         }
-        for (button, arrow) in [
-            (FrameButton::Smaller, Arrow::Down),
-            (FrameButton::Larger, Arrow::Up),
+        let larger = if self.before.is_some() {
+            Glyph::Both
+        } else {
+            Glyph::Up
+        };
+        for (button, glyph) in [
+            (FrameButton::Smaller, Glyph::Down),
+            (FrameButton::Larger, larger),
         ] {
             if let Some(place) = self.button(button) {
                 canvas.fill(Rect::at(place.left - 1, place.top, 1, TITLE), TEXT);
-                let down = held == Some(Held::Button(button));
-                title_button(canvas, place, arrow, down);
+                let down = held == Some(Held::Button(button, true));
+                title_button(canvas, place, glyph, down);
                 if button == FrameButton::Smaller {
                     writing.right = place.left - 1;
                 }
@@ -328,28 +343,32 @@ impl Open {
     }
 }
 
-/// A button at the right of a title, with an arrow without a shaft.
-fn title_button(canvas: &mut Canvas, place: Rect, arrow: Arrow, down: bool) {
+/// A button at the right of a title, with arrows without a shaft. Held down it is flat, dark
+/// along its top and left, and what it shows stands a pixel further right and two lower.
+fn title_button(canvas: &mut Canvas, place: Rect, glyph: Glyph, down: bool) {
     if down {
         canvas.fill(place, FACE);
+        canvas.fill(Rect::at(place.left, place.top, place.width(), 1), SHADOW);
+        canvas.fill(Rect::at(place.left, place.top, 1, place.height()), SHADOW);
     } else {
         raise(canvas, place, 1, 2);
     }
-    let shift = i32::from(down);
+    // Where the tips of the arrows are: of the one that points up, and of the one that points down.
+    let (up, down_tip) = match glyph {
+        Glyph::Up => (Some(6), None),
+        Glyph::Down => (None, Some(10)),
+        Glyph::Both => (Some(4), Some(13)),
+    };
+    let (x, y) = if down {
+        (place.left + 9, place.top + 2)
+    } else {
+        (place.left + 8, place.top)
+    };
     for row in 0..4 {
-        let width = 7 - 2 * row;
-        let y = if arrow == Arrow::Up {
-            10 - row
-        } else {
-            7 + row
-        };
-        let line = Rect::at(
-            place.left + 5 + row + shift,
-            place.top + y - i32::from(arrow == Arrow::Up) + shift,
-            width,
-            1,
-        );
-        canvas.fill(line, TEXT);
+        let lines = [up.map(|tip| tip + row), down_tip.map(|tip| tip - row)];
+        for line in lines.into_iter().flatten() {
+            canvas.fill(Rect::at(x - row, y + line, 1 + 2 * row, 1), TEXT);
+        }
     }
 }
 
@@ -663,15 +682,22 @@ impl Desk {
                     world,
                 );
             } else {
-                self.held = Some(Held::Button(button));
+                self.held = Some(Held::Button(button, true));
             }
             return;
         }
         let area = open.area();
+        let sizable = open.window.frame() == Frame::Sizable;
         if open.title().contains(input.at) {
-            let from = Point::new(input.at.x - area.left, input.at.y - area.top);
-            self.held = Some(Held::Title(from));
-        } else if open.window.frame() == Frame::Sizable && area.contains(input.at) {
+            // A second click on the title does what the button at its right does, and a window as
+            // large as it gets is not moved.
+            if sizable && input.event == Event::Double(Button::Left) {
+                self.windows[at].zoom();
+            } else if open.before.is_none() {
+                let from = Point::new(input.at.x - area.left, input.at.y - area.top);
+                self.held = Some(Held::Title(from));
+            }
+        } else if sizable && area.contains(input.at) {
             let near = 22;
             let sides = [
                 input.at.x < area.left + near,
@@ -764,24 +790,14 @@ impl Desk {
                     open.window.moved(corner, world);
                 }
             }
-            Held::Button(button) => {
+            Held::Button(button, _) => {
                 let on = open.button(button).is_some_and(|p| p.contains(input.at));
-                if released && on {
-                    match (button, open.before.take()) {
-                        (FrameButton::System, before) => open.before = before,
-                        (_, Some((corner, size))) => {
-                            open.corner = corner;
-                            open.window.resize(size);
-                        }
-                        (FrameButton::Larger, None) => {
-                            open.before = Some((open.corner, open.window.size()));
-                            // As large as it gets, the frame lies off the screen.
-                            let (side, _, _) = open.window.frame().margins();
-                            let all =
-                                Rect::new(-side, -side, SCREEN.width + side, SCREEN.height + side);
-                            open.fit(all);
-                        }
-                        (FrameButton::Smaller, None) => {}
+                if !released {
+                    self.held = Some(Held::Button(button, on));
+                } else if on {
+                    match (button, open.before.is_some()) {
+                        (FrameButton::Larger, _) | (FrameButton::Smaller, true) => open.zoom(),
+                        (FrameButton::System, _) | (FrameButton::Smaller, false) => {}
                     }
                 }
             }
@@ -837,6 +853,24 @@ impl Desk {
 }
 
 impl Open {
+    /// Makes the window as large as it gets, or puts it back as it was before.
+    fn zoom(&mut self) {
+        if let Some((corner, size)) = self.before.take() {
+            self.corner = corner;
+            self.window.resize(size);
+            return;
+        }
+        self.before = Some((self.corner, self.window.size()));
+        // As large as it gets, the frame lies off the screen.
+        let (side, _, _) = self.window.frame().margins();
+        self.fit(Rect::new(
+            -side,
+            -side,
+            SCREEN.width + side,
+            SCREEN.height + side,
+        ));
+    }
+
     fn fit(&mut self, area: Rect) {
         let (side, top, bottom) = self.window.frame().margins();
         self.corner = Point::new(area.left, area.top);
@@ -864,13 +898,8 @@ fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
     for place in [smaller, larger] {
         canvas.fill(Rect::at(place.left - 1, 0, 1, TITLE), TEXT);
     }
-    title_button(canvas, smaller, Arrow::Down, false);
-    raise(canvas, larger, 1, 2);
-    for row in 0..4 {
-        let width = 1 + 2 * row;
-        canvas.fill(Rect::at(larger.left + 8 - row, 4 + row, width, 1), TEXT);
-        canvas.fill(Rect::at(larger.left + 8 - row, 13 - row, width, 1), TEXT);
-    }
+    title_button(canvas, smaller, Glyph::Down, false);
+    title_button(canvas, larger, Glyph::Both, false);
     let writing = Rect::new(TITLE + 1, 0, smaller.left - 1, TITLE);
     write_title(canvas, writing, text);
 }
@@ -1394,5 +1423,30 @@ mod tests {
         assert_eq!(desk.len(), 3, "the main window has a dialog open");
         let right = Event::Press(Button::Right);
         assert_eq!(tell(&mut desk, &mut world, right, in_sheet), "sheet main");
+    }
+
+    #[test]
+    fn a_second_click_on_its_title_makes_a_window_as_large_as_it_gets_and_back() {
+        let (mut desk, mut world, mut tell) = desk_with_sheet();
+        tell(
+            &mut desk,
+            &mut world,
+            Event::Key(Key::F(3)),
+            Point::default(),
+        );
+        let (press, release) = (Event::Press(Button::Left), Event::Release(Button::Left));
+        let again = Event::Double(Button::Left);
+        let before = desk.windows[1].area();
+        let all = Rect::new(-4, -4, SCREEN.width + 4, SCREEN.height + 4);
+        let (title, top) = (Point::new(700, 110), Point::new(500, 9));
+        tell(&mut desk, &mut world, again, title);
+        tell(&mut desk, &mut world, release, title);
+        assert_eq!(desk.windows[1].area(), all);
+        tell(&mut desk, &mut world, press, top);
+        tell(&mut desk, &mut world, Event::Move, Point::new(520, 60));
+        tell(&mut desk, &mut world, release, Point::new(520, 60));
+        assert_eq!(desk.windows[1].area(), all, "it is not moved by its title");
+        tell(&mut desk, &mut world, again, top);
+        assert_eq!(desk.windows[1].area(), before);
     }
 }
