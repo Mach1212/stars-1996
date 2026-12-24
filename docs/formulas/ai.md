@@ -1,5 +1,19 @@
 # The computer players
 
+## Comparing orders
+
+Run `compare_orders` with the `trace` feature and `STARS_EXE` set to the
+2.60i executable. Pass the original folder, a copy processed by the
+oracle's `orders` step, the base name, the seed and the oracle trace.
+The comparison checks each player's records in order and every draw limit.
+It reports and skips only the unused ten-byte task field of a no-task
+waypoint, including its shortened form with trailing zeros omitted.
+The insert or update kind and all twelve header bytes must still agree.
+
+For a march, compare both engines on the same starting files each year.
+Count matching player logs separately from years with every draw aligned.
+For initial files, see [Comparing a seeded game](new-game.md#comparing-a-seeded-game).
+
 ## Writing orders
 
 The host remembers each player's control word. It visits computer players in
@@ -14,6 +28,11 @@ slot counts from zero. An orbiting scout looking for an unknown planet rolls
 for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
 another order for the same leg. It checks fuel and slows the fleet if this
 costs no time (`11:5650`).
+
+Scrapping an obsolete ship changes the current task, not the remaining
+route (`17:15ac`). A stationary colony order does not reserve a future
+destination. Two adjacent updates of the same fleet and waypoint leave
+only the last update (`9:5ca1`). An insert is never replaced this way.
 
 An existing ship order blocks more ship orders. An upgrade in a starbase
 slot does not (`17:0832`). The AI reserves the full price of each queued
@@ -34,6 +53,8 @@ last pickup score or the saved fleet offset instead.
 Cyber reads the last armada thresholds set by another personality
 (`21:33d0`). Opening its turn file does not reset them. Two repeat
 scanner launches share a cooldown even before the first new target.
+After a failed search the target is −1. The next repeat reads the
+cooldown bits from the memory length word (`21:18f5`).
 Cyber clears the yearly words just past the map's lasting words.
 A longer history block saves the part of that table it overlaps.
 
@@ -1199,7 +1220,8 @@ of the mode word (`Control::skill_bits`). In order:
    - bombers (newest of 9–10): where an own fleet here passes
      `FPotentRobWarFleet` (ships in 2–5 plus twice those in 6–7 at least
      `potency[0]`) and holds under `potency[2]` bombers, four — six on
-     a rich planet (every surface mineral at 5,000 kT or more) — and
+     a rich planet (ironium and boranium at least 5,000 kT each,
+     germanium below 5,000 kT, `17:0a8b`) — and
      the planet is done;
    - warships (newest of 2–5, or one roll in two the newest of 6–7):
      skipped one roll in two once `planets/7 + 6` of the newest exist;

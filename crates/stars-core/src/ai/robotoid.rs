@@ -788,7 +788,9 @@ fn run(
                 added.push((LAYER_SLOT, 4));
             }
         }
-        let rich = planet.surface_min.iter().all(|m| *m >= 5000);
+        // 17:0a8b tests the index of the first shortage for equality
+        // with two. Three abundant minerals do not pass.
+        let rich = planet.surface_min.iter().position(|m| *m < 5000) == Some(2);
         // Bombers: where a potent war fleet of ours sits with fewer bombers
         // than the third potency, four of them — six on a rich planet — and
         // nothing more this year.
@@ -1183,7 +1185,14 @@ fn run(
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 18:0aa2 counts only destinations in waypoint one,
+                // not another fleet's current colonization task.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|w| w.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
@@ -1251,7 +1260,6 @@ fn run(
                 // starbase only one time in five.
                 if planet.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
-                    f.waypoints.truncate(1);
                     f.waypoints[0].task = stars_formats::task::SCRAP;
                     report.scrapped.push(fleet_id);
                     continue;
