@@ -73,6 +73,8 @@ pub struct Report {
     pub speed_changes: Vec<(u16, u8)>,
     /// Salvage can replace the selected fleet without changing its cached ID.
     pub(crate) stale_selection: Option<u16>,
+    /// Best planet score from the most recent hauler search.
+    pub(crate) hauler_score: u16,
     /// Type 41 retains the ID in a slot after its hauler moves away.
     pub(crate) vacated: Vec<(usize, usize, u16)>,
     /// Transfers whose order or direction cannot be recovered from net cargo.
@@ -2149,6 +2151,9 @@ pub(crate) fn target_freighter(
         }
     }
 
+    // 18:1fb6 leaves this score in the following Robotoid armada's
+    // order frame, even if the subsequent salvage search changes the target.
+    report.hauler_score = best.map_or(0, |(score, _, _)| score as u16);
     // Salvage: a stationary packet.
     let mut salvage: Option<(u16, Point)> = None;
     let mut took = false;

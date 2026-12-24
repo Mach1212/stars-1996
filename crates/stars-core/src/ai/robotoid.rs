@@ -1352,6 +1352,10 @@ fn run(
                 );
                 // 17:20da reuses the capacity check's return frame (18:2dfb)
                 // and its pointer into the 141-byte design table.
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    // 17:206c changes the class, not the top three bits.
+                    leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
+                }
                 if let Some(slot) = last_capacity {
                     state.fleets[index].waypoints[1].task_data =
                         [0u16, 0xa400, 0x2dfb, 0x90, 0x417a + 141 * slot]
