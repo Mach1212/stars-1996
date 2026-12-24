@@ -604,7 +604,7 @@ impl Canvas {
             let height = glyph.shares.len() / glyph.width.max(1);
             let area = Rect::at(left, top, glyph.width as i32, height as i32);
             self.fonts = fonts;
-            self.lists((letter, font, color, left_part), area);
+            self.lists((letter, font, paint, left_part), area);
             return;
         }
         for (row, shares) in glyph.shares.chunks_exact(glyph.width.max(1)).enumerate() {
