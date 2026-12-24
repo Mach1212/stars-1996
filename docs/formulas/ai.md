@@ -719,7 +719,7 @@ where Weapons and Propulsion belong).
 | slot | role | hull | needs |
 |-----:|------|------|-------|
 | 0 | scout | Frigate (5) | — (the starting Scout design is scrapped once Construction > 5) |
-| 1 | colony ship | Colony Ship (15) | — (a starting design here that is not a Privateer is obsoleted first) |
+| 1 | colony ship | Colony Ship (15) | A Privateer skips the initial retirement, not the fitting. It stays only if fitting fails (`17:39a4`). |
 | 2–3 | remote miners | Miner (22) | Con > 6, Elec > 3 |
 | 4–5 | battleships | Battleship (9), one of four fittings at random | Weap > 4, Elec > 5, Con > 12, Prop > 6 |
 | 6–7 | freighters (counted in the queue pass as `cPlanMax/12 + 8`) | | |

@@ -1200,6 +1200,12 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
     }
 }
 
+/// 17:39a4 jumps over the direct deletion, not over the fitting at
+/// 17:39ce. The old Privateer survives only if the replacement fails.
+pub(super) fn direct_retirement(slot: u8, hull: i16) -> bool {
+    matches!(slot, 0 | 2) || (slot == 1 && hull != 11)
+}
+
 /// `EnsureTurinDroneShdefs` (`1088:58ba`): fill the slots the personality
 /// keeps for each role, each when its tech is reached and the slot is
 /// empty, obsolete, or (for the scout, colony ship, miner and mine layer)
@@ -1239,14 +1245,13 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         (present, obsolete)
     };
 
-    // (slot, hull, fittings to try in turn, needs, retire the old first,
+    // (slot, hull, fittings to try in turn, needs,
     //  make when no ship of it exists)
     struct Want {
         slot: u8,
         hull: i16,
         fittings: Vec<crate::ai::parts::Fitting>,
         needs: bool,
-        retire_first: bool,
         when_none_exist: bool,
     }
     let wants = [
@@ -1255,7 +1260,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 12,
             fittings: vec![fitting::ROGUE],
             needs: above(2, 4) && above(3, 7),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1263,7 +1267,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 13,
             fittings: vec![fitting::GALLEON],
             needs: above(2, 6) && above(3, 10),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1271,7 +1274,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 6,
             fittings: vec![fitting::DESTROYER],
             needs: above(1, 4) && above(4, 4) && above(3, 3) && above(2, 4),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1279,7 +1281,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 15,
             fittings: vec![fitting::COLONY_SHIP],
             needs: true,
-            retire_first: true,
             when_none_exist: true,
         },
         Want {
@@ -1287,7 +1288,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 5,
             fittings: vec![fitting::SCOUT],
             needs: true,
-            retire_first: true,
             when_none_exist: true,
         },
         Want {
@@ -1295,7 +1295,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 22,
             fittings: vec![fitting::MINER],
             needs: above(3, 6) && above(4, 3),
-            retire_first: true,
             when_none_exist: true,
         },
         Want {
@@ -1303,7 +1302,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 11,
             fittings: vec![fitting::MINE_LAYER],
             needs: above(3, 3) && above(5, 3),
-            retire_first: false,
             when_none_exist: true,
         },
         Want {
@@ -1311,7 +1309,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 18,
             fittings: vec![fitting::STEALTH_BOMBER],
             needs: above(1, 7) && above(4, 6) && above(3, 5),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1319,7 +1316,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 18,
             fittings: vec![fitting::STEALTH_BOMBER],
             needs: above(1, 10) && above(4, 11) && above(3, 14) && above(2, 8),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1327,7 +1323,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 9,
             fittings: fitting::BATTLESHIPS.to_vec(),
             needs: above(1, 4) && above(4, 5) && above(3, 12) && above(2, 6),
-            retire_first: false,
             when_none_exist: false,
         },
         Want {
@@ -1335,7 +1330,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             hull: 12,
             fittings: vec![fitting::ROGUE],
             needs: above(1, 4) && above(4, 5) && above(3, 12) && above(2, 6),
-            retire_first: false,
             when_none_exist: false,
         },
     ];
@@ -1346,11 +1340,13 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         if !wanted || !want.needs {
             continue;
         }
-        // The colony-ship slot keeps a Privateer it may already hold.
-        if want.slot == 1 && present && !obsolete && state.designs[player][1].hull_id == 11 {
-            continue;
-        }
-        if want.retire_first && present && !obsolete {
+        if present
+            && !obsolete
+            && direct_retirement(
+                want.slot,
+                state.designs[player][usize::from(want.slot)].hull_id,
+            )
+        {
             state.designs[player][usize::from(want.slot)].obsolete = true;
         }
         let who = Builder::player(&state.players[player]);

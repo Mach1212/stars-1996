@@ -1002,8 +1002,11 @@ impl PlayerFiles<'_> {
                             // creation (18:0745), unlike direct retirement.
                             header_high: if repeated
                                 || (kind == super::AiPersonality::TurinDrone
-                                    && (3..16).contains(&slot))
-                            {
+                                    && slot < 16
+                                    && !super::turindrone::direct_retirement(
+                                        slot,
+                                        before.designs[player][usize::from(slot)].hull_id,
+                                    )) {
                                 station_header
                             } else if slot == 0
                                 && kind == super::AiPersonality::Robotoid
