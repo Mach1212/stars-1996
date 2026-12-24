@@ -24,6 +24,7 @@ use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::reports;
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -656,7 +657,7 @@ impl CommandPane {
                 | Key::Down
                 | Key::Home
                 | Key::End
-                | Key::Char('0'..='9' | ',' | '.' | '<' | '>' | '[' | ']')
+                | Key::Char('0'..='9' | ',' | '.' | '<' | '>' | '[' | ']' | '{' | '}')
         );
         let moves = matches!(key, Key::Up | Key::Down | Key::Home | Key::End);
         let for_window = match self.focus {
@@ -677,6 +678,8 @@ impl CommandPane {
             (Key::Delete | Key::Backspace, Some(Command::Fleet(_))) => Self::delete_waypoint(world),
             (Key::Char(',' | '<'), _) => Self::nudge_warp(world, -1),
             (Key::Char('.' | '>'), _) => Self::nudge_warp(world, 1),
+            (Key::Char('[' | '{'), _) => reports::next_of_others(world, false),
+            (Key::Char(']' | '}'), _) => reports::next_of_others(world, true),
             // Letters reach the window only while it has the keyboard itself.
             _ if self.focus.is_some() || mods.ctrl => {}
             (Key::Char('f'), _) => self.first(world),

@@ -318,12 +318,17 @@ planet selected.
 | Fleets | Destination, ETA, Task | takes hold of waypoint 1 — but only when the fleet is going somewhere (`FDestIsWP0`) |
 | Fleets | Fuel, Cargo | opens the cargo transfer dialog |
 | Fleets | Composition | the fleet pop-up |
-| Others' Fleets | any | selects it and scrolls the map to it |
+| Others' Fleets | any | selects it, and moves the map no further than it takes to show it |
 | Battles | any | moves the selection to where the battle was; a **second** click opens the VCR |
 
 Two guards. A planets report **refuses the whole click**, selection
 included, while the production queue is up — `MessageBeep` and nothing else
 — and a fleets report does the same while a transfer dialog is up.
+
+While the Others' Fleets report is open, `]` and `[` do the same with the fleet
+below and above the row chosen last, whichever window is in use, and past either
+end with the one at the other. The first `]` takes the first row. The row chosen
+last is not forgotten when the report closes.
 
 Which third of a mineral cell was clicked is worked out as
 `for (i = 1; i < 4 && i * dx / 3 <= x; i++)`, then `i - 1`: thirds of the
