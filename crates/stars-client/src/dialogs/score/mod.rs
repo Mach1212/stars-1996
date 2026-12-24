@@ -164,6 +164,12 @@ impl Window for ScoreWindow {
         };
         match id {
             SWITCH => {
+                // The corner stays as the size changes, and the window opens there the next time.
+                let inside = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
+                let (side, top, _) = self.frame().margins();
+                world
+                    .settings
+                    .set_place(PLACE, Point::new(inside.x - side, inside.y - top));
                 self.sheet = self.sheet.next();
                 world.score_sheet = self.sheet;
                 self.arrange(world);

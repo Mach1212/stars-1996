@@ -312,7 +312,9 @@ Windows': Restore (gray until the window is as large as it gets), Move, Size, Mi
 Maximize, Close (Alt+F4) and Switch To... (Ctrl+Esc). Move and Size take the arrow keys,
 nine pixels a step, with a dotted outline of the frame, Enter to settle and Escape to
 leave it; the first arrow of Size picks the side. A double click on the box closes the
-window. The client has all of this but Switch To..., which stays gray as there is no
+window. In a window with a menu bar the box belongs to the round of the arrows, to the
+left of the first title and the right of the last, and Space opens it from a title; in a
+dialog F10 or Alt takes it in hand. The client has all of this but Switch To..., which stays gray as there is no
 other program.
 
 The client keeps the same settings under the same names. It also keeps what the
@@ -358,7 +360,10 @@ included, while the production queue is up — `MessageBeep` and nothing else
   goes on being used beside them. Only the guards above stop it, each its own report:
   a fleet's row works while the production queue is up, and its Fuel and Cargo open
   the transfer dialog **over** the queue; a planet's row works while cargo is moved,
-  and its Production opens the queue over that.
+  and its Production opens the queue over that. When one of them closes, the Battle VCR
+  among them, the main window is in use and not the report.
+* The right button on a window's title does nothing, not even bring the window to the front;
+  on a border it does.
 * A press on the black line around a list in a tile leaves the report in use in 2.60i. Here it
   goes to the main window, as one on the list does.
 * A report in use beside a dialog hears no keys: Escape and F3 leave it open.

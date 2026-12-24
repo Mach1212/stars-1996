@@ -324,6 +324,8 @@ pub struct ListLook {
     pub selected: Option<usize>,
     /// Whether the list has the keyboard, which shows on what is selected.
     pub focused: bool,
+    /// Which item shows the keyboard while none is selected.
+    pub caret: usize,
     /// Whether its scroll bar shows even when there is nothing to scroll.
     pub always_bar: bool,
 }
@@ -390,8 +392,7 @@ pub fn draw_list(canvas: &mut Canvas, area: Rect, items: &[Item], scroll: &Scrol
             } else if selected && look.focused {
                 let Color(r, g, b) = item.color;
                 focus_dots_whole(canvas, place, Color(!r, !g, !b));
-            } else if look.focused && look.selected.is_none() && index == 0 {
-                // With nothing chosen, the first item shows that the list has the keyboard.
+            } else if look.focused && look.selected.is_none() && index == look.caret {
                 focus_dots_whole(canvas, place, TEXT);
             }
         }
@@ -586,6 +587,9 @@ pub struct DropList {
     scroll: Scroll,
     /// A button of the mouse is down, so that the pointer chooses as it moves.
     tracking: bool,
+    /// The item the held mouse is level with, and whether the pointer is on it: only there is it
+    /// chosen when the button comes up.
+    tracked: Option<(usize, bool)>,
     /// A key chose in it, which shows on the item chosen.
     keyed: bool,
     /// The window takes its keys before the list, as it does over the battle plans.
@@ -627,18 +631,35 @@ impl DropList {
             selected,
             scroll,
             tracking: again.is_none(),
+            tracked: None,
             keyed: again.is_some(),
             window_first,
         }))
     }
 
     fn look(&self) -> ListLook {
+        let (selected, caret) = match self.tracked {
+            Some((item, on_it)) => (on_it.then_some(item), item),
+            None => (self.selected, 0),
+        };
         ListLook {
             style: self.style,
-            selected: self.selected,
-            focused: self.keyed,
+            selected,
+            focused: self.keyed || self.tracked.is_some(),
+            caret,
             always_bar: false,
         }
+    }
+
+    /// Follows the held mouse, once it has been in the list.
+    fn track(&mut self, input: &Input) {
+        if self.tracked.is_none() && !self.area.contains(input.at) {
+            return;
+        }
+        self.scroll.roll(input, self.area);
+        let count = self.items.len();
+        let level = list_item_level(self.area, &self.scroll, self.look(), count, input.at);
+        self.tracked = level.map(|item| (item, self.item_at(input.at).is_some()));
     }
 
     fn item_at(&self, at: Point) -> Option<usize> {
@@ -707,16 +728,17 @@ impl Window for DropList {
             }
             Event::Press(_) | Event::Double(_) => {
                 self.tracking = true;
-                self.selected = self.item_at(input.at).or(self.selected);
+                self.track(input);
             }
-            Event::Move if self.tracking => {
-                self.selected = self.item_at(input.at).or(self.selected);
-            }
-            Event::Release(_) => {
+            Event::Move | Event::Tick if self.tracking => self.track(input),
+            Event::Release(_) if self.tracking => {
                 self.tracking = false;
-                if let Some(item) = self.item_at(input.at) {
-                    return Answer::Close(Chose::Item(item).reply());
-                }
+                self.track(input);
+                return match self.tracked {
+                    Some((item, true)) => Answer::Close(Chose::Item(item).reply()),
+                    Some((_, false)) => Answer::Close(Reply::Cancel),
+                    None => Answer::Nothing,
+                };
             }
             // Escape and Enter do not close the list of a field that is not in a dialog.
             Event::Key(Key::Escape | Key::Enter) => {}
@@ -964,6 +986,7 @@ mod tests {
             style: Style::System,
             selected: None,
             focused: false,
+            caret: 0,
             always_bar: true,
         };
         let item = |x, y| list_item_at(area, &scroll, look, 6, Point::new(x, y));

@@ -96,6 +96,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
         style: Style::Plain,
         selected: ctx.state.shown(List::Ships, *selected),
         focused: ui.focus == Some(Focus::List(List::Ships)),
+        caret: 0,
         always_bar: false,
     };
     ui.list(list, List::Ships, &lines(ctx.game, fleet), scroll, look);

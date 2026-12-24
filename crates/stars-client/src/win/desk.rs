@@ -3,7 +3,7 @@
 use stars_formats::resources::Name;
 
 use super::look::{raise, ACTIVE, FACE, HILITE, SHADOW, TEXT};
-use super::menu::{Item, Menu, Outcome};
+use super::menu::{Item, Menu, MenuBar, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Mix, Paint, Pattern, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key, Mods};
@@ -71,6 +71,14 @@ pub trait Window {
 
     /// Where its frame opens, or nothing for the middle of the screen.
     fn place(&self, _world: &World) -> Option<Point> {
+        None
+    }
+
+    /// Draws what lies above every other window, as an open menu of its bar does.
+    fn draw_above(&self, _canvas: &mut Canvas) {}
+
+    /// Its menu bar, if it has one, and how far down that is.
+    fn menu_bar(&mut self) -> Option<(&mut MenuBar, i32)> {
         None
     }
 
@@ -423,6 +431,21 @@ impl Open {
         }
     }
 
+    /// Whether a place is on its title, but on none of the buttons there.
+    fn is_title(&self, at: Point) -> bool {
+        let buttons = [
+            FrameButton::System,
+            FrameButton::Smaller,
+            FrameButton::Larger,
+        ];
+        let on = |button| self.button(button).is_some_and(|area| area.contains(at));
+        let title = match self.window.frame() {
+            Frame::Main => at.y < TITLE,
+            _ => self.title().contains(at),
+        };
+        title && !buttons.into_iter().any(on)
+    }
+
     fn draw_frame(&self, canvas: &mut Canvas, world: &World, active: bool, held: Option<Held>) {
         let bar = if active { ACTIVE } else { HILITE };
         let (area, inside, title) = (self.area(), self.inside(), self.title());
@@ -738,6 +761,11 @@ impl Desk {
                 canvas.within(inside, |canvas| open.window.draw(canvas, world));
             });
         }
+        for open in self.windows.iter().filter(|open| open.icon.is_none()) {
+            let corner = open.inside();
+            let inside = Rect::new(corner.left, corner.top, SCREEN.width, SCREEN.height);
+            canvas.within(inside, |canvas| open.window.draw_above(canvas));
+        }
         if let Some(menu) = self.system.as_ref().and_then(|s| s.menu.as_ref()) {
             menu.draw(canvas);
         }
@@ -783,6 +811,34 @@ impl Desk {
         (0..)
             .find(|cell| !self.windows.iter().any(|open| open.icon == Some(*cell)))
             .unwrap_or(0)
+    }
+
+    /// Puts away the menu of a window's bar for a press beside it, which is for the window there.
+    fn close_bar(&mut self, at: usize, press: Point) {
+        let open = &mut self.windows[at];
+        let inside = open.inside();
+        let press = Point::new(press.x - inside.left, press.y - inside.top);
+        if let Some((bar, top)) = open.window.menu_bar() {
+            if !bar.covers(press, top) {
+                bar.close();
+            }
+        }
+    }
+
+    /// Goes on from the system box in hand to the bar of its window, if that has one.
+    fn go_to_bar(&mut self, key: Key) -> bool {
+        let Some(system) = &self.system else {
+            return false;
+        };
+        let (number, opens) = (system.number, system.menu.is_some());
+        let mut windows = self.windows.iter_mut();
+        let open = windows.find(|open| open.number == number);
+        let Some((bar, top)) = open.and_then(|open| open.window.menu_bar()) else {
+            return false;
+        };
+        bar.enter(key == Key::Left, top, opens);
+        self.system = None;
+        true
     }
 
     /// Opens the system menu of a window, under its box or above its icon, by the mouse or by a key.
@@ -896,6 +952,11 @@ impl Desk {
             self.move_by(input, world);
             return;
         }
+        if let Event::Key(key @ (Key::Left | Key::Right)) = input.event {
+            if self.go_to_bar(key) {
+                return;
+            }
+        }
         if let Some(system) = &mut self.system {
             // The button coming up on the box or the icon that opened the menu leaves it open for the
             // keys; a press there puts it away.
@@ -922,11 +983,9 @@ impl Desk {
                     Outcome::Open
                 }
                 (Some(menu), _) => menu.handle(input),
-                // The box in hand: Enter, Up or Down opens the menu, any other key lets go of it, but
-                // there is nothing to the left or the right to go to.
-                (None, Event::Key(Key::Left | Key::Right)) => Outcome::Open,
+                // The box in hand: these keys open the menu or let go of it, and no other does anything.
                 (None, Event::Key(key)) => {
-                    if matches!(key, Key::Enter | Key::Down | Key::Up) {
+                    if matches!(key, Key::Enter | Key::Down | Key::Up | Key::Char(' ')) {
                         let number = system.number;
                         self.system = None;
                         let at = self.windows.iter().position(|o| o.number == number);
@@ -935,7 +994,10 @@ impl Desk {
                         }
                         return;
                     }
-                    Outcome::Closed
+                    match key {
+                        Key::Escape | Key::Alt | Key::F(10) => Outcome::Closed,
+                        _ => Outcome::Open,
+                    }
                 }
                 // With the box in hand and the menu away, a press is a new one: it is heard below.
                 (None, Event::Press(_) | Event::Double(_)) => {
@@ -993,9 +1055,13 @@ impl Desk {
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
         );
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
+        let there = self.under(input.at, world).unwrap_or(at);
+        if pressed && there != at {
+            self.close_bar(at, input.at);
+        }
         let captured = self.windows[at].window.captures();
         if pointed && !captured {
-            at = self.under(input.at, world).unwrap_or(at);
+            at = there;
         }
         // An icon's press opens its menu and makes it the window in use; a second click opens the
         // window again. An icon has no keyboard: the keys go to the window below it.
@@ -1015,6 +1081,10 @@ impl Desk {
                     self.open_system(at, false);
                 }
             }
+            return;
+        }
+        // The right button on a title does nothing, not even turn to the window.
+        if pressed && !input.pressed() && self.windows[at].is_title(input.at) {
             return;
         }
         // What fills the screen stays below the windows that lie on it.
@@ -1312,8 +1382,18 @@ impl Desk {
         let corner = Point::new(inside.left, inside.top);
         let number = open.number;
         let answer = open.window.handle(&input.relative_to(corner), world);
+        let to_box = open
+            .window
+            .menu_bar()
+            .and_then(|(bar, _)| bar.takes_to_box());
         let heard = !matches!(answer, Answer::Nothing);
         self.follow(at, answer, world);
+        if let Some(opens) = to_box {
+            self.system = Some(SystemMenu { number, menu: None });
+            if opens {
+                self.open_system(at, true);
+            }
+        }
         self.settle_on_top(number);
         heard
     }
@@ -2201,8 +2281,8 @@ mod tests {
         assert!(in_hand.menu.is_none(), "with the menu put away");
         assert_eq!(desk.len(), 2);
         desk.handle(&input(Event::Key(Key::Escape), middle), &mut world);
-        assert!(desk.system.is_none(), "another key lets go of the box");
-        for key in [Key::F(10), Key::Right, Key::Left] {
+        assert!(desk.system.is_none(), "and again lets go of the box");
+        for key in [Key::F(10), Key::Right, Key::F(2)] {
             desk.handle(&input(Event::Key(key), middle), &mut world);
             assert!(desk.system.is_some(), "{key:?} leaves the box in hand");
         }

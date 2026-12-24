@@ -381,6 +381,12 @@ Seen in 2.60i:
   which leave them to the window (the waypoint list keeps Up, Down, Home and
   End). A press on the pane's ground, with either button, gives the keyboard
   back to the window.
+* While the button is held on a list, the list follows the height of the pointer
+  wherever that goes, and moves on while the pointer is above or below it. A
+  press below the last item holds nothing. A list that dropped down does the
+  same, but chooses only when the button comes up in it: beside it the list
+  closes and leaves the choice as it was. The arrow of a scroll bar waits four
+  ticks of the PC's clock (220 ms) and then goes on at every tick (55 ms).
 * A list that drops down and has the keyboard changes its choice at once with
   the arrows, Home, End, Page Up, Page Down and a letter, open or closed; an
   open one stays open, and neither Escape nor Enter closes it. A press beside

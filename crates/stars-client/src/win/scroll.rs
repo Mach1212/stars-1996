@@ -32,8 +32,10 @@ pub struct Scroll {
     again: f64,
 }
 
-const FIRST_REPEAT: f64 = 300.0;
-const REPEAT: f64 = 50.0;
+/// How long the mouse is held until the bar goes on by itself, and then from step to step: four
+/// ticks of a PC's clock and one.
+const FIRST_REPEAT: f64 = 220.0;
+const REPEAT: f64 = 55.0;
 
 impl Scroll {
     #[must_use]
@@ -102,13 +104,36 @@ impl Scroll {
             let (start, room) = (along(area).0, room(area).max(1));
             let at = position(area, input.at) - offset - start - BAR + 1;
             self.go(rounded(at * self.furthest(), room));
-        } else if input.event == Event::Tick && self.held.is_some() && input.now >= self.again {
-            self.again = input.now + REPEAT;
-            if self.part(area, input.at) == self.held {
-                self.step();
-            }
+        } else if input.event == Event::Tick
+            && self.held.is_some()
+            && self.is_due(input.now)
+            && self.part(area, input.at) == self.held
+        {
+            self.step();
         }
         self.at != before
+    }
+
+    /// Whether it is time for the next step. The one after is counted from when this one was due, so
+    /// that a tick that comes late does not slow the bar down.
+    fn is_due(&mut self, now: f64) -> bool {
+        let late = now - self.again;
+        if late >= 0.0 {
+            self.again = if late < REPEAT { self.again } else { now } + REPEAT;
+        }
+        late >= 0.0
+    }
+
+    /// Moves the lines of a list on while the held mouse is above or below them.
+    pub fn roll(&mut self, input: &Input, lines: Rect) {
+        let way = match input.at.y {
+            y if y <= lines.top => -1,
+            y if y >= lines.bottom - 1 => 1,
+            _ => 0,
+        };
+        if way != 0 && !input.released() && self.is_due(input.now) {
+            self.go(self.at + way);
+        }
     }
 
     fn part(&self, area: Rect, at: Point) -> Option<Held> {
@@ -230,6 +255,46 @@ mod tests {
         scroll.handle(&input(press, 5, thumb.top + 3, 600.0), area);
         assert!(scroll.handle(&input(Event::Move, 5, 500, 610.0), area));
         assert_eq!(scroll.at, 90);
+    }
+
+    #[test]
+    fn a_held_arrow_keeps_its_pace_whenever_the_ticks_come() {
+        let area = Rect::at(0, 0, 17, 200);
+        for every in [16.0, 50.0] {
+            let mut scroll = Scroll {
+                shown: 10,
+                total: 100,
+                ..Scroll::default()
+            };
+            let mut now = 0.0;
+            scroll.handle(&input(Event::Press(Button::Left), 5, 190, now), area);
+            while now < 850.0 {
+                now += every;
+                scroll.handle(&input(Event::Tick, 5, 190, now), area);
+            }
+            assert_eq!(scroll.at, 13, "with a tick every {every} ms");
+        }
+    }
+
+    #[test]
+    fn a_list_moves_on_only_while_the_mouse_is_beyond_its_lines() {
+        let lines = Rect::at(0, 0, 100, 52);
+        let mut scroll = Scroll {
+            at: 5,
+            shown: 4,
+            total: 20,
+            ..Scroll::default()
+        };
+        for (y, now, at) in [
+            (30, 100.0, 5),
+            (60, 200.0, 6),
+            (60, 210.0, 6),
+            (60, 260.0, 7),
+            (-9, 400.0, 6),
+        ] {
+            scroll.roll(&input(Event::Tick, 5, y, now), lines);
+            assert_eq!(scroll.at, at, "at {y} after {now} ms");
+        }
     }
 
     #[test]

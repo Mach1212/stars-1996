@@ -382,6 +382,7 @@ impl CommandPane {
             style,
             selected: None,
             focused: false,
+            caret: 0,
             always_bar,
         };
         match list {
@@ -450,6 +451,7 @@ impl CommandPane {
         let (scroll, look) = self.list_parts(list);
         let count = scroll.total.max(0).unsigned_abs() as usize;
         let item = if held {
+            scroll.roll(input, area);
             list_item_level(area, scroll, look, count, input.at)
         } else {
             list_item_at(area, scroll, look, count, input.at)

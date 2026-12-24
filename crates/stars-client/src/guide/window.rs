@@ -677,6 +677,13 @@ impl Window for GuideWindow {
         let bar = Rect::at(0, 0, self.size.width, MenuBar::HEIGHT);
         canvas.clipped(bar, |canvas| self.menu.draw(canvas, 0));
         self.draw_bar(canvas, &world.guide);
+    }
+
+    fn menu_bar(&mut self) -> Option<(&mut MenuBar, i32)> {
+        Some((&mut self.menu, 0))
+    }
+
+    fn draw_above(&self, canvas: &mut Canvas) {
         self.menu.draw_open(canvas);
     }
 

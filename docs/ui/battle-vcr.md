@@ -200,6 +200,10 @@ no ship left nothing is written under the parts. The plaque with the counts show
 for the player's own designs only. The recording **plays on** under the pop-up,
 which keeps what it showed when it opened.
 
+The armor of a ship is `hul.dp`, the number in the design's record, never one worked out
+from its parts: of another race the player does not know whether it has Regenerating
+Shields, which halve the armor that is fitted.
+
 One thing goes wrong in 2.60i: the panel sets `rgrcBuildSpin` to nowhere when it
 draws a design that cannot be changed, and Windows puts back what was under the
 pop-up itself (the class has `CS_SAVEBITS`), so `DrawVCR` does not run. **After a

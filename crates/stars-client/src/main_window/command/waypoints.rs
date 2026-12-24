@@ -146,6 +146,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
         style: Style::System,
         selected: ctx.state.shown(List::Waypoints, Some(ctx.view.waypoint)),
         focused: ui.focus == Some(Focus::List(List::Waypoints)),
+        caret: 0,
         always_bar: true,
     };
     ui.list(list, List::Waypoints, &items, &ctx.state.waypoints, look);

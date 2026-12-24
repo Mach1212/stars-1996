@@ -67,6 +67,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
         style: Style::Plain,
         selected: ctx.state.shown(List::Queue, *selected),
         focused: ui.focus == Some(Focus::List(List::Queue)),
+        caret: 0,
         always_bar: false,
     };
     ui.list(list, List::Queue, &lines(ctx, planet), scroll, look);

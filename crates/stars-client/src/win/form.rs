@@ -693,6 +693,9 @@ impl Form {
                         what: What::Double,
                     });
                 }
+                if !on_item && !list.scroll.is_held() {
+                    self.held = None;
+                }
                 changed.then_some(Act {
                     id,
                     what: What::Changed,
@@ -748,6 +751,7 @@ impl Form {
                 } else if combo.open {
                     // The press that dropped the list follows it too, once the pointer is in it.
                     if combo.tracked.is_some() || drop.contains(input.at) {
+                        combo.list.scroll.roll(input, drop);
                         combo.track(input.at, drop);
                     }
                     // Until then the arrow looks pressed while the pointer is on it.
@@ -1315,16 +1319,18 @@ impl List {
             }
             return false;
         }
-        if self.marked.is_some() || input.event == Event::Tick {
+        if self.marked.is_some() {
             return false;
         }
+        self.scroll.roll(input, area);
         // While the button is held the list follows the height of the pointer wherever that goes.
-        let last = area.bottom - 2;
-        let level = input.at.y.clamp((area.top + 1).min(last), last);
-        match self.item_at(Point::new(area.left + 1, level), area) {
-            Some(index) => self.selected.replace(index) != Some(index),
-            None => false,
-        }
+        let Some(last) = self.items.len().checked_sub(1) else {
+            return false;
+        };
+        let down = (input.at.y - area.top - 1).div_euclid(self.line.max(1));
+        let line = self.scroll.at + down.clamp(0, (self.scroll.shown - 1).max(0));
+        let index = usize::try_from(line).unwrap_or(0).min(last);
+        self.selected.replace(index) != Some(index)
     }
 
     fn key(&mut self, key: Key, height: i32) -> bool {
@@ -1740,6 +1746,30 @@ mod tests {
                 form.handle(&input(Event::Text(letter), 0, 0));
             }
             assert_eq!(form.text(id), text);
+        }
+    }
+
+    #[test]
+    fn a_list_follows_the_held_mouse_beside_it_unless_the_press_was_below_its_lines() {
+        let mut form = Form::new(&template(&[(Class::ListBox, 0, 30, "")]));
+        let line = form.list(30).line;
+        form.get_mut(30).area.bottom = 4 * line + 9;
+        let left = Button::Left;
+        for (pressed, moved, chosen) in [
+            (0, (500, line), Some(1)),
+            (0, (5, 900), Some(2)),
+            (2, (5, -300), Some(0)),
+            (3, (5, 0), None),
+        ] {
+            form.fill(30, ["One", "Two", "Three"].map(String::from).to_vec(), None);
+            form.handle(&input(Event::Press(left), 5, 5 + pressed * line));
+            form.handle(&input(Event::Move, moved.0, 5 + moved.1));
+            form.handle(&input(Event::Release(left), moved.0, 5 + moved.1));
+            assert_eq!(
+                form.selected(30),
+                chosen,
+                "from line {pressed} to {moved:?}"
+            );
         }
     }
 

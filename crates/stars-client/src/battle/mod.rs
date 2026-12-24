@@ -194,9 +194,10 @@ impl BattleWindow {
             let player = game.state.players.get(owner);
             let regenerating = player.is_some_and(|p| p.race.has_lrt(lrt::REGENERATING_SHIELDS));
             let design = design_of(game, owner, token.design);
-            let armor = design.as_ref().and_then(|d| d.armor(regenerating));
+            // What another race has is only known as the plans tell it.
+            let armor = design.as_ref().map_or(0, |d| i32::from(d.stored_armor));
             let shields = design.as_ref().map_or(0, |d| d.shields(regenerating));
-            tokens.push(Board::token(token, armor.unwrap_or(0), shields));
+            tokens.push(Board::token(token, armor, shields));
             looks.push(Look {
                 picture: design.as_ref().map_or(0, |d| u16::from(d.picture)),
                 logo: player.map_or(0, |p| p.logo),

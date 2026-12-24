@@ -96,13 +96,15 @@ pub enum Aim {
     Route,
 }
 
-/// A dialog of the tiles that a report asks for, for what is commanded.
+/// A dialog of the main window that a report asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wanted {
-    /// The production queue of the planet.
+    /// The production queue of the commanded planet.
     Production,
-    /// The cargo of the fleet and of the planet it is at, or else of space.
+    /// The cargo of the commanded fleet and of the planet it is at, or else of space.
     Cargo,
+    /// The recording of a battle, by its place among those of the year.
+    Recording(usize),
 }
 
 /// The percentages the map can be shown at.
@@ -117,7 +119,7 @@ pub struct View {
     pub selected: Object,
     /// What the buttons of the commanded planet's tiles wait for the map to tell.
     pub aim: Option<Aim>,
-    /// What a report asks the tiles to open. The main window takes it.
+    /// What a report asks the main window to open.
     pub wanted: Option<Wanted>,
     pub mode: MapMode,
     /// An index into [`ZOOMS`].

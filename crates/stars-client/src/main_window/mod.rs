@@ -45,7 +45,7 @@ use crate::multiplayer::play::Play;
 use crate::print::PrintMapDialog;
 use crate::reports;
 use crate::tutorial;
-use crate::view::{arrangement, Layout};
+use crate::view::{arrangement, Layout, Wanted};
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -129,6 +129,11 @@ fn researching(world: &World) -> Option<Researching> {
         research.current_field,
         research.next_field,
     ))
+}
+
+fn open_recording(battle: usize, world: &World) -> Answer {
+    let window = BattleWindow::new(world, battle);
+    window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
 }
 
 impl MainWindow {
@@ -217,23 +222,23 @@ impl MainWindow {
                 let event = Event::Key(key);
                 self.everyone(&Input { event, ..*input }, world)
             }
-            Request::Recording(battle) => {
-                let window = BattleWindow::new(world, battle);
-                window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
-            }
+            Request::Recording(battle) => open_recording(battle, world),
             Request::Part(category, item) => browser::show(world, Place::at(category, item)),
             Request::PointOut => self.point_out(world),
         }
     }
 
-    /// Opens what a report left word of for the tiles: the dialog is theirs then, and the main
+    /// Opens what a report left word of, for a pane that opens it too: the dialog is its then, and the main
     /// window's as in the original, where the report can still be used beside it. It may lie on
     /// another dialog, which the original opens it over all the same.
     fn wanted(&mut self, world: &mut World) -> Option<Answer> {
         let wanted = world.session.as_mut()?.view.wanted.take()?;
-        let answer = self.command.open_wanted(wanted, world);
+        let (part, answer) = match wanted {
+            Wanted::Recording(battle) => (Part::Messages, open_recording(battle, world)),
+            _ => (Part::Command, self.command.open_wanted(wanted, world)),
+        };
         if matches!(answer, Answer::Open(_)) {
-            self.below = self.asked.replace(Part::Command);
+            self.below = self.asked.replace(part);
             self.held = None;
         }
         Some(answer)
@@ -539,6 +544,17 @@ impl Window for MainWindow {
             });
             self.toolbar.draw_tip(canvas, world);
         }
+    }
+
+    fn menu_bar(&mut self) -> Option<(&mut MenuBar, i32)> {
+        Some((&mut self.menu, MENU_TOP))
+    }
+
+    fn captures(&self) -> bool {
+        self.menu.is_open()
+    }
+
+    fn draw_above(&self, canvas: &mut Canvas) {
         self.menu.draw_open(canvas);
     }
 

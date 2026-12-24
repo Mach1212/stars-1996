@@ -407,6 +407,8 @@ pub struct MenuBar {
     hand: Hand,
     /// Whether the last key was a letter for the menu: what it writes is then for nobody.
     took_letter: bool,
+    /// A key went on from the bar to the window's system box, and opens its menu or does not.
+    to_box: Option<bool>,
 }
 
 impl MenuBar {
@@ -418,6 +420,31 @@ impl MenuBar {
             menus,
             ..Self::default()
         }
+    }
+
+    /// Whether the last key went on to the system box of the window, and whether its menu opens.
+    pub fn takes_to_box(&mut self) -> Option<bool> {
+        self.to_box.take()
+    }
+
+    /// Comes from the system box to the first title or the last, and opens its menu or does not.
+    pub fn enter(&mut self, last: bool, top: i32, opens: bool) {
+        let at = if last {
+            self.menus.len().saturating_sub(1)
+        } else {
+            0
+        };
+        if opens {
+            self.open(at, top, true);
+        } else {
+            self.hand = Hand::Title(at);
+        }
+    }
+
+    /// Whether a place is on its open menu or on its titles.
+    pub fn covers(&self, at: Point, top: i32) -> bool {
+        let on_menu = matches!(&self.hand, Hand::Menu(_, menu) if menu.contains(at));
+        on_menu || (top..top + Self::HEIGHT).contains(&at.y)
     }
 
     /// Puts away what the player has in hand of it.
@@ -554,6 +581,11 @@ impl MenuBar {
         Some(Outcome::Open)
     }
 
+    fn go_to_box(&mut self, opens: bool) {
+        self.hand = Hand::Nothing;
+        self.to_box = Some(opens);
+    }
+
     fn key(&mut self, key: Key, alt: bool, top: i32) -> Option<Outcome> {
         let count = self.menus.len();
         let titled = |letter| {
@@ -572,8 +604,11 @@ impl MenuBar {
                 None => *hand = Hand::Nothing,
             },
             (Hand::Nothing, _) => return None,
-            (Hand::Title(at), Key::Left) => *at = (*at + count - 1) % count,
-            (Hand::Title(at), Key::Right) => *at = (*at + 1) % count,
+            (Hand::Title(0), Key::Left) => self.go_to_box(false),
+            (Hand::Title(at), Key::Right) if *at + 1 == count => self.go_to_box(false),
+            (Hand::Title(_), Key::Char(' ')) => self.go_to_box(true),
+            (Hand::Title(at), Key::Left) => *at -= 1,
+            (Hand::Title(at), Key::Right) => *at += 1,
             (Hand::Title(at), Key::Down | Key::Up | Key::Enter) => {
                 let at = *at;
                 self.open(at, top, true);
@@ -586,9 +621,15 @@ impl MenuBar {
             (Hand::Title(_), Key::Escape) => self.hand = Hand::Nothing,
             (Hand::Title(_), _) => {}
             (Hand::Menu(at, menu), Key::Left | Key::Right) if !menu.keeps(key) => {
-                let step = if key == Key::Left { count - 1 } else { 1 };
-                let next = (*at + step) % count;
-                self.open(next, top, true);
+                let next = if key == Key::Left {
+                    at.checked_sub(1)
+                } else {
+                    Some(*at + 1)
+                };
+                match next.filter(|next| *next < count) {
+                    Some(next) => self.open(next, top, true),
+                    None => self.go_to_box(true),
+                }
             }
             // Out of a menu Escape goes back to its title.
             (Hand::Menu(at, menu), Key::Escape) if menu.child.is_none() => {
@@ -890,6 +931,26 @@ mod tests {
         assert_eq!(bar.handle(&click, 0), Some(Outcome::Open));
         assert_eq!(key(&mut bar, Key::Enter), Some(Outcome::Closed));
         assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn beyond_its_ends_the_bar_goes_on_to_the_system_box() {
+        for (keys, to_box) in [
+            (vec![Key::Alt, Key::Left], Some(false)),
+            (vec![Key::Alt, Key::Char(' ')], Some(true)),
+            (vec![Key::Alt, Key::Down, Key::Left], Some(true)),
+            (vec![Key::Alt, Key::Right], None),
+        ] {
+            let mut bar = bar();
+            for one in &keys {
+                key(&mut bar, *one);
+            }
+            assert_eq!(bar.takes_to_box(), to_box, "{keys:?}");
+        }
+        let mut bar = bar();
+        bar.enter(true, 0, false);
+        key(&mut bar, Key::Right);
+        assert_eq!(bar.takes_to_box(), Some(false), "to the right of the last");
     }
 
     #[test]
