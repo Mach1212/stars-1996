@@ -250,7 +250,8 @@ impl Game {
         let anew = same_kind
             && match order.record_type {
                 Relations => true,
-                PlanetProdQueue => start(last, 2) == start(&order, 2),
+                // A record of the planet alone clears its queue, and is written after the one before.
+                PlanetProdQueue => order.data.len() > 2 && start(last, 2) == start(&order, 2),
                 FleetOrderUpdate => start(last, 4) == start(&order, 4),
                 _ => false,
             };
@@ -432,6 +433,21 @@ mod tests {
         assert!(again.player().message_filter.hidden(380));
         assert_eq!(again.seen, game.seen);
         assert_eq!(again.state.timeline, game.state.timeline);
+    }
+
+    #[test]
+    fn a_cleared_queue_is_kept_beside_the_one_before_it() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let planet = game.own_planets().next().unwrap().id.to_le_bytes();
+        let factories = |count: u8| [&planet[..], &[count, 0x1c, 2, 0]].concat();
+        let (one, two, none) = (factories(1), factories(2), planet.to_vec());
+        for data in [&one, &two, &none] {
+            let order = LogRecord::raw(LogRecordType::PlanetProdQueue, data.clone());
+            assert!(game.give(order));
+        }
+        let log: Vec<_> = game.log.iter().map(|record| &record.data).collect();
+        assert_eq!(log, [&two, &none]);
     }
 
     #[test]
