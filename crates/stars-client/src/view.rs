@@ -96,6 +96,15 @@ pub enum Aim {
     Route,
 }
 
+/// A dialog of the tiles that a report asks for, for what is commanded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// The production queue of the planet.
+    Production,
+    /// The cargo of the fleet and of the planet it is at, or else of space.
+    Cargo,
+}
+
 /// The percentages the map can be shown at.
 pub const ZOOMS: [i32; 9] = [25, 38, 50, 75, 100, 125, 150, 200, 400];
 
@@ -108,6 +117,8 @@ pub struct View {
     pub selected: Object,
     /// What the buttons of the commanded planet's tiles wait for the map to tell.
     pub aim: Option<Aim>,
+    /// What a report asks the tiles to open. The main window takes it.
+    pub wanted: Option<Wanted>,
     pub mode: MapMode,
     /// An index into [`ZOOMS`].
     pub zoom: usize,
@@ -177,6 +188,7 @@ impl View {
             waypoint: 0,
             selected,
             aim: None,
+            wanted: None,
             mode: MapMode::default(),
             zoom: 4,
             center: Point::new(1400, 1400),
@@ -294,6 +306,7 @@ impl View {
             waypoint: self.waypoint,
             selected: self.selected,
             aim: self.aim,
+            wanted: self.wanted,
             center: self.center,
             reveal: self.reveal,
             message: self.message,

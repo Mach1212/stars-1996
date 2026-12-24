@@ -11,11 +11,23 @@ use super::columns::{
 use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Color, Font};
+use crate::main_window::resources;
 use crate::view::{Command, View};
 use crate::win::look::TEXT;
 
-/// The column of the defenses.
+/// The columns a press does more in than select the planet.
+pub const NAME: usize = 0;
+pub const STARBASE: usize = 1;
+pub const POPULATION: usize = 2;
+pub const VALUE: usize = 4;
+pub const PRODUCTION: usize = 5;
+pub const MINES: usize = 6;
+pub const FACTORIES: usize = 7;
 pub const DEFENSES: usize = 8;
+pub const MINERALS: usize = 9;
+pub const MINING_RATE: usize = 10;
+pub const CONCENTRATIONS: usize = 11;
+pub const RESOURCES: usize = 12;
 
 /// The widest figures of the Value and Resources columns, which their first figure ends at.
 const FULL_VALUE: u16 = 0x458;
@@ -106,23 +118,6 @@ fn coverage_written(coverage: f32) -> String {
 
 fn mined(game: &Game, planet: &Planet) -> [i32; 3] {
     stars_core::mining::minerals_mined(planet, &game.player().race, None, None)
-}
-
-fn resources(game: &Game, planet: &Planet) -> i32 {
-    let player = game.player();
-    let energy = i16::from(player.research.levels[0]);
-    let hull = stars_core::production::starbase_hull(planet, game.designs());
-    stars_core::resources::resources_at_planet_with_starbase(planet, &player.race, energy, hull)
-        .map_or(0, i32::from)
-}
-
-/// What is left of the planet's resources once research has had its share.
-fn spare_resources(game: &Game, planet: &Planet) -> i32 {
-    let all = resources(game, planet);
-    if planet.no_research {
-        return all;
-    }
-    all - all * i32::from(game.player().research_pct) / 100
 }
 
 /// A figure against what the planet can staff: red over it, green at it.
@@ -315,11 +310,12 @@ pub fn cell(game: &Game, art: &Art, view: &View, row: u32, column: usize) -> Cel
         }
         12 => {
             let full = Font::Arial8Bold.width(art.string(FULL_RESOURCES));
-            let spare = format!("{} /", spare_resources(game, planet));
+            let (made, spare) = resources(game, planet);
+            let spare = format!("{spare} /");
             Cell::text(At::Left(full), Align::Right, spare, TEXT).and(
                 At::Right(0),
                 Align::Right,
-                resources(game, planet).to_string(),
+                made.to_string(),
                 TEXT,
             )
         }
@@ -372,7 +368,7 @@ pub fn key(game: &Game, art: &Art, row: u32, column: usize, mineral: usize) -> K
         9 => Key::Number(over_minerals(planet.surface_min.map(i64::from), mineral)),
         10 => Key::Number(over_minerals(mined(game, planet).map(i64::from), mineral)),
         11 => Key::Number(over_minerals(planet.min_conc.map(i64::from), mineral)),
-        12 => Key::Number(i64::from(resources(game, planet))),
+        12 => Key::Number(i64::from(resources(game, planet).0)),
         13 => name(planet.fling_dest),
         14 => name(planet.route_dest),
         _ => Key::None,

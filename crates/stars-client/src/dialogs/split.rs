@@ -13,7 +13,7 @@ use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::widest_amount;
-use crate::win::{Answer, Form, Reply, Window};
+use crate::win::{Answer, Busy, Form, Reply, Window};
 use crate::world::World;
 
 const TOPIC: u32 = 1080;
@@ -235,6 +235,10 @@ impl Window for SplitDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn busy(&self) -> Option<Busy> {
+        Some(Busy::Transfer)
     }
 
     fn place(&self, world: &World) -> Option<Point> {

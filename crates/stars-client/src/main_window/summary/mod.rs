@@ -14,6 +14,9 @@ use stars_formats::{LogRecord, ThingParam};
 
 use self::here::Here;
 use self::planet::Layout;
+pub use self::popups::{
+    mineral_in_report as report_mineral_note, planet as people_note, ships as ships_note,
+};
 use self::things::Thing;
 use super::messages::fill;
 use super::messages::marks::{self, Cut};

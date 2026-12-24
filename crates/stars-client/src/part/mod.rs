@@ -224,7 +224,14 @@ pub fn popup(world: &World, category: u16, item: usize, pointer: Point) -> Answe
         return Answer::Nothing;
     }
     let inside = Size::new(SIZE.width - 2, SIZE.height - 2);
-    Popup::answer(pointer, SIZE, FACE, move |canvas, world| {
-        draw(canvas, world, inside, Some((category, item)));
-    })
+    // The original keeps where the part's facts are in the numbers its notes share.
+    Popup::leaving(
+        [Some(true); 2],
+        pointer,
+        SIZE,
+        FACE,
+        move |canvas, world| {
+            draw(canvas, world, inside, Some((category, item)));
+        },
+    )
 }

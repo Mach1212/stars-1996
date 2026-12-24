@@ -11,6 +11,10 @@ use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
 
+/// What a note writes into two numbers that all the original's notes share: whether each is other
+/// than nought, or nothing where the note leaves it as it was. See [`World::note_left`].
+pub type Left = [Option<bool>; 2];
+
 /// A note above and to the left of the pointer, gone when the button is let go, or with Escape
 /// where no dialog is open.
 pub struct Popup {
@@ -18,6 +22,7 @@ pub struct Popup {
     size: Size,
     paper: Color,
     draw: Draw,
+    left: Left,
 }
 
 impl Popup {
@@ -30,11 +35,24 @@ impl Popup {
         paper: Color,
         draw: impl FnMut(&mut Canvas, &World) + 'static,
     ) -> Answer {
+        Self::leaving([None; 2], pointer, size, paper, draw)
+    }
+
+    /// The same for a note that writes into the shared numbers.
+    #[must_use]
+    pub fn leaving(
+        left: Left,
+        pointer: Point,
+        size: Size,
+        paper: Color,
+        draw: impl FnMut(&mut Canvas, &World) + 'static,
+    ) -> Answer {
         Answer::Open(Box::new(Self {
             pointer,
             size,
             paper,
             draw: Box::new(draw),
+            left,
         }))
     }
 
@@ -80,6 +98,9 @@ impl Window for Popup {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        for (kept, left) in world.note_left.iter_mut().zip(self.left) {
+            *kept = left.unwrap_or(*kept);
+        }
         let closes = match input.event {
             Event::Release(_) => true,
             // The game reads this key for its notes, which the loop of a dialog does not.

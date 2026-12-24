@@ -11,5 +11,5 @@ pub mod scroll;
 pub mod slant;
 pub mod text;
 
-pub use desk::{Answer, Desk, Frame, Reply, Window};
+pub use desk::{Answer, Busy, Desk, Frame, Reply, Window};
 pub use form::{Act, Form, What};

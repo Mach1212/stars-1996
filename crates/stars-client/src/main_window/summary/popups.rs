@@ -13,7 +13,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::names::{environment_value, ENVIRONMENT, MINERALS};
 use crate::win::look::{HILITE, TEXT};
-use crate::win::popup::Popup;
+use crate::win::popup::{Left, Popup};
 use crate::win::Answer;
 use crate::world::World;
 
@@ -89,6 +89,7 @@ struct Note {
     x: i32,
     y: i32,
     widest: i32,
+    left: Left,
 }
 
 impl Note {
@@ -99,6 +100,7 @@ impl Note {
             x: MARGIN,
             y: MARGIN,
             widest: MARGIN,
+            left: [None; 2],
         }
     }
 
@@ -169,14 +171,20 @@ impl Note {
     /// Opens the note with what is inside its border this large.
     fn open(self, pointer: Point, inside: Size) -> Answer {
         let size = Size::new(inside.width + 2, inside.height + 2);
-        Popup::answer(pointer, size, HILITE, move |canvas: &mut Canvas, _| {
-            for rule in &self.rules {
-                canvas.fill(*rule, TEXT);
-            }
-            for piece in &self.pieces {
-                canvas.text(piece.at.x, piece.at.y, &piece.text, piece.font, piece.color);
-            }
-        })
+        Popup::leaving(
+            self.left,
+            pointer,
+            size,
+            HILITE,
+            move |canvas: &mut Canvas, _| {
+                for rule in &self.rules {
+                    canvas.fill(*rule, TEXT);
+                }
+                for piece in &self.pieces {
+                    canvas.text(piece.at.x, piece.at.y, &piece.text, piece.font, piece.color);
+                }
+            },
+        )
     }
 
     /// Opens the note as large as what was written into it.
@@ -197,16 +205,50 @@ fn hundreds(count: i64) -> String {
 
 /// How much of a mineral a planet has and gives, as far as the player knows.
 pub fn mineral(world: &World, game: &Game, planet: &Planet, kind: usize, pointer: Point) -> Answer {
+    // The original clears the numbers its notes share to "not known" before it fills them in.
+    let left = if planet.detail < Detail::Scanned {
+        [Some(true); 2]
+    } else {
+        [Some(planet.homeworld), Some(false)]
+    };
+    mineral_note(world, game, planet, kind, (planet.homeworld, left), pointer)
+}
+
+/// The same from a row of the report on the player's planets. The original's report leaves out
+/// saying whether the planet is a homeworld, so that the note marks one by what the note shown
+/// last left where that is said, whatever the planet is.
+pub fn mineral_in_report(
+    world: &World,
+    game: &Game,
+    planet: &Planet,
+    kind: usize,
+    pointer: Point,
+) -> Answer {
+    let marked = world.note_left != [false; 2];
+    mineral_note(world, game, planet, kind, (marked, [None; 2]), pointer)
+}
+
+/// `home` is whether the concentration is marked as that of a homeworld, and what the note leaves
+/// in the numbers the notes share.
+fn mineral_note(
+    world: &World,
+    game: &Game,
+    planet: &Planet,
+    kind: usize,
+    home: (bool, Left),
+    pointer: Point,
+) -> Answer {
     let unknown = world.text(UNKNOWN);
     let own = planet.detail == Detail::Full;
     let width = PLAIN.width(world.text(WIDEST_MINERAL)) + 8;
     let mut note = Note::new();
+    note.left = home.1;
     note.centered((width - 2) / 2, MARGIN, MINERALS[kind], BOLD);
     let column = PLAIN.width(world.text(CONCENTRATION)) + MARGIN;
     let concentration = planet.min_conc[kind];
     let found = if planet.detail < Detail::Scanned || concentration == 0 {
         unknown.to_string()
-    } else if planet.homeworld {
+    } else if home.0 {
         let least = concentration < LEAST_AT_HOME;
         let home = world.text(if least { HOMEWORLD_LEAST } else { HOMEWORLD });
         format!("{concentration}{home}")
@@ -295,6 +337,7 @@ pub fn ships(world: &World, game: &Game, fleet: &Fleet, pointer: Point) -> Answe
     let title = world.text(SHIP_NAME);
     if stacks.is_empty() {
         let mut note = Note::new();
+        note.left = [Some(mine), Some(false)];
         note.at(MARGIN, MARGIN, world.text(NO_SHIPS), BOLD, TEXT);
         return note.open(pointer, Size::new(BOLD.width(title) + 16 - 2, LINE + 8 - 2));
     }
@@ -315,6 +358,8 @@ pub fn ships(world: &World, game: &Game, fleet: &Fleet, pointer: Point) -> Answe
     };
     let inside = names_wide + counts_wide.max().unwrap_or(0) + 16 + damage_wide - 2;
     let mut note = Note::new();
+    // Whether damage is told of, and how wide its column is.
+    note.left = [Some(mine), Some(hurt)];
     note.at(MARGIN, MARGIN, title, BOLD, TEXT);
     note.right(inside - 4 - damage_wide, MARGIN, "#", BOLD, TEXT);
     if hurt {
@@ -456,6 +501,11 @@ pub fn environment(
     let ideal = race.env_center[variable];
     let goal = reach(game, planet)[variable].filter(|goal| scanned && *goal != now);
     let mut note = Note::new();
+    // What the planet has, and the least it can be made to have: "not known" is no nought.
+    note.left = [
+        Some(!scanned || now != 0),
+        Some(goal.is_none_or(|goal| now.min(goal) != 0)),
+    ];
     note.bold(name);
     note.plain(world.text(IS_NOW));
     note.bold(&if scanned {

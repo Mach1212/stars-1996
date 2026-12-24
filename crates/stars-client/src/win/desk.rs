@@ -2,7 +2,7 @@
 
 use super::look::{raise, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
-use crate::input::{Button, Event, Input, Key};
+use crate::input::{Button, Event, Input, Key, Mods};
 use crate::world::World;
 
 /// What is around a window.
@@ -37,6 +37,18 @@ pub enum Answer {
     Close(Reply),
     /// Closes the window and opens another in its place.
     Replace(Box<dyn Window>),
+    /// Has the window that opened this one look at once at what was left for it in the world, as it
+    /// does when time goes by.
+    Wake,
+}
+
+/// A dialog the original's reports ask about before a click on a row of theirs does anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    /// The production queue of a planet.
+    Production,
+    /// Cargo or ships between two.
+    Transfer,
 }
 
 /// A window. All places are relative to the corner of what is inside its frame.
@@ -99,6 +111,11 @@ pub trait Window {
     /// never passes any on.
     fn passes_keys(&self, _input: &Input) -> bool {
         false
+    }
+
+    /// What the player is busy with in it, if the reports ask about that.
+    fn busy(&self) -> Option<Busy> {
+        None
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World);
@@ -459,6 +476,11 @@ impl Desk {
         self.windows.iter().any(dialog)
     }
 
+    fn is_busy(&self, with: Busy) -> bool {
+        let mut windows = self.windows.iter();
+        windows.any(|open| open.window.busy() == Some(with))
+    }
+
     /// The window whose title shows that it is in use: the one pressed last, unless a modal one has
     /// opened above it that takes that look.
     fn active(&self) -> usize {
@@ -544,6 +566,8 @@ impl Desk {
     /// Hands something the player did to the window it is meant for.
     pub fn handle(&mut self, input: &Input, world: &mut World) {
         world.in_dialog = self.in_dialog();
+        world.producing = self.is_busy(Busy::Production);
+        world.transferring = self.is_busy(Busy::Transfer);
         if let Some(held) = self.held {
             self.go_on(held, input, world);
             return;
@@ -796,6 +820,18 @@ impl Desk {
                     self.follow(at, answer, world);
                 }
             }
+            Answer::Wake => {
+                if let Some(owner) = self.opener(&self.windows[at], at) {
+                    let tick = Input {
+                        event: Event::Tick,
+                        at: Point::default(),
+                        screen: Point::default(),
+                        mods: Mods::default(),
+                        now: world.now,
+                    };
+                    self.tell(owner, &tick, world);
+                }
+            }
         }
     }
 }
@@ -928,6 +964,10 @@ mod tests {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
                 Event::Press(_) if self.name == "menu" => Answer::Close(Reply::Cancel),
                 Event::Key(Key::F(_)) if self.name == "list" => Answer::Close(Reply::Cancel),
+                Event::Key(Key::F(3)) if self.name == "main" => Answer::Open(Box::new(Sheet {
+                    size: Size::new(300, 200),
+                    heard: Rc::clone(&self.heard),
+                })),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -939,6 +979,53 @@ mod tests {
         }
     }
 
+    /// A window with a frame to change its size by, used beside dialogs as a report is. The right
+    /// button in it wakes the window that opened it.
+    struct Sheet {
+        size: Size,
+        heard: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Window for Sheet {
+        fn frame(&self) -> Frame {
+            Frame::Sizable
+        }
+
+        fn title(&self, _world: &World) -> String {
+            "sheet".to_string()
+        }
+
+        fn size(&self) -> Size {
+            self.size
+        }
+
+        fn place(&self, _world: &World) -> Option<Point> {
+            Some(Point::new(600, 100))
+        }
+
+        fn is_modal(&self) -> bool {
+            false
+        }
+
+        fn beside_dialogs(&self) -> bool {
+            true
+        }
+
+        fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
+
+        fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
+            self.heard.borrow_mut().push("sheet");
+            match input.event {
+                Event::Press(Button::Right) => Answer::Wake,
+                _ => Answer::Nothing,
+            }
+        }
+
+        fn resize(&mut self, size: Size) {
+            self.size = size;
+        }
+    }
+
     fn input(event: Event, at: Point) -> Input {
         Input {
             event,
@@ -947,6 +1034,30 @@ mod tests {
             mods: Mods::default(),
             now: 0.0,
         }
+    }
+
+    /// A desk with a main window and a sheet it opened, and what the windows hear of an event.
+    fn desk_with_sheet() -> (
+        Desk,
+        World,
+        impl FnMut(&mut Desk, &mut World, Event, Point) -> String,
+    ) {
+        let world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let main = Note {
+            name: "main",
+            modal: false,
+            on_top: false,
+            heard: Rc::clone(&heard),
+        };
+        desk.open(Box::new(main), &world);
+        let tell = move |desk: &mut Desk, world: &mut World, event, at| {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, at), world);
+            heard.borrow().join(" ")
+        };
+        (desk, world, tell)
     }
 
     #[test]
@@ -1271,5 +1382,17 @@ mod tests {
         tell(&mut desk, &mut world, Event::Key(Key::Escape), edge);
         assert_eq!(titles(&desk, &world), "main tutor");
         assert_eq!(tell(&mut desk, &mut world, key, corner), "main");
+    }
+
+    #[test]
+    fn a_window_wakes_the_one_that_opened_it_at_once_under_a_dialog() {
+        let (mut desk, mut world, mut tell) = desk_with_sheet();
+        let (corner, in_sheet) = (Point::new(5, 300), Point::new(800, 200));
+        tell(&mut desk, &mut world, Event::Key(Key::F(3)), corner);
+        tell(&mut desk, &mut world, Event::Double(Button::Left), corner);
+        tell(&mut desk, &mut world, Event::Release(Button::Left), corner);
+        assert_eq!(desk.len(), 3, "the main window has a dialog open");
+        let right = Event::Press(Button::Right);
+        assert_eq!(tell(&mut desk, &mut world, right, in_sheet), "sheet main");
     }
 }

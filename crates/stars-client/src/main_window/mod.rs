@@ -14,8 +14,10 @@ use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
-pub use self::command::next_planet;
 use self::command::CommandPane;
+pub use self::command::{
+    industry_note, next_planet, open_starbase_note, resources, resources_note,
+};
 use self::layout::{Panes, Part};
 pub use self::map::object_at;
 use self::map::MapPane;
@@ -23,6 +25,7 @@ use self::messages::MessagesPane;
 pub use self::messages::{all_read, pointed_at, read_all};
 use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
+pub use self::summary::{people_note, report_mineral_note, ships_note};
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
 use crate::dialogs::about::AboutDialog;
@@ -97,6 +100,8 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    /// The same for a dialog that one a report asked for lies on. It answers after that one.
+    below: Option<Part>,
     /// The line of the menu that opened it, when no pane did, and what the player researched then.
     chosen: Option<(u16, Option<Researching>)>,
     play: Play,
@@ -136,6 +141,7 @@ impl MainWindow {
             summary: SummaryPane::default(),
             held: None,
             asked: None,
+            below: None,
             chosen: None,
             play: Play::default(),
             circle: Circle::default(),
@@ -203,6 +209,19 @@ impl MainWindow {
             Request::Part(category, item) => browser::show(world, Place::at(category, item)),
             Request::PointOut => self.point_out(world),
         }
+    }
+
+    /// Opens what a report left word of for the tiles: the dialog is theirs then, and the main
+    /// window's as in the original, where the report can still be used beside it. It may lie on
+    /// another dialog, which the original opens it over all the same.
+    fn wanted(&mut self, world: &mut World) -> Option<Answer> {
+        let wanted = world.session.as_mut()?.view.wanted.take()?;
+        let answer = self.command.open_wanted(wanted, world);
+        if matches!(answer, Answer::Open(_)) {
+            self.below = self.asked.replace(Part::Command);
+            self.held = None;
+        }
+        Some(answer)
     }
 
     /// Has the map show its cross where the selection is: the original sends it the letter for that.
@@ -472,6 +491,9 @@ impl Window for MainWindow {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        if let Some(answer) = self.wanted(world) {
+            return answer;
+        }
         if !self.menu.is_open() {
             self.mark_menu(world);
             self.list_recent(world);
@@ -540,9 +562,10 @@ impl Window for MainWindow {
             self.play.reply(&reply, world);
             return Answer::Nothing;
         };
+        self.asked = self.below.take();
         let answer = self.pane(part).reply(reply, world);
         if matches!(answer, Answer::Open(_)) {
-            self.asked = Some(part);
+            self.below = self.asked.replace(part);
         }
         answer
     }
