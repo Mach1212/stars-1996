@@ -15,6 +15,19 @@ use stars_core::planet::Planet;
 use stars_core::race::Race;
 use stars_core::{generate_turn, GameState, Player, Rng};
 
+#[test]
+fn the_light_stack_fuel_product_is_signed_before_division() {
+    let mut state = a_freighter(35, 0);
+    state.designs[0][0].slots[0].count = 0;
+    let designs = &state.designs[0];
+    let ship = &mut state.fleets[0];
+    // Without an engine the figure is 99,999. 60 kT tips over at 358 ly.
+    assert_eq!(ship.fuel_use(designs, 7, 357, false), 107_099);
+    assert_eq!(ship.fuel_use(designs, 7, 358, false), -107_348);
+    ship.cargo.minerals[0] = 140;
+    assert_eq!(ship.fuel_use(designs, 7, 358, false), 357_997);
+}
+
 /// A Medium Freighter on a Long Hump 6 — the tutorial's Teamster — with
 /// `cargo` kT of ironium and `fuel` mg aboard, ordered 49 light years east
 /// into empty space at warp 7.
