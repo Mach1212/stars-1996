@@ -1,8 +1,8 @@
 # Subsystem: Bombing
 
-- **Status:** transcribed in full — the gates, defence coverage, the bomb
-  totals and the damage application; none of it is verified against a
-  recording, a bombing run leaving none
+- **Status:** [33 constructed turns](rule-audit.md) matched 2.60i, including
+  all fifteen bomb entries, defenses and Alternate Reality. Bombing itself
+  leaves no battle recording.
 - **Ghidra routine(s):** `DoBombing` (`battle.c`), `CalcPctSurvive`
   (`util.c`), `FCalcFleetBombDamage` (`1038:145c`), `CMaxDefenses`,
   `CMaxOperableDefenses` (`1048:77ae`)

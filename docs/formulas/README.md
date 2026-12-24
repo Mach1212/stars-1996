@@ -1,5 +1,9 @@
 # Formula specs
 
+For constructed turns compared with the original 2.60i program, see the
+[rule audit](rule-audit.md). It distinguishes those checks from the older
+fixture and manual comparisons below.
+
 One spec per simulation subsystem, created from
 `../templates/formula-spec-template.md`.
 
@@ -32,17 +36,11 @@ The PRNG that mining and the turn pipeline draw from is specified separately in
 | `research.md` | Tech costs, the annual advance, Generalized Research | verified |
 | `production.md` | Resource/research split; the build queue | in progress |
 | `components.md` | The component data tables (engines, weapons, scanners, …) | verified |
-
-| `combat.md` | Board, movement with its jitter, targeting, weapon accuracy, firing | transcribed; movement 95% against recordings, torpedo accuracy unverified |
-| `bombing.md` | Bombing a planet from orbit | transcribed in full, unverified |
-| `ground.md` | Landing colonists: settling and invasion | transcribed in full; no invasion in the corpus to check |
+| `combat.md` | Board, movement with its jitter, targeting, weapon accuracy, firing | 89 constructed battle turns matched |
+| `bombing.md` | Bombing a planet from orbit | 33 constructed turns matched |
+| `ground.md` | Landing colonists: settling and invasion | competing claims and invasion matrix matched |
 | `design.md` | Hulls, slots, and the values derived from them | verified |
 | `fleet.md` | Ship stacks, cargo, damage repair, and what derives from them | model and loading done; repair transcribed |
-
-Still to come in Step 4:
-
-- the torpedo **accuracy formula**, transcribed but unverified against real fire
-- **RNG alignment**, which needs consecutive tutorial-mode turns
 
 ## Delivery Step 5 — the frontend
 

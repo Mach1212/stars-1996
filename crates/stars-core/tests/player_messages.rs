@@ -9,6 +9,39 @@ use stars_core::newgame::{NewGame, NewPlayer, Size};
 use stars_core::{opponents, GameState, Race};
 use stars_formats::{LogRecord, OrderLog, PlayerMessage, StarsFile};
 
+#[test]
+fn outgoing_letters_follow_the_counted_orders() {
+    use stars_formats::{order_log, FileHeader, FileType, ResearchOrder};
+
+    let header = FileHeader::new(12345, FileType::Orders, 0, 0, 1);
+    let letter = PlayerMessage {
+        from: 0,
+        to: 2,
+        in_re: -1,
+        text: "Meet at the gate.".into(),
+    };
+    for expected in [0, 4] {
+        let mut log = OrderLog::new(0, [0; 11]);
+        log.records.push(LogRecord::player_message(&letter));
+        if expected == 4 {
+            log.records
+                .push(LogRecord::research_settings(ResearchOrder {
+                    pct_resources: 30,
+                    current_field: 2,
+                    next_field: 6,
+                }));
+        }
+        let bytes = log.to_file(&header).expect("write orders");
+        let file = StarsFile::decode(&bytes).expect("read orders");
+        let back = order_log(&file);
+        assert_eq!(back.header.expect("log header").log_byte_count, expected);
+        assert_eq!(
+            back.records.last().and_then(LogRecord::as_player_message),
+            Some(letter.clone())
+        );
+    }
+}
+
 fn a_game() -> GameState {
     let config = NewGame {
         name: "letters".to_string(),
