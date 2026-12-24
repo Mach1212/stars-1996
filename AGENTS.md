@@ -16,7 +16,8 @@ says one thing and the original does another, the original is right.
 - **Both draw from the same random numbers.** One draw too many or too few changes everything after it, so
   `compare_turn` with `PORT_TRACE`, beside the oracle's trace, shows the first step that is wrong. Fix that
   one first.
-- `docs/` came with the code this started from, and describes 2.7j. Correct it where 2.60i differs.
+- `docs/` says how 2.60i works. Correct it where the original shows it to be wrong.
+- What no kept game reaches is not proven either. Build a game that reaches it, and compare that.
 - Passing tests do not prove a rule. Many were written from the same reading of the game as the code.
 
 ## Never commit
