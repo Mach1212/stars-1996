@@ -642,6 +642,11 @@ impl PlayerFiles<'_> {
                 } else {
                     0
                 };
+                // Base fitting precedes both scout retirements. 10:7a96
+                // saves DI over Robotoid's header (17:1b52), and 10:7a97
+                // saves SI over Cyber's (21:2cce). Both point into the stack.
+                let fitted_bases = report.designed.iter().any(|&(slot, _)| slot >= 16);
+                let mut before_fitting = Vec::new();
                 let mut after_merges = Vec::new();
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
@@ -656,6 +661,8 @@ impl PlayerFiles<'_> {
                         let late = kind == super::AiPersonality::Cyber && slot != 0;
                         let sink = if late {
                             &mut after_merges
+                        } else if kind == super::AiPersonality::Cyber {
+                            &mut before_fitting
                         } else {
                             &mut log.records
                         };
@@ -681,7 +688,7 @@ impl PlayerFiles<'_> {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
-                                && previous_hab != 0
+                                && (fitted_bases || previous_hab != 0)
                             {
                                 // Rototill's final capacity calculation also
                                 // saves BP at 34:1c38, read at 21:2cce.
@@ -786,7 +793,14 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: if slot < 16
+                            header_high: if slot == 0
+                                && fitted_bases
+                                && matches!(
+                                    kind,
+                                    super::AiPersonality::Robotoid | super::AiPersonality::Cyber
+                                ) {
+                                STACK_POINTER_HIGH
+                            } else if slot < 16
                                 && !(kind == super::AiPersonality::TurinDrone && slot > 2)
                             {
                                 retirement
@@ -891,6 +905,7 @@ impl PlayerFiles<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 log.records.splice(early..early, scanned);
+                log.records.splice(early..early, before_fitting);
                 // Cyber draws its ships before the merges; the other
                 // personalities merge immediately after research.
                 let merge_at = if kind == super::AiPersonality::Cyber {

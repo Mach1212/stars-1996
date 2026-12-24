@@ -62,6 +62,26 @@ fn orders_at_skill(game: &str, year: &str, players: usize, skill: Option<u8>) ->
 }
 
 #[test]
+fn base_fitting_precedes_scout_retirement_and_supplies_its_header() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    for player in [4, 10, 13] {
+        let Some(log) = orders_at_skill("all-computer-players", "2450", player, Some(2)) else {
+            return;
+        };
+        let first = log.records[0].as_ship_design_change().unwrap();
+        assert_eq!((first.mode, first.design_index), (1, 21));
+        assert!(log.records[5].as_research().is_some());
+        let retired = log.records[6].as_ship_design_change().unwrap();
+        assert_eq!(
+            (retired.mode, retired.design_index, retired.header_high),
+            (0, 0, 5)
+        );
+    }
+}
+
+#[test]
 fn macinti_settling_in_place_does_not_claim_a_destination() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;
