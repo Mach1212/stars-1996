@@ -766,6 +766,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let designs = state.designs.get(player).cloned().unwrap_or_default();
 
     // --- The planet pass.
+    let mut armada_flags = 0;
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -795,7 +796,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if isb == 0 || (isb == 1 && turn >= 26) {
             continue;
         }
-        if planet.queue.len() >= 24 || planet.queue.iter().any(|q| q.ship && q.item < 16) {
+        if planet.queue.len() >= 24 {
+            continue;
+        }
+        // 26:08bf frees the selected queue, leaving BP at 12:04d0
+        // in the header reused by 20:2c39.
+        armada_flags = 0xa0;
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -1464,6 +1471,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         let fleet_id = fleet.id;
         state.fleets[index].battle_plan = 4;
+        // The hauler search writes its far selector here (20:2966).
+        armada_flags = 0;
         if let Some(to) = target_mac_freighter(
             state,
             player,
@@ -1548,6 +1557,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
+            // 20:29c5 copies the existing leg before testing whether
+            // to keep it. The following fleet gets the same local word.
+            if let Some(leg) = fleet.waypoints.get(1) {
+                armada_flags = leg.flags & 0xe0;
+            }
             if let Some(to) = target_potent_armada(
                 state,
                 player,
@@ -1560,6 +1574,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 &claims,
                 rng,
             ) {
+                if orbiting.is_some() {
+                    if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                        leg.flags |= armada_flags;
+                    }
+                }
                 if let Some(leg) = state.fleets[index]
                     .waypoints
                     .get(1)
