@@ -7,8 +7,7 @@ that runs in the web browser as WebAssembly, without an emulator, and with multi
 instead of files sent by email.
 
 **Play it at <https://stars.mach12.net>**, alone against computer players or with others. A few windows of
-the original are still being built: the technology browser, battle plans, score, changing the password and
-About.
+the original are still being built: the technology browser, score, changing the password and About.
 
 ## What is here
 
