@@ -1859,8 +1859,8 @@ fn decay(paired: bool, distance: f64, speed: i32) -> f64 {
 
 /// The population guess of another player's planet, as `uPopGuess` holds
 /// it: a quarter of the population, in hundreds, twelve bits; and the
-/// defence guess nibble, taken here from the defences built.
-fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
+/// defence guess nibble. Use actual counts only without a scanner estimate.
+pub(super) fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
     let pop = planet.pop_guess.map_or((planet.pop / 4) & 0xfff, |p| {
         i32::try_from(p / 400).unwrap_or_default()
     });

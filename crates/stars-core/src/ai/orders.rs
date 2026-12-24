@@ -15,6 +15,7 @@ pub struct OrderRun {
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
     production_hab_header: u8,
+    macinti_priced_alchemy: bool,
     priced_base_weapons: bool,
     design_years: [i16; 16],
     colony_count: u32,
@@ -67,6 +68,7 @@ impl OrderRun {
             factory_frame: None,
             fitting_header: 0,
             production_hab_header: 0,
+            macinti_priced_alchemy: false,
             priced_base_weapons: false,
             design_years: [0; 16],
             colony_count: 0,
@@ -386,6 +388,7 @@ impl PlayerFiles<'_> {
             } else {
                 // A passing fleet can see a new owner without resurveying
                 // the environment remembered in the history.
+                slot.sighted_turn = world.sighted_turn;
                 slot.owner = world.owner;
                 slot.starbase = world.starbase;
                 slot.starbase_design = world.starbase_design;
@@ -574,6 +577,12 @@ impl PlayerFiles<'_> {
                 const STACK_POINTER_HIGH: u8 = 0b101;
                 let previous_fitting = run.fitting_header;
                 let previous_hab = std::mem::take(&mut run.production_hab_header);
+                let priced_alchemy = run.macinti_priced_alchemy;
+                // At Macinti's stack depth the final planet's alchemy cost
+                // saves BP over Cyber's scout deletion (26:21e4 via 21:20f9).
+                // A resource deficit returns at 21:1ed7 before that call.
+                run.macinti_priced_alchemy =
+                    kind == super::AiPersonality::Macinti && report.counted_factories;
                 let priced_base_weapons = std::mem::take(&mut run.priced_base_weapons);
                 if kind == super::AiPersonality::Macinti {
                     // Same-hull upgrade pricing calls 10:7c5a for occupied
@@ -688,7 +697,7 @@ impl PlayerFiles<'_> {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
-                                && (fitted_bases || previous_hab != 0)
+                                && (fitted_bases || previous_hab != 0 || priced_alchemy)
                             {
                                 // Rototill's final capacity calculation also
                                 // saves BP at 34:1c38, read at 21:2cce.

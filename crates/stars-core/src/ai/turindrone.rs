@@ -3055,11 +3055,12 @@ fn queue_ai_defenses(planet: &crate::planet::Planet, race: &crate::race::Race) -
 /// The target is drawn, one-in-*n* reservoir fashion, from the other
 /// players' planets within 84 light years
 /// (a pair of drivers, 225; the squares at `1090:7dce`, tripled when a
-/// surface mineral tops 12,500 kT). This pass tests `pop / 4 < 750`
-/// without checking sighting age or the defence estimate. It excludes
+/// surface mineral tops 12,500 kT). A sighting lasts two turns beyond
+/// the observation. Defence below 14 or population below 300,000 suffices.
+/// The pass excludes
 /// Alternate Reality and, at a starbase, Packet Physics.
 /// The driver is set to warp 13 (stored as 9) and
-/// the packets follow: eighty germanium ones when 649 resources are to
+/// the packets follow: eighty germanium ones when over 20,000 kT are to
 /// hand and a two-in-three roll comes up; then thirty mixed at 3,001 /
 /// 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen at 1,501 /
 /// 2,251 / 1,501, or otherwise, per mineral over 1,250 kT (boranium
@@ -3133,7 +3134,16 @@ fn ai_fling(
         else {
             continue;
         };
-        if other.pop / 4 >= 750 {
+        // 18:4e6e adds two to the unsigned observation turn. 18:4e7d
+        // tests the high nibble and low twelve bits of the same word.
+        if other
+            .sighted_turn
+            .is_some_and(|turn| turn.wrapping_add(2) < state.turn.cast_unsigned())
+        {
+            continue;
+        }
+        let (population, defence) = super::cyber::guesses(other);
+        if defence >= 14 && population >= 750 {
             continue;
         }
         if their_race.prt() == Some(Prt::Ar) {
@@ -3166,7 +3176,8 @@ fn ai_fling(
             completion: 0,
         });
     };
-    if available[3] >= 649 && rng.random(3) != 0 {
+    // 18:4f8b reads the third mineral, not the resource budget.
+    if available[2] > 20_000 && rng.random(3) != 0 {
         queue(item::PACKET_GERMANIUM, 80);
     }
     let [ir, bo, ge, _] = *available;

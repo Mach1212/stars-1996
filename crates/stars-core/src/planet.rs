@@ -160,6 +160,9 @@ pub struct Planet {
     pub pop_guess: Option<u32>,
     /// See [`Self::pop_guess`].
     pub defense_guess: Option<u8>,
+    /// Observation turn from a player's history. Current reports have no
+    /// date suffix and supersede the history date even at lower detail.
+    pub sighted_turn: Option<u16>,
 }
 
 impl Planet {
@@ -197,6 +200,7 @@ impl Planet {
             name: None,
             pop_guess: None,
             defense_guess: None,
+            sighted_turn: None,
         }
     }
 
