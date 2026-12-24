@@ -1,13 +1,12 @@
 # Stars! core PRNG (`FUN_1038_8a58`)
 
-**Status:** recovered and confirmed directly from `STARS!.EXE` (Ghidra), and
-already implemented byte-for-byte as `stars_formats::StarsRng`
-(`crates/stars-formats/src/crypt.rs`). This is the single generator that drives
-both the file **encryption keystream** and (expected) the gameplay simulation.
+Read from `STARS!.EXE`. This is the algorithm behind both the file **encryption
+keystream** (`stars_formats::StarsRng`, `crates/stars-formats/src/crypt.rs`) and the
+game itself (`stars_core::rng::Rng`, `crates/stars-core/src/rng.rs`).
 
 ## Where it lives in the binary
 
-| function | address (`seg:off`) | role | our code |
+| function | address (`seg:off`) | role | here |
 |----------|---------------------|------|----------|
 | `FUN_1038_8a58` | `1038:8a58` | the PRNG step: advance both sub-generators, return `s1 - s2` (32-bit, `dx:ax`) | `StarsRng::next_u32` |
 | `FUN_1038_89e4` | `1038:89e4` | seed the two sub-generators from a table and prime the pump | `FileHeader::init_rng` / `StarsRng::new` |
@@ -57,9 +56,9 @@ runtime uses 32-bit wrap plus the `+= m` correction as the modulo.
 `crates/stars-formats/src/crypt.rs` exactly.
 
 The combined output is `s1 - s2` as a wrapping 32-bit value. The cipher consumes
-the whole 32-bit word (`ax` = low 16 bits, `dx` = high 16 bits); the simulation
-typically uses only the low bits / a modulo of the result (to be confirmed in
-Step 3).
+the whole 32-bit word (`ax` = low 16 bits, `dx` = high 16 bits). The game adds
+`m1 - 1` to a difference below 1, which gives a number from 1 to `m1 - 1`, and takes it
+modulo the limit asked for.
 
 ## Seeding (`FUN_1038_89e4`)
 
@@ -93,10 +92,9 @@ file image).
 - **File cipher** — `FUN_1038_8b20` (`StarsRng::apply`): the keystream runs
   continuously across all encrypted blocks of a file, seeded once from the
   header (`rtBOF`, type 8). See `../formats/blocks.md` and `file-io-map.md`.
-- **Gameplay (Step 3, pending)** — the same `FUN_1038_8a58` is expected to drive
-  minerals, movement, combat, and events. When the call sites are mapped,
-  `crates/stars-core`'s RNG should reuse/mirror `StarsRng` and a reference
-  sequence vector goes under `../vectors/`.
+- **The game**: `Random` (`1040:16d2`) for mining, combat, events, the computer players
+  and the making of a new game. Built with the `trace` feature, `compare_turn` with
+  `PORT_TRACE` writes every draw of a turn beside the oracle's.
 
 
 ## Two generators, and why a turn cannot be replayed
@@ -136,14 +134,13 @@ started — including draws made while the host was doing something else
 entirely.
 
 **That state is not written to any save file.** It follows that a recorded turn
-cannot be replayed draw-for-draw from the fixtures, however completely the
-formulas are recovered. This is a property of the game, not a gap in the
-reverse engineering.
+cannot be replayed draw-for-draw from the fixtures, however exact the engine is. This
+is a property of the game. Where the seed is known, as with `tools/reference/oracle.c`,
+it can.
 
 ### But the state is only fourteen bits wide, so it can be searched
 
-The paragraph above is right that the state is not recorded, and an earlier
-revision stopped there. It overstates the difficulty. The startup seeding is
+The state is not recorded, but there are few of them. The startup seeding is
 `Randomize2((uint32_t)GetTickCount())` in `WinMain`, and **`Randomize2` writes
 the same `lRandSeed1`/`lRandSeed2` as `Randomize`** — they are two seedings of
 one generator, not two generators:
@@ -199,57 +196,51 @@ this corpus cannot separate them:
 - the offset is larger than the spans searched, though the steps between seeding
   and mining — the player shuffle, thing movement, fleet movement, decay — should
   draw only tens of times;
-- the draw sequence differs from the model. `CMinesOperating` was the obvious
-  suspect and has since been **checked and cleared** — see below;
+- the draw sequence differs from the engine's. `CMinesOperating` is not the reason;
+  see below;
 - too many of the 242 observed outcomes are wrong. Only 44% of the draws could
   be constrained at all, and a planet that also spent minerals can still land
   one kilotonne from the mined figure by coincidence.
 
-### `CMinesOperating` checked and cleared
+### `CMinesOperating` is not the reason
 
-The mine count was the natural suspect, because being one mine out changes a
-mineral's remainder and so the constraint derived from it. It is not the
-problem.
+Being one mine out would change a mineral's remainder and so the constraint derived
+from it.
 
 `CMinesOperating` calls `CMaxOperableMines(lppl, iplr, fNextYear)` with a
 literal zero — `MOV AX,0x0; PUSH AX` at `1048:7485`, immediately before the
 call at `1048:7496` — so it sizes against the population the planet has now, not
-after growth. The implementation already passes `false`.
+after growth, and so does the engine.
 
 Measuring it needs care, because the existing mining test allows a kilotonne
 either way, which is almost exactly the width an off-by-one mine count moves the
 answer. Two sharper measurements, neither involving the RNG:
 
 - **Where every mineral's remainder is zero the roll never happens**, so a quiet
-  planet's surface change is fully determined. Our count is exact on **4,606 of
+  planet's surface change is fully determined. The engine's count is exact on **4,606 of
   4,629** such planet-years (99.5%); the stragglers are surfaces something else
   moved by a few kilotonnes.
-- **Inverting the observation** — asking which mine counts could have produced a
-  quiet planet's three gains at once — puts ours among them on 98% of
+- **Inverting the observation** (asking which mine counts could have produced a
+  quiet planet's three gains at once) puts the engine's among them on 98% of
   planet-years, and on 99% of the 1,020 where the gains pin down a single count
   (`examples/mines_check`).
 
 ### Why tolerating wrong constraints could not have rescued the search
 
-Clearing the mine count also explains why the tolerant pass was the wrong
-instrument. The tolerance absorbs a *wrong outcome at a correct position*. A
+The tolerance absorbs a *wrong outcome at a correct position*. A
 wrong mine count does something worse: it changes whether a mineral's remainder
 is zero, and so whether a draw happens **at all**. Insert or delete one draw and
 every constraint after it is read against the wrong element of the stream, which
 no tolerance recovers from — the usable sequence ends at the first such planet.
 
-That is the sharpest remaining concern, and this corpus cannot settle it. The
+This corpus cannot settle that. The
 draw sequence depends on **every** owned, populated planet — about 250 a turn —
 but a mine count can only be checked on the ~18% that are quiet enough for the
 surface change to mean anything. A single unverifiable planet with a wrong count
 truncates the alignment.
 
-**The conclusion stands, but for a sharper reason than "the state is not
-stored":** it is not stored, the space it lives in is small enough to enumerate,
-and enumerating it does not recover the stream from these files. Consecutive
-turns from a tutorial-mode game remain the fixture that would settle it, because
-they remove the offset problem entirely — the generator is re-seeded to a known
-constant at the head of every turn.
+**So the state** is not stored, the space it lives in is small enough to enumerate,
+and enumerating it does not recover the stream from these files.
 
 ### The exception: tutorial mode
 
@@ -280,12 +271,11 @@ references are `StartTutor` and `EndTutor`, `DestroyCurGame`, `FLoadGame`,
 currently doing. `ReadIniSettings` and `WriteIniSettings` persist a *different*
 word at `DS:0x588`, which holds the toolbar and scanner display options.
 
-`stars-core` exposes the constant as `Rng::for_deterministic_turn`.
+The engine has the constant as `Rng::for_deterministic_turn`.
 
 ### Why this makes sense
 
-Tutorial mode explains all four behaviours the bit controls, which no
-game-option reading did:
+Tutorial mode explains all four behaviours the bit controls:
 
 | routine | effect when set |
 |---------|-----------------|
@@ -305,27 +295,7 @@ generated with the RNG seeded from `0x499602d2`** — they are reproducible. It
 holds only a single turn state, though, with no consecutive pair to replay
 across, so it cannot be used as it stands.
 
-The fixture worth acquiring is therefore narrower and more obtainable than
-previously recorded: **consecutive turns played through the tutorial**. Anyone
-with the original executable can produce them by starting the tutorial and
-generating turns. That would make the whole-turn replay exact rather than
-statistical, and it is the prerequisite for torpedo combat resolution.
-
-### Two corrections
-
-Earlier revisions of this document got this wrong twice, and the mistakes are
-worth recording because both were the same kind.
-
-First it described the bit as living in the *game flags* and being set by a
-checkbox in `ExecuteButton` (`1068:14ea`). That instruction does set bit 11 —
-but of `[0x588]`, the INI/UI settings word, which has nothing to do with turn
-generation. The two were conflated because Ghidra names the tested global `gd`
-and the assumption was never checked against the disassembly.
-
-Second it concluded that `StartTutor` wrote "a different word" and that the
-tutorial therefore was not this flag. That had the two addresses the wrong way
-round.
-
-Both were fixed by reading the actual operands rather than trusting a symbol
-name, and by listing every reference to each address to see what kind of state
-it holds.
+Two addresses are easy to confuse here. The checkbox in `ExecuteButton`
+(`1068:14ea`) sets bit 11 of `[0x588]`, the word of the interface's settings, which has
+nothing to do with turn generation. `StartTutor` sets bit 11 of `[0x7ca]`, which
+`FGenerateTurn` tests. Ghidra names both `gd`.

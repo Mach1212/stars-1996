@@ -88,14 +88,6 @@ once a turn has been generated. In a game's very first files ships carry zero
 and the starbase design carries a placeholder; both are skipped rather than
 compared.
 
-### How it was found
-
-The rule was originally guessed at from the data, and the guess was wrong: the
-halving looked like a starbase rule, because the starbases in the fixtures
-happened to belong to Regenerating Shields races. It only resolved by reading
-the computation out of the binary. That is worth remembering — six of seven
-starbases fitted the wrong rule exactly.
-
 ## What a design really costs
 
 The table price is not what anyone pays. `UpdateShdefCost` (`1038:47b0`) adds
@@ -144,11 +136,9 @@ and by `GetProductionCosts` alike:
    doubled. The Orbital Fort is listed at 80 resources, 24 ironium and 34
    germanium and is built for 40, 12 and 17.
 
-Upgrading a starbase in place is cheaper again — the planet is credited for the
-parts it already has, in full for an identical component, four fifths for a
-different one of the same kind and seven tenths for a different kind, or half
-the old hull's cost when the hull itself changes. That is a production rule
-rather than a design one and is not implemented here.
+Upgrading a starbase in place is cheaper again: the planet is credited for the base it
+has. That is a production rule rather than a design one; see
+[`production.md`](production.md#a-starbase-over-another).
 
 ## Where a design sits on the schematic
 
@@ -178,15 +168,14 @@ had **backwards**, both pinned by tests:
   p. 6-10 says so in as many words.
 - **The Mine Dispenser 50 is denied to War Monger**, not reserved for it.
 
+## Elsewhere
+
+- Battle initiative is `combat::fittings`: the hull's initiative plus one, two and
+  three per Battle Computer, Super Computer and Nexus, capped at 63.
+- The stock designs (`rgshdefT`, `rgshdefSBT`) are `startup::SHIPS` and
+  `startup::STARBASES`, from which a new game's designs are made.
+- `LComputePower`, the `Rating:` of a design, is `score::design_power`.
+
 ## Open questions
 
-- ~~Battle initiative.~~ `combat::fittings`: the hull's initiative plus one,
-  two and three per Battle Computer, Super Computer and Nexus, capped at 63.
-- ~~Stock designs (`rgshdefT`, `rgshdefSBT`) are not transcribed.~~ They are
-  `startup::SHIPS` and `startup::STARBASES`, from which a new game's
-  designs are made.
-- ~~`LComputePower`, the design's `Rating:`, and the jammer and initiative
-  figures the designer shows.~~ `score::design_power` is the rating and the
-  designer's figure rows draw it, the cloak and jamming, and the initiative
-  (`../ui/ship-design.md`).
 - `grfAbilities` bit meanings across the component tables.

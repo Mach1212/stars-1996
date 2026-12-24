@@ -202,7 +202,7 @@ prc->top + 6`: a 64-pixel bitmap out of `hdibThings` blitted into a
 
 | index | picture |
 | --- | --- |
-| 0, 1, 2 | the three minefield kinds, in `MINEFIELD_KINDS` order |
+| 0, 1, 2 | the three minefield kinds: standard, heavy, speed bump |
 | 3 | salvage |
 | 4 | a mineral packet in flight |
 | 5 | a wormhole |

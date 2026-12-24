@@ -1,7 +1,7 @@
 # Minefields
 
-Status: **in progress** — laying, growth, traversal, damage, decay, sweeping
-and detonation are simulated.
+Laying, growth, traversal, damage, decay, sweeping and detonation are simulated, and
+constructed turns of each matched [2.60i](rule-audit.md).
 
 A minefield is a circle in the galaxy and a `THING` in the file
 ([`thing.md`](../formats/thing.md), `ith = 0`). It stores a centre and a mine
@@ -179,7 +179,7 @@ and grants no visibility.
 owner `0xc9`, `0xca`, `0xcb` or `0xcc` (object `−6`, the salvage's or the
 field's id), and `0x162` when the fleet was its own. A detonation says
 `0x160`/`0x161` and `0x163`/`0x164` instead of the `0xc6`/`0xc7` and
-`0xca`/`0xcb` pairs. The wordings here are this project's.
+`0xca`/`0xcb` pairs.
 
 A Space Demolition field owner learns the designs its field hit
 (`10b0:6174` sets a seen-by bit on each): `GameState::revealed_designs`.

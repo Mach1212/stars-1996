@@ -19,7 +19,7 @@
 
 ## The cost table
 
-`rglTechCost[27]` at `10d8:1d4e`, verified byte-for-byte against our binary:
+`rglTechCost[27]` at `10d8:1d4e`, verified byte-for-byte against the binary:
 
 ```
 0, 50, 80, 130, 210, 340, 550, 890, 1440, 2330, 3770, 6100, 9870, 13850,
@@ -50,8 +50,7 @@ researching everything ends up costing the same however you order it.
 ### The per-field setting is stored the opposite way round to how it reads
 
 A stored `0` makes a field **more** expensive and a stored `2` makes it
-cheaper. This corrects `docs/formats/race-r.md`, which had the mapping
-inverted. Confirmed twice over: the branch at `10d8:1dba` multiplies by 1.75
+cheaper. Confirmed twice over: the branch at `10d8:1dba` multiplies by 1.75
 when the value is below 1 and halves it when above; and the Exodus fixture's
 War Monger stores `2` for Weapons and `0` for all five other fields, which is
 exactly the trade a War Monger makes.
@@ -147,7 +146,6 @@ Traders and captured or scrapped ships.
 
 ## Open questions
 
-- Technology gifts (Mystery Trader, ship capture and scrapping) are not
-  modelled, and are the reason four Exodus advances cannot be priced.
-- The newly-available-parts announcement after each breakthrough needs the
-  components table.
+- The four Exodus advances that look like gifts are not traced to one. Gifts of the
+  Mystery Trader are in `wanderers.md`, and what scrapping teaches is in
+  `crates/stars-core/src/dismantle.rs`.

@@ -1,9 +1,8 @@
 # Subsystem: Random events
 
-- **Status:** transcribed from the binary and unit-tested; the message ids
-  and their parameter shapes are confirmed against the Exodus game's message
-  records, the numbers themselves are not verifiable from the fixtures (no
-  saved game has two consecutive years around an event)
+- **Status:** one constructed turn of each event matched
+  [2.60i](rule-audit.md); the message ids and their parameter shapes are
+  confirmed against the Exodus game's message records
 - **Ghidra routine(s):** `RandomEvents` (`10b8:3064`), `MeteorStrike`
   (`10b8:560e`), `PlanetaryClimateChange` (`10b8:5c54`),
   `DiscoverNewMinerals` (`10b8:5e0c`), `MysteryTrader` (`10b8:5efa`),

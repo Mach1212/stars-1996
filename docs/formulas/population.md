@@ -118,8 +118,7 @@ agree to the digit is the strongest single confirmation in this spec.
   was nobody to begin with — one more for an Alternate Reality race — and
   then `UninhabitPlanet` clears it: owner, queue, defences, scanner,
   starbase, routes, the lot. The tutorial's Wallaby, whose people die off
-  faster than the freighters can bring them, is the worked case; the
-  engine does the same in `generate_turn` after `update_population`.
+  faster than the freighters can bring them, is the worked case.
 - **A planet that loses people but keeps some** is reported to its owner. If
   its value to them is negative the message is `0x25`, with the count before and
   after, and otherwise `0x26`, overcrowding, with the loss. The counts are
@@ -179,7 +178,6 @@ planets whose colonists move both before and after the growth step.
 ## Open questions
 
 - The Alternate Reality growth path runs against the starbase hull's maximum
-  (see `habitability.md`) and is not differentially checked, there being no
-  AR player in the fixtures.
-- The remaining 35 unexplained planet-years should resolve once order
-  processing lands in Step 4; they are worth re-checking then.
+  (see `habitability.md`). There is no AR player in the fixtures of this comparison;
+  constructed turns with one matched [2.60i](rule-audit.md).
+- The 35 unexplained planet-years above.

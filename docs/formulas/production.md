@@ -1,6 +1,6 @@
 # Subsystem: Production & Resource Allocation
 
-- **Status:** in progress — the resource split is verified; the build queue needs the components table
+- **Status:** verified against 2.60i in constructed turns and against the fixtures
 - **Ghidra routine(s):** `10b8:0000` `Produce`, `10b8:0c92` `CBuildProdItem`, `10b8:19b2` `FBuildObject`
 - **Manual reference:** `MANUAL.PDF` p. 20-13 (recycled resources), ch. 7 (production)
 - **Uses RNG:** no (the mining it invokes does)
@@ -76,8 +76,8 @@ of it against a 30% research setting — above the skim, because unspent
 production falls through.
 
 That is a one-sided check. It would catch a resource formula that produced too
-little (immediately, in every year) but not one that produced too much. A
-two-sided check needs the build queue, and therefore the components table.
+little (immediately, in every year) but not one that produced too much.
+`tests/differential_production.rs` compares what the queues build.
 
 ## What a planet builds directly costs
 
@@ -105,8 +105,7 @@ shuttle from Prune and the seventy mines of 2411 are about. Carried as
 
 The **auto-build** form of an item is a separate id — 0..=6, against 7 and up
 for the plain items — and costs the same. See `../formats/production.md` for
-the full table and the evidence, which this project had backwards until the
-ship-design work went past `FillProdSrcLB`.
+the full table and the evidence.
 
 A queue item carries partial progress in its `completion` field, so a colony
 earning 2 resources a year does eventually finish a 9-resource factory. Any
@@ -166,7 +165,7 @@ and up) goes up over the planet, `turn::install_starbase`:
   hull and never uses them (`23:0ecf`).
 
 `tests/differential_production.rs::a_queued_starbase_goes_up_over_the_planet`
-covers it; before it a queued base was launched as a ship.
+covers it.
 
 The rest of `FBuildObject`'s planetary arms, each with the message it sends:
 
@@ -187,12 +186,10 @@ The rest of `FBuildObject`'s planetary arms, each with the message it sends:
 - the **packets** (`0xe`–`0x11`, and the auto packet `6`) are thrown
   (`packets.md`, `packet::fling`).
 
-The queue costs these through `GetProductionCosts` like anything else —
-`production::item_cost`, which covers the packets, the scanners and the
+The queue costs these through `GetProductionCosts` like anything else
+(`production::item_cost`, which covers the packets, the scanners and the
 Genesis Device (the last two miniaturised as components) as well as the
-installations — so they are paid for over the years and then built. Until
-this was wired the queue costed only the installations, and a queued
-packet, scanner or device sat unpriced and was never finished.
+installations), so they are paid for over the years and then built.
 `tests/differential_production.rs::a_queued_planetary_scanner_is_installed`,
 `::a_genesis_device_remakes_the_planet` and the packet half of the
 starbase test cover the three.
@@ -222,24 +219,21 @@ blocked and the queue stops behind it.
 Both rules are shared with the year estimate the Production dialog shows, which
 is why they live in `production.rs`. See `../ui/production.md`.
 
-## Open questions
+## A starbase over another
 
-- Ordering the queue as a whole — which item runs first, how a partially built
-  item is re-inserted at the front, and the alchemy chaining that lets mineral
-  alchemy feed the item behind it — is still to do. The per-item build above is
-  the piece it drives.
-- ~~Starbase upgrades are costed part-by-part against the existing base;
-  that path is read but not implemented.~~ Done: `GetProductionCosts`'
-  starbase arm (`10d0:4022`–`10d0:4520`) is `ShipDesign::upgrade_cost`,
-  and `production::design_cost_at` applies it wherever a queued design is
-  priced — the turn's queue, the ETA estimate and the production dialog's
-  panel. On the **same hull** the hull's own price comes off in full and
-  then, slot by slot where both bases have something fitted, the old part
-  is credited — all of it for the same part (so a larger stack pays only
-  for the extra), the new total less eight tenths of the old but at least
-  two tenths of the new for another part of the category, seven and three
-  tenths across categories — each credit capped by what is left to pay,
-  minerals and resources apart. On a **different hull** half the old
-  base's price comes off, never below half the new one's. Then the usual
-  fifth off for Improved Starbases or Alternate Reality and the halving.
-  `tests/ship_design.rs::a_starbase_over_another_is_priced_as_an_upgrade`.
+`GetProductionCosts`' starbase arm (`10d0:4022` to `10d0:4520`) credits the base that is
+there: `ShipDesign::upgrade_cost`, which `production::design_cost_at` applies wherever a
+queued design is priced, in the turn's queue, in the estimate of the year and in the
+production dialog.
+
+On the **same hull** the hull's own price comes off in full. Then, slot by slot where
+both bases have something fitted, the old part is credited: all of it for the same part,
+so a larger stack pays only for the extra; the new total less eight tenths of the old
+but at least two tenths of the new for another part of the category; seven and three
+tenths across categories. Each credit is capped by what is left to pay, minerals and
+resources apart.
+
+On a **different hull** half the old base's price comes off, never below half the new
+one's. Then come the usual fifth off for Improved Starbases or Alternate Reality and
+the halving.
+`tests/ship_design.rs::a_starbase_over_another_is_priced_as_an_upgrade` covers it.
