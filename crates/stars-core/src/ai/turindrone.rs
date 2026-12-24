@@ -1328,7 +1328,14 @@ pub(crate) fn check_status(
         }
         // Past the recycling period: retired when none is left, and
         // otherwise marked for `SplitOutShdefs`.
-        if state.turn - designed > recycle {
+        // 18:5da6 compares the 16-bit age unsigned, including when a
+        // starting ship was designed in year one and the game is in year zero.
+        if state
+            .turn
+            .cast_unsigned()
+            .wrapping_sub(designed.cast_unsigned())
+            > recycle.cast_unsigned()
+        {
             if existing == 0 {
                 state.designs[player][usize::from(slot)].obsolete = true;
             } else if let Some(mark) = old.get_mut(usize::from(slot)) {
