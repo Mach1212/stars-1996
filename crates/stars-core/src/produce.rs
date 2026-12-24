@@ -489,15 +489,7 @@ fn build_ships(
 /// New ships among those of their design in a fleet, whose damage is then spread
 /// over more of them.
 fn add_ships(fleet: &mut Fleet, slot: u8, count: i32, armor: i32) {
-    let Some(stack) = fleet.stacks.iter_mut().find(|s| s.design == slot) else {
-        fleet.stacks.push(ShipStack {
-            design: slot,
-            count,
-            damaged_pct: 0,
-            damage_pct: 0,
-        });
-        return;
-    };
+    let stack = fleet.stack_mut(slot);
     let total = stack.count + count;
     if stack.damage_pct != 0 && stack.count != 0 && armor != 0 {
         let damaged = (stack.damaged_pct * stack.count / 100).max(1);

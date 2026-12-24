@@ -203,9 +203,7 @@ pub fn patrol_for(
         let mut best_distance = i64::MAX;
         let mut found_unmarked = false;
         for (other, target) in state.fleets.iter().enumerate() {
-            if target.owner == fleet.owner
-                || target.stacks.is_empty()
-                || !view.fleets.contains_key(&other)
+            if target.owner == fleet.owner || target.is_empty() || !view.fleets.contains_key(&other)
             {
                 continue;
             }

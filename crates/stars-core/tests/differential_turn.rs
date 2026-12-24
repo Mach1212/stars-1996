@@ -14,9 +14,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use stars_core::orders::apply_cargo_transfer;
 use stars_core::rng::Rng;
 use stars_core::{generate_turn, generate_turn_with_orders, GameState, TurnOrders};
-use stars_formats::StarsFile;
+use stars_formats::{CargoTransferRecord, StarsFile};
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,18 +31,23 @@ fn workspace_root() -> PathBuf {
 ///
 /// The host replays these before anything else in the turn, so a replay that
 /// skips them is missing colonists that were loaded or dropped.
-fn orders_for(year: &Path) -> TurnOrders {
+fn transfers_for(year: &Path) -> Vec<CargoTransferRecord> {
     let Some(bytes) = std::fs::read(year.join("EXODUS.X6")).ok() else {
-        return TurnOrders::default();
+        return Vec::new();
     };
-    let Ok(file) = stars_formats::StarsFile::decode(&bytes) else {
-        return TurnOrders::default();
+    let Ok(file) = StarsFile::decode(&bytes) else {
+        return Vec::new();
     };
-    let segment = file.latest_segment();
-    TurnOrders {
-        cargo: stars_formats::cargo_transfers_in(file.segment_blocks(segment)),
-        ..TurnOrders::default()
+    stars_formats::cargo_transfers_in(file.segment_blocks(file.latest_segment()))
+}
+
+/// Carry the recorded transfers out, and return what they leave to the turn.
+fn apply_transfers(state: &mut GameState, transfers: &[CargoTransferRecord]) -> TurnOrders {
+    let mut orders = TurnOrders::default();
+    for transfer in transfers {
+        apply_cargo_transfer(state, transfer, &mut orders);
     }
+    orders
 }
 
 fn load(path: &Path) -> Option<GameState> {
@@ -110,11 +116,9 @@ fn generating_a_year_reproduces_much_of_the_next_file() {
         let actual: BTreeMap<i16, _> = after.planets.iter().map(|p| (p.id, p.clone())).collect();
 
         let mut rng = Rng::randomize(before.seed);
-        generate_turn_with_orders(
-            &mut before,
-            &orders_for(&games.join(w[0].to_string())),
-            &mut rng,
-        );
+        let transfers = transfers_for(&games.join(w[0].to_string()));
+        let orders = apply_transfers(&mut before, &transfers);
+        generate_turn_with_orders(&mut before, &orders, &mut rng);
         pairs += 1;
 
         for planet in &before.planets {
@@ -311,9 +315,9 @@ fn recorded_cargo_transfers_improve_the_planets_they_name() {
         ) else {
             continue;
         };
-        let orders = orders_for(&games.join(w[0].to_string()));
+        let transfers = transfers_for(&games.join(w[0].to_string()));
         let mut named: Vec<i16> = Vec::new();
-        for record in &orders.cargo {
+        for record in &transfers {
             for (class, id) in [
                 (record.source_class, record.source),
                 (record.destination_class, record.destination),
@@ -333,12 +337,9 @@ fn recorded_cargo_transfers_improve_the_planets_they_name() {
         for (apply, tally) in [(true, &mut with), (false, &mut without)] {
             let mut state = before.clone();
             let mut rng = Rng::randomize(state.seed);
-            let used = if apply {
-                orders.clone()
-            } else {
-                TurnOrders::default()
-            };
-            generate_turn_with_orders(&mut state, &used, &mut rng);
+            let used = if apply { &transfers[..] } else { &[] };
+            let orders = apply_transfers(&mut state, used);
+            generate_turn_with_orders(&mut state, &orders, &mut rng);
             for id in &named {
                 let (Some(ours), Some(theirs)) = (
                     state.planets.iter().find(|p| p.id == *id),

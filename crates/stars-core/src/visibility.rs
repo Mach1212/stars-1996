@@ -513,7 +513,7 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
         }
     }
     for (index, fleet) in state.fleets.iter().enumerate() {
-        if fleet.owner != me || fleet.stacks.is_empty() {
+        if fleet.owner != me || fleet.is_empty() {
             continue;
         }
         out.mark_fleet(index, Detail::Full);
@@ -552,7 +552,7 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
     // reach; a Pick Pocket's fleets at the same spot with their cargo; and
     // anybody's fleet at one of the player's planets.
     for (index, fleet) in state.fleets.iter().enumerate() {
-        if fleet.stacks.is_empty() {
+        if fleet.is_empty() {
             continue;
         }
         if fleet.owner != me {
@@ -571,8 +571,7 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
         let steal = crate::transport::steal_level(state, index);
         if steal & 1 != 0 {
             for (other_index, other) in state.fleets.iter().enumerate() {
-                if other.owner != me && !other.stacks.is_empty() && other.position == fleet.position
-                {
+                if other.owner != me && !other.is_empty() && other.position == fleet.position {
                     out.mark_fleet(other_index, Detail::More);
                 }
             }
@@ -629,7 +628,7 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
                     penetrating: range,
                 },
                 100,
-                true,
+                false,
                 &mut out,
             );
         }
@@ -654,7 +653,7 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
                 &mut out,
             );
             for (index, other) in state.fleets.iter().enumerate() {
-                if other.owner == me || other.stacks.is_empty() || other.orbiting.is_some() {
+                if other.owner == me || other.is_empty() || other.orbiting.is_some() {
                     continue;
                 }
                 if !field.contains(other.position) {

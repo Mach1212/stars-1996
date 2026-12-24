@@ -70,9 +70,6 @@ fn generate(folder: &Path, base: &str, seed: u32) -> Result<Vec<u8>, Failure> {
             battle.record.planet, battle.record.player_mask
         );
     }
-    if !report.skipped.is_empty() {
-        println!("the port says it skipped {:?}", report.skipped);
-    }
     Ok(stars_core::save::host_file(&state)?)
 }
 

@@ -3,11 +3,9 @@
 //! A `.xN` file is not a list of intentions. The player's client has already
 //! carried the orders out against its own copy of the game; the log records
 //! what it did so the host can do the same and stay in step. Replaying one is
-//! therefore a **state mutation**, not a queue of things to do during the
-//! year — with one exception: cargo transfers belong at `DoOrders(0)`, the
-//! first step of turn generation, because a transfer applied there feeds the
-//! same year's growth. Those are collected into a [`TurnOrders`] rather than
-//! applied here.
+//! therefore a **state mutation**, not a queue of things to do during the year.
+//! What it leaves for the year to settle — colonists on their way down to a
+//! planet of somebody else's — is collected into a [`TurnOrders`].
 //!
 //! ## What a host must not take on trust
 //!
@@ -42,7 +40,7 @@ use crate::GameState;
 pub struct ReplayReport {
     /// Which player's log this was.
     pub player: usize,
-    /// Cargo transfers collected for `DoOrders(0)`.
+    /// Cargo transfers carried out.
     pub cargo: usize,
     /// Waypoint orders inserted, updated or deleted.
     pub waypoints: usize,
@@ -108,9 +106,8 @@ impl ReplayReport {
 
 /// Replay one player's order log.
 ///
-/// Cargo transfers are appended to `orders` for the turn generator to apply at
-/// `DoOrders(0)`; everything else is applied to `state` immediately, which is
-/// where the client had already applied it.
+/// It is applied to `state`, where the client had already applied it, record by
+/// record: cargo that is moved goes along when the ships are split afterwards.
 pub fn replay(
     state: &mut GameState,
     player: usize,
@@ -127,7 +124,7 @@ pub fn replay(
     report
 }
 
-/// Replay several players' logs, collecting the cargo transfers they contain.
+/// Replay several players' logs.
 ///
 /// The logs are replayed in the order given, which is the order the host
 /// receives them in; a transfer's effect can depend on what an earlier one did
@@ -160,7 +157,7 @@ fn apply(
             };
             match cargo_record(player, &transfer) {
                 Some(converted) => {
-                    orders.cargo.push(converted);
+                    crate::orders::apply_cargo_transfer(state, &converted, orders);
                     report.cargo += 1;
                 }
                 None => report.rejected += 1,
@@ -671,25 +668,15 @@ fn move_ships(state: &mut GameState, player: usize, transfer: &CargoTransfer) ->
         {
             stack.count -= count;
         }
-        match state.fleets[sink]
-            .stacks
-            .iter_mut()
-            .find(|s| s.design == slot)
-        {
-            Some(stack) => stack.count += count,
-            None => state.fleets[sink].stacks.push(crate::fleet::ShipStack {
-                design: slot,
-                count,
-                damaged_pct: 0,
-                damage_pct: 0,
-            }),
-        }
+        state.fleets[sink].stack_mut(slot).count += count;
         moved = true;
     }
 
     if moved {
         for index in [from, to] {
-            state.fleets[index].stacks.retain(|s| s.count > 0);
+            state.fleets[index]
+                .stacks
+                .retain(|s| (s.count, s.damaged_pct, s.damage_pct) != (0, 0, 0));
         }
         // The cargo and fuel follow the ships, by capacity
         // (`FleetTransferCargoBalance`, which `FRunLogRecord` runs after
@@ -773,7 +760,7 @@ fn merge_fleets(state: &mut GameState, player: usize, merge: &FleetMerge) -> boo
     // How many ships of each design are damaged, and their damage added up.
     let mut damage: std::collections::BTreeMap<u8, [i32; 2]> = std::collections::BTreeMap::new();
     let mut note_damage = |stack: &ShipStack| {
-        if stack.damage_pct != 0 || stack.damaged_pct != 0 {
+        if stack.count > 0 && (stack.damage_pct != 0 || stack.damaged_pct != 0) {
             let ships = (stack.count * stack.damaged_pct / 100).max(1);
             let [damaged, sum] = damage.entry(stack.design).or_default();
             *damaged += ships;
@@ -796,10 +783,7 @@ fn merge_fleets(state: &mut GameState, player: usize, merge: &FleetMerge) -> boo
         let into = &mut state.fleets[index];
         for stack in taken {
             note_damage(&stack);
-            match into.stacks.iter_mut().find(|s| s.design == stack.design) {
-                Some(existing) => existing.count += stack.count,
-                None => into.stacks.push(stack),
-            }
+            into.stack_mut(stack.design).count += stack.count;
         }
         for (held, more) in into.cargo.minerals.iter_mut().zip(cargo.minerals) {
             *held += more;
@@ -811,11 +795,11 @@ fn merge_fleets(state: &mut GameState, player: usize, merge: &FleetMerge) -> boo
     if let Some(index) = find_fleet(state, player, into) {
         for stack in &mut state.fleets[index].stacks {
             (stack.damaged_pct, stack.damage_pct) = match damage.get(&stack.design) {
-                Some([damaged, sum]) => {
+                Some([damaged, sum]) if stack.count > 0 => {
                     let share = (damaged * 100 + stack.count - 1) / stack.count;
                     (share, sum / damaged)
                 }
-                None => (0, 0),
+                _ => (0, 0),
             };
         }
     }
@@ -1199,6 +1183,8 @@ mod tests {
     #[test]
     fn a_transfer_spreads_its_quantities_over_the_mask() {
         let mut state = a_game();
+        let colony_ship = &crate::startup::SHIPS[crate::startup::ship::SANTA_MARIA];
+        state.designs = vec![vec![colony_ship.design()]];
         let mut orders = TurnOrders::default();
         let mut log = OrderLog::new(0, [0; 11]);
         // Ironium (bit 0) and germanium (bit 2).
@@ -1208,15 +1194,13 @@ mod tests {
             grobj1: 2,
             grobj2: 1,
             items_mask: 0b101,
-            quantities: vec![11, 22],
+            quantities: vec![11, 12],
             quantity_bytes: Vec::new(),
         }));
         let report = replay(&mut state, 0, &log, &mut orders);
         assert_eq!(report.cargo, 1);
-        assert_eq!(orders.cargo.len(), 1);
-        assert_eq!(orders.cargo[0].quantities, [11, 0, 22, 0, 0]);
-        assert_eq!(orders.cargo[0].source_class, Some(GrobjClass::Fleet));
-        assert_eq!(orders.cargo[0].destination_class, Some(GrobjClass::Planet));
+        assert_eq!(state.fleets[0].cargo.minerals, [11, 0, 12]);
+        assert_eq!(state.planets[0].surface_min, [489, 500, 488]);
     }
 
     /// A transfer naming someone else's fleet is refused.
@@ -1236,7 +1220,7 @@ mod tests {
         }));
         let report = replay(&mut state, 0, &log, &mut orders);
         assert_eq!(report.rejected, 1);
-        assert!(orders.cargo.is_empty());
+        assert_eq!(state.planets[0].surface_min, [500, 500, 500]);
     }
 
     /// A design change creates a design, and a bare header deletes it.

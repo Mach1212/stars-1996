@@ -924,7 +924,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             } else {
                 out.design(owner, slot, true);
                 if let Some(index) = state.fleets.iter().position(|f| f.word() == token.id) {
-                    if !state.fleets[index].stacks.is_empty() {
+                    if !state.fleets[index].is_empty() {
                         view.mark_fleet(index, Detail::Some);
                     }
                 }
@@ -1167,9 +1167,7 @@ fn fleet_record(fleet: &Fleet, waypoints: usize) -> FleetRecord {
     let mut slots = 0u16;
     let mut ships = Vec::new();
     let mut byte_counts = true;
-    let mut stacks: Vec<_> = fleet.stacks.iter().filter(|s| s.count > 0).collect();
-    stacks.sort_by_key(|s| s.design);
-    for stack in stacks {
+    for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
         slots |= 1 << stack.design;
         let count = u16::try_from(stack.count).unwrap_or(u16::MAX);
         if count > 0xFF {
@@ -1209,7 +1207,7 @@ fn fleet_record(fleet: &Fleet, waypoints: usize) -> FleetRecord {
         damage: fleet
             .stacks
             .iter()
-            .filter(|s| s.count > 0 && (s.damaged_pct, s.damage_pct) != (0, 0))
+            .filter(|s| (s.damaged_pct, s.damage_pct) != (0, 0))
             .map(|s| stars_formats::ShipDamage {
                 design_slot: s.design,
                 ships_pct: u8::try_from(s.damaged_pct).unwrap_or(0),

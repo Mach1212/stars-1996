@@ -10,7 +10,8 @@
 use crate::design::ShipDesign;
 use crate::movement::Point;
 
-/// Some number of ships of one design.
+/// Some number of ships of one design. There may be none left of them: the
+/// original keeps the damage of a design slot after its last ship is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShipStack {
     /// The owner's design slot this stack was built from.
@@ -172,6 +173,22 @@ impl Fleet {
     #[must_use]
     pub fn word(&self) -> u16 {
         (u16::try_from(self.owner).unwrap_or(0) << 9) | (self.id & 0x1ff)
+    }
+
+    /// The stack of a design slot, which is made if there is none. Stacks stand
+    /// in the order of the slots, as the original goes through them.
+    pub fn stack_mut(&mut self, design: u8) -> &mut ShipStack {
+        let at = self.stacks.partition_point(|s| s.design < design);
+        if self.stacks.get(at).is_none_or(|s| s.design != design) {
+            let none = ShipStack {
+                design,
+                count: 0,
+                damaged_pct: 0,
+                damage_pct: 0,
+            };
+            self.stacks.insert(at, none);
+        }
+        &mut self.stacks[at]
     }
 
     /// Whether the fleet still exists.

@@ -335,7 +335,7 @@ fn auto_build_is_capped_by_what_can_be_operated() {
 fn a_generated_turn_builds_from_the_queue() {
     use stars_core::production::item;
     use stars_core::rng::Rng;
-    use stars_core::{generate_turn, GameState, Player, SkippedStep};
+    use stars_core::{generate_turn, GameState, Player};
 
     let race = Race::humanoid();
     let mut planet = Planet::unowned(0);
@@ -378,11 +378,6 @@ fn a_generated_turn_builds_from_the_queue() {
         "germanium should have been spent"
     );
 
-    // The build queue is no longer listed as skipped.
-    assert!(
-        !report.skipped.contains(&SkippedStep::BuildQueue),
-        "the queue now runs"
-    );
     // Research still receives whatever production did not spend.
     assert!(report.research_spending[0] > 0);
 }

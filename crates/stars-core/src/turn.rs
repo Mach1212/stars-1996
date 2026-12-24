@@ -36,30 +36,6 @@ use crate::research::Breakthrough;
 use crate::rng::Rng;
 use crate::{GameState, Player};
 
-/// A step of the original turn pipeline that this crate does not yet
-/// perform. Most of the list is history: movement, the things in space,
-/// the build queue, combat and the scores are all in the turn now, and
-/// only the two at the end are still reported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkippedStep {
-    /// Player orders: cargo transfers, waypoint changes, production edits —
-    /// reported when no order log was replayed into the year.
-    Orders,
-    /// Fleet movement, fuel and mine-field traversal.
-    FleetMovement,
-    /// Mineral packets, wormholes and Mystery Trader movement and decay.
-    Things,
-    /// The production build queue (needs the components table).
-    BuildQueue,
-    /// Battle resolution.
-    Combat,
-    /// Random events (meteor strikes and the like) — skipped only when the
-    /// game was set up without them.
-    RandomEvents,
-    /// Score calculation.
-    Scores,
-}
-
 use crate::fleet::grobj::{FLEET as GROBJ_FLEET, POSITION as GROBJ_POSITION, THING as GROBJ_THING};
 
 /// Whether a waypoint aimed at a `THING` names this particular object.
@@ -113,8 +89,6 @@ pub struct TurnReport {
     pub terraformed: Vec<i16>,
     /// Planets remote terraforming moved, as `(planet id, clicks applied)`.
     pub remote_terraformed: Vec<(i16, i32)>,
-    /// Recorded cargo transfers that moved something in this state.
-    pub transfers: usize,
     /// Planets a colonist landing settled, invaded or defended.
     pub colonised: Vec<i16>,
     /// Waypoint tasks executed on arrival, as `(fleet id, task)`.
@@ -154,8 +128,6 @@ pub struct TurnReport {
     pub winners: Vec<usize>,
     /// The year's random events — see [`crate::events`].
     pub events: crate::events::EventReport,
-    /// Pipeline steps not performed, and therefore not reflected above.
-    pub skipped: Vec<SkippedStep>,
 }
 
 /// Advance the game by one year.
@@ -171,15 +143,19 @@ pub fn generate_turn(state: &mut GameState, rng: &mut Rng) -> TurnReport {
     generate_turn_with_orders(state, &TurnOrders::default(), rng)
 }
 
-/// The recorded orders a turn is generated from.
+/// What the players' orders leave for the turn itself to settle.
 ///
-/// A `.x` file is a replay of what a player's client already did, so these are
-/// applied verbatim rather than validated. Only the parts that move simulation
-/// state are carried; settings changes belong to the file layer.
+/// A `.x` file is a replay of what a player's client already did, so
+/// [`crate::replay`] has carried it out by the time a turn is generated. This
+/// is what is not over with that.
 #[derive(Debug, Clone, Default)]
 pub struct TurnOrders {
-    /// Cargo transfers, in the order the file records them.
-    pub cargo: Vec<stars_formats::CargoTransferRecord>,
+    /// Colonists put down on planets of others, whose landings are settled
+    /// together with those the first orders of the year make (`DropColonists`).
+    pub landings: Vec<crate::orders::ColonistDrop>,
+    /// What the replay has to tell the players, which comes before the rest of
+    /// the year's news.
+    pub news: Vec<crate::message::Message>,
     /// Messages the players wrote to one another, which the host delivers
     /// with the year's news.
     pub messages: Vec<stars_formats::PlayerMessage>,
@@ -188,17 +164,13 @@ pub struct TurnOrders {
     pub regrouped: std::collections::BTreeSet<(i16, u16)>,
 }
 
-/// Advance the game by one year, applying a set of recorded orders first.
-///
-/// `DoOrders(0)` runs before movement and production, which is why a transfer
-/// can feed the same year's growth — see `docs/formulas/turn-order.md`.
+/// Advance the game by one year, settling what the players' orders left open.
 pub fn generate_turn_with_orders(
     state: &mut GameState,
     orders: &TurnOrders,
     rng: &mut Rng,
 ) -> TurnReport {
     let mut report = TurnReport {
-        skipped: vec![SkippedStep::Orders, SkippedStep::RandomEvents],
         research_spending: vec![0; state.players.len()],
         breakthroughs: vec![Vec::new(); state.players.len()],
         ..TurnReport::default()
@@ -206,9 +178,8 @@ pub fn generate_turn_with_orders(
 
     // Last year's news is last year's. The original reloads the host file at
     // the head of `FGenerateTurn`, so nothing a previous year said survives
-    // into this one; here it has to be said explicitly, and it has to be said
-    // *first* — the Mystery Trader's news is the earliest thing a year sends.
-    state.messages.clear();
+    // into this one. What the replay of the orders had to say comes first.
+    state.messages.clone_from(&orders.news);
     state.battles.clear();
     state.revealed_designs.clear();
     state.no_auto_track.clear();
@@ -251,30 +222,22 @@ pub fn generate_turn_with_orders(
     // follow others.
     let mut chases = follow_fleets(state, &orders.regrouped, rng);
 
-    // --- DoOrders(0): the recorded cargo transfers, before anything moves or
-    // produces. A transfer applied here feeds this year's growth.
-    if !orders.cargo.is_empty() {
-        report.skipped.retain(|s| *s != SkippedStep::Orders);
-        let (applied, drops) = crate::orders::apply_cargo_transfers(state, &orders.cargo);
-        report.transfers = applied;
-        // DropColonists: settle every landing together, so rival claims on one
-        // planet are weighed against each other rather than one at a time.
-        report.colonised = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
-    }
-
     // --- DoOrders(0) -> SatisfyOrders(1), DropColonists, SatisfyOrders(2):
     // the tasks on the waypoint a fleet already stands at, before it
     // moves — a Transport set at the current planet unloads and then
     // loads, a Colonize colonises, a Scrap scraps — each pass's landings
-    // settled before the next.
+    // settled before the next, and with the first those of the orders.
     // `SatisfyOrders(1)` forgets who is chased and who was regrouped.
     chases.targeted.clear();
     let nobody = std::collections::BTreeSet::new();
     let mut recycled = crate::dismantle::Recycled::new();
+    let mut landings = orders.landings.clone();
     for pass in [1u8, 2] {
         let (done, drops) = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled);
         report.tasks_done.extend(done);
-        let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
+        landings.extend(drops);
+        let settled = crate::orders::resolve_colonist_drops_with(state, &landings, Some(rng));
+        landings.clear();
         report.colonised.extend(settled);
         if pass == 1 {
             update_research(state, false, &mut report);
@@ -412,7 +375,6 @@ pub fn generate_turn_with_orders(
     // (`10b8:0c87`), unless the game was set up without them.
     if state.random_events {
         report.events = crate::events::random_events(state, rng);
-        report.skipped.retain(|s| *s != SkippedStep::RandomEvents);
     }
 
     // --- MoveThings(1): a packet thrown this year covers half a year, and
@@ -2189,7 +2151,7 @@ fn trade_with_one(
     let mut done = Vec::new();
     for index in 0..state.fleets.len() {
         let fleet = &state.fleets[index];
-        if fleet.stacks.is_empty() || fleet.position != at {
+        if fleet.is_empty() || fleet.position != at {
             continue;
         }
         let Ok(owner) = usize::try_from(fleet.owner) else {
@@ -2770,7 +2732,7 @@ fn heal_ships(state: &mut GameState) {
         if !fleet
             .stacks
             .iter()
-            .any(|s| s.count > 0 && (s.damaged_pct != 0 || s.damage_pct != 0))
+            .any(|s| s.damaged_pct != 0 || s.damage_pct != 0)
         {
             continue;
         }
@@ -2821,7 +2783,7 @@ fn heal_ships(state: &mut GameState) {
         }
         let mend = rate + bonus;
         for stack in &mut state.fleets[index].stacks {
-            if stack.count <= 0 || (stack.damaged_pct == 0 && stack.damage_pct == 0) {
+            if stack.damaged_pct == 0 && stack.damage_pct == 0 {
                 continue;
             }
             if mend < stack.damage_pct {

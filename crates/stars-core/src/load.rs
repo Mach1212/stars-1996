@@ -15,7 +15,7 @@
 //! loader takes what is there and leaves the rest out rather than inventing
 //! it — [`LoadReport`] says what was skipped.
 
-use crate::fleet::{Cargo, Fleet, ShipStack, Waypoint};
+use crate::fleet::{Cargo, Fleet, Waypoint};
 use crate::movement::Point;
 use crate::planet::Planet;
 use crate::production::QueueItem;
@@ -283,16 +283,7 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
         fuel: i32::try_from(c.fuel).unwrap_or(0),
     });
 
-    // Damage is recorded per design slot, so it is matched onto the stacks.
-    let damage_for = |slot: u8| -> (i32, i32) {
-        record
-            .damage
-            .iter()
-            .find(|d| d.design_slot == slot)
-            .map_or((0, 0), |d| (i32::from(d.ships_pct), i32::from(d.armor_pct)))
-    };
-
-    Some(Fleet {
+    let mut fleet = Fleet {
         name: None,
         repeat_orders: record.repeat_orders,
         marks: crate::fleet::Marks {
@@ -311,23 +302,20 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
             i16::try_from(record.y).unwrap_or(0),
         ),
         orbiting: record.orbiting,
-        stacks: record
-            .ships
-            .iter()
-            .map(|s| {
-                let (damaged_pct, damage_pct) = damage_for(s.design_slot);
-                ShipStack {
-                    design: s.design_slot,
-                    count: i32::from(s.count),
-                    damaged_pct,
-                    damage_pct,
-                }
-            })
-            .collect(),
+        stacks: Vec::new(),
         cargo,
         battle_plan: record.battle_plan.unwrap_or(0),
         warp: record.warp,
-    })
+    };
+    for ships in &record.ships {
+        fleet.stack_mut(ships.design_slot).count = i32::from(ships.count);
+    }
+    for damage in &record.damage {
+        let stack = fleet.stack_mut(damage.design_slot);
+        stack.damaged_pct = i32::from(damage.ships_pct);
+        stack.damage_pct = i32::from(damage.armor_pct);
+    }
+    Some(fleet)
 }
 
 /// Convert a decoded design record.

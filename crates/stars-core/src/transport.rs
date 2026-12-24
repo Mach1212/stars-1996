@@ -699,6 +699,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                             out.drops.push(ColonistDrop {
                                 planet: planet_id.unwrap_or(-1),
                                 player: owner,
+                                fleet: state.fleets[index].id,
                                 colonists: amount,
                                 can_colonize: true,
                             });

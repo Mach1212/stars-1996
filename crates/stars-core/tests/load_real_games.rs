@@ -152,9 +152,6 @@ fn a_real_game_can_generate_a_turn() {
             assert!(level <= 26, "tech level {level} is out of range");
         }
     }
-
-    // The steps that are genuinely not implemented are still declared.
-    assert!(!turn.skipped.is_empty(), "a partial turn must say so");
 }
 
 /// Fleets load, and the ones we hold designs for cost out sensibly.

@@ -681,11 +681,9 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                         disengage: 0,
                         speed_index: 0,
                         moves_left: 0,
-                        class: if armed {
-                            TargetClass::ArmedShips
-                        } else {
-                            TargetClass::UnarmedShips
-                        },
+                        // One without weapons too: the original looks for that
+                        // in the wrong field (`30:2df2` in 2.60i).
+                        class: TargetClass::ArmedShips,
                         primary_target: if armed {
                             TargetClass::Any
                         } else {
@@ -694,7 +692,7 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                         secondary_target: TargetClass::Any,
                         jitter: 7,
                         is_starbase: true,
-                        pct_jam: fit.pct_jam * 3 / 4,
+                        pct_jam: fit.pct_jam - fit.pct_jam / 4,
                         pct_computer: fit.pct_computer,
                         mass: i32::MAX / 2,
                         enemies: encounter.attack[owner & 15],
@@ -1107,9 +1105,6 @@ fn apply(
     }
     for (token, origin) in board.tokens.iter().zip(&board.origins) {
         let damage = token.state.damage;
-        if token.state.ships == 0 {
-            continue;
-        }
         match (origin.fleet, encounter.planet) {
             (Some(index), _) => {
                 let stacks = &mut state.fleets[index].stacks;
@@ -1118,11 +1113,11 @@ fn apply(
                     stack.damage_pct = damage.pct_damage;
                 }
             }
-            (None, Some(planet)) => {
+            (None, Some(planet)) if token.state.ships > 0 => {
                 state.planets[planet].starbase_damage =
                     u16::try_from(damage.pct_damage).unwrap_or(0);
             }
-            (None, None) => {}
+            (None, _) => {}
         }
     }
 }

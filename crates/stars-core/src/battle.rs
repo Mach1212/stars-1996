@@ -482,11 +482,12 @@ impl Weapon {
     /// How its hits show in the recording.
     #[must_use]
     pub fn flags(self) -> u8 {
-        match (self.torpedo, self.missile) {
-            (true, true) => hit_flag::TORPEDO | hit_flag::MISSILE,
-            (true, false) => hit_flag::TORPEDO,
-            _ if self.dp >= 200 => hit_flag::HEAVY_BEAM,
-            _ => hit_flag::BEAM,
+        if self.torpedo {
+            hit_flag::TORPEDO
+        } else if self.dp >= 200 {
+            hit_flag::HEAVY_BEAM
+        } else {
+            hit_flag::BEAM
         }
     }
 
@@ -931,10 +932,8 @@ pub mod hit_flag {
     pub const BEAM: u8 = 0x01;
     /// A stronger beam.
     pub const HEAVY_BEAM: u8 = 0x02;
-    /// A torpedo.
+    /// A torpedo, or one of the four missiles.
     pub const TORPEDO: u8 = 0x04;
-    /// One of the four missiles, which are torpedoes too.
-    pub const MISSILE: u8 = 0x08;
     /// Torpedoes the shields took whole.
     pub const NO_HIT: u8 = 0x40;
     /// Torpedoes that missed, or did not get through.
@@ -976,12 +975,8 @@ pub struct Volley {
 #[must_use]
 pub fn target_worth(attacker: &CombatToken, weapon: Weapon, target: &CombatToken) -> i32 {
     let ships = target.state.ships;
-    let mut value = target.value.wrapping_mul(ships);
-    value = if value < 100_000 {
-        value * 100
-    } else {
-        10_000_000
-    };
+    // The price of the whole stack is cut to sixteen bits (`30:46c5` in 2.60i).
+    let price = (target.value.wrapping_mul(ships) & 0xffff) * 100;
     let shields = target.state.shields * ships;
     let armour = armour_remaining(target.state).max(1);
 
@@ -1014,15 +1009,17 @@ pub fn target_worth(attacker: &CombatToken, weapon: Weapon, target: &CombatToken
             / (accuracy * (1 + i32::from(weapon.missile)));
         let torpedoes = through.min(shields_first.wrapping_add(then_armour));
         return if torpedoes > 0 {
-            (value / torpedoes).max(1)
+            (price / torpedoes).max(1)
         } else {
             0
         };
     }
 
-    if target.beam_deflection_pct < 100 {
-        value = percent(value, target.beam_deflection_pct);
-    }
+    let value = if target.beam_deflection_pct < 100 {
+        percent(price, target.beam_deflection_pct)
+    } else {
+        price
+    };
     if weapon.is_sapper() {
         if shields <= 0 {
             0
