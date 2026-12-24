@@ -32,7 +32,8 @@ pub enum Symbol {
 }
 
 impl Symbol {
-    fn of(face: &str, letter: char) -> Option<Self> {
+    #[must_use]
+    pub fn of(face: &str, letter: char) -> Option<Self> {
         match (face, letter) {
             ("Symbol", '¨') => Some(Self::Diamond),
             ("Symbol", 'Þ') => Some(Self::DoubleArrow),

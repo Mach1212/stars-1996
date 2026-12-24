@@ -1392,8 +1392,11 @@ fn read_picture(file: &HelpFile, data: &[u8]) -> Result<Picture> {
     let mut c = Cursor::new(data, first);
     let kind = c.u8()?;
     let packing = c.u8()?;
+    if kind == 8 {
+        return read_metafile(&mut c, data, first, packing);
+    }
     if kind != 5 && kind != 6 {
-        return Err(bad(format!("picture type {kind} (a metafile)")));
+        return Err(bad(format!("picture type {kind}")));
     }
     let _xdpi = c.cul()?;
     let _ydpi = c.cul()?;
@@ -1474,6 +1477,54 @@ fn read_picture(file: &HelpFile, data: &[u8]) -> Result<Picture> {
         }
     }
     Ok(Picture { image, hotspots })
+}
+
+/// A metafile picture: mapping mode, width and height in hundredths of a
+/// millimetre, the sizes unpacked and packed, the hotspot data's size, and the
+/// offsets of both. The five this file has each wrap one `StretchDIBits`
+/// record around a small bitmap, which is what is shown.
+fn read_metafile(c: &mut Cursor, data: &[u8], first: usize, packing: u8) -> Result<Picture> {
+    let _mapping_mode = c.cus()?;
+    let _width = c.u16()?;
+    let _height = c.u16()?;
+    let _unpacked_size = c.cul()?;
+    let packed_size = usize::try_from(c.cul()?).map_err(|_| bad("metafile size"))?;
+    let _hotspot_size = c.cul()?;
+    let packed_at = usize::try_from(c.u32()?).map_err(|_| bad("metafile offset"))?;
+    let _hotspots_at = c.u32()?;
+    let packed = data
+        .get(first + packed_at..first + packed_at + packed_size)
+        .ok_or_else(|| bad("metafile runs off the file"))?;
+    let metafile = match packing {
+        0 => packed.to_vec(),
+        1 => run_length(packed),
+        other => return Err(bad(format!("picture packing {other}"))),
+    };
+    // The records follow the 18-byte header: each a size in words, a function
+    // number, and its parameters.
+    const STRETCH_DIBITS: u16 = 0x0f43;
+    const DIB_AT: usize = 22;
+    let mut at = 18;
+    while at + 6 <= metafile.len() {
+        let mut r = Cursor::new(&metafile, at);
+        let size = usize::try_from(r.u32()?).map_err(|_| bad("metafile record"))? * 2;
+        let function = r.u16()?;
+        let end = at
+            .checked_add(size)
+            .filter(|end| *end <= metafile.len() && size >= 6);
+        let Some(end) = end else {
+            break;
+        };
+        if function == STRETCH_DIBITS && at + 6 + DIB_AT < end {
+            let image = read_dib(&metafile[at + 6 + DIB_AT..end])?;
+            return Ok(Picture {
+                image,
+                hotspots: Vec::new(),
+            });
+        }
+        at = end;
+    }
+    Err(bad("a metafile that draws no bitmap"))
 }
 
 /// The help file's run-length packing: a byte with its top bit set says how

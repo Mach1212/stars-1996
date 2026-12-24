@@ -1,5 +1,6 @@
 //! The Player's Guide: `STARS!.HLP`, shown as Windows 3.1's WinHelp shows it.
 
+pub mod check;
 mod find;
 mod history;
 mod index;
@@ -34,7 +35,7 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    fn new(file: HelpFile) -> Self {
+    pub(crate) fn new(file: HelpFile) -> Self {
         let looks = file.fonts().iter().map(Look::of).collect();
         let pictures = (0..file.picture_count())
             .map(|n| u16::try_from(n).ok())
