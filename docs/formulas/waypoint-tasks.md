@@ -73,6 +73,11 @@ full id alone (`22:41bd`, `7:01a0`–`01de`). An order for a missing object
 is cancelled; only an object still there but **not** a packet gets the
 futile-pursuit notice (`22:41ee`–`4225`).
 
+For a planet, 2.60i checks permission and supply on the world the fleet
+orbits (`22:3f74`, `22:42ec`), but changes the cargo at the **waypoint's**
+planet id (`22:46bd`, `22:47fa`). With inconsistent orders these can be
+different worlds. Even a fleet in space can unload minerals this way.
+
 Each item is one of the five kinds with an action and a quantity:
 
 | action | unload pass (1, 3) | load pass (2, 4) |

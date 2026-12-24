@@ -357,6 +357,31 @@ fn dunnage_fills_what_room_is_left() {
     }
 }
 
+#[test]
+fn a_planet_transfer_checks_orbit_but_moves_cargo_at_the_named_planet() {
+    let mut state = a_game();
+    state.planets[0].surface_min = [10, 5, 0];
+    state.planets[1].surface_min = [0, 100, 0];
+    let fleet = &mut state.fleets[0];
+    fleet.cargo.minerals[0] = 20;
+    let here = &mut fleet.waypoints[0];
+    here.target = Some(2);
+    here.task = task::TRANSPORT;
+    here.transport = orders([
+        item(XferAction::UnloadAll, 0),
+        item(XferAction::LoadExact, 30),
+        nothing(),
+        nothing(),
+        nothing(),
+    ]);
+    for pass in [1, 2] {
+        stars_core::transport::run(&mut state, 0, stars_core::transport::Pass(pass)).unwrap();
+    }
+    assert_eq!(state.planets[0].surface_min, [10, 5, 0]);
+    assert_eq!(state.planets[1].surface_min, [20, 95, 0]);
+    assert_eq!(state.fleets[0].cargo.minerals, [0, 5, 0]);
+}
+
 fn packet_at(at: Point) -> stars_core::packet::Packet {
     stars_core::packet::Packet {
         id: 0,

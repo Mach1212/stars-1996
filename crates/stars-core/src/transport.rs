@@ -259,11 +259,13 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     let mut miner: Option<usize> = None;
     match target_class {
         grobj::PLANET => {
-            let pid = planet_id?;
+            // ChgCargo takes the waypoint id (22:47fa), but permission
+            // and the supply on offer come from the planet in orbit.
+            let pid = i16::try_from(target_id?).ok()?;
             target = Target::Planet(pid);
             place = (-1, pid);
             can_load = planet_owner == Some(owner);
-            if planet_owner.is_none() {
+            if planet_here.is_some() && planet_owner.is_none() {
                 // Another fleet of ours, here all turn, with
                 // mining robots: the load is what they dug.
                 let robots = state.fleets.iter().enumerate().find(|(i, f)| {
@@ -374,13 +376,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
             }
             // What the far side has of this kind.
             let available = match target {
-                Target::Planet(_) => {
-                    if kind < FUEL {
-                        holds(state, target, kind)
-                    } else {
-                        0
-                    }
-                }
+                Target::Planet(_) => holds(state, planet_target, kind),
                 Target::Fleet(_) => {
                     if (mining != 0 || fueling) && kind != FUEL {
                         holds(state, planet_target, kind)
