@@ -32,19 +32,20 @@ pub const CARGO: [Color; 5] = [
 /// What the dots around what has the keyboard come out as on the color of what is selected.
 const FOCUS_ON_SELECTED: Color = Color(255, 251, 240);
 
-/// Every other pixel of the screen, the way Windows draws the frame of what has the keyboard:
-/// those whose place across and down add up to an even number, or the others.
-const fn dotted(on: Color, odd: bool) -> Pattern {
-    let rows = if odd {
-        [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA]
-    } else {
-        [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55]
-    };
+/// Every other pixel of the screen, those whose place across and down add up to an even number:
+/// the dots of what the game draws itself.
+const fn dotted(on: Color) -> Pattern {
     Pattern {
-        rows,
+        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
         on,
         off: None,
     }
+}
+
+/// The dots Windows frames what has the keyboard with in a control of its own: every other
+/// pixel, counted from the control's corner, the second one first.
+fn own_dots(canvas: &Canvas, control: Rect, color: Color) -> Pattern {
+    canvas.grayed(Point::new(control.left + 1, control.top), color)
 }
 
 /// How the mouse holds a button.
@@ -104,13 +105,14 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, enabled: bool, 
     marked_text(canvas, at, label, BOLD, paint);
     if press.held {
         let around = Rect::new(at.x - 2, at.y - 1, at.x + width + 2, at.y + LINE - 1);
-        focus_dots(canvas, around, dotted(SHADOW, false));
+        let dots = own_dots(canvas, area, SHADOW);
+        focus_dots(canvas, around, dots);
     }
 }
 
 /// The frame that follows the pointer while a tile is dragged: two pixels of every other dot.
 pub fn drag_frame(canvas: &mut Canvas, area: Rect) {
-    let dots = dotted(TEXT, false);
+    let dots = dotted(TEXT);
     let Rect {
         left,
         top,
@@ -219,7 +221,8 @@ pub fn check_box(canvas: &mut Canvas, at: Point, text: &str, checked: bool, pres
     let width = canvas.text(at.x + 17, at.y + 1, text, BOLD, TEXT);
     if press.held {
         let around = Rect::at(at.x + 16, at.y, width + 2, LINE);
-        focus_dots(canvas, around, dotted(SHADOW, false));
+        let dots = own_dots(canvas, mark, SHADOW);
+        focus_dots(canvas, around, dots);
     }
 }
 
@@ -376,7 +379,11 @@ pub fn draw_list(canvas: &mut Canvas, area: Rect, items: &[Item], scroll: &Scrol
             let selected = look.selected == Some(index);
             draw_item(canvas, place, item, look.style, selected);
             if selected && look.focused && look.style == Style::System {
-                focus_dots(canvas, place, dotted(FOCUS_ON_SELECTED, true));
+                let dots = own_dots(canvas, area, FOCUS_ON_SELECTED);
+                focus_dots(canvas, place, dots);
+            } else if selected && look.focused {
+                let Color(r, g, b) = item.color;
+                focus_dots_whole(canvas, place, Color(!r, !g, !b));
             }
         }
     });
@@ -419,7 +426,8 @@ pub fn drop_field(canvas: &mut Canvas, area: Rect, item: Option<&Item>, style: S
     if style == Style::System {
         if focus {
             canvas.fill(chosen, ACTIVE);
-            focus_dots(canvas, chosen, dotted(TEXT, false));
+            let dots = own_dots(canvas, area, TEXT);
+            focus_dots(canvas, chosen, dots);
         }
         canvas.clipped(chosen, |canvas| {
             canvas.text(area.left + 3, area.top + 3, &item.text, BOLD, item.color);
@@ -438,15 +446,67 @@ pub fn drop_field(canvas: &mut Canvas, area: Rect, item: Option<&Item>, style: S
 
 /// A dotted frame with its corners, where it is drawn in one go.
 fn focus_dots_whole(canvas: &mut Canvas, area: Rect, color: Color) {
-    let dots = dotted(color, false);
+    let dots = dotted(color);
     canvas.fill(Rect::at(area.left, area.top, area.width(), 1), dots);
     canvas.fill(Rect::at(area.left, area.bottom - 1, area.width(), 1), dots);
     canvas.fill(Rect::at(area.left, area.top, 1, area.height()), dots);
     canvas.fill(Rect::at(area.right - 1, area.top, 1, area.height()), dots);
 }
 
+/// Where a key takes the choice in a list of `count` items of which `page` show, if anywhere.
+#[must_use]
+pub fn moved_by(key: Key, at: Option<usize>, count: usize, page: i32) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let page = usize::try_from(page - 1).unwrap_or(1).max(1);
+    let next = match (key, at) {
+        (Key::Up | Key::Left, Some(at)) => at.saturating_sub(1),
+        (Key::Down | Key::Right, Some(at)) => at + 1,
+        (Key::PageUp, Some(at)) => at.saturating_sub(page),
+        (Key::PageDown, Some(at)) => at + page,
+        (Key::End, _) => last,
+        (Key::Up | Key::Left | Key::Down | Key::Right | Key::PageUp | Key::PageDown, None)
+        | (Key::Home, _) => 0,
+        _ => return None,
+    };
+    Some(next.min(last))
+}
+
+/// Where a key or a letter takes the choice in a list. A letter goes to the next item that
+/// begins with it, after the chosen one and then from the top, as lists of Windows do.
+#[must_use]
+pub fn key_choice(key: Key, items: &[Item], at: Option<usize>, page: i32) -> Option<usize> {
+    let Key::Char(letter) = key else {
+        return moved_by(key, at, items.len(), page);
+    };
+    let begins = |index: &usize| {
+        let first = items[*index].text.chars().next();
+        first.is_some_and(|first| first.eq_ignore_ascii_case(&letter))
+    };
+    let from = at.map_or(0, |at| at + 1).min(items.len());
+    (from..items.len()).chain(0..from).find(begins)
+}
+
+/// How many items the list of a closed field shows once it drops down. `full` is how high the
+/// original makes the list with its field.
+#[must_use]
+pub fn drop_rows(field: Rect, full: i32, style: Style) -> i32 {
+    ((full - field.height() + 1 - 2) / style.line()).max(1)
+}
+
+/// A choice by a key leaves the list open: its reply has, above the item, the first item that
+/// showed, counted from one.
+const STAYS_OPEN: i32 = 1 << 16;
+
+/// What an open list replied: the item chosen, and where the list is to show again from if a key
+/// chose it.
+#[must_use]
+pub fn chosen(reply: i32) -> (usize, Option<i32>) {
+    let item = usize::try_from(reply % STAYS_OPEN).unwrap_or(0);
+    (item, (reply >= STAYS_OPEN).then(|| reply / STAYS_OPEN - 1))
+}
+
 /// The list of a field that dropped down. It covers the screen so that a press anywhere reaches
-/// it, and replies with the number of the item chosen or [`Reply::Cancel`].
+/// it, and replies with what [`chosen`] reads or with [`Reply::Cancel`].
 pub struct DropList {
     area: Rect,
     items: Vec<Item>,
@@ -455,22 +515,24 @@ pub struct DropList {
     scroll: Scroll,
     /// A button of the mouse is down, so that the pointer chooses as it moves.
     tracking: bool,
+    /// A key chose in it, which shows on the item chosen.
+    keyed: bool,
 }
 
 impl DropList {
     /// `field` is where the closed list is on the screen, and `full` how high the original makes
-    /// the list with its field.
+    /// the list with its field. `again` is the first item to show when the list opens anew after
+    /// a key chose; else the mouse opened it and holds it.
     #[must_use]
     pub fn answer(
         field: Rect,
         full: i32,
         items: Vec<Item>,
-        style: Style,
-        selected: Option<usize>,
+        (style, selected): (Style, Option<usize>),
+        again: Option<i32>,
     ) -> Answer {
-        let line = style.line();
-        let rows = ((full - field.height() + 1 - 2) / line).max(1);
-        let height = rows * line + 2;
+        let rows = drop_rows(field, full, style);
+        let height = rows * style.line() + 2;
         let below = field.bottom - 1;
         let top = if below + height > SCREEN.height {
             field.top + 1 - height
@@ -481,14 +543,16 @@ impl DropList {
         scroll.shown = rows;
         scroll.total = i32::try_from(items.len()).unwrap_or(i32::MAX);
         let chosen = selected.and_then(|at| i32::try_from(at).ok());
-        scroll.go(chosen.map_or(0, |at| at - rows + 1));
+        // A list opens with what is chosen at its top, as far as it can be scrolled.
+        scroll.go(again.or(chosen).unwrap_or(0));
         Answer::Open(Box::new(Self {
             area: Rect::at(field.left, top, field.width(), height),
             items,
             style,
             selected,
             scroll,
-            tracking: true,
+            tracking: again.is_none(),
+            keyed: again.is_some(),
         }))
     }
 
@@ -496,7 +560,7 @@ impl DropList {
         ListLook {
             style: self.style,
             selected: self.selected,
-            focused: false,
+            focused: self.keyed,
             always_bar: false,
         }
     }
@@ -505,27 +569,20 @@ impl DropList {
         list_item_at(self.area, &self.scroll, self.look(), self.items.len(), at)
     }
 
-    fn step(&mut self, key: Key) {
-        let Some(last) = self.items.len().checked_sub(1) else {
-            return;
+    /// What a key answers: the item it chose, with the first item to show so that the chosen
+    /// one is in sight.
+    fn key(&self, key: Key) -> Answer {
+        let next = key_choice(key, &self.items, self.selected, self.scroll.shown);
+        let Some(next) = next.filter(|next| Some(*next) != self.selected) else {
+            return Answer::Nothing;
         };
-        let page = usize::try_from(self.scroll.shown - 1).unwrap_or(1).max(1);
-        let at = self.selected.unwrap_or(0);
-        let next = match key {
-            Key::Up | Key::Left => at.saturating_sub(1),
-            Key::Down | Key::Right if self.selected.is_none() => 0,
-            Key::Down | Key::Right => at + 1,
-            Key::PageUp => at.saturating_sub(page),
-            Key::PageDown => at + page,
-            Key::Home => 0,
-            Key::End => last,
-            _ => return,
-        };
-        let next = next.min(last);
-        self.selected = Some(next);
         let row = i32::try_from(next).unwrap_or(0);
-        let least = row - self.scroll.shown + 1;
-        self.scroll.go(self.scroll.at.clamp(least.min(row), row));
+        let top = self
+            .scroll
+            .at
+            .clamp(row - self.scroll.shown + 1, row)
+            .max(0);
+        Answer::Close(Reply::Number(row + (top + 1) * STAYS_OPEN))
     }
 }
 
@@ -572,12 +629,9 @@ impl Window for DropList {
                     return Answer::Close(Reply::Number(i32::try_from(item).unwrap_or(0)));
                 }
             }
-            Event::Key(Key::Escape) => return Answer::Close(Reply::Cancel),
-            Event::Key(Key::Enter) => {
-                let chosen = self.selected.and_then(|at| i32::try_from(at).ok());
-                return Answer::Close(chosen.map_or(Reply::Cancel, Reply::Number));
-            }
-            Event::Key(key) => self.step(key),
+            // Escape and Enter do not close the list of a field that is not in a dialog.
+            Event::Key(Key::Escape | Key::Enter) => {}
+            Event::Key(key) => return self.key(key),
             _ => {}
         }
         Answer::Nothing
@@ -587,41 +641,144 @@ impl Window for DropList {
 /// The field a number of up to four digits is written in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NumberField {
-    pub digits: String,
+    digits: String,
+    /// Where the next digit goes, and where what is selected ends.
+    caret: usize,
+    anchor: usize,
 }
 
 impl NumberField {
     const LONGEST: usize = 4;
+    /// How far inside the field its digits begin.
+    const INSET: i32 = 3;
 
     #[must_use]
     pub fn value(&self) -> i32 {
         self.digits.parse().unwrap_or(0)
     }
 
+    /// Writes a number into the field, as when it comes to stand for another order.
     pub fn set(&mut self, value: i32) {
         self.digits = value.to_string();
+        (self.caret, self.anchor) = (0, 0);
+    }
+
+    fn selected(&self) -> std::ops::Range<usize> {
+        self.caret.min(self.anchor)..self.caret.max(self.anchor)
+    }
+
+    fn width_to(&self, end: usize) -> i32 {
+        BOLD.width(&self.digits[..end.min(self.digits.len())])
+    }
+
+    /// The gap between two digits that is nearest to a place across the field.
+    fn gap_at(&self, x: i32) -> usize {
+        let x = x - Self::INSET;
+        let middle = |digit: usize| (self.width_to(digit) + self.width_to(digit + 1)) / 2;
+        let before = |digit: &usize| middle(*digit) <= x;
+        (0..self.digits.len()).take_while(before).count()
+    }
+
+    /// The mouse went down at a place across the field.
+    pub fn press(&mut self, x: i32) {
+        self.caret = self.gap_at(x);
+        self.anchor = self.caret;
+    }
+
+    /// The mouse moved with its button down: what lies between is selected.
+    pub fn drag(&mut self, x: i32) {
+        self.caret = self.gap_at(x);
+    }
+
+    pub fn select_all(&mut self) {
+        (self.anchor, self.caret) = (0, self.digits.len());
+    }
+
+    fn remove_selected(&mut self) -> bool {
+        let selected = self.selected();
+        let any = !selected.is_empty();
+        (self.caret, self.anchor) = (selected.start, selected.start);
+        self.digits.replace_range(selected, "");
+        any
+    }
+
+    /// Takes a letter that was typed: only digits are written. Whether what is written changed.
+    pub fn write(&mut self, letter: char) -> bool {
+        if !letter.is_ascii_digit() {
+            return false;
+        }
+        let removed = self.remove_selected();
+        if self.digits.len() >= Self::LONGEST {
+            return removed;
+        }
+        self.digits.insert(self.caret, letter);
+        self.caret += 1;
+        self.anchor = self.caret;
+        true
     }
 
     /// Takes a key. Whether what is written changed.
-    pub fn write(&mut self, event: Event) -> bool {
-        match event {
-            Event::Text(digit) if digit.is_ascii_digit() && self.digits.len() < Self::LONGEST => {
-                self.digits.push(digit);
+    pub fn key(&mut self, key: Key, shift: bool) -> bool {
+        let last = self.digits.len();
+        let changed = match key {
+            Key::Backspace | Key::Delete if !self.selected().is_empty() => {
+                return self.remove_selected();
+            }
+            Key::Backspace if self.caret > 0 => {
+                self.caret -= 1;
+                self.digits.remove(self.caret);
                 true
             }
-            Event::Key(Key::Backspace) => self.digits.pop().is_some(),
-            _ => false,
+            Key::Delete if self.caret < last => {
+                self.digits.remove(self.caret);
+                true
+            }
+            Key::Left | Key::Up => {
+                self.caret = self.caret.saturating_sub(1);
+                false
+            }
+            Key::Right | Key::Down => {
+                self.caret = (self.caret + 1).min(last);
+                false
+            }
+            Key::Home => {
+                self.caret = 0;
+                false
+            }
+            Key::End => {
+                self.caret = last;
+                false
+            }
+            _ => return false,
+        };
+        if changed || !shift {
+            self.anchor = self.caret;
         }
+        changed
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, area: Rect, enabled: bool, focused: bool) {
+    /// Draws the field. `focused` says whether it has the keyboard, and `caret` whether the line
+    /// that marks where digits go shows at this moment.
+    pub fn draw(
+        &self,
+        canvas: &mut Canvas,
+        area: Rect,
+        enabled: bool,
+        (focused, caret): (bool, bool),
+    ) {
         canvas.fill(area, HILITE);
         canvas.frame(area, TEXT);
-        let (x, y) = (area.left + 3, area.top + 3);
+        let (x, y) = (area.left + Self::INSET, area.top + 3);
+        let selected = self.selected();
+        if focused && !selected.is_empty() {
+            let from = x + self.width_to(selected.start);
+            let to = x + self.width_to(selected.end);
+            canvas.fill(Rect::new(from, y, to, y + LINE), ACTIVE);
+        }
         let color = if enabled { TEXT } else { FACE };
-        let width = canvas.text(x, y, &self.digits, BOLD, color);
-        if focused {
-            canvas.fill(Rect::at(x + width, y, 1, LINE), TEXT);
+        canvas.text(x, y, &self.digits, BOLD, color);
+        if focused && caret {
+            canvas.fill(Rect::at(x + self.width_to(self.caret), y, 1, LINE), TEXT);
         }
     }
 }
@@ -631,17 +788,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_number_takes_four_digits() {
+    fn a_number_is_written_where_the_caret_is() {
         let mut field = NumberField::default();
-        for letter in "12a345".chars() {
-            field.write(Event::Text(letter));
-        }
-        assert_eq!(field.value(), 1234);
-        assert!(field.write(Event::Key(Key::Backspace)));
-        assert_eq!(field.value(), 123);
         field.set(0);
-        field.write(Event::Key(Key::Backspace));
-        assert!(!field.write(Event::Key(Key::Backspace)));
+        // What is there stays unless it is selected: the caret is before it at first.
+        for letter in "15a0".chars() {
+            field.write(letter);
+        }
+        assert_eq!(field.value(), 1500);
+        assert!(!field.write('7'), "four digits are all it takes");
+        field.key(Key::End, false);
+        assert!(field.key(Key::Backspace, false));
+        assert_eq!(field.value(), 150);
+        field.select_all();
+        assert!(field.write('7'));
+        assert_eq!(field.value(), 7);
+        field.key(Key::Left, true);
+        assert!(field.key(Key::Delete, false));
+        assert_eq!(field.value(), 0);
+        assert!(!field.key(Key::Delete, false));
+    }
+
+    #[test]
+    fn a_press_puts_the_caret_between_digits() {
+        let mut field = NumberField::default();
+        field.set(150);
+        let wide = BOLD.width("1");
+        field.press(NumberField::INSET + wide + 1);
+        field.write('9');
+        assert_eq!(field.value(), 1950);
+        field.press(1000);
+        field.drag(0);
+        field.write('4');
+        assert_eq!(field.value(), 4);
+    }
+
+    #[test]
+    fn keys_choose_in_a_list() {
+        let items: Vec<Item> = ["(none)", "Transport", "Colonize", "Route", "Transfer"]
+            .into_iter()
+            .map(Item::new)
+            .collect();
+        let choice = |key, at| key_choice(key, &items, at, 3);
+        assert_eq!(choice(Key::Down, Some(1)), Some(2));
+        assert_eq!(choice(Key::Down, Some(4)), Some(4));
+        assert_eq!(choice(Key::PageDown, Some(1)), Some(3));
+        assert_eq!(choice(Key::Home, Some(3)), Some(0));
+        assert_eq!(choice(Key::Up, None), Some(0));
+        // A letter goes on to the next item that begins with it, and around.
+        assert_eq!(choice(Key::Char('t'), Some(1)), Some(4));
+        assert_eq!(choice(Key::Char('t'), Some(4)), Some(1));
+        assert_eq!(choice(Key::Char('x'), Some(1)), None);
+        assert_eq!(choice(Key::Escape, Some(1)), None);
+    }
+
+    #[test]
+    fn a_choice_by_a_key_says_where_the_list_shows_from() {
+        assert_eq!(chosen(7), (7, None));
+        assert_eq!(chosen(7 + 3 * STAYS_OPEN), (7, Some(2)));
     }
 
     #[test]
