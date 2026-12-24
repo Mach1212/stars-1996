@@ -1560,7 +1560,10 @@ never builds them:
    paired, distance/speed²)`, would wipe out: a packet lands `(speed² −
    their driver²) × (100 − (defence guess + 5)) / 16000` of itself, and
    `min(1000, 4 × (population guess + 25))` kT must land
-   (`FEnumPktAttack`, `10a8:4204`). The amount to throw is that need
+   (`FEnumPktAttack`, `10a8:4204`). Equal speeds are skipped. Both
+   calculations read the numerator as an unsigned 16-bit word, so a
+   faster defending driver can still be targeted (`21:2b94`, `21:1699`).
+   The amount to throw is that need
    divided by the decay, in 70 kT packets of whatever mineral is most to
    hand; the driver is aimed at warp 3 over its own; the target's
    cooldown is set to three years; bit 7 marks more owed when the flight

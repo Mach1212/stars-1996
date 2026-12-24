@@ -1855,11 +1855,13 @@ pub(crate) fn target_potent_armada(
 /// packet's speed squared less the receiving driver's, times a hundred
 /// less the defence guess and five, over sixteen thousand.
 fn packet_need(speed: i32, their_warp: i32, defense_guess: i32, want: i32) -> Option<i64> {
-    let frac = f64::from((speed * speed - their_warp * their_warp) * (100 - (defense_guess + 5)))
-        / 16_000.0;
-    if frac <= 0.0 {
+    // Both the target test (21:2b94) and the order (21:1699) keep
+    // only AX, then zero-extend it for the floating-point division.
+    let numerator = ((speed * speed - their_warp * their_warp) * (95 - defense_guess)) & 0xffff;
+    if numerator == 0 {
         return None;
     }
+    let frac = f64::from(numerator) / 16_000.0;
     Some((f64::from(want) / frac) as i64)
 }
 
@@ -2530,5 +2532,7 @@ mod tests {
         let need = packet_need(13, 10, 0, 1000).expect("a fraction");
         assert!(need > 2000, "{need}");
         assert!(packet_need(10, 10, 0, 1000).is_none());
+        // 21:2ba0 sees 0xf2a4 and 21:2bbe returns 0x101.
+        assert_eq!(packet_need(8, 10, 0, 1000), Some(257));
     }
 }
