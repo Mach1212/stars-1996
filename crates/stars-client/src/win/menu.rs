@@ -517,7 +517,8 @@ impl MenuBar {
         } else if pressed || menu.held {
             menu.let_go();
             menu.held = true;
-            menu.again |= pressed;
+            // Of a double click the second press does not count: the menu stays.
+            menu.again |= matches!(input.event, Event::Press(_));
         }
         Some(Outcome::Open)
     }
@@ -733,6 +734,10 @@ mod tests {
         assert!(bar.is_open(), "until the button goes up");
         bar.handle(&input(RELEASE, 5, 5), 0);
         assert!(!bar.is_open());
+        for event in [PRESS, RELEASE, Event::Double(Button::Left), RELEASE] {
+            bar.handle(&input(event, 5, 5), 0);
+        }
+        assert!(bar.is_open(), "a double click opens it");
     }
 
     #[test]
