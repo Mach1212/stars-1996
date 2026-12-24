@@ -57,6 +57,8 @@ pub enum Wish {
 pub struct Settings {
     pub values: BTreeMap<String, String>,
     changed: bool,
+    /// Where dialogs were left. The original forgets that when it ends, so it is no setting to keep.
+    places: BTreeMap<&'static str, Point>,
 }
 
 impl Settings {
@@ -78,15 +80,14 @@ impl Settings {
         std::mem::take(&mut self.changed)
     }
 
-    /// Where a window was left, kept as `x,y`.
+    /// Where a dialog was left since the program started.
     #[must_use]
     pub fn place(&self, name: &str) -> Option<Point> {
-        let (x, y) = self.values.get(name)?.split_once(',')?;
-        Some(Point::new(x.parse().ok()?, y.parse().ok()?))
+        self.places.get(name).copied()
     }
 
-    pub fn set_place(&mut self, name: &str, at: Point) {
-        self.set(name, format!("{},{}", at.x, at.y));
+    pub fn set_place(&mut self, name: &'static str, at: Point) {
+        self.places.insert(name, at);
     }
 
     /// Where a window was left, and how big, as `STARS.INI` writes a window: a letter and the four
@@ -192,15 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn a_place_is_read_as_it_is_kept() {
+    fn the_place_of_a_dialog_is_not_a_setting_to_keep() {
         let mut settings = Settings::default();
         settings.set_place("RenameDlg", Point::new(70, 144));
-        assert_eq!(
-            settings.get::<String>("RenameDlg").as_deref(),
-            Some("70,144")
-        );
         assert_eq!(settings.place("RenameDlg"), Some(Point::new(70, 144)));
-        settings.set("RenameDlg", "here");
-        assert_eq!(settings.place("RenameDlg"), None);
+        assert!(!settings.changed());
+        assert!(settings.values.is_empty());
     }
 }
