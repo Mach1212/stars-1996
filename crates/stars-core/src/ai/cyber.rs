@@ -1326,6 +1326,16 @@ pub(super) fn turn_with_yearly(
         *saved = word;
     }
     fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
+    if !state.fleets.is_empty() {
+        report.planet_work = marks
+            .into_iter()
+            .map(|mark| {
+                let mut row = [0; 16];
+                row[15] = mark as u8;
+                row
+            })
+            .collect();
+    }
     report
 }
 

@@ -759,6 +759,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             0
         };
     let mut claims = std::collections::BTreeSet::new();
+    let mut searched_colony = false;
     let mut marks = marks(state, player, me, &explored, AiPersonality::Macinti);
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
@@ -1386,6 +1387,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 })
                 .collect();
             let from = fleet.position;
+            searched_colony = true;
             let target = nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates);
             let diverted = super::colonise::divert(state, profile.colony_holes, index, target, rng);
             if target.is_none() && !diverted {
@@ -1605,6 +1607,29 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     fill_production_queues(state, player, AiPersonality::Macinti, &mut report);
+    report.planet_work = vec![[0; 16]; planet_count];
+    for p in &state.planets {
+        let Some(row) = report.planet_work.get_mut(usize::from(p.id.unsigned_abs())) else {
+            continue;
+        };
+        if p.owner == Some(me) {
+            row[13] = 1;
+        } else if p.owner.is_some() {
+            row[9] = 1;
+            row[10] = 1
+                + u8::try_from((p.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(0)
+                + u8::from(p.starbase);
+        }
+        if claims.contains(&p.id.unsigned_abs()) {
+            row[10] |= 0x80;
+        }
+        let i = usize::from(p.id.unsigned_abs());
+        row[14] = u8::from(bound[i]);
+        // Only 20:17e4 calls the colony search that fills this byte.
+        if searched_colony {
+            row[15] = marks[i] as u8;
+        }
+    }
     report
 }
 

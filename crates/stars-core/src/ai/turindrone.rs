@@ -75,6 +75,8 @@ pub struct Report {
     pub(crate) stale_selection: Option<u16>,
     /// Best planet score from the most recent hauler search.
     pub(crate) hauler_score: u16,
+    /// Per-planet work bytes that can overlap a later player's history.
+    pub(super) planet_work: Vec<[u8; 16]>,
     /// Type 41 retains the ID in a slot after its hauler moves away.
     pub(crate) vacated: Vec<(usize, usize, u16)>,
     /// Transfers whose order or direction cannot be recovered from net cargo.
