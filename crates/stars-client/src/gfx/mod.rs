@@ -346,30 +346,51 @@ impl Canvas {
     }
 
     /// Writes from `x` on, with the top of the line at `y`, and says how wide it was.
-    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) -> i32 {
+    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, paint: impl Into<Paint>) -> i32 {
+        let paint = paint.into();
         let mut at = x;
         for letter in text.chars() {
             let advance = font.letter_width(letter);
-            self.letter(at, y, letter, font, color);
+            self.letter(at, y, letter, font, paint);
             at += advance;
         }
         at - x
     }
 
-    pub fn text_centered(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) {
-        self.text(x - font.width(text) / 2, y, text, font, color);
+    /// The dots Windows grays a text with that starts at `at`: every other pixel of it, counted from
+    /// its corner.
+    #[must_use]
+    pub fn grayed(&self, at: Point, color: Color) -> Pattern {
+        let even = (at.x + self.origin.x + at.y + self.origin.y) % 2 == 0;
+        let rows = if even { [0xAA, 0x55] } else { [0x55, 0xAA] };
+        Pattern {
+            rows: std::array::from_fn(|row| rows[row % 2]),
+            on: color,
+            off: None,
+        }
+    }
+
+    pub fn text_centered(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        font: Font,
+        paint: impl Into<Paint>,
+    ) {
+        self.text(x - font.width(text) / 2, y, text, font, paint);
     }
 
     /// Writes so that the text ends at `x`.
-    pub fn text_right(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) {
-        self.text(x - font.width(text), y, text, font, color);
+    pub fn text_right(&mut self, x: i32, y: i32, text: &str, font: Font, paint: impl Into<Paint>) {
+        self.text(x - font.width(text), y, text, font, paint);
     }
 
     /// Writes in the middle of `area`.
-    pub fn text_in(&mut self, area: Rect, text: &str, font: Font, color: Color) {
+    pub fn text_in(&mut self, area: Rect, text: &str, font: Font, paint: impl Into<Paint>) {
         let x = area.left + (area.width() - font.width(text)) / 2;
         let y = area.top + (area.height() - font.height()) / 2;
-        self.text(x, y, text, font, color);
+        self.text(x, y, text, font, paint);
     }
 
     /// Writes at an angle, in degrees against the clock, with the line's top left corner at `at`.
@@ -518,7 +539,7 @@ impl Canvas {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, color: Color) {
+    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, paint: Paint) {
         let left = (x + self.origin.x) as f32 * self.scale;
         let base = ((y + self.origin.y + font.baseline()) as f32 * self.scale).round() as i32;
         let mut fonts = std::mem::take(&mut self.fonts);
@@ -531,7 +552,14 @@ impl Canvas {
             }
             for (column, share) in shares.iter().enumerate() {
                 let x = left + column as i32;
-                if *share > 0 && x >= self.clip.left && x < self.clip.right {
+                if *share == 0 || x < self.clip.left || x >= self.clip.right {
+                    continue;
+                }
+                let color = match &paint {
+                    Paint::Solid(color) => Some(*color),
+                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
+                };
+                if let Some(color) = color {
                     self.blend(x, y, color, f32::from(*share) / 255.0);
                 }
             }
