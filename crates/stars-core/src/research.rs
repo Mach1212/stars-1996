@@ -507,15 +507,10 @@ pub struct Benefit {
 /// so a component one level away comes back as `1`; everything ten or more
 /// levels off is reported as nine, which is the group the dialog draws last.
 ///
-/// **It is not a preview of one field.** The original sets the player's
-/// current field to whichever radio button is selected before it asks, and
-/// puts it back afterwards — but that makes no difference to the answer.
-/// `TechStatus` only consults the current field to decide between its
-/// `LookupNear` (2) and the general `(need - have) + 1`, and for a component
-/// one level short those are the same number; anything short in more than one
-/// field is reported as unreachable whatever is being studied. So the list is
-/// the same for every field, and it is a list of what research in general is
-/// about to bring, sorted by how soon.
+/// **It is a preview of one field**, the one `who` is researching: the dialog
+/// sets the player's field to the choice that is on before it asks, and a
+/// component that waits for any other field is not counted down
+/// ([`crate::parts::tech_status`]).
 ///
 /// A component the player's traits forbid outright never appears, however
 /// close its technology is.
