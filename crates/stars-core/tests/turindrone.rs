@@ -401,7 +401,11 @@ fn bombers_gather_and_then_go() {
 
     let report = turindrone::turn(&mut state, 1, &mut rng);
     assert!(report.merged.contains(&(21, 20)), "{:?}", report.merged);
-    assert!(report.merged.contains(&(22, 20)), "{:?}", report.merged);
+    // Removing 21 shifts 22 into the row the scan just passed (18:3846).
+    assert!(state
+        .fleets
+        .iter()
+        .any(|f| f.owner == 1 && f.id == 22 && f.stacks[0].design == 4));
     let armada = state
         .fleets
         .iter()
@@ -435,12 +439,13 @@ fn bombers_gather_and_then_go() {
         },
         ShipStack {
             design: 4,
-            count: 3,
+            count: 2,
             damaged_pct: 0,
             damage_pct: 0,
         },
     ];
     let report = turindrone::turn(&mut state, 1, &mut rng);
+    assert!(report.merged.contains(&(22, 20)), "{:?}", report.merged);
     assert_eq!(report.attacking, vec![(armada, target)]);
 }
 

@@ -78,6 +78,47 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
 }
 
 #[test]
+fn turindrone_merges_before_retiring_designs_and_skips_the_shifted_fleet() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2450", 1) else {
+        return;
+    };
+    let base = log.records[0]
+        .as_ship_design_change()
+        .unwrap()
+        .design
+        .unwrap();
+    assert_eq!(base.armor, Some(1900));
+    let moves: Vec<_> = log
+        .records
+        .iter()
+        .filter(|r| r.record_type == stars_formats::LogRecordType::FleetCargoXfer)
+        .map(|r| {
+            let x = r.as_cargo_transfer().unwrap();
+            (x.id1, x.id2, x.items_mask)
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        [(5, 8, 1024), (5, 16, 1024), (5, 18, 1024), (13, 20, 1024)]
+    );
+    assert_eq!(log.records[10].as_ship_design_change().unwrap().mode, 0);
+}
+
+#[test]
+fn macinti_budgets_orbital_mining_for_a_counted_destroyer_group() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2450", 15) else {
+        return;
+    };
+    assert_eq!(log.records[4].data, [42, 1, 2, 8, 4, 0, 3, 48, 4, 0]);
+}
+
+#[test]
 fn cyber_return_leg_keeps_the_lookup_frame_before_the_pickup_order() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;

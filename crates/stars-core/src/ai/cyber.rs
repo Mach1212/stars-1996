@@ -1248,27 +1248,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         // 21:0d2b queues terraforming first. Each group is a single
         // counted entry (21:0f2e and 21:31bf), not one per ship.
-        if !items.is_empty() || !added.is_empty() {
-            let queue = &mut state.planets[index].queue;
-            for (item, count) in items {
-                queue.push(QueueItem {
-                    item,
-                    count,
-                    ship: false,
-                    completion: 0,
-                });
-            }
-            for (slot, count) in added {
-                queue.push(QueueItem {
-                    item: u16::from(slot),
-                    count,
-                    ship: true,
-                    completion: 0,
-                });
-                report.queued.push((id, slot, count));
-            }
-            report.production.push((id, queue.clone()));
-        }
+        report.queue_groups(&mut state.planets[index], &added, &items);
     }
 
     let worth = mineral_worth(state, &explored, marks.len());
@@ -1967,7 +1947,9 @@ fn cyber_packets(
         }
         // 2. Attack.
         if word & lasting::MORE == 0 && (skill > 1 || (skill == 1 && rng.random(3) == 0)) {
-            for (have, spent) in available.iter_mut().zip(committed.iter()) {
+            // 21:14d1 subtracts the three mineral commitments only. The
+            // packet cap at 21:150f uses the whole production budget.
+            for (have, spent) in available[..3].iter_mut().zip(committed.iter()) {
                 *have -= spent;
             }
             let excess = i64::from(available[0] - 70)
