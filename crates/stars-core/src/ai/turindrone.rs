@@ -132,6 +132,8 @@ pub struct Report {
     pub fortified: Vec<(i16, i32, i32)>,
     /// Fleets split by `SplitOutShdefs`, as `(fleet, new fleet)`.
     pub split: Vec<(u16, u16)>,
+    /// Split-off fleets before the orders pass modifies their copied routes.
+    pub(crate) split_fleets: Vec<crate::fleet::Fleet>,
     /// Fleets whose stale orders the first pass cut, by fleet id.
     pub cleaned: Vec<u16>,
     /// Fleets sent to drop their colonists on somebody's planet and head
@@ -1839,6 +1841,7 @@ pub(crate) fn split_out_designs(
         let source_id = source.id;
         crate::fleet::balance_cargo([source, &mut split], [&before, &[]], &designs);
         crate::fleet::balance_damage([source, &mut split], [&before, &[]]);
+        report.split_fleets.push(split.clone());
         state.add_fleet(split);
         report.split.push((source_id, new_id));
     }
