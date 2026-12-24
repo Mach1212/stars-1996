@@ -19,8 +19,27 @@ impl Catalogue {
         let (base, len) = segment_offset(exe, 0x1088)?;
         let segment = exe.get(base..base + len)?;
         let names = STRINGS.read(exe)?.get(0x421..0x42e)?.to_vec();
-        let recipes = segment.get(0x311..0x366)?.to_vec();
-        let macinti = segment.get(0x30b..0x311)?.try_into().ok()?;
+        Self::from_tables(names, segment.get(0x30b..0x366)?)
+    }
+
+    pub(crate) fn from_pack(
+        pack: &stars_formats::resources::pack::Pack,
+    ) -> stars_formats::Result<Self> {
+        let names = (0x421..0x42e)
+            .map(|id| pack.string(id).to_owned())
+            .collect();
+        Self::from_tables(names, pack.starbase_tables()?).ok_or_else(|| {
+            stars_formats::FormatError::Malformed("invalid starbase catalogue".into())
+        })
+    }
+
+    fn from_tables(names: Vec<String>, tables: &[u8]) -> Option<Self> {
+        if tables.len() != 0x366 - 0x30b || names.iter().any(String::is_empty) {
+            return None;
+        }
+        let (macinti, recipes) = tables.split_at(6);
+        let recipes = recipes.to_vec();
+        let macinti = macinti.try_into().ok()?;
         Some(Self {
             names,
             recipes,

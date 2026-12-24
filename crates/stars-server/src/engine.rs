@@ -29,7 +29,7 @@ pub fn check_orders(turn: &[u8], orders: &[u8]) -> Result<(), Refusal> {
         .map_err(|error| broken(&error))
 }
 
-pub fn create(game: &Game) -> Result<(GameFiles, Made), Refusal> {
+pub fn create(game: &Game, resources: &host::Resources) -> Result<(GameFiles, Made), Refusal> {
     let (mut players, mut emblems) = (Vec::new(), Vec::new());
     for seat in &game.seats {
         let (player, emblem) = match &seat.sitter {
@@ -67,7 +67,8 @@ pub fn create(game: &Game) -> Result<(GameFiles, Made), Refusal> {
             .and_then(|bytes| bytes.as_slice().try_into().ok()),
         ..NewGame::default()
     };
-    let files = host::new_game(&new, &emblems, rand::random()).map_err(|error| broken(&error))?;
+    let files = host::new_game(&new, &emblems, rand::random(), resources)
+        .map_err(|error| broken(&error))?;
     Ok((files, Made::default()))
 }
 
@@ -76,6 +77,7 @@ pub fn generate(
     game: &Game,
     before: &GameFiles,
     orders: &[Option<Vec<u8>>],
+    resources: &host::Resources,
 ) -> Result<(GameFiles, Made), Refusal> {
     let controls: Vec<_> = game
         .seats
@@ -85,7 +87,7 @@ pub fn generate(
             _ => None,
         })
         .collect();
-    let next = host::next_year(before, orders, &controls, rand::random());
+    let next = host::next_year(before, orders, &controls, rand::random(), resources);
     let (files, standing) = next.map_err(|error| broken(&error))?;
     let Standing {
         turn,

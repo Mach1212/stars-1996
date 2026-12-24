@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest;
-use stars_core::host::GameFiles;
+use stars_core::host::{GameFiles, Resources};
 use stars_protocol::{Answer, Ask, Bytes, FromServer, Id, Lobby, News, Time, Turn};
 use tokio::sync::{mpsc, Notify, Semaphore};
 
@@ -46,6 +46,7 @@ pub struct Service {
     doors: Mutex<HashMap<u64, Door>>,
     next_door: AtomicU64,
     engine: Semaphore,
+    resources: Arc<Resources>,
 }
 
 /// A connection somebody has open.
@@ -82,6 +83,7 @@ impl Service {
         mailer: Option<Mailer>,
         public_url: String,
         extensions: Extensions,
+        resources: Resources,
     ) -> Result<Arc<Self>, StoreError> {
         let mut hall = Hall::default();
         for person in store.records::<Person>("person").await? {
@@ -106,6 +108,7 @@ impl Service {
             doors: Mutex::default(),
             next_door: AtomicU64::new(0),
             engine: Semaphore::new(AT_ONCE),
+            resources: Arc::new(resources),
         });
         let keeper = Arc::clone(&service);
         tokio::spawn(async move {
@@ -410,8 +413,9 @@ impl Service {
         let Some(game) = self.hall().games.get(id).cloned() else {
             return refuse("it is gone");
         };
+        let resources = Arc::clone(&self.resources);
         let (files, made) = if first {
-            work(move || engine::create(&game)).await?
+            work(move || engine::create(&game, &resources)).await?
         } else {
             let Stage::Playing { year, .. } = game.stage else {
                 return refuse("it does not run");
@@ -420,15 +424,19 @@ impl Service {
                 universe: self.need(&format!("{id}/xy")).await?,
                 host: self.need(&format!("{id}/{year}/hst")).await?,
                 turns: Vec::new(),
+                histories: Vec::new(),
             };
             let mut orders = Vec::new();
             for player in 1..=game.seats.len() {
                 before
                     .turns
                     .push(self.need(&format!("{id}/{year}/m{player}")).await?);
+                before
+                    .histories
+                    .push(self.read(&format!("{id}/{year}/h{player}")).await?);
                 orders.push(self.read(&format!("{id}/{year}/x{player}")).await?);
             }
-            work(move || engine::generate(&game, &before, &orders)).await?
+            work(move || engine::generate(&game, &before, &orders, &resources)).await?
         };
         let year = made.year;
         if first {
@@ -436,6 +444,10 @@ impl Service {
         }
         for (i, turn) in files.turns.iter().enumerate() {
             self.write(&format!("{id}/{year}/m{}", i + 1), turn).await?;
+            if let Some(history) = &files.histories[i] {
+                self.write(&format!("{id}/{year}/h{}", i + 1), history)
+                    .await?;
+            }
         }
         self.write(&format!("{id}/{year}/hst"), &files.host).await?;
         Ok(made)

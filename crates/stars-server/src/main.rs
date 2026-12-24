@@ -42,7 +42,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(folder) = &config.extensions {
         assets.add_folder(folder, "/extensions")?;
     }
-    assets.add("/pack", pack(&config.original)?);
+    let pack = pack(&config.original)?;
+    let resources = stars_core::host::Resources::from_pack(&pack)?;
+    assets.add("/pack", pack.to_bytes());
     assets.add(
         "/config.json",
         page_config(&config, &extensions).into_bytes(),
@@ -67,6 +69,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         mailer,
         config.public_url.clone(),
         extensions,
+        resources,
     )
     .await?;
 
@@ -88,13 +91,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 /// The pictures and texts of the original, which whoever runs the server has a copy of.
-fn pack(folder: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
+fn pack(folder: &Path) -> Result<Pack, Box<dyn Error>> {
     let read = |name: &str| {
         let path = folder.join(name);
         std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let pack = Pack::from_original(&read("STARS.exe")?, read("STARS!.HLP")?)?;
-    Ok(pack.to_bytes())
+    Ok(pack)
 }
 
 async fn stopped() {
