@@ -45,7 +45,7 @@ fn a_fleet(at: Point) -> Fleet {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: at,
@@ -442,12 +442,12 @@ fn a_trader_that_arrives_turns_round_or_leaves() {
             [(1, Event::Departed)] => {
                 left += 1;
                 assert!(state.traders.is_empty());
-                // The orders that were following it now point at where it was.
+                // The orders that were following it now point at where it was,
+                // and the original says nothing about it.
                 let waypoint = &state.fleets[0].waypoints[1];
-                assert_eq!(waypoint.target, None);
                 assert_eq!(waypoint.target_class, 4);
                 assert_eq!(waypoint.position, at);
-                assert!(state.messages.iter().any(|m| m.id == id::TRADER_VANISHED));
+                assert!(!state.messages.iter().any(|m| m.id == id::TRADER_VANISHED));
             }
             // It changed its mind on the doorstep: the one-in-twenty-five
             // roll comes first, and a new destination means it never arrived.

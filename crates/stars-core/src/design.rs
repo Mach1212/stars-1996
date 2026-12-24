@@ -329,7 +329,6 @@ impl ShipDesign {
                 let Some(part) = SCANNERS.get(usize::from(s.item)) else {
                     continue;
                 };
-                any = true;
                 let deep = match (s.item, part.abilities) {
                     (5, _) => 0,
                     (6, _) => 45,
@@ -349,6 +348,7 @@ impl ShipDesign {
             } else {
                 continue;
             };
+            any = true;
             normal += count * f64::from(range).powi(4);
             penetrating += count * f64::from(deep).powi(4);
         }
@@ -562,6 +562,12 @@ impl ShipDesign {
             .any(|s| s.is(slot::BEAM) || s.is(slot::TORPEDO))
     }
 
+    /// Whether it is one of the two tanker hulls (`FFuelTanker`).
+    #[must_use]
+    pub fn is_fuel_transport(&self) -> bool {
+        matches!(self.hull_id, 25 | 26)
+    }
+
     /// Mass of one of the components in a slot.
     fn component_mass(&self, s: &DesignSlot) -> i32 {
         component_stats(s).map_or(0, |(mass, _, _)| mass)
@@ -744,6 +750,35 @@ impl crate::GameState {
             who.levels = *levels;
         }
         design.parts_cost(&who).unwrap_or_default()
+    }
+
+    /// How many ships of one design slot the player has in play, or how many
+    /// planets fly a starbase design.
+    pub(crate) fn ships_of(&self, player: usize, slot: usize) -> u32 {
+        let owner = i16::try_from(player).unwrap_or(-1);
+        let first_base = usize::from(crate::startup::FIRST_STARBASE_SLOT);
+        let ships: i64 = if let Some(base) = slot.checked_sub(first_base) {
+            let theirs = self.planets.iter().filter(|p| p.owner == Some(owner));
+            let flying = theirs.filter(|p| p.starbase_design.map(usize::from) == Some(base));
+            flying.count() as i64
+        } else {
+            let theirs = self.fleets.iter().filter(|f| f.owner == owner);
+            let stacks = theirs.flat_map(|f| f.stacks.iter());
+            let of_it = stacks.filter(|s| usize::from(s.design) == slot);
+            of_it.map(|s| i64::from(s.count)).sum()
+        };
+        u32::try_from(ships).unwrap_or(0)
+    }
+
+    /// Books new ships, or a new starbase, of a player's design.
+    pub(crate) fn count_built(&mut self, player: usize, slot: usize, ships: u32) {
+        if let Some(design) = self.designs[player].get_mut(slot) {
+            design.built = design.built.saturating_add(ships);
+        }
+        let counted = self.ships_counted.get_mut(player);
+        if let Some(counted) = counted.and_then(|c| c.get_mut(slot)) {
+            *counted += ships;
+        }
     }
 
     /// What one ship is worth to whoever takes it apart. Bleeding Edge

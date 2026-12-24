@@ -675,18 +675,16 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                         && planet_owner != Some(owner)
                     {
                         let planet = planet_here.map(|i| &state.planets[i]);
-                        // `fWasInhabited` is set at the top of `DoOrders`
-                        // from the owner then; nobody loses a planet
-                        // between there and here, so it is the owner now.
-                        let refusal = if planet.is_some_and(|p| p.owner.is_none()) {
-                            Some(id::BEAM_DOWN_UNINHABITED)
-                        } else if alternate {
-                            Some(id::BEAM_DOWN_OVERRULED)
-                        } else if planet.is_some_and(|p| p.starbase) {
-                            Some(id::BEAM_DOWN_STARBASE)
-                        } else {
-                            None
-                        };
+                        let refusal =
+                            if planet.is_some_and(|p| p.owner.is_none() && !p.was_inhabited) {
+                                Some(id::BEAM_DOWN_UNINHABITED)
+                            } else if alternate {
+                                Some(id::BEAM_DOWN_OVERRULED)
+                            } else if planet.is_some_and(|p| p.starbase) {
+                                Some(id::BEAM_DOWN_STARBASE)
+                            } else {
+                                None
+                            };
                         if let Some(which) = refusal {
                             tell(state, which, vec![fleet_param, planet_id.unwrap_or(-1)]);
                             cancel = true;

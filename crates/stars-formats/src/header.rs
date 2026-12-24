@@ -89,13 +89,9 @@ pub struct FileHeader {
     pub flag_game_over: bool,
     /// Produced by the shareware edition.
     pub flag_shareware: bool,
-    /// The raw `dts` word (offset 14) exactly as stored.
-    ///
-    /// The file type and the five flags above are the bits this crate
-    /// understands; bits 13 to 15 are not modelled and appear set on some real
-    /// `.x` order files (`EXODUS.X6` carries `0xC101`). They are kept here so
-    /// [`FileHeader::to_payload`] can put them back untouched.
-    pub dts: u16,
+    /// Which of eight times the year may have been generated the file belongs to
+    /// (`wGen`), so that orders made from an earlier one are told apart.
+    pub generation: u8,
 }
 
 impl FileHeader {
@@ -138,7 +134,7 @@ impl FileHeader {
         let player = (player_word & 0x1F) as u8;
         let salt = player_word >> 5;
 
-        // dts: low byte = file type; bits 8..12 = flags.
+        // dts: low byte = file type; bits 8..12 = flags; bits 13..15 = generation.
         let file_type = FileType::from_tag((dts & 0xFF) as u8);
 
         Ok(Self {
@@ -156,7 +152,7 @@ impl FileHeader {
             flag_multi: (dts >> 10) & 1 == 1,
             flag_game_over: (dts >> 11) & 1 == 1,
             flag_shareware: (dts >> 12) & 1 == 1,
-            dts,
+            generation: (dts >> 13) as u8,
         })
     }
 
@@ -180,14 +176,13 @@ impl FileHeader {
             FileType::Race => 5,
             FileType::Unknown(other) => other,
         };
-        // Bits 13-15 are not modelled, so they come back from the stored word.
-        let dts = (self.dts & 0xE000)
-            | u16::from(tag)
+        let dts = u16::from(tag)
             | (u16::from(self.flag_done) << 8)
             | (u16::from(self.flag_in_use) << 9)
             | (u16::from(self.flag_multi) << 10)
             | (u16::from(self.flag_game_over) << 11)
-            | (u16::from(self.flag_shareware) << 12);
+            | (u16::from(self.flag_shareware) << 12)
+            | (u16::from(self.generation & 7) << 13);
 
         let mut out = [0u8; 16];
         out[0..4].copy_from_slice(&self.magic);
@@ -222,7 +217,7 @@ impl FileHeader {
             flag_multi: false,
             flag_game_over: false,
             flag_shareware: false,
-            dts: 0,
+            generation: 0,
         }
     }
 

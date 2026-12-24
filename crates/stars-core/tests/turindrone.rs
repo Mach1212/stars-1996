@@ -1061,7 +1061,7 @@ fn a_planet_under_bombers_rushes_its_defences() {
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
         });
         state.planets[home].queue.clear();
         state.planets[home].defenses = 0;

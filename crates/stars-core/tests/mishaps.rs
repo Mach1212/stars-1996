@@ -47,7 +47,7 @@ fn a_fleet(engine: u8, ships: i32, fuel: i32, colonists: i32, far: i16, warp: u8
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: Point::new(1000, 1000),
@@ -273,15 +273,20 @@ fn ramscoops_gather_fuel_at_free_warps() {
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].params, vec![1, 250]);
 
-    // At warp 9, the top free warp, only the 1 counts: 81 × 1 = 81.
-    let mut state = a_fleet(15, 1, 0, 0, 200, 9);
+    // At warp 8 only warp 9 above it is free: 64 × (1 + 2) = 192.
+    let mut state = a_fleet(15, 1, 0, 0, 200, 8);
     generate_turn(&mut state, &mut Rng::randomize(1));
     let told = state
         .messages
         .iter()
         .find(|m| m.id == id::RAMSCOOP_FUEL)
         .expect("told");
-    assert_eq!(told.params, vec![1, 81]);
+    assert_eq!(told.params, vec![1, 192]);
+
+    // Above warp 8 nothing is gathered, free or not.
+    let mut state = a_fleet(15, 1, 0, 0, 200, 9);
+    generate_turn(&mut state, &mut Rng::randomize(1));
+    assert_eq!(count(&state, id::RAMSCOOP_FUEL), 0);
 
     // A tank with room for less takes only that, though the message says
     // what was gathered; a full tank takes nothing and nothing is said; an

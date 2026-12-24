@@ -102,7 +102,7 @@ fn a_jump(apart: i16, ships: i32, gate: u8) -> GameState {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: a,

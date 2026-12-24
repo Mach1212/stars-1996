@@ -484,25 +484,38 @@ pub struct GameState {
     /// designs too, but those are read off [`Self::battles`] when the
     /// files are written.
     pub revealed_designs: std::collections::BTreeSet<(usize, usize, usize)>,
-    /// The legs marked `fNoAutoTrack` this year, by the chaser's `(owner,
-    /// fleet id, leg)`: a leg aimed at a fleet that went through a
-    /// stargate or a wormhole (`NoAutoTrackFleet`, `1080:1d32`) stops
-    /// following it and ends where the fleet left from. The mark lives one
-    /// generation — the year's end reads and clears it as each player's
-    /// orders are looked over (`FWriteDataFile`, `1070:5964`) — so it is
-    /// kept here rather than on the waypoint, whose record's bit it never
-    /// reaches. Cleared at the start of a turn.
-    pub no_auto_track: std::collections::BTreeSet<(i16, u16, usize)>,
     /// Every player's technology as the year began. The original works out
     /// what ships cost as it loads the game and leaves it at that, so a level
     /// gained during the year makes nothing cheaper before the next. See
     /// [`GameState::ship_cost`].
     pub levels_at_load: Vec<[u8; components::TECH_FIELDS]>,
+    /// How many ships there are of each player's designs as the original counts
+    /// them during the year: what is built or given is added, but what is lost
+    /// stays in until all ships are counted again after the first player's file,
+    /// which carries this count.
+    pub ships_counted: Vec<Vec<u32>>,
     /// `gd.fGameOverMan`: somebody has won, or only one player is left.
     /// Set by the year's scoring (`UpdatePlayerScores`, `10b8:6258`) and
     /// carried in the file header's game-over bit; the game may be played
     /// on regardless.
     pub game_over: bool,
+    /// Which of eight times the year may have been generated this was
+    /// (`game.wGen`). An order file has to carry the number of the turn file it
+    /// was made from, so that orders for a year that was generated again are
+    /// not taken.
+    pub generation: u8,
+    /// The players who found a minefield this year, as a bitmask, by its owner
+    /// and number. The original notes who knows of a thing as it writes their
+    /// file, so each file names only the finders whose files came before it.
+    pub minefields_found: std::collections::BTreeMap<(i16, u16), u16>,
+    /// The players whose scanners show a minefield they had not run into, kept
+    /// for the same reason and in the same way.
+    pub minefields_scanned: std::collections::BTreeMap<(i16, u16), u16>,
+    /// The players who found a wormhole end this year, by its number.
+    pub wormholes_found: std::collections::BTreeMap<u16, u16>,
+    /// The cloaked fleets Space Demolition races' minefields caught this year:
+    /// who sees it, whose it is and its number.
+    pub caught_in_minefields: std::collections::BTreeSet<(usize, i16, u16)>,
 }
 
 impl GameState {
@@ -586,9 +599,14 @@ impl GameState {
             other_things: Vec::new(),
             battles: Vec::new(),
             revealed_designs: std::collections::BTreeSet::new(),
-            no_auto_track: std::collections::BTreeSet::new(),
             levels_at_load: Vec::new(),
+            ships_counted: Vec::new(),
             game_over: false,
+            generation: 0,
+            minefields_found: std::collections::BTreeMap::new(),
+            minefields_scanned: std::collections::BTreeMap::new(),
+            wormholes_found: std::collections::BTreeMap::new(),
+            caught_in_minefields: std::collections::BTreeSet::new(),
         }
     }
 

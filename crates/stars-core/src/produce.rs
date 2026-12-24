@@ -436,7 +436,7 @@ fn build_ships(
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
             id: number,
             owner: owner as i16,
             position,
@@ -481,7 +481,8 @@ fn build_ships(
         let message = one + u16::from(count > 1);
         tell(state, owner, message, fleet_object(number), params);
     }
-    state.designs[owner][usize::from(slot)].built += u32::try_from(count).unwrap_or(0);
+    let ships = u32::try_from(count).unwrap_or(0);
+    state.count_built(owner, usize::from(slot), ships);
     report.ships_built.push((planet_id, slot, count));
     true
 }
@@ -542,6 +543,10 @@ fn install_starbase(state: &mut GameState, index: usize, owner: usize, slot: u8)
     let designs = &state.designs[owner];
     let planet = &mut state.planets[index];
     let old = planet.starbase_design.filter(|_| planet.starbase);
+    let counted = state.ships_counted.get_mut(owner);
+    if let (Some(old), Some(counted)) = (old, counted) {
+        counted[first + usize::from(old)] -= 1;
+    }
     let old = old.and_then(|old| designs.get(first + usize::from(old)));
     // A smaller base cannot finish the ships the old one was building.
     if old.is_some_and(|old| designs[at].hull_id < old.hull_id) {
@@ -558,7 +563,7 @@ fn install_starbase(state: &mut GameState, index: usize, owner: usize, slot: u8)
         planet.fling_dest = None;
         planet.drop_queued_packets();
     }
-    state.designs[owner][at].built += 1;
+    state.count_built(owner, at, 1);
     true
 }
 

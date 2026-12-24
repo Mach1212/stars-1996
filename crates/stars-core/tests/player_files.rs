@@ -94,7 +94,7 @@ fn fleet(id: u16, owner: i16, at: Point, orbiting: Option<u16>) -> Fleet {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id,
         owner,
         position: at,
@@ -225,14 +225,15 @@ fn what_the_scanners_reach_goes_into_the_file() {
         .iter()
         .map(|b| DesignRecord::from_payload(b).expect("design"))
         .collect();
-    // Ours in full, then theirs in outline: hull, mass and name, no slots.
+    // Ours in full, then theirs in outline: hull and mass, named after the
+    // hull, no slots.
     let outline: Vec<&DesignRecord> = designs.iter().filter(|d| !d.full_design).collect();
     assert_eq!(outline.len(), 2, "{designs:?}");
-    assert_eq!(outline[0].name, "Ferret Scout");
+    assert_eq!(outline[0].name, "Small Freighter");
     assert!(!outline[0].starbase);
     assert_eq!(outline[0].mass, Some(u16::try_from(scout_mass).unwrap()));
     assert!(outline[0].slots.is_empty());
-    assert_eq!(outline[1].name, "Station");
+    assert_eq!(outline[1].name, "Space Station");
     assert!(outline[1].starbase);
     assert_eq!(designs.iter().filter(|d| d.full_design).count(), 2);
 }

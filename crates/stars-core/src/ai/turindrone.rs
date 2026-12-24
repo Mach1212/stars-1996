@@ -1651,7 +1651,7 @@ pub(crate) fn split_out_designs(
             name: None,
             repeat_orders: source.repeat_orders,
             marks: Default::default(),
-            direction: None,
+            heading: None,
         };
         let source = &mut state.fleets[index];
         let (moved, kept): (Vec<_>, Vec<_>) = source

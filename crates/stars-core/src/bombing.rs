@@ -373,6 +373,7 @@ pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
     planet.starbase = false;
     planet.starbase_design = None;
     planet.starbase_damage = 0;
+    planet.starbase_attacked = false;
     planet.fling_dest = None;
     planet.fling_warp = 0;
     planet.route_dest = None;
@@ -406,9 +407,9 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
     let mut out = Vec::new();
     let fleet_count = state.fleets.len();
     for index in 0..fleet_count {
-        let (owner, fleet_id, orbiting) = {
+        let (owner, orbiting) = {
             let f = &state.fleets[index];
-            (f.owner, f.id, f.orbiting)
+            (f.owner, f.orbiting)
         };
         if state.fleets[index].is_empty() || state.fleets[index].marks.bombed {
             continue;
@@ -459,15 +460,14 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
         let result = bomb_planet(&mut state.planets[planet_index], load, survive, rng);
         let multi = fleet_ids.len() > 1;
         let n = |v: i32| i16::try_from(v).unwrap_or(i16::MAX);
-        let first = i16::try_from(fleet_id).unwrap_or(0);
-        let fleet_word = crate::message::fleet_object(fleet_id);
+        let fleet_word = state.fleets[index].word();
         let tell = |state: &mut crate::GameState, to_bomber: u16, to_owner: u16, rest: &[i16]| {
-            let mut params = vec![first, planet_id];
+            let mut params = vec![fleet_word as i16, planet_id];
             params.extend_from_slice(rest);
             state.messages.push(Message {
                 player,
                 id: to_bomber,
-                object: fleet_word,
+                object: crate::message::fleet_object(fleet_word),
                 params: params.clone(),
             });
             state.messages.push(Message {

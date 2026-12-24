@@ -707,8 +707,6 @@ pub fn apply_damage(
         if armour < share {
             lost += count;
             stack.count = 0;
-            stack.damaged_pct = 0;
-            stack.damage_pct = 0;
         } else {
             stack.damaged_pct = 100;
             let mut per_mille = if armour > 0 { share * 500 / armour } else { 0 };
@@ -765,7 +763,7 @@ mod tests {
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
             id: 1,
             owner: 0,
             position: Point::new(1000, 1000),

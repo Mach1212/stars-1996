@@ -442,7 +442,7 @@ fn a_queued_ship_is_paid_for_and_joins_the_fleet() {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: Point { x: 0, y: 0 },

@@ -1850,7 +1850,7 @@ fn starting_ships(
                     name: None,
                     repeat_orders: false,
                     marks: Default::default(),
-                    direction: None,
+                    heading: None,
                     id: next_fleet,
                     owner,
                     position: Point::new(x, y),

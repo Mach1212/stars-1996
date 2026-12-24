@@ -134,6 +134,10 @@ pub struct Planet {
     pub starbase_damage: u16,
     /// Whether the starbase fought this year, and so mends nothing (`fNoHeal`).
     pub starbase_attacked: bool,
+    /// Whether anybody lived here before the year's battles, or before its first
+    /// orders (`PLANET.fWasInhabited`): troops may still land on a planet that
+    /// has only just been bombed empty.
+    pub was_inhabited: bool,
     /// Where the planet sits in the universe.
     ///
     /// Planet coordinates live in the `.xy` universe file, not in the per-player
@@ -185,6 +189,7 @@ impl Planet {
             fling_warp: 0,
             starbase_damage: 0,
             starbase_attacked: false,
+            was_inhabited: false,
             position: None,
             name: None,
             pop_guess: None,

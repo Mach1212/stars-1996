@@ -52,11 +52,11 @@ pub(crate) fn names_thing(target: Option<u16>, ith: u16, id: u16) -> bool {
 }
 
 /// `ith` for a minefield.
-const ITH_MINEFIELD: u16 = 0;
+pub(crate) const ITH_MINEFIELD: u16 = 0;
 /// `ith` for a wormhole.
 pub(crate) const ITH_WORMHOLE: u16 = 2;
 /// `ith` for the Mystery Trader.
-const ITH_TRADER: u16 = 3;
+pub(crate) const ITH_TRADER: u16 = 3;
 
 /// What one generated turn did.
 #[derive(Debug, Clone, Default)]
@@ -182,8 +182,13 @@ pub fn generate_turn_with_orders(
     state.messages.clone_from(&orders.news);
     state.battles.clear();
     state.revealed_designs.clear();
-    state.no_auto_track.clear();
     state.levels_at_load = state.players.iter().map(|p| p.research.levels).collect();
+    let books = state.designs.iter().enumerate();
+    let counted = books.map(|(player, designs)| {
+        let slots = 0..designs.len();
+        slots.map(|slot| state.ships_of(player, slot)).collect()
+    });
+    state.ships_counted = counted.collect();
     // The players' letters to one another go out with this year's news
     // (`FLoadLogFile` gathers them into `vlpmsgplrOut`, and
     // `WritePlayerMessages` puts each into the files of those it is for).
@@ -200,6 +205,10 @@ pub fn generate_turn_with_orders(
     // Armour goes by the race that has the plans (`UpdateShdefCost`), which
     // new ones did not come with.
     for (player, designs) in state.players.iter().zip(&mut state.designs) {
+        // The plans of one who is dead are forgotten the year after.
+        if player.dead {
+            designs.fill(crate::design::ShipDesign::none());
+        }
         let regenerating = player.race.has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
         for design in designs {
             if let Some(armor) = design.armor(regenerating) {
@@ -228,6 +237,7 @@ pub fn generate_turn_with_orders(
     // loads, a Colonize colonises, a Scrap scraps — each pass's landings
     // settled before the next, and with the first those of the orders.
     // `SatisfyOrders(1)` forgets who is chased and who was regrouped.
+    note_inhabited(state);
     chases.targeted.clear();
     let nobody = std::collections::BTreeSet::new();
     let mut recycled = crate::dismantle::Recycled::new();
@@ -392,6 +402,7 @@ pub fn generate_turn_with_orders(
 
     // --- DoOrders(1) -> DoBattles: fleets that have come to share a place
     // with an enemy fight, before anything lands or unloads.
+    note_inhabited(state);
     report.battles = crate::combat::do_battles(state, rng);
     // --- DoBombing, straight after the battles: the bombers in orbit of an
     // enemy planet with no starbase left.
@@ -558,7 +569,7 @@ pub fn generate_turn_with_orders(
     // --- SetVisiblePlanFleet, run for each player as their file is written:
     // what their scanners found among the space objects is remembered on
     // the objects themselves.
-    report.patrols = detect_things(state, rng);
+    report.patrols = detect_things(state, chases, rng);
     report
 }
 
@@ -729,128 +740,6 @@ fn remote_mine(state: &mut GameState, rng: &mut Rng, report: &mut TurnReport) {
     }
 }
 
-/// The look each player's orders get as their file is written
-/// (`FWriteDataFile`, `1070:5964`), for every fleet of theirs not
-/// transporting and with somewhere to go. A leg aimed at a **thing** that
-/// is off their map — the Trader gone, a minefield they have not detected,
-/// a wormhole end their scanners do not reach this year — becomes a point
-/// in space where it was, with a word (`0x110`, `0x111`, `0xf8`). A leg
-/// aimed at a **fleet** gives up its `fNoAutoTrack` mark, and if the fleet
-/// is gone (`0x28`), or off their map — at a planet, `0x29` and the leg is
-/// aimed at the planet; in space or having gone through a gate, `0x2a` —
-/// becomes a point in space where it was, or the planet standing exactly
-/// there.
-fn revalidate_orders(state: &mut GameState, player: usize, view: &crate::visibility::View) {
-    use crate::message::{fleet_object, id, Message};
-    let Ok(me) = i16::try_from(player) else {
-        return;
-    };
-    let bit = 1u16 << (u16::try_from(player).unwrap_or(0) & 15);
-    let planets: Vec<(i16, crate::movement::Point)> = state
-        .planets
-        .iter()
-        .chain(state.known_planets.iter())
-        .filter_map(|p| p.position.map(|at| (p.id, at)))
-        .collect();
-    let mut told: Vec<(u16, Vec<i16>)> = Vec::new();
-    for index in 0..state.fleets.len() {
-        let fleet = &state.fleets[index];
-        if fleet.owner != me || fleet.is_empty() || fleet.waypoints.len() < 2 {
-            continue;
-        }
-        if fleet.waypoints[0].task == stars_formats::task::TRANSPORT {
-            continue;
-        }
-        let fleet_id = fleet.id;
-        let word = fleet_object(fleet_id);
-        for leg in 1..state.fleets[index].waypoints.len() {
-            let waypoint = state.fleets[index].waypoints[leg].clone();
-            let mut to_point = false;
-            match waypoint.target_class {
-                GROBJ_THING => {
-                    let Some(target) = waypoint.target else {
-                        continue;
-                    };
-                    let gone = match target >> 13 {
-                        ITH_TRADER => !state
-                            .traders
-                            .iter()
-                            .any(|t| names_thing(Some(target), ITH_TRADER, t.id)),
-                        ITH_WORMHOLE => !state.wormholes.iter().enumerate().any(|(i, w)| {
-                            names_thing(Some(target), ITH_WORMHOLE, w.id)
-                                && view.wormholes.contains(&i)
-                        }),
-                        ITH_MINEFIELD => !state.minefields.iter().any(|f| {
-                            names_thing(Some(target), ITH_MINEFIELD, f.id)
-                                && (f.owner == me || f.detected_by & bit != 0)
-                        }),
-                        _ => false,
-                    };
-                    if gone {
-                        let which = match target >> 13 {
-                            ITH_TRADER => id::TRADER_VANISHED,
-                            ITH_WORMHOLE => id::WORMHOLE_VANISHED,
-                            _ => id::MINEFIELD_VANISHED,
-                        };
-                        told.push((which, vec![word]));
-                        to_point = true;
-                    }
-                }
-                crate::fleet::grobj::FLEET => {
-                    let Some(target) = waypoint.target else {
-                        continue;
-                    };
-                    let no_auto_track = state.no_auto_track.remove(&(me, fleet_id, leg));
-                    let quarry = crate::orders::split_fleet_id(target);
-                    let found = state
-                        .fleets
-                        .iter()
-                        .position(|f| (f.owner, f.id) == quarry && !f.is_empty());
-                    match found {
-                        None => {
-                            #[allow(clippy::cast_possible_wrap)]
-                            told.push((id::CHASED_FLEET_GONE, vec![word, target as i16]));
-                        }
-                        Some(q) if view.fleets.contains_key(&q) => continue,
-                        Some(q) => {
-                            let at_planet = state.fleets[q]
-                                .orbiting
-                                .and_then(|p| i16::try_from(p).ok())
-                                .filter(|_| !no_auto_track);
-                            match at_planet {
-                                Some(planet) => {
-                                    told.push((id::CHASED_FLEET_DUCKED, vec![word, planet]));
-                                }
-                                None => told.push((id::CHASED_FLEET_OUTRUN, vec![word])),
-                            }
-                        }
-                    }
-                    to_point = true;
-                }
-                _ => {}
-            }
-            if to_point {
-                let w = &mut state.fleets[index].waypoints[leg];
-                // Of no meaning, but written to the file.
-                w.target = u16::try_from(leg).ok();
-                w.target_class = GROBJ_POSITION;
-                if let Some((id, _)) = planets.iter().find(|(_, at)| *at == w.position) {
-                    w.target = u16::try_from(*id).ok();
-                    w.target_class = crate::fleet::grobj::PLANET;
-                }
-            }
-        }
-    }
-    for (id, params) in told {
-        state.messages.push(Message {
-            player,
-            id,
-            object: params[0],
-            params,
-        });
-    }
-}
-
 /// A message put at the front of the year's news (`FSendPrependedPlrMsg`).
 fn prepend_message(state: &mut GameState, player: usize, id: u16, params: Vec<i16>) {
     state.messages.insert(
@@ -953,31 +842,69 @@ fn declare_the_winners(
 /// `SetVisPFThings` `1070:b9ee`), for every player in turn: a minefield a
 /// scanner reaches is detected for good (`grbitPlr`) and seen this year
 /// (`grbitPlrNow`); a wormhole end a scanner reaches is seen (`grbitPlr`),
-/// which a jump later forgets. The Space Demolition roll for cloaked
-/// fleets inside a field draws on the game's generator here, as the
-/// original's does. Then, from the same view, the player's patrols pick
-/// their targets and their orders are looked over (`FWriteDataFile`,
-/// `1070:5964`). Returns the interceptions the patrols ordered.
-fn detect_things(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, u16)> {
+/// which a jump later forgets. What cloaked fleets a Space Demolition race's
+/// minefields catch is rolled for. Then, from the same view, the player's
+/// patrols pick their targets and their orders are looked over
+/// (`FWriteDataFile`, `1070:5964`). Returns the interceptions the patrols
+/// ordered.
+///
+/// The files get a number of the year they were made in and a salt each, which
+/// come out of the same generator in between.
+fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u16, u16)> {
+    const GENERATIONS: i16 = 8;
+    const SALTS: i16 = 2000;
+    state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
+    state.caught_in_minefields.clear();
+    state.minefields_found.clear();
+    state.minefields_scanned.clear();
+    state.wormholes_found.clear();
+    let mut marked = chases.following;
     let mut patrols = Vec::new();
     for player in 0..state.players.len() {
-        let view = crate::visibility::view_with(state, player, rng);
+        let mut caught = Vec::new();
+        let view = crate::visibility::view_with(state, player, |fleet, cloak| {
+            let found = i32::from(rng.random(100)) >= cloak;
+            if found {
+                caught.push((player, fleet.owner, fleet.id));
+            }
+            found
+        });
+        state.caught_in_minefields.extend(caught);
         let bit = 1u16 << (u16::try_from(player).unwrap_or(0) & 15);
         for &index in &view.minefields {
             if let Some(field) = state.minefields.get_mut(index) {
+                let key = (field.owner, field.id);
+                if field.detected_by & bit == 0 {
+                    *state.minefields_found.entry(key).or_default() |= bit;
+                }
+                if field.visible_to & bit == 0 {
+                    *state.minefields_scanned.entry(key).or_default() |= bit;
+                }
                 field.detected_by |= bit;
                 field.visible_to |= bit;
             }
         }
         for &index in &view.wormholes {
             if let Some(hole) = state.wormholes.get_mut(index) {
+                if hole.detected_by & bit == 0 {
+                    *state.wormholes_found.entry(hole.id).or_default() |= bit;
+                }
                 hole.detected_by |= bit;
             }
         }
-        patrols.extend(crate::patrol::patrol_for(state, player, &view));
-        revalidate_orders(state, player, &view);
+        let ordered = crate::patrol::look_over_fleets(state, player, &view, &mut marked);
+        patrols.extend(ordered);
+        rng.random(SALTS);
     }
+    rng.random(SALTS);
     patrols
+}
+
+/// The first thing `DoOrders` does, before the battles.
+fn note_inhabited(state: &mut GameState) {
+    for planet in &mut state.planets {
+        planet.was_inhabited = planet.owner.is_some();
+    }
 }
 
 /// The race owning `planets[index]`, cloned so the planet can be mutated.
@@ -1283,7 +1210,7 @@ pub(crate) fn mine_hit(
     travelled: i32,
     rng: &mut Rng,
 ) -> Option<crate::minefield::MineHit> {
-    use crate::message::{fleet_name_word, fleet_object, id, Message, THING_OBJECT};
+    use crate::message::{fleet_object, id, Message, THING_OBJECT};
 
     let detonation = flying.is_none();
     let at = flying.unwrap_or(field.position);
@@ -1295,7 +1222,7 @@ pub(crate) fn mine_hit(
         .get(owner)
         .is_some_and(|p| p.race.has_lrt(crate::race::lrt::REGENERATING_SHIELDS));
     let before = state.fleets[index].stacks.clone();
-    let (design, mixed) = primary_design(&state.fleets[index]);
+    let named = state.fleet_name_word(index);
     let hit = crate::minefield::apply_damage(
         &mut state.fleets[index],
         &designs,
@@ -1309,7 +1236,10 @@ pub(crate) fn mine_hit(
     }
 
     // The dead ships' share of the cargo goes down with them.
-    let mut salvage = None;
+    // It joins what lies there already, whosever that is.
+    let mut packets = state.packets.iter();
+    let there = packets.find(|p| p.position == at && p.warp == 0);
+    let mut salvage = there.map(|p| (p.owner, p.id));
     if hit.ships_lost > 0 {
         let mut dead = Fleet {
             stacks: before
@@ -1416,7 +1346,6 @@ pub(crate) fn mine_hit(
             push(fo, id, object, vec![object, kind, at.x, at.y, damage]);
         }
     } else if hit.fleet_destroyed {
-        let named = fleet_name_word(fleet_id, design, mixed);
         match salvage {
             None => {
                 if Some(owner) != field_owner {
@@ -1882,7 +1811,7 @@ fn move_traders(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, crate::wormho
         let range = state.traders[index].range();
         let target = state.traders[index].destination;
         let from = state.traders[index].position;
-        if crate::movement::distance(from, target) > f64::from(range) {
+        if crate::movement::distance(from, target) as i32 > range {
             state.traders[index].position = crate::movement::advance(from, target, range);
             index += 1;
             continue;
@@ -1905,69 +1834,9 @@ fn move_traders(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, crate::wormho
         }
 
         events.push((name, Event::Departed));
-        let trader = state.traders.remove(index);
-        orders_lose_their_trader(state, &trader);
+        state.traders.remove(index);
     }
     events
-}
-
-/// Turn a waypoint that was following a departed Trader into a plain position.
-///
-/// The original does this per player as it writes their file (`save.c`), from
-/// what that player can see: a waypoint aimed at a `THING` that has gone, or
-/// that this player can no longer see, becomes a bare coordinate and the player
-/// is told. Only the *gone* half is modelled here — this engine has no
-/// per-player visibility pass, so a Trader that is merely out of scanner range
-/// keeps everybody's orders pointed at it.
-fn orders_lose_their_trader(state: &mut GameState, trader: &crate::wormhole::MysteryTrader) {
-    use crate::message::{fleet_object, id, Message};
-
-    let mut told = Vec::new();
-    for fleet in &mut state.fleets {
-        let Ok(owner) = usize::try_from(fleet.owner) else {
-            continue;
-        };
-        for waypoint in fleet.waypoints.iter_mut().skip(1) {
-            if waypoint.target_class != GROBJ_THING
-                || !names_thing(waypoint.target, ITH_TRADER, trader.id)
-            {
-                continue;
-            }
-            // Where it last was, which is where the orders now point.
-            waypoint.position = trader.position;
-            waypoint.target = None;
-            waypoint.target_class = GROBJ_POSITION;
-            told.push((owner, fleet.id));
-        }
-    }
-    for (player, fleet) in told {
-        state.messages.push(Message {
-            player,
-            id: id::TRADER_VANISHED,
-            object: fleet_object(fleet),
-            params: vec![fleet as i16],
-        });
-    }
-}
-
-/// Which design a message should name a fleet by, and whether it is mixed.
-///
-/// `IshdefPrimaryFromLpfl` (`util.c`): the design with the most ships aboard,
-/// later slots winning only outright. The original also counts a fuel
-/// transport as one ship fewer, so that a tanker escorting warships does not
-/// give the fleet its name; that refinement needs the hull table and is not
-/// applied here.
-fn primary_design(fleet: &Fleet) -> (u8, bool) {
-    let mut best = (0u8, 0i32);
-    for stack in &fleet.stacks {
-        if stack.count > best.1 {
-            best = (stack.design, stack.count);
-        }
-    }
-    (
-        best.0,
-        fleet.stacks.iter().filter(|s| s.count > 0).count() > 1,
-    )
 }
 
 /// Trade with the Mystery Trader.
@@ -2145,7 +2014,7 @@ fn trade_with_one(
     report: &mut TurnReport,
     rng: &mut Rng,
 ) -> Vec<(u16, crate::wormhole::Gift)> {
-    use crate::message::{fleet_name_word, fleet_object, id, Message};
+    use crate::message::{fleet_object, id, Message};
     use crate::wormhole::{part, tech_levels, Gift, TRADE_GOODS};
 
     let mut done = Vec::new();
@@ -2196,8 +2065,7 @@ fn trade_with_one(
         // the fleet is gone. A message about a fleet that no longer exists
         // names it rather than pointing at it.
         state.traders[trader].detected_by |= bit;
-        let (design, mixed) = primary_design(&state.fleets[index]);
-        let named = fleet_name_word(fleet_id, design, mixed);
+        let named = state.fleet_name_word(index);
         // `FRemovePlayerMessage`: a fleet the Trader has taken did not finish
         // its orders, whatever the movement pass concluded.
         state
@@ -2433,7 +2301,7 @@ fn give_trader_ship(
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id,
         owner: owner_id,
         position: at,
@@ -2637,7 +2505,7 @@ fn fuel_fleets(state: &mut GameState) {
             let Some(design) = designs.get(usize::from(stack.design)) else {
                 continue;
             };
-            if design.hull_id == 25 || design.hull_id == 26 {
+            if design.is_fuel_transport() {
                 made += 200 * stack.count;
             }
             for fitted in &design.slots {
@@ -2813,31 +2681,6 @@ fn heal_ships(state: &mut GameState) {
     }
 }
 
-/// Whether a fleet is the kind a battle plan's target class names
-/// (`FMatchTarget`, `util.c`), by its designs' hull categories: armed ships
-/// are scouts, warships and utility hulls (categories 2 to 4), unarmed
-/// ships a fleet with none of those, bombers and freighters categories 1
-/// and 5, fuel transports 7, freighters 1; no other class matches anything.
-fn matches_target_class(fleet: &Fleet, designs: &[crate::design::ShipDesign], class: u8) -> bool {
-    use crate::battle::TargetClass;
-    let categories: Vec<u8> = fleet
-        .stacks
-        .iter()
-        .filter(|s| s.count != 0)
-        .filter_map(|s| designs.get(usize::from(s.design)))
-        .filter_map(|d| d.hull().map(|h| h.category))
-        .collect();
-    let armed = categories.iter().any(|c| (2..5).contains(c));
-    match TargetClass::from_raw(class) {
-        TargetClass::ArmedShips => armed,
-        TargetClass::UnarmedShips => !armed,
-        TargetClass::BombersFreighters => categories.iter().any(|c| *c == 1 || *c == 5),
-        TargetClass::FuelTransports => categories.contains(&7),
-        TargetClass::Freighters => categories.contains(&1),
-        _ => false,
-    }
-}
-
 /// What the year's looks at the fleets' orders remember from one to the next.
 #[derive(Default)]
 struct Chases {
@@ -3007,7 +2850,7 @@ fn validate_waypoints(
                     }
                 }
                 GROBJ_FLEET => {
-                    if state.no_auto_track.contains(&(owner, fleet_id, leg)) {
+                    if waypoint.flags & stars_formats::waypoint_flags::NO_AUTO_TRACK != 0 {
                         continue;
                     }
                     let (theirs, number) = crate::orders::split_fleet_id(word);
@@ -3024,6 +2867,7 @@ fn validate_waypoints(
                         .ok()
                         .and_then(|o| state.designs.get(o))
                         .map_or(&[][..], Vec::as_slice);
+                    let wanted = crate::battle::TargetClass::from_raw(wanted);
                     let mut heaviest = None;
                     let mut weight = 0;
                     let mut by_lot = None;
@@ -3032,7 +2876,7 @@ fn validate_waypoints(
                         if f.owner != theirs || f.position != aimed_at {
                             continue;
                         }
-                        if matches_target_class(f, designs, wanted) {
+                        if crate::patrol::matches_target(state, f, wanted, true) {
                             let mass = f.mass(designs);
                             if mass > weight || (mass == weight && rng.random(2) == 0) {
                                 weight = mass;

@@ -43,7 +43,7 @@ fn fleet(owner: i16, id: u16, at: Point, design: u8, ships: i32) -> Fleet {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id,
         owner,
         position: at,
@@ -269,9 +269,7 @@ fn a_chase_ends_where_the_quarry_was_last_seen() {
     assert!(state
         .messages
         .iter()
-        .any(|m| m.id == id::CHASED_FLEET_DUCKED
-            && m.player == 1
-            && m.params == vec![stars_core::message::fleet_object(1), 3]));
+        .any(|m| m.id == id::CHASED_FLEET_DUCKED && m.player == 1 && m.params == vec![1, 3]));
 }
 
 /// A quarry that goes through a wormhole is not followed: the chaser's leg
@@ -348,5 +346,6 @@ fn a_quarry_through_a_wormhole_is_not_followed() {
         .messages
         .iter()
         .any(|m| m.id == id::CHASED_FLEET_OUTRUN && m.player == 0));
-    assert!(state.no_auto_track.is_empty(), "the mark is spent");
+    let mark = stars_formats::waypoint_flags::NO_AUTO_TRACK;
+    assert_eq!(leg.flags & mark, 0, "the mark is spent");
 }

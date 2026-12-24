@@ -211,6 +211,7 @@ pub fn host_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
         fling_warp: record.starbase.map_or(0, |s| s.warp),
         starbase_damage: record.starbase.map_or(0, |s| s.damage_pct),
         starbase_attacked: false,
+        was_inhabited: false,
     })
 }
 
@@ -291,9 +292,12 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
             here_all_turn: record.flags_high & 2 != 0,
             no_heal: record.flags_high & 4 != 0,
         },
-        // Only a fleet described in part carries one; a player's own course
-        // comes from its waypoints.
-        direction: record.direction(),
+        // Only a fleet described in part carries one.
+        heading: record.direction().map(|(dx, dy)| crate::fleet::Heading {
+            dx,
+            dy,
+            warp: record.warp.unwrap_or(0),
+        }),
         waypoints: Vec::new(),
         id: record.id,
         owner: i16::from(record.owner),
@@ -313,7 +317,8 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
     for damage in &record.damage {
         let stack = fleet.stack_mut(damage.design_slot);
         stack.damaged_pct = i32::from(damage.ships_pct);
-        stack.damage_pct = i32::from(damage.armor_pct);
+        // The original takes no more than this back in (`FReadFleet`).
+        stack.damage_pct = i32::from(damage.armor_pct).min(499);
     }
     Some(fleet)
 }
@@ -359,6 +364,7 @@ impl GameState {
         let mut state = Self::new(segment.header.game_id);
         state.turn = i16::try_from(segment.header.turn).unwrap_or(0);
         state.game_over = segment.header.flag_game_over;
+        state.generation = segment.header.generation;
         // The host's password, which only a host file carries: a type-36 block
         // after the player blocks (`file.c`, read as `lSaltCur` when the file
         // is a `.hst`). In any other file that block type is an order record
@@ -755,6 +761,7 @@ impl GameState {
                             ),
                             target: w.object_id,
                             target_class: w.object_class,
+                            // A mark of the year the file was written in.
                             flags: w.flags() & !stars_formats::waypoint_flags::NO_AUTO_TRACK,
                             warp: w.warp,
                             task: w.task,

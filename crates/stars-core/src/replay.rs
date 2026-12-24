@@ -725,7 +725,7 @@ fn new_fleet(state: &mut GameState, player: usize, id: u16, beside: usize) -> Op
         name: None,
         repeat_orders: source.repeat_orders,
         marks: Default::default(),
-        direction: None,
+        heading: None,
     };
     Some(state.add_fleet(fleet))
 }
@@ -1069,7 +1069,7 @@ mod tests {
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
             id: 3,
             owner: 0,
             position: Point::new(1100, 1200),

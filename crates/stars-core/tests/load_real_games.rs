@@ -358,7 +358,7 @@ fn fuel_range_reflects_the_engine_table() {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 0,
         owner: 0,
         position: Point::new(0, 0),

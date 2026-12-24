@@ -12,8 +12,10 @@
 
 use std::collections::BTreeSet;
 
+use stars_formats::waypoint_flags::NO_AUTO_TRACK;
+
 use crate::design::ShipDesign;
-use crate::fleet::{grobj, Fleet};
+use crate::fleet::{grobj, Fleet, Heading};
 use crate::message::{fleet_object, id, Message};
 use crate::movement::{advance, distance, Point};
 use crate::planet::Planet;
@@ -56,6 +58,7 @@ pub(crate) fn move_fleets(
 ) {
     for fleet in &mut state.fleets {
         fleet.marks.here_all_turn = true;
+        fleet.heading = None;
     }
     // One that is already gone is not waited for.
     let mut progress: Vec<Progress> = state
@@ -138,7 +141,7 @@ fn fly(
             .filter(|_| class == grobj::FLEET)
             .and_then(|word| state.fleets.iter().position(|f| f.word() == word));
         if let (Some(quarry), true) = (quarry, pass > 0) {
-            if !state.no_auto_track.contains(&(key.0, key.1, 1)) {
+            if state.fleets[index].waypoints[1].flags & NO_AUTO_TRACK == 0 {
                 state.fleets[index].waypoints[1].position = state.fleets[quarry].position;
             }
         }
@@ -206,7 +209,10 @@ fn fly(
         if range == 0 {
             return;
         }
-        state.fleets[index].marks.here_all_turn = false;
+        let fleet = &mut state.fleets[index];
+        fleet.marks.here_all_turn = false;
+        let heading = Heading::new(from, to, fleet.waypoints[1].warp);
+        fleet.heading = heading.or(fleet.heading);
 
         let almost = (d - 0.99999) as i32;
         if let Some((hit, at)) = cross_minefields(state, index, to, travel.min(almost), rng) {
@@ -318,7 +324,7 @@ fn kill_used_waypoints(state: &mut GameState, following: &BTreeSet<(i16, u16)>) 
                 .map(|f| f.position);
             let waypoint = &mut state.fleets[index].waypoints[leg];
             match quarry {
-                Some(_) if state.no_auto_track.contains(&(key.0, key.1, leg)) => {}
+                Some(_) if waypoint.flags & NO_AUTO_TRACK != 0 => {}
                 Some(at) => waypoint.position = at,
                 None => (waypoint.target_class, waypoint.target) = (grobj::POSITION, Some(0)),
             }
@@ -334,13 +340,6 @@ fn kill_used_waypoints(state: &mut GameState, following: &BTreeSet<(i16, u16)>) 
         let circles = last.is_some_and(|w| w.position != reached.position);
         if fleet.repeat_orders && !caught && circles {
             fleet.waypoints.push(reached.clone());
-        }
-        // The legs beyond have moved up, and so have their marks.
-        for leg in 1..=fleet.waypoints.len() {
-            state.no_auto_track.remove(&(key.0, key.1, leg));
-            if state.no_auto_track.contains(&(key.0, key.1, leg + 1)) {
-                state.no_auto_track.insert((key.0, key.1, leg));
-            }
         }
         fleet.warp = fleet.waypoints.get(1).map(|w| w.warp);
         let here = &mut fleet.waypoints[0];
@@ -836,7 +835,7 @@ fn cross_minefields(
 /// Per ship whose engine burns nothing at this warp: the engine count,
 /// plus twice it when the next warp is free too, three times for the one
 /// after and four for the one after that — the more headroom the scoop
-/// has, the more it gathers. Nothing at warp 10 or above.
+/// has, the more it gathers. Nothing above warp 8.
 fn ramscoop_gain(
     state: &mut GameState,
     index: usize,
@@ -844,7 +843,7 @@ fn ramscoop_gain(
     warp: u8,
     travelled: i32,
 ) {
-    if warp >= 10 || travelled <= 0 {
+    if warp > 8 || travelled <= 0 {
         return;
     }
     let fleet = &state.fleets[index];
@@ -879,7 +878,7 @@ fn ramscoop_gain(
             share += engines;
             if free(warp + 1) {
                 share += engines * 2;
-                if warp < 9 && free(warp + 2) {
+                if free(warp + 2) {
                     share += engines * 3;
                     if warp < 8 && free(warp + 3) {
                         share += engines * 4;
@@ -1000,22 +999,13 @@ fn traverse_wormhole(state: &mut GameState, index: usize) -> Option<(u16, u16)> 
 /// gate or a wormhole, so every other player's leg aimed at it is marked
 /// `fNoAutoTrack` and fixed where the fleet is now — the chase ends there.
 fn no_auto_track_fleet(state: &mut GameState, quarry: usize) {
-    let target = (state.fleets[quarry].owner, state.fleets[quarry].id);
-    let at = state.fleets[quarry].position;
-    for index in 0..state.fleets.len() {
-        let chaser = &state.fleets[index];
-        if chaser.owner == target.0 || chaser.waypoints.len() < 2 {
-            continue;
-        }
-        let key = (chaser.owner, chaser.id);
-        for leg in 1..state.fleets[index].waypoints.len() {
-            let w = &mut state.fleets[index].waypoints[leg];
-            if w.target_class == grobj::FLEET
-                && w.target
-                    .is_some_and(|t| crate::orders::split_fleet_id(t) == target)
-            {
-                w.position = at;
-                state.no_auto_track.insert((key.0, key.1, leg));
+    let quarry = &state.fleets[quarry];
+    let (owner, word, at) = (quarry.owner, quarry.word(), quarry.position);
+    for chaser in state.fleets.iter_mut().filter(|f| f.owner != owner) {
+        for leg in chaser.waypoints.iter_mut().skip(1) {
+            if leg.target_class == grobj::FLEET && leg.target == Some(word) {
+                leg.position = at;
+                leg.flags |= NO_AUTO_TRACK;
             }
         }
     }

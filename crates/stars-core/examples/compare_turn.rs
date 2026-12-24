@@ -1,20 +1,22 @@
-//! Generates one turn and compares every record of the host file with the one the original wrote.
+//! Generates one turn and compares every record of the files with the ones the original wrote.
 //!
 //! ```text
 //! compare_turn <folder before> <folder after> <base name> <seed>
 //! ```
 //!
+//! That is the host file, and with `PLAYER_FILES` set the players' too.
+//!
 //! The folder after is the folder before with the original's turn generated in it, by
 //! `tools/reference/oracle.c` with the same seed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use stars_core::rng::Rng;
 use stars_core::{generate_turn_with_orders, replay, GameState};
 use stars_formats::block::Block;
-use stars_formats::{StarsFile, Universe};
+use stars_formats::{task, StarsFile, Universe};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -40,7 +42,7 @@ fn read(folder: &Path, base: &str, extension: &str) -> Result<Vec<u8>, Failure> 
     Ok(std::fs::read(path)?)
 }
 
-fn generate(folder: &Path, base: &str, seed: u32) -> Result<Vec<u8>, Failure> {
+fn generate(folder: &Path, base: &str, seed: u32) -> Result<GameState, Failure> {
     let (mut state, _) = GameState::from_file(&StarsFile::decode(&read(folder, base, "hst")?)?);
     state.apply_universe(&Universe::decode(&read(folder, base, "xy")?)?);
 
@@ -70,16 +72,12 @@ fn generate(folder: &Path, base: &str, seed: u32) -> Result<Vec<u8>, Failure> {
             battle.record.planet, battle.record.player_mask
         );
     }
-    Ok(stars_core::save::host_file(&state)?)
+    Ok(state)
 }
 
-fn by_type(bytes: &[u8]) -> Result<BTreeMap<u8, Vec<Block>>, Failure> {
+fn blocks(bytes: &[u8]) -> Result<Vec<Block>, Failure> {
     let file = StarsFile::decode(bytes)?;
-    let mut blocks: BTreeMap<u8, Vec<Block>> = BTreeMap::new();
-    for block in file.segment_blocks(file.latest_segment()) {
-        blocks.entry(block.type_id).or_default().push(block.clone());
-    }
-    Ok(blocks)
+    Ok(file.segment_blocks(file.latest_segment()).to_vec())
 }
 
 /// The lines of a debug printout, each after the names of the fields it is in.
@@ -182,33 +180,71 @@ fn hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-fn main() -> Result<ExitCode, Failure> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [before, after, base, seed] = args.as_slice() else {
-        eprintln!("usage: compare_turn <folder before> <folder after> <base name> <seed>");
-        return Ok(ExitCode::from(2));
-    };
-    let ours = generate(Path::new(before), base, seed.parse()?)?;
-    let theirs = read(Path::new(after), base, "hst")?;
-    if let Some(path) = std::env::var_os("PORT_HOST") {
-        std::fs::write(path, &ours)?;
+/// The record at the head of a file.
+const HEADER: u8 = 8;
+
+/// The record of somebody else's fleet.
+const FLEET_SEEN: u8 = 17;
+
+/// Clears two marks out of the record of somebody else's fleet that the original
+/// keeps with the heading while it generates a year, and no client looks at:
+/// that its ships were moved about, and that somebody is after it.
+fn forget_marks(fleet: &mut [u8]) {
+    let marks = fleet.len() - 6;
+    fleet[marks] &= !0x60;
+}
+
+/// The records of a waypoint, with its task's settings and without.
+const WAYPOINT_TASK: u8 = 19;
+const WAYPOINT: u8 = 20;
+
+/// Clears what the original never set in the record of a waypoint, and wrote as
+/// it found it in memory: two bits no version uses, and the settings of tasks
+/// that have none.
+fn forget_leftovers(waypoint: &mut [u8]) {
+    const WITH_SETTINGS: [u8; 4] = [
+        task::TRANSPORT,
+        task::LAY_MINES,
+        task::PATROL,
+        task::TRANSFER,
+    ];
+    waypoint[7] &= 0x3f;
+    if !WITH_SETTINGS.contains(&(waypoint[6] & 0x0f)) {
+        waypoint[8..].fill(0);
     }
-    if std::env::var_os("SHOW_FIELDS").is_some() {
-        show_games(&ours, &theirs)?;
-    }
-    let (ours, theirs) = (by_type(&ours)?, by_type(&theirs)?);
+}
+
+/// Clears the salt, which the original also takes from the clock, out of a file's
+/// header.
+fn forget_salt(header: &mut [u8]) {
+    header[12] &= 0x1f;
+    header[13] = 0;
+}
+
+/// Compares two files record by record, those of a kind with each other, and
+/// says for each kind how many are the same. Every line starts with `name`.
+fn compare(name: &str, ours: &[u8], theirs: &[u8]) -> Result<bool, Failure> {
+    let (ours, theirs) = (blocks(ours)?, blocks(theirs)?);
+    let kinds = |blocks: &[Block]| blocks.iter().map(|b| b.type_id).collect::<Vec<_>>();
+    let order = [kinds(&ours), kinds(&theirs)];
 
     let mut same_everywhere = true;
-    let types: BTreeSet<u8> = ours.keys().chain(theirs.keys()).copied().collect();
-    for kind in types {
-        let none = Vec::new();
-        let (a, b) = (
-            ours.get(&kind).unwrap_or(&none),
-            theirs.get(&kind).unwrap_or(&none),
-        );
-        let same = a.iter().zip(b).filter(|(x, y)| x.data == y.data).count();
+    for kind in order.concat().into_iter().collect::<BTreeSet<_>>() {
+        let of_kind = |blocks: &[Block]| {
+            let of_kind = blocks.iter().filter(|b| b.type_id == kind);
+            let mut data = of_kind.map(|b| b.data.clone()).collect::<Vec<_>>();
+            match kind {
+                HEADER => data.iter_mut().for_each(|header| forget_salt(header)),
+                FLEET_SEEN => data.iter_mut().for_each(|fleet| forget_marks(fleet)),
+                WAYPOINT_TASK | WAYPOINT => data.iter_mut().for_each(|w| forget_leftovers(w)),
+                _ => {}
+            }
+            data
+        };
+        let (a, b) = (of_kind(&ours), of_kind(&theirs));
+        let same = a.iter().zip(&b).filter(|(x, y)| x == y).count();
         println!(
-            "block {kind:2}: ours {:4}, original {:4}, identical {same:4}",
+            "{name}block {kind:2}: ours {:4}, original {:4}, identical {same:4}",
             a.len(),
             b.len()
         );
@@ -216,18 +252,40 @@ fn main() -> Result<ExitCode, Failure> {
             continue;
         }
         same_everywhere = false;
-        for (i, (x, y)) in a
-            .iter()
-            .zip(b)
-            .filter(|(x, y)| x.data != y.data)
-            .take(3)
-            .enumerate()
-        {
-            println!(
-                "   difference {i}\n     ours     {}\n     original {}",
-                hex(&x.data),
-                hex(&y.data)
-            );
+        for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y).take(3) {
+            println!("     ours     {}\n     original {}", hex(x), hex(y));
+        }
+    }
+    if same_everywhere && order[0] != order[1] {
+        println!("{name}the records are in another order");
+        same_everywhere = false;
+    }
+    Ok(same_everywhere)
+}
+
+fn main() -> Result<ExitCode, Failure> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [before, after, base, seed] = args.as_slice() else {
+        eprintln!("usage: compare_turn <folder before> <folder after> <base name> <seed>");
+        return Ok(ExitCode::from(2));
+    };
+    let after = Path::new(after);
+    let state = generate(Path::new(before), base, seed.parse()?)?;
+    let ours = stars_core::save::host_file(&state)?;
+    let theirs = read(after, base, "hst")?;
+    if let Some(path) = std::env::var_os("PORT_HOST") {
+        std::fs::write(path, &ours)?;
+    }
+    if std::env::var_os("SHOW_FIELDS").is_some() {
+        show_games(&ours, &theirs)?;
+    }
+    let mut same_everywhere = compare("", &ours, &theirs)?;
+    if std::env::var_os("PLAYER_FILES").is_some() {
+        for player in 0..state.players.len() {
+            let extension = format!("m{}", player + 1);
+            let ours = stars_core::save::player_file(&state, player)?;
+            let theirs = read(after, base, &extension)?;
+            same_everywhere &= compare(&format!("{extension} "), &ours, &theirs)?;
         }
     }
     Ok(if same_everywhere {

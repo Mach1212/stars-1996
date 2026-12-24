@@ -432,18 +432,21 @@ pub struct Fittings {
     pub initiative: i32,
     /// Whether an Energy Dampener is fitted.
     pub dampener: bool,
+    /// Whether a Tachyon Detector is fitted.
+    pub detector: bool,
 }
 
 /// Read a design's [`Fittings`].
 #[must_use]
 pub fn fittings(design: &crate::design::ShipDesign) -> Fittings {
-    use crate::components::{slot, ARMORS, SHIELDS, SPECIALS_E, SPECIALS_M};
+    use crate::components::{slot, SPECIALS_E, SPECIALS_M};
     let mut jam: i64 = 10_000;
     let mut cap: i64 = 1_000;
     let mut deflect: i64 = 1_000;
     let mut bc: i64 = 0;
     let mut init = i32::from(design.hull().map_or(0, |h| h.initiative)) & 0x3f;
     let mut dampener = false;
+    let mut detector = false;
     for s in &design.slots {
         if s.count == 0 {
             continue;
@@ -484,6 +487,7 @@ pub fn fittings(design: &crate::design::ShipDesign) -> Fittings {
                     }
                 }
                 14 => dampener = true,
+                15 => detector = true,
                 _ => {}
             }
         } else if s.category == slot::SPECIAL_M && item == 10 {
@@ -501,7 +505,6 @@ pub fn fittings(design: &crate::design::ShipDesign) -> Fittings {
                 jam = jam * jam_each / 100;
             }
         }
-        let _ = (ARMORS.len(), SHIELDS.len());
     }
     let pct_jam = if jam == 10_000 {
         0
@@ -519,6 +522,7 @@ pub fn fittings(design: &crate::design::ShipDesign) -> Fittings {
         pct_beam_defence: i32::try_from(deflect / 10).unwrap_or(100),
         initiative: init.min(63),
         dampener,
+        detector,
     }
 }
 
@@ -529,12 +533,7 @@ fn class_of(design: &crate::design::ShipDesign) -> TargetClass {
         TargetClass::ArmedShips
     } else if design.slots.iter().any(|s| s.count > 0 && s.is(slot::BOMB)) {
         TargetClass::BombersFreighters
-    } else if design
-        .slots
-        .iter()
-        .any(|s| s.count > 0 && s.category == slot::SPECIAL_M && (s.item == 5 || s.item == 6))
-        && design.cargo_capacity().unwrap_or(0) == 0
-    {
+    } else if design.is_fuel_transport() {
         TargetClass::FuelTransports
     } else if design.cargo_capacity().unwrap_or(0) == 0 {
         TargetClass::UnarmedShips
@@ -554,6 +553,10 @@ struct Origin {
     ships: i32,
     /// The design's shields per ship, for regeneration.
     shields_max: i32,
+    /// Whether it carries a Tachyon Detector.
+    detector: bool,
+    /// Whether its shields come back in the course of the battle.
+    regenerates: bool,
     /// The id and class the recording names it by: a fleet's is its [`Fleet::word`].
     id: u16,
     object_class: u8,
@@ -690,7 +693,7 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                             TargetClass::None
                         },
                         secondary_target: TargetClass::Any,
-                        jitter: 7,
+                        jitter: 0,
                         is_starbase: true,
                         pct_jam: fit.pct_jam - fit.pct_jam / 4,
                         pct_computer: fit.pct_computer,
@@ -702,6 +705,8 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                         design: 16 + slot,
                         ships: 1,
                         shields_max: design.shields(regen),
+                        detector: fit.detector,
+                        regenerates: regen && design.shields(regen) != 0,
                         id: u16::try_from(planet.id).unwrap_or(0),
                         object_class: crate::fleet::grobj::PLANET,
                     });
@@ -817,6 +822,8 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                 design: stack.design,
                 ships: stack.count,
                 shields_max: design.shields(regen),
+                detector: fit.detector,
+                regenerates: regen && design.shields(regen) != 0,
                 id: fleet.word(),
                 object_class: crate::fleet::grobj::FLEET,
             });
@@ -879,7 +886,7 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
         initiative_base: u8::try_from(token.initiative_base).unwrap_or(0),
         initiative_min: init_min,
         initiative_max: init_max,
-        target: 0xff,
+        target: 0,
         pct_cloak: 0,
         pct_jam: u8::try_from(token.pct_jam).unwrap_or(0),
         pct_computer: u8::try_from(token.pct_computer).unwrap_or(0),
@@ -896,9 +903,13 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
         movement: u16::try_from(token.reach()).unwrap_or(0)
             | (u16::try_from(token.shortest_reach()).unwrap_or(0) << 4)
             | (u16::from(token.speed_index & 0x0f) << 8),
-        flags: 1
+        // Active, and about to move.
+        flags: 0x11
+            | (u16::from(origin.detector) << 1)
             | (u16::from(token.weapons.iter().any(|w| w.torpedo)) << 2)
-            | (u16::from(token.disengage & 0x1f) << 5),
+            | (u16::from(origin.regenerates) << 3)
+            | (u16::from(token.disengage & 0x1f) << 5)
+            | (u16::from(token.jitter & 0x0f) << 10),
     }
 }
 
@@ -928,12 +939,7 @@ fn fight(
                 if !t.alive() {
                     continue;
                 }
-                let owner = usize::from(t.player);
-                let regen = state
-                    .players
-                    .get(owner)
-                    .is_some_and(|p| p.race.has_lrt(crate::race::lrt::REGENERATING_SHIELDS));
-                if regen && t.state.shields > 0 {
+                if o.regenerates && t.state.shields > 0 {
                     // `RegenShield`: a tenth of the design's shields back.
                     t.state.shields = (t.state.shields + o.shields_max / 10).min(o.shields_max);
                 }
@@ -1654,8 +1660,6 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
             trader_seen: [0; 13],
             wreckage: Vec::new(),
         };
-        apply(state, &encounter, &board, &mut outcome, &mut salvage, rng);
-        send_messages(state, &encounter, &mut outcome, &forces, battle_id, rng);
         for token in &outcome.record.tokens {
             if token.object_class == 1 {
                 let mut planets = state.planets.iter_mut();
@@ -1670,6 +1674,8 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
                 }
             }
         }
+        apply(state, &encounter, &board, &mut outcome, &mut salvage, rng);
+        send_messages(state, &encounter, &mut outcome, &forces, battle_id, rng);
         state.battles.push(outcome.record.clone());
         outcomes.push(outcome);
         battle_id = battle_id.wrapping_add(1);

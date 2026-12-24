@@ -21,7 +21,7 @@ use stars_formats::task;
 
 use crate::components::slot;
 use crate::ground::WreckageFind;
-use crate::message::{fleet_name_word, fleet_object, id, Message, RESEARCH_OBJECT, THING_OBJECT};
+use crate::message::{fleet_object, id, Message, RESEARCH_OBJECT, THING_OBJECT};
 use crate::orders::ColonistDrop;
 use crate::planet::MINERALS;
 use crate::race::lrt;
@@ -95,22 +95,6 @@ fn worth(state: &GameState, index: usize) -> Worth {
     worth
 }
 
-/// How a message names a fleet that is about to be gone.
-fn name_word(state: &GameState, index: usize) -> i16 {
-    let fleet = &state.fleets[index];
-    let designs = usize::try_from(fleet.owner)
-        .ok()
-        .and_then(|o| state.designs.get(o))
-        .map_or(&[][..], Vec::as_slice);
-    crate::fleet::primary_design(fleet, designs).map_or(
-        fleet_name_word(fleet.id, 0, false),
-        |main| {
-            let design = u8::try_from(main.design).unwrap_or(0);
-            fleet_name_word(fleet.id, design, main.distinct > 1)
-        },
-    )
-}
-
 /// Take a fleet apart where it is, for the task it has there: Scrap or
 /// Colonize. The fleet is left without ships, for the caller to remove.
 ///
@@ -136,7 +120,7 @@ pub(crate) fn dismantle(
         }
     }
 
-    let name = name_word(state, index);
+    let name = state.fleet_name_word(index);
     let cargo = state.fleets[index].cargo;
     let place = state.fleets[index]
         .orbiting

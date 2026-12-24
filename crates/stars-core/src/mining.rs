@@ -52,7 +52,7 @@ pub fn minerals_mined(
     rng: Option<&mut Rng>,
 ) -> [i32; MINERALS] {
     let remote = mines.is_some();
-    let count = mines.unwrap_or_else(|| i32::from(mines_operating(planet, race)));
+    let count = mines_at_work(planet, race, mines);
 
     // Remote (robot) miners always extract at efficiency 10; so do AR races.
     let efficiency = if remote || race.is_ar() {
@@ -88,6 +88,16 @@ pub fn minerals_mined(
     out
 }
 
+/// How many mines dig: the given number from orbit, or else the planet's own,
+/// none of which work with nobody there.
+fn mines_at_work(planet: &Planet, race: &Race, from_orbit: Option<i32>) -> i32 {
+    match from_orbit {
+        Some(mines) => mines,
+        None if planet.pop == 0 => 0,
+        None => i32::from(mines_operating(planet, race)),
+    }
+}
+
 /// Mine a planet for one year: add the minerals to the surface and deplete the
 /// concentrations underneath.
 ///
@@ -99,7 +109,7 @@ pub fn mine_minerals(
     rng: &mut Rng,
 ) -> [i32; MINERALS] {
     let remote = mines.is_some();
-    let count = mines.unwrap_or_else(|| i32::from(mines_operating(planet, race)));
+    let count = mines_at_work(planet, race, mines);
     let mined = minerals_mined(planet, race, mines, Some(rng));
 
     for (i, &gain) in mined.iter().enumerate() {

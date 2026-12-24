@@ -478,25 +478,25 @@ fn stargate_view(state: &GameState, player: usize, me: i16, view: &mut View) {
 
 /// Everything `player` can see this year.
 ///
-/// The Space Demolition pass rolls for each cloaked fleet inside one of the
-/// player's fields, which the host does once a year with the game's
-/// generator; here the roll is seeded from the seed, the year and the
-/// player, so a frontend recomputing the view frame by frame sees the same
-/// answer all year. [`view_with`] takes the generator to use instead.
+/// Whether a Space Demolition race's minefields caught a cloaked fleet was a
+/// matter of chance at the year's end, and is remembered in
+/// [`GameState::caught_in_minefields`].
 #[must_use]
 pub fn view(state: &GameState, player: usize) -> View {
-    let mut rng = crate::rng::Rng::randomize(
-        state
-            .seed
-            .wrapping_add(u32::try_from(state.turn).unwrap_or(0).wrapping_mul(7919))
-            .wrapping_add(u32::try_from(player).unwrap_or(0).wrapping_mul(104_729)),
-    );
-    view_with(state, player, &mut rng)
+    let caught = |fleet: &Fleet, _cloak: i32| {
+        let found = &state.caught_in_minefields;
+        found.contains(&(player, fleet.owner, fleet.id))
+    };
+    view_with(state, player, caught)
 }
 
-/// [`view`], rolling the Space Demolition pass on `rng`.
-#[must_use]
-pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) -> View {
+/// [`view`], asking `caught` about each cloaked fleet in a minefield of a Space
+/// Demolition race that nothing else of the player's sees, and how cloaked it is.
+pub(crate) fn view_with(
+    state: &GameState,
+    player: usize,
+    mut caught: impl FnMut(&Fleet, i32) -> bool,
+) -> View {
     let mut out = View::default();
     let Ok(me) = i16::try_from(player) else {
         return out;
@@ -506,7 +506,11 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
     // SetVisPFInit (`1070:9654`): the player's own planets and fleets in
     // full, and the planet each fleet sits at — minimally without a
     // scanner, in some detail with one, and more for a Robber Baron or a
-    // fleet remote-mining an unowned planet.
+    // fleet remote-mining an unowned planet. A Packet Physics race knows of
+    // every packet.
+    if prt == Some(Prt::Pp) {
+        out.packets.extend(0..state.packets.len());
+    }
     for planet in state.planets.iter().chain(state.known_planets.iter()) {
         if planet.owner == Some(me) {
             out.mark_planet(planet.id, Detail::Full);
@@ -637,31 +641,15 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
             if field.owner != me {
                 continue;
             }
-            // The field itself scans to its radius (`1070:b9ee`), normal
-            // and penetrating alike.
-            #[allow(clippy::cast_possible_truncation)]
-            let radius = field.radius() as i32;
-            scan_things(
-                state,
-                me,
-                field.position,
-                ScannerRange {
-                    normal: radius,
-                    penetrating: radius,
-                },
-                true,
-                &mut out,
-            );
             for (index, other) in state.fleets.iter().enumerate() {
-                if other.owner == me || other.is_empty() || other.orbiting.is_some() {
+                if out.fleets.contains_key(&index) || other.is_empty() || other.orbiting.is_some() {
                     continue;
                 }
                 if !field.contains(other.position) {
                     continue;
                 }
-                // A cloaked fleet is caught on a roll against its cloak.
                 let cloak = fleet_cloak(state, other, 100);
-                if cloak == 0 || i32::from(rng.random(100)) >= cloak {
+                if cloak == 0 || caught(other, cloak) {
                     out.mark_fleet(index, Detail::Some);
                 }
             }

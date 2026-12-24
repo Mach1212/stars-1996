@@ -57,7 +57,7 @@ fn a_damaged_fleet(base: Option<i16>, far: i16) -> GameState {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: at,

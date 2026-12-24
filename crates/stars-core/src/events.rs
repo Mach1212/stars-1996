@@ -330,13 +330,10 @@ fn mystery_trader(state: &mut GameState, rng: &mut Rng) -> Option<u16> {
         }
         bit
     };
-    let id = state
-        .traders
-        .iter()
-        .map(|t| t.id)
-        .max()
-        .map_or(0, |id| id + 1);
-    state.traders.push(MysteryTrader {
+    let taken = |id: &u16| state.traders.iter().any(|t| t.id == *id);
+    let id = (0..).find(|id| !taken(id))?;
+    let place = state.traders.partition_point(|t| t.id < id);
+    let trader = MysteryTrader {
         id,
         position,
         destination,
@@ -345,7 +342,8 @@ fn mystery_trader(state: &mut GameState, rng: &mut Rng) -> Option<u16> {
         detected_by: 0,
         part,
         turn: 0,
-    });
+    };
+    state.traders.insert(place, trader);
     let id_full = i16::from_le_bytes((0x6000 | id).to_le_bytes());
     for player in 0..state.players.len() {
         state.messages.push(Message {

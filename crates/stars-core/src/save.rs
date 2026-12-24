@@ -26,13 +26,13 @@
 //!        player's ship designs, every player's fleets (each followed by its
 //!        waypoints), every player's starbase designs, the object section,
 //!        five battle plans each, footer
-//! .mN    header, that player's block and a short one for each other player
-//!        they know of, their planets and the partial records of the ones
-//!        they have scanned, their designs and what they know of the others',
-//!        their fleets and waypoints and the partial records of the fleets
-//!        on their map, the starbase designs likewise, their battle plans,
-//!        the battles, messages, standings and the space objects they can
-//!        see, footer
+//! .mN    header, the year's battles the player was in, their block and one
+//!        for each other player they know of, messages, their planets and the
+//!        partial records of the ones on their map, their ship designs and
+//!        what they know of the others', their fleets with waypoints and the
+//!        partial records of the fleets on their map, the starbase designs
+//!        likewise, standings, the space objects they know of, their battle
+//!        plans, footer
 //! ```
 //!
 //! What a player sees of everybody else is [`crate::visibility::view`] —
@@ -64,13 +64,16 @@
 //! bookkeeping, and the thirty bytes from offset 82 to 111 that nothing has
 //! identified.
 
+use std::collections::BTreeSet;
+
+use stars_formats::battle::BattleRecord;
 use stars_formats::block::Block;
 use stars_formats::{
     BattlePlanRecord, DesignRecord, FileHeader, FileType, FleetRecord, FormatError, PlanetRecord,
     PlayerRecord, ProductionQueueRecord, ResearchState, Result, StarsFile, WaypointRecord,
 };
 
-use crate::ai::Control;
+use crate::ai::{AiPersonality, Control};
 use crate::design::ShipDesign;
 use crate::fleet::Fleet;
 use crate::planet::Planet;
@@ -117,6 +120,7 @@ pub fn host_file(state: &GameState) -> Result<Vec<u8>> {
     // `fGameOverMan` goes into a host file's header alone (`WriteBOF`,
     // `1070:8ea4`: `dt == dtHost && gd.fGameOverMan`).
     header.flag_game_over = state.game_over;
+    header.generation = state.generation;
     let mut body = Vec::new();
 
     // Only the first player's block carries the universe's planet count; every
@@ -143,8 +147,8 @@ pub fn host_file(state: &GameState) -> Result<Vec<u8>> {
     for (index, designs) in state.designs.iter().enumerate() {
         push_designs(&mut body, state, index, designs, false)?;
     }
-    for index in 0..state.players.len() {
-        push_fleets(&mut body, state, index)?;
+    for fleet in &state.fleets {
+        push_fleet(&mut body, fleet)?;
     }
     for (index, designs) in state.designs.iter().enumerate() {
         push_designs(&mut body, state, index, designs, true)?;
@@ -172,59 +176,58 @@ pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
     let number = u8::try_from(player)
         .map_err(|_| FormatError::Malformed(format!("player {player} is out of range")))?;
 
-    let header = FileHeader::new(
+    let mut header = FileHeader::new(
         state.seed,
         FileType::Turn,
         number,
         state.turn.unsigned_abs(),
         salt_for(state.seed, number, state.turn),
     );
+    header.generation = state.generation;
     let owner = i16::from(number);
     let mut view = crate::visibility::view(state, player);
+    let scanned: BTreeSet<usize> = view.fleets.keys().copied().collect();
     let others = others_in_view(state, player, &mut view);
     let prt = record.race.prt();
 
-    let mut header_record = player_record(state, player, record)?;
-    header_record.planets = u16::try_from(view.planets.len()).unwrap_or(u16::MAX);
-    let mut body = vec![block(6, header_record.encode()?)?];
-    // Everybody else the player knows of, in a short record — the name and
-    // the counts — unless the player is a Claim Adjuster, who reads every
+    let mut body = Vec::new();
+    push_battles(state, &mut body, player)?;
+    // Everybody the player knows of: the others in a short record — the name
+    // and the counts — unless the player is a Claim Adjuster, who reads every
     // record in full (`1070:5964`), or the other player is dead
     // (`WriteRtPlr`, `1070:551c`).
     for (index, other) in state.players.iter().enumerate() {
-        if index == player || !(others.players.contains(&index) || other.dead) {
+        let mut record = player_record(state, index, other)?;
+        if index == player {
+            record.planets = u16::try_from(view.planets.len()).unwrap_or(u16::MAX);
+            body.push(block(6, record.encode()?)?);
             continue;
         }
-        let mut short = player_record(state, index, other)?;
-        short.planets = 0;
-        short.fleets = u16::try_from(
-            view.fleets
-                .iter()
-                .filter(|(i, _)| {
-                    state
-                        .fleets
-                        .get(**i)
-                        .is_some_and(|f| usize::try_from(f.owner) == Ok(index))
-                })
-                .count(),
-        )
-        .unwrap_or(u16::MAX);
-        short.ship_design_count = others.design_count(index, false);
-        short.starbase_design_count = others.design_count(index, true);
-        if !(prt == Some(Prt::Ca) || other.dead) {
-            short.full_data = false;
-            short.race = None;
-            short.research = None;
-            short.default_queue = None;
-            short.password = None;
-            short.trader_parts = None;
-            short.player_relations.clear();
-            short.fixed.truncate(8);
-            // `PLAYER.det`, the low bits of the word at 6: `detSome`.
-            short.fixed[6] = 0x03;
+        if !(others.players.contains(&index) || other.dead) {
+            continue;
         }
-        body.push(block(6, short.encode()?)?);
+        let seen = view.fleets.keys().filter_map(|i| state.fleets.get(*i));
+        let theirs = seen.filter(|f| usize::try_from(f.owner) == Ok(index));
+        record.planets = 0;
+        record.fleets = u16::try_from(theirs.count()).unwrap_or(u16::MAX);
+        record.ship_design_count = others.design_count(index, false);
+        record.starbase_design_count = others.design_count(index, true);
+        if !(prt == Some(Prt::Ca) || other.dead) {
+            record.full_data = false;
+            record.race = None;
+            record.research = None;
+            record.default_queue = None;
+            record.password = None;
+            record.trader_parts = None;
+            record.player_relations.clear();
+            record.fixed.truncate(8);
+            // `PLAYER.det`, the low bits of the word at 6: `detSome`.
+            record.fixed[6] = 0x03;
+        }
+        body.push(block(6, record.encode()?)?);
     }
+    push_messages(state, &mut body, player)?;
+    push_player_messages(state, &mut body, player)?;
 
     for planet in all_planets(state) {
         let Some(detail) = view.planet(planet.id) else {
@@ -239,25 +242,31 @@ pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
             body.push(block(14, partial_planet_record(planet, detail).encode())?);
         }
     }
-    // Each player's designs in player order, the file's own in full and
-    // the others' as far as they are known; the fleets and the starbase
-    // designs the same way.
-    for starbases in [false, true] {
-        if starbases {
-            push_fleets(&mut body, state, player)?;
-            push_fleets_seen(&mut body, state, player, &view)?;
-        }
+    // The file's own designs and fleets in full, the others' as far as they
+    // are known.
+    let push_all_designs = |body: &mut Vec<Block>, starbases: bool| -> Result<()> {
         for (index, designs) in state.designs.iter().enumerate() {
             if index == player {
-                push_designs(&mut body, state, player, designs, starbases)?;
+                push_designs(body, state, player, designs, starbases)?;
             } else {
-                push_designs_seen(&mut body, state, player, index, designs, &others, starbases)?;
+                // Only once the first file is out are everybody's ships counted.
+                let counted = state.ships_counted.get(index).filter(|_| player == 0);
+                let counted = counted.map(Vec::as_slice);
+                push_designs_seen(body, state, index, designs, &others, starbases, counted)?;
             }
         }
+        Ok(())
+    };
+    push_all_designs(&mut body, false)?;
+    for (index, fleet) in state.fleets.iter().enumerate() {
+        if fleet.owner == owner {
+            push_fleet(&mut body, fleet)?;
+        } else if let Some(detail) = view.fleets.get(&index) {
+            let scanned = scanned.contains(&index);
+            push_fleet_seen(&mut body, state, fleet, *detail, scanned)?;
+        }
     }
-    push_battles(state, &mut body, player)?;
-    push_messages(state, &mut body, player)?;
-    push_player_messages(state, &mut body, player)?;
+    push_all_designs(&mut body, true)?;
     push_standings(state, &mut body, player)?;
     push_things(state, &mut body, Some((player, &view)))?;
     push_battle_plans(state, &mut body, player)?;
@@ -288,11 +297,7 @@ pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
 /// # Errors
 /// [`FormatError::Malformed`] if `player` is not in the game, or if a record
 /// does not fit its block.
-pub fn history_file(
-    state: &GameState,
-    player: usize,
-    known: &std::collections::BTreeSet<i16>,
-) -> Result<Vec<u8>> {
+pub fn history_file(state: &GameState, player: usize, known: &BTreeSet<i16>) -> Result<Vec<u8>> {
     let record = state
         .players
         .get(player)
@@ -332,8 +337,7 @@ pub fn history_file(
     )?);
     // The timeline: one row a year for every player, the turn where a
     // standing keeps its rank.
-    let years: std::collections::BTreeSet<u16> =
-        state.timeline.iter().flatten().map(|y| y.turn).collect();
+    let years: BTreeSet<u16> = state.timeline.iter().flatten().map(|y| y.turn).collect();
     for turn in years {
         for (who, rows) in state.timeline.iter().enumerate() {
             let Some(year) = rows.iter().find(|y| y.turn == turn) else {
@@ -353,13 +357,15 @@ pub fn history_file(
     StarsFile::build(&header, &body, Vec::new())
 }
 
-/// The current standings, as the turn file carries them: a type-45 row
-/// for the player's own score, and for every other's when the game's
-/// scores are public — a fixture game with them private holds the one
-/// row.
+/// The current standings, as the turn file carries them: a type-45 row for the
+/// player's own score and for everybody who is dead, and for all of them once the
+/// game is over or, if the scores are public, from the twentieth year on.
 fn push_standings(state: &GameState, body: &mut Vec<Block>, player: usize) -> Result<()> {
+    const FIRST_PUBLIC_YEAR: i16 = 20;
+    let public = state.public_scores && state.turn >= FIRST_PUBLIC_YEAR;
     for standing in &state.standings {
-        if standing.player == player || (state.public_scores && standing.known) {
+        let dead = state.players.get(standing.player).is_some_and(|p| p.dead);
+        if standing.player == player || dead || public || state.game_over {
             body.push(block(45, score_record(standing, false).encode())?);
         }
     }
@@ -411,6 +417,9 @@ fn all_planets(state: &GameState) -> impl Iterator<Item = &Planet> {
     all.sort_by_key(|p| p.id);
     all.into_iter()
 }
+
+/// The most data a block can hold, whose length takes ten bits.
+const LONGEST_BLOCK: usize = 1023;
 
 /// The player number a shared file carries.
 const HOST_PLAYER: u8 = 31;
@@ -704,7 +713,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
 /// concentrations and the owner's population and defence guesses from
 /// [`Detail::Some`]; the surface minerals at [`Detail::More`], when there
 /// are any. A planet seen only [`Detail::Obscure`]ly is written at
-/// `detSome` with `fInclude` clear. A starbase is named by its design
+/// `detSome` without its starbase, which any other names by its design
 /// alone.
 fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
     let mut partial = planet_record(planet);
@@ -714,7 +723,12 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
         Detail::Obscure | Detail::Some => 3,
         Detail::More | Detail::Full => 4,
     };
-    partial.include = detail != Detail::Obscure;
+    partial.include = true;
+    if detail == Detail::Obscure {
+        partial.has_starbase = false;
+        partial.starbase = None;
+    }
+    partial.terraformed &= partial.detail >= 3;
     partial.has_installations = false;
     partial.routing = false;
     partial.population = None;
@@ -777,47 +791,13 @@ fn push_designs(
             continue;
         }
         let number = u8::try_from(if starbases { slot - first } else { slot }).unwrap_or(0);
-        let built = ships_of(state, player, slot);
+        let built = state.ships_of(player, slot);
         body.push(block(
             26,
             design_record(design, number, starbases, built).encode()?,
         )?);
     }
     Ok(())
-}
-
-/// How many ships of one design slot the player has in play.
-///
-/// A starbase design counts the planets flying it; a ship design counts the
-/// stacks across every fleet.
-fn ships_of(state: &GameState, player: usize, slot: usize) -> u32 {
-    let owner = i16::try_from(player).unwrap_or(-1);
-    if slot >= usize::from(crate::startup::FIRST_STARBASE_SLOT) {
-        // `PLANET.isb` indexes the starbase list, so subtract the offset the
-        // combined design array puts them at.
-        let design =
-            u8::try_from(slot - usize::from(crate::startup::FIRST_STARBASE_SLOT)).unwrap_or(0);
-        return u32::try_from(
-            state
-                .planets
-                .iter()
-                .filter(|p| p.owner == Some(owner) && p.starbase_design == Some(design))
-                .count(),
-        )
-        .unwrap_or(0);
-    }
-    let slot = u8::try_from(slot).unwrap_or(u8::MAX);
-    u32::try_from(
-        state
-            .fleets
-            .iter()
-            .filter(|f| f.owner == owner)
-            .flat_map(|f| f.stacks.iter())
-            .filter(|s| s.design == slot)
-            .map(|s| i64::from(s.count))
-            .sum::<i64>(),
-    )
-    .unwrap_or(0)
 }
 
 /// Build a design's type-26 record.
@@ -861,7 +841,7 @@ struct Others {
     /// The other players the file carries a record of: anyone with a
     /// planet, fleet, design or space object on the player's map, or in a
     /// battle with them.
-    players: std::collections::BTreeSet<usize>,
+    players: BTreeSet<usize>,
     /// The other players' designs the file carries, by `(owner, slot)`, and
     /// whether in full: hull, picture, mass and name otherwise.
     designs: std::collections::BTreeMap<(usize, usize), bool>,
@@ -905,6 +885,24 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
         .get(player)
         .is_some_and(|p| p.race.prt() == Some(Prt::Wm));
     let first_base = usize::from(crate::startup::FIRST_STARBASE_SLOT);
+
+    // MarkPlanetsPlayerLost (`6:81b4` in 2.60i): a planet the player was told
+    // they lost this year, or bombed empty, stays on their map in some detail.
+    for message in state.messages.iter().filter(|m| m.player == player) {
+        use crate::message::id;
+        let planet = match message.id {
+            id::BOMBED_OUT => message.params.get(1).copied(),
+            id::LANDING_STORMED | id::COLONISTS_DIED_OFF | id::COLONISTS_JUMPED_SHIP => {
+                Some(message.object)
+            }
+            _ => None,
+        };
+        if let Some(planet) = planet {
+            if all_planets(state).any(|p| p.id == planet) {
+                view.mark_planet(planet, Detail::Some);
+            }
+        }
+    }
 
     for record in state.battles.iter().filter(|b| b.player_mask & bit != 0) {
         for other in 0..state.players.len() {
@@ -1009,22 +1007,6 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             out.players.insert(from);
         }
     }
-    // MarkPlanetsPlayerLost (`1030:93c6`): a planet the player was told
-    // they lost this year — stormed, died off, jumped ship, bombed out —
-    // stays on their map in some detail.
-    for message in state.messages.iter().filter(|m| m.player == player) {
-        use crate::message::id;
-        let planet = match message.id {
-            id::LANDING_STORMED | id::BOMBED_YOU => message.params.get(1),
-            id::COLONISTS_DIED_OFF | id::COLONISTS_JUMPED_SHIP => message.params.first(),
-            _ => None,
-        };
-        if let Some(&planet) = planet {
-            if all_planets(state).any(|p| p.id == planet) {
-                view.mark_planet(planet, Detail::Some);
-            }
-        }
-    }
     out
 }
 
@@ -1035,15 +1017,12 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
 fn push_designs_seen(
     body: &mut Vec<Block>,
     state: &GameState,
-    player: usize,
     owner: usize,
     designs: &[ShipDesign],
     others: &Others,
     starbases: bool,
+    counted: Option<&[u32]>,
 ) -> Result<()> {
-    if owner == player {
-        return Ok(());
-    }
     let first = usize::from(crate::startup::FIRST_STARBASE_SLOT);
     for (&(who, slot), &full) in &others.designs {
         if who != owner || (slot >= first) != starbases {
@@ -1053,7 +1032,9 @@ fn push_designs_seen(
             continue;
         };
         let number = u8::try_from(if starbases { slot - first } else { slot }).unwrap_or(0);
-        let mut record = design_record(design, number, starbases, ships_of(state, owner, slot));
+        let ships = counted.and_then(|counted| counted.get(slot).copied());
+        let ships = ships.unwrap_or_else(|| state.ships_of(owner, slot));
+        let mut record = design_record(design, number, starbases, ships);
         if !full {
             record.full_design = false;
             record.armor = None;
@@ -1062,102 +1043,66 @@ fn push_designs_seen(
             record.total_remaining = None;
             record.slots.clear();
             record.mass = Some(u16::try_from(design.mass().unwrap_or(0)).unwrap_or(u16::MAX));
+            // What the owner calls it is not known, only the hull.
+            record.name = design.hull().map_or("", |hull| hull.name).to_string();
         }
         body.push(block(26, record.encode()?)?);
     }
     Ok(())
 }
 
-/// Append the other players' fleets on the player's map, in the partial
-/// form (type 17): the ships, the heading and warp, the mass, and at
-/// [`Detail::More`] the minerals aboard (`WriteFleet`, `1070:81c6`).
-fn push_fleets_seen(
+/// Append another player's fleet on the player's map, in the partial form
+/// (type 17): the ships, the heading and warp, the mass, and at
+/// [`Detail::More`] the minerals aboard (`WriteFleet`, `1070:81c6`). The heading
+/// is there whether it is `known` or not, with a word on which it is.
+fn push_fleet_seen(
     body: &mut Vec<Block>,
     state: &GameState,
-    player: usize,
-    view: &View,
+    fleet: &Fleet,
+    detail: Detail,
+    scanned: bool,
 ) -> Result<()> {
-    for (&index, &detail) in &view.fleets {
-        let Some(fleet) = state.fleets.get(index) else {
-            continue;
-        };
-        let Ok(owner) = usize::try_from(fleet.owner) else {
-            continue;
-        };
-        if owner == player || fleet.stacks.iter().all(|s| s.count <= 0) {
-            continue;
-        }
-        let designs = state.designs.get(owner).map(Vec::as_slice).unwrap_or(&[]);
-        let mut record = fleet_record(fleet, 0);
-        record.detail = detail.code().min(4);
-        record.battle_plan = None;
-        record.waypoint_count = None;
-        record.cargo = (detail >= Detail::More).then(|| stars_formats::Cargo {
-            ironium: u32::try_from(fleet.cargo.minerals[0]).unwrap_or(0),
-            boranium: u32::try_from(fleet.cargo.minerals[1]).unwrap_or(0),
-            germanium: u32::try_from(fleet.cargo.minerals[2]).unwrap_or(0),
-            population: 0,
-            fuel: 0,
-        });
-        let (dx, dy, warp) = heading(fleet);
-        record.delta_x = Some(dx);
-        record.delta_y = Some(dy);
-        record.warp = Some(warp);
-        record.warp_high = u8::from(warp > 0);
-        record.mass = Some(u32::try_from(fleet.mass(designs)).unwrap_or(0));
-        body.push(block(17, record.encode(17))?);
-    }
+    let designs = usize::try_from(fleet.owner)
+        .ok()
+        .and_then(|owner| state.designs.get(owner))
+        .map_or(&[][..], Vec::as_slice);
+    let mut record = fleet_record(fleet, 0);
+    record.detail = detail.code().min(4);
+    record.battle_plan = None;
+    record.waypoint_count = None;
+    record.cargo = (detail >= Detail::More).then(|| stars_formats::Cargo {
+        ironium: u32::try_from(fleet.cargo.minerals[0]).unwrap_or(0),
+        boranium: u32::try_from(fleet.cargo.minerals[1]).unwrap_or(0),
+        germanium: u32::try_from(fleet.cargo.minerals[2]).unwrap_or(0),
+        population: 0,
+        fuel: 0,
+    });
+    // Each part is kept with 127 added.
+    let biased = |part: i16| u8::try_from(part + 127).unwrap_or(0);
+    let heading = fleet.heading;
+    record.delta_x = Some(heading.map_or(0, |h| biased(h.dx)));
+    record.delta_y = Some(heading.map_or(0, |h| biased(h.dy)));
+    record.warp = Some(heading.map_or(0, |h| h.warp & 0xf));
+    record.warp_high = u8::from(scanned);
+    record.mass = Some(u32::try_from(fleet.mass(designs)).unwrap_or(0));
+    body.push(block(17, record.encode(17))?);
     Ok(())
 }
 
-/// The heading a fleet on somebody else's map is drawn with — `dirFltX`,
-/// `dirFltY` and `iwarpFlt`, set as the fleet moves (`10b0:4686`): the
-/// vector to its next waypoint halved until both parts fit a signed byte,
-/// each stored biased by 127, and the warp of the leg. A fleet that is not
-/// moving carries zeroes, which the reader takes as no heading.
-fn heading(fleet: &Fleet) -> (u8, u8, u8) {
-    if let Some((dx, dy)) = fleet.direction {
-        let warp = fleet.warp.unwrap_or(0);
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-        return (((dx + 127) & 0xff) as u8, ((dy + 127) & 0xff) as u8, warp);
+/// Append a fleet, followed by its waypoints.
+fn push_fleet(body: &mut Vec<Block>, fleet: &Fleet) -> Result<()> {
+    let waypoints = waypoint_records(fleet);
+    body.push(block(16, fleet_record(fleet, waypoints.len()).encode(16))?);
+    for waypoint in &waypoints {
+        body.push(block(waypoint.block_type(), waypoint.encode())?);
     }
-    let (Some(warp), Some(next)) = (fleet.warp.filter(|w| *w > 0), fleet.waypoints.get(1)) else {
-        return (0, 0, 0);
-    };
-    let mut dx = i32::from(next.position.x) - i32::from(fleet.position.x);
-    let mut dy = i32::from(next.position.y) - i32::from(fleet.position.y);
-    if dx == 0 && dy == 0 {
-        return (0, 0, 0);
-    }
-    while dx.abs() > 127 || dy.abs() > 127 {
-        dx /= 2;
-        dy /= 2;
-    }
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    (
-        ((dx + 127) & 0xff) as u8,
-        ((dy + 127) & 0xff) as u8,
-        warp & 0x0f,
-    )
-}
-
-/// Append one player's fleets, each followed by its waypoints.
-fn push_fleets(body: &mut Vec<Block>, state: &GameState, player: usize) -> Result<()> {
-    let owner = i16::try_from(player).unwrap_or(-1);
-    for fleet in state.fleets.iter().filter(|f| f.owner == owner) {
-        let waypoints = waypoint_records(fleet);
-        body.push(block(16, fleet_record(fleet, waypoints.len()).encode(16))?);
-        for waypoint in &waypoints {
-            body.push(block(waypoint.block_type(), waypoint.encode())?);
-        }
-        // A fleet the player has named carries the name after its waypoints,
-        // and one they have not carries nothing at all.
-        if let Some(name) = fleet.name.as_ref().filter(|n| !n.is_empty()) {
-            body.push(block(
-                stars_formats::FLEET_NAME_BLOCK,
-                stars_formats::encode_user_string(name),
-            )?);
-        }
+    // A fleet the player has named carries the name after its waypoints,
+    // and one they have not carries nothing at all.
+    if let Some(name) = fleet.name.as_ref().filter(|n| !n.is_empty()) {
+        body.push(block(
+            stars_formats::FLEET_NAME_BLOCK,
+            stars_formats::encode_user_string(name),
+        )?);
     }
     Ok(())
 }
@@ -1255,48 +1200,101 @@ fn waypoint_records(fleet: &Fleet) -> Vec<WaypointRecord> {
         .collect()
 }
 
-/// Append the year's battle recordings this player may watch: every one
-/// whose `player_mask` names them, as a type-31 block, continued in
-/// type-39 blocks past 1,023 bytes — which is how `WriteBattles`
-/// (`1070:709c`) splits a long recording.
+/// Append the year's battle recordings this player may watch: every one whose
+/// `player_mask` names them, as a type-31 block and as many of type 39 as the
+/// rest of a long one takes ([`battle_pieces`]).
 fn push_battles(state: &GameState, body: &mut Vec<Block>, player: usize) -> Result<()> {
-    const PIECE: usize = 1023;
     let bit = 1u16 << (player & 15);
     for record in state.battles.iter().filter(|b| b.player_mask & bit != 0) {
-        let bytes = record.encode();
-        let mut first = true;
-        for chunk in bytes.chunks(PIECE) {
-            let type_id = if first {
-                stars_formats::battle::BATTLE_BLOCK
-            } else {
-                stars_formats::battle::CONTINUE_BLOCK
-            };
-            body.push(block(type_id, chunk.to_vec())?);
-            first = false;
+        let recording = record.encode();
+        let mut kind = stars_formats::battle::BATTLE_BLOCK;
+        for piece in battle_pieces(record, &recording) {
+            body.push(block(kind, piece.to_vec())?);
+            kind = stars_formats::battle::CONTINUE_BLOCK;
         }
     }
     Ok(())
 }
 
-/// Append this player's messages, as one block.
-///
-/// The original appends every message for a player into one buffer and writes
-/// that, which is why a message block in a real file is a **run** of records
-/// rather than one. A player with nothing to be told gets no block.
-fn push_messages(state: &GameState, body: &mut Vec<Block>, player: usize) -> Result<()> {
-    let records: Vec<stars_formats::MessageRecord> = state
-        .messages
-        .iter()
-        .filter(|m| m.player == player)
-        .map(crate::message::Message::record)
-        .collect();
-    if records.is_empty() {
-        return Ok(());
+/// A recording cut into pieces that fit a block (`WriteBattles`, `14:4706` in
+/// 2.60i). One that does not fit whole is cut after its tokens, and between
+/// tokens or actions, as many as fit to a block. Only an action too long for one
+/// is cut itself.
+fn battle_pieces<'a>(record: &BattleRecord, recording: &'a [u8]) -> Vec<&'a [u8]> {
+    use stars_formats::battle::{ACTION_LEN, HEADER_LEN, KILL_LEN, TOKEN_LEN};
+    if recording.len() <= LONGEST_BLOCK {
+        return vec![recording];
     }
-    body.push(block(
-        stars_formats::MESSAGE_BLOCK,
-        stars_formats::MessageRecord::encode_all(&records),
-    )?);
+    let head = std::iter::once(HEADER_LEN);
+    let tokens = head.chain(record.tokens.iter().map(|_| TOKEN_LEN));
+    let actions = record.actions.iter();
+    let actions = actions.map(|a| ACTION_LEN + a.kills.len() * KILL_LEN);
+    let mut rest = recording;
+    let mut pieces = Vec::new();
+    for length in fit_blocks(tokens).into_iter().chain(fit_blocks(actions)) {
+        let (piece, after) = rest.split_at(length);
+        pieces.push(piece);
+        rest = after;
+    }
+    pieces
+}
+
+/// The lengths of the blocks that parts of these lengths fill.
+fn fit_blocks(parts: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut blocks = Vec::new();
+    let mut open = 0;
+    for part in parts {
+        if open + part > LONGEST_BLOCK && open > 0 {
+            blocks.push(std::mem::take(&mut open));
+        }
+        if part <= LONGEST_BLOCK {
+            open += part;
+            continue;
+        }
+        let whole = (part - 1) / LONGEST_BLOCK;
+        blocks.extend(vec![LONGEST_BLOCK; whole]);
+        blocks.push(part - whole * LONGEST_BLOCK);
+    }
+    if open > 0 {
+        blocks.push(open);
+    }
+    blocks
+}
+
+/// The news a computer player gets (`PackageUpMsg`, `6:743f` in 2.60i): its
+/// colonists bombed, its planet taken, and the last of its colonists dead or
+/// gone. One that keeps house for a person gets all of it.
+const NEWS_FOR_COMPUTERS: [u16; 4] = [
+    crate::message::id::LANDING_STORMED,
+    crate::message::id::COLONISTS_DIED_OFF,
+    crate::message::id::COLONISTS_JUMPED_SHIP,
+    crate::message::id::BOMBED_OUT,
+];
+
+/// Append this player's messages, in blocks of as many as fit
+/// (`WritePlayerMessages`, `6:8308` in 2.60i).
+fn push_messages(state: &GameState, body: &mut Vec<Block>, player: usize) -> Result<()> {
+    const LONGEST_MESSAGE: usize = 20;
+    let hears_all = match state.players.get(player).map(|p| p.control) {
+        Some(Control::Computer { personality, .. }) => personality == Some(AiPersonality::Maid),
+        _ => true,
+    };
+    let mut data = Vec::new();
+    for message in state.messages.iter().filter(|m| m.player == player) {
+        if !hears_all && !NEWS_FOR_COMPUTERS.contains(&message.id) {
+            continue;
+        }
+        if data.len() + LONGEST_MESSAGE > LONGEST_BLOCK {
+            body.push(block(
+                stars_formats::MESSAGE_BLOCK,
+                std::mem::take(&mut data),
+            )?);
+        }
+        data.extend(message.record().encode());
+    }
+    if !data.is_empty() {
+        body.push(block(stars_formats::MESSAGE_BLOCK, data)?);
+    }
     Ok(())
 }
 
@@ -1322,8 +1320,8 @@ fn push_player_messages(state: &GameState, body: &mut Vec<Block>, player: usize)
 /// shape.
 /// Which of the space objects a file carries, and with what flags —
 /// `FWriteDataFile`'s count (`1070:5964`): a host file every one; a
-/// player's file their own minefields and every one they have ever
-/// detected (`grbitPlr`), the packets they see (all of them for a Packet
+/// player's file their own minefields and every one they see this year
+/// (`grbitPlrNow`), the packets they see (all of them for a Packet
 /// Physics race, `1070:9654`), every Mystery Trader (`1070:9654`), and
 /// the wormhole ends their scanners reach this year.
 fn push_things(
@@ -1333,25 +1331,22 @@ fn push_things(
 ) -> Result<()> {
     let bit = player.map_or(0, |(p, _)| 1u16 << (u16::try_from(p).unwrap_or(0) & 15));
     let me = player.and_then(|(p, _)| i16::try_from(p).ok());
-    let packet_physics = player.is_some_and(|(p, _)| {
-        state
-            .players
-            .get(p)
-            .is_some_and(|r| r.race.prt() == Some(Prt::Pp))
-    });
+    // Whose files are written after this one.
+    let later = if player.is_some() {
+        !(bit | (bit - 1))
+    } else {
+        0
+    };
     let minefields: Vec<&crate::minefield::Minefield> = state
         .minefields
         .iter()
-        .filter(|f| me.is_none() || Some(f.owner) == me || f.detected_by & bit != 0)
+        .filter(|f| me.is_none() || Some(f.owner) == me || f.visible_to & bit != 0)
         .collect();
     let packets: Vec<(usize, &crate::packet::Packet)> = state
         .packets
         .iter()
         .enumerate()
-        .filter(|(i, _)| match player {
-            None => true,
-            Some((_, view)) => packet_physics || view.packets.contains(i),
-        })
+        .filter(|(i, _)| player.is_none_or(|(_, view)| view.packets.contains(i)))
         .collect();
     let wormholes: Vec<(usize, &crate::wormhole::Wormhole)> = state
         .wormholes
@@ -1373,12 +1368,15 @@ fn push_things(
     let count = u16::try_from(total).unwrap_or(u16::MAX);
     body.push(block(43, count.to_le_bytes().to_vec())?);
     for field in minefields {
+        let key = (field.owner, field.id);
+        let found = state.minefields_found.get(&key).unwrap_or(&0);
+        let scanned = state.minefields_scanned.get(&key).unwrap_or(&0);
         let mine = stars_formats::Minefield {
             mines: field.mines,
-            players_seen: field.detected_by,
+            players_seen: field.detected_by & !(found & later),
             kind: field.kind,
             detonate: field.detonating,
-            players_seen_now: field.visible_to,
+            players_seen_now: field.visible_to & !(scanned & later),
         };
         let thing = stars_formats::Thing {
             id: field.id & 0x01FF,
@@ -1417,12 +1415,13 @@ fn push_things(
         body.push(block(43, thing.encode().to_vec())?);
     }
     for (_, hole) in wormholes {
+        let found = state.wormholes_found.get(&hole.id).unwrap_or(&0);
         let carried = stars_formats::Wormhole {
             stability: hole.stability,
             last_move: hole.years_still,
             dest_known: hole.dest_known,
             include: hole.include || player.is_some(),
-            players_seen: hole.detected_by | bit,
+            players_seen: hole.detected_by & !(found & later),
             players_traversed: hole.traversed_by,
             partner_id: hole.partner,
         };

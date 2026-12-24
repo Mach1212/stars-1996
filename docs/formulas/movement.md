@@ -132,14 +132,14 @@ Per ship whose engine burns nothing at the ordered warp `w`:
 ```
 share  = engines                          if fuel[w]   == 0
 share += engines × 2                      if fuel[w+1] == 0 as well
-share += engines × 3                      if w < 9 and fuel[w+2] == 0 as well
+share += engines × 3                      if fuel[w+2] == 0 as well
 share += engines × 4                      if w < 8 and fuel[w+3] == 0 as well
 gain   = Σ share × ships × light years flown this year
 ```
 
 so the more headroom the scoop has at its warp the more it gathers: a Galaxy
-Scoop (free to warp 9) at warp 5 makes 10 mg per light year, at warp 9 only 1.
-Nothing at warp 10 or above. The tank takes what it has room for (`ChgCargo`),
+Scoop (free to warp 9) at warp 5 makes 10 mg per light year, at warp 8 only 3.
+Nothing above warp 8. The tank takes what it has room for (`ChgCargo`),
 and the player is told the whole figure, capped at 32,500, in
 `idmSRamScoopsHaveProducedMgFuel` (`0xf3`). The light years counted are the
 year's travel or the leg's length less one, whichever is less.
@@ -261,6 +261,10 @@ share of what it carries that the ships it **lost** made of its capacity:
 fuel_out   = fuel  × lost_tank ÷ tank
 cargo_out  = cargo × lost_hold ÷ hold        (the four kinds together)
 ```
+
+With either factor over 45,000 the original divides first and multiplies then, on
+the coprocessor (`10:7216` in 2.60i), and its rounding to 64 bits shows: ships
+that take 29,900 of a full 50,900 with them get 29,899.
 
 with the cargo spread over the kinds in proportion to what is aboard and
 any rounding shortfall made up a unit at a time from the first kind that

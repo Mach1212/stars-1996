@@ -248,6 +248,9 @@ pub mod id {
     /// the field, the resources).
     pub const ARTIFACT_FOUND: u16 = 0x5e;
 
+    /// `idmPatrollingHasTargetedIntercept`: a patrol goes after a fleet (the
+    /// patrol, the fleet).
+    pub const PATROL_INTERCEPTS: u16 = 0xff;
     /// `idmDidntGetAttemptedTransferMineralPacketAnother`: somebody else had
     /// taken part of what a fleet loaded from a packet (the fleet, the kind,
     /// what it got, the kind).
@@ -2114,6 +2117,11 @@ impl Message {
                 long(1),
                 cargo_kind(param(3)),
                 names.fleet(u16::try_from(i32::from(param(4)) & 0x1ff).unwrap_or(0))
+            ),
+            id::PATROL_INTERCEPTS => format!(
+                "{} is on patrol and has found a fleet to intercept: {}.",
+                fleet(),
+                names.fleet(u16::try_from(i32::from(param(1)) & 0x1ff).unwrap_or(0))
             ),
             id::PACKET_SHORT => format!(
                 "{} got only {}kT of {} out of a mineral packet; somebody else was there first.",

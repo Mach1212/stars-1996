@@ -1,11 +1,12 @@
-//! The Patrol waypoint task: hunting for something to intercept.
+//! The look over a player's fleets as their turn file is written, and the Patrol
+//! waypoint task.
 //!
-//! A patrolling fleet looks for the nearest enemy fleet within its patrol
-//! range and sets a waypoint to intercept it. The original does this while it
-//! writes each player's turn file (`save.c`), not while it generates the turn,
-//! because what a patrol does is decided from **that player's** view of the
-//! galaxy; this engine runs it at the end of a generated year, which is the
-//! same moment.
+//! What a fleet is ordered to go after depends on what **its player** can see,
+//! so the original settles it while it writes each player's file
+//! (`FWriteDataFile`; `14:35d4` in 2.60i): a patrol finds something to
+//! intercept, and legs aimed at what is no longer in sight become points in
+//! space. This engine does it at the end of a generated year, which is the same
+//! moment.
 //!
 //! Two rules it needs come from elsewhere and are worth having on their own,
 //! because combat needs them too: whether a fleet will attack a player at all
@@ -14,12 +15,18 @@
 //!
 //! See `docs/formulas/waypoint-tasks.md`.
 
-use crate::battle::TargetClass;
-use crate::fleet::{Fleet, Waypoint};
-use crate::GameState;
+use std::collections::BTreeSet;
 
-/// The object class of a waypoint that names a fleet.
-use crate::fleet::grobj::FLEET as GROBJ_FLEET;
+use stars_formats::task;
+use stars_formats::waypoint_flags::NO_AUTO_TRACK;
+
+use crate::battle::TargetClass;
+use crate::fleet::{grobj, Fleet, Waypoint};
+use crate::message::{fleet_object, id, Message};
+use crate::movement::Point;
+use crate::turn::{ITH_MINEFIELD, ITH_TRADER, ITH_WORMHOLE};
+use crate::visibility::View;
+use crate::GameState;
 
 /// How far a patrol looks, in light years, from the stored setting.
 ///
@@ -74,191 +81,310 @@ pub fn attacks(state: &GameState, fleet: &Fleet, other: i16) -> bool {
 /// rather than by what is fitted to it: `1` is a freighter, `2..=4` are the
 /// armed hulls, `5` a bomber and `7` a fuel transport.
 ///
-/// The original takes an "exact" flag as well, and with the flag clear — which
-/// is how the patrol search calls it — *anything* matches None, Any or
-/// Starbase. That is transcribed rather than tidied.
+/// None, Any and Starbase are no class of ship. Everything matches them, unless
+/// the match has to be `exact`.
 #[must_use]
-pub fn matches_target(state: &GameState, fleet: &Fleet, class: TargetClass) -> bool {
-    let Ok(owner) = usize::try_from(fleet.owner) else {
-        return false;
+pub fn matches_target(state: &GameState, fleet: &Fleet, class: TargetClass, exact: bool) -> bool {
+    let designs = usize::try_from(fleet.owner)
+        .ok()
+        .and_then(|owner| state.designs.get(owner))
+        .map_or(&[][..], Vec::as_slice);
+    let any = |wanted: &[u8]| {
+        let ships = fleet.stacks.iter().filter(|s| s.count > 0);
+        let mut hulls = ships.filter_map(|s| designs.get(usize::from(s.design))?.hull());
+        hulls.any(|hull| wanted.contains(&hull.category))
     };
-    let designs = state.designs.get(owner);
-    let category = |stack: &crate::fleet::ShipStack| -> Option<u8> {
-        designs
-            .and_then(|d| d.get(usize::from(stack.design)))
-            .and_then(crate::design::ShipDesign::hull)
-            .map(|hull| hull.category)
-    };
-    let any = |want: &dyn Fn(u8) -> bool| {
-        fleet
-            .stacks
-            .iter()
-            .filter(|s| s.count > 0)
-            .filter_map(category)
-            .any(want)
-    };
-    let armed = |c: u8| (2..=4).contains(&c);
-
     match class {
-        TargetClass::ArmedShips => any(&armed),
-        TargetClass::BombersFreighters => any(&|c| c == 1 || c == 5),
-        TargetClass::UnarmedShips => !any(&armed),
-        TargetClass::FuelTransports => any(&|c| c == 7),
-        TargetClass::Freighters => any(&|c| c == 1),
-        // None, Any and Starbase share the original's fall-through arm, which
-        // matches whenever the exact flag is clear.
-        TargetClass::None | TargetClass::Any | TargetClass::Starbase => true,
+        TargetClass::ArmedShips => any(&[2, 3, 4]),
+        TargetClass::UnarmedShips => !any(&[2, 3, 4]),
+        TargetClass::BombersFreighters => any(&[1, 5]),
+        TargetClass::FuelTransports => any(&[7]),
+        TargetClass::Freighters => any(&[1]),
+        TargetClass::None | TargetClass::Any | TargetClass::Starbase => !exact,
     }
 }
 
-/// Give every patrolling fleet something to chase.
-///
-/// From `save.c`, in order:
-///
-/// * a fleet whose **first** waypoint has no task but whose second patrols
-///   takes up the patrol itself, settings and all;
-/// * a fleet already chasing a fleet is left alone;
-/// * otherwise every other player's fleet is considered, nearest first, and
-///   only those the battle plan says to attack and that match its primary
-///   target class. A target nobody else is already chasing is preferred to a
-///   nearer one that is — one patroller per target — and the chosen target is
-///   marked so the next patroller looks elsewhere;
-/// * if the best is within the patrol range, a waypoint naming that fleet is
-///   inserted after the first.
-///
-/// Returns the interceptions ordered, as `(patrolling fleet, target fleet)`.
+/// [`look_over_fleets`] for every player in turn.
 pub fn patrol(state: &mut GameState) -> Vec<(u16, u16)> {
+    let mut marked = BTreeSet::new();
     let mut ordered = Vec::new();
     for player in 0..state.players.len() {
         let view = crate::visibility::view(state, player);
-        ordered.extend(patrol_for(state, player, &view));
+        ordered.extend(look_over_fleets(state, player, &view, &mut marked));
     }
     ordered
 }
 
-/// [`patrol`] for one player's fleets, from that player's view of the
-/// galaxy: only a fleet on their map (`lpflTarget->fInclude`) can be
-/// targeted. The turn engine calls this for each player at the year's
-/// end, where the original does as it writes their file.
-pub fn patrol_for(
+/// What is done to each of a player's fleets as their file is written, from what
+/// is in their `view`.
+///
+/// * One that is at another fleet is at the planet there, or at a point in
+///   space.
+/// * One without a task whose next waypoint is a patrol takes that up already.
+/// * A patrol that is after nothing yet looks for something to intercept
+///   ([`find_target`]) and is told so. The new leg comes before the others.
+/// * Unless it has yet to load or unload, each of its legs aimed at a fleet or
+///   a thing out of sight becomes a point in space where that was last seen, or
+///   the planet a fleet has ducked behind, and the player is told why.
+///
+/// `marked` are the fleets that somebody patrols after already, whoever that is,
+/// and those that only follow another: the original keeps both in one bit
+/// (`FLEET.fMark`). Returns the interceptions ordered, as `(patrolling fleet,
+/// target fleet)`.
+pub(crate) fn look_over_fleets(
     state: &mut GameState,
     player: usize,
-    view: &crate::visibility::View,
+    view: &View,
+    marked: &mut BTreeSet<(i16, u16)>,
 ) -> Vec<(u16, u16)> {
     let mut ordered = Vec::new();
-    let mut taken: Vec<usize> = Vec::new();
-    let Ok(me) = i16::try_from(player) else {
-        return ordered;
-    };
-
-    // A fleet sitting still under a patrolling second waypoint patrols too.
-    for fleet in &mut state.fleets {
-        let inherit = fleet
-            .waypoints
-            .first()
-            .is_some_and(|w| w.task == stars_formats::task::NONE)
-            && fleet
-                .waypoints
-                .get(1)
-                .is_some_and(|w| w.task == stars_formats::task::PATROL);
-        if inherit {
-            let settings = fleet.waypoints[1].task_data.clone();
-            let here = &mut fleet.waypoints[0];
-            here.task = stars_formats::task::PATROL;
-            here.task_data = settings;
-        }
-    }
+    let planets: Vec<(u16, Point)> = state
+        .planets
+        .iter()
+        .chain(&state.known_planets)
+        .filter_map(|p| Some((u16::try_from(p.id).ok()?, p.position?)))
+        .collect();
+    let planet_at = |at: Point| planets.iter().find(|(_, p)| *p == at).map(|(id, _)| *id);
 
     for index in 0..state.fleets.len() {
-        let fleet = &state.fleets[index];
-        if fleet.owner != me
-            || fleet.waypoints.first().map(|w| w.task) != Some(stars_formats::task::PATROL)
-        {
-            continue;
-        }
-        // Already chasing something.
-        if fleet
-            .waypoints
-            .get(1)
-            .is_some_and(|w| w.target_class == GROBJ_FLEET)
-        {
-            continue;
-        }
-        // A fleet in deep space with repeat orders searches from where it is
-        // going rather than from where it is.
-        let from = if fleet.orbiting.is_none() && fleet.repeat_orders && fleet.waypoints.len() > 1 {
-            fleet.waypoints[1].position
-        } else {
-            fleet.position
-        };
-        let class = state
-            .players
-            .get(usize::try_from(fleet.owner).unwrap_or(usize::MAX))
-            .and_then(|p| p.battle_plans.get(usize::from(fleet.battle_plan)))
-            .map_or(TargetClass::Any, |plan| {
-                TargetClass::from_raw(plan.primary_target)
-            });
-
-        let mut best: Option<usize> = None;
-        let mut best_distance = i64::MAX;
-        let mut found_unmarked = false;
-        for (other, target) in state.fleets.iter().enumerate() {
-            if target.owner == fleet.owner || target.is_empty() || !view.fleets.contains_key(&other)
-            {
-                continue;
-            }
-            let marked = taken.contains(&other);
-            if found_unmarked && marked {
-                continue;
-            }
-            let dx = i64::from(target.position.x) - i64::from(from.x);
-            let dy = i64::from(target.position.y) - i64::from(from.y);
-            let distance = dx * dx + dy * dy;
-            if best.is_some() && distance >= best_distance && (found_unmarked || marked) {
-                continue;
-            }
-            if !matches_target(state, target, class) || !attacks(state, fleet, target.owner) {
-                continue;
-            }
-            best = Some(other);
-            best_distance = distance;
-            found_unmarked = !marked;
-        }
-
-        let Some(target) = best else { continue };
-        if best_distance == 0 {
-            continue; // already on top of it
-        }
-        let setting = state.fleets[index]
-            .waypoints
-            .first()
-            .and_then(|w| w.task_data.get(2..4))
-            .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
-        let range = i64::from(patrol_range(setting));
-        if best_distance > range * range {
-            continue;
-        }
-
-        if found_unmarked {
-            taken.push(target);
-        }
-        let (position, word) = (state.fleets[target].position, state.fleets[target].word());
-        let warp = state.fleets[index].warp.unwrap_or(0);
         let fleet = &mut state.fleets[index];
-        fleet.waypoints.insert(
-            1,
-            Waypoint {
-                position,
-                target: Some(word),
-                target_class: GROBJ_FLEET,
-                flags: stars_formats::waypoint_flags::VALID_TASK,
-                warp,
-                task: stars_formats::task::NONE,
-                transport: None,
-                task_data: Vec::new(),
-            },
-        );
-        ordered.push((fleet.id, word & 0x1ff));
+        if usize::try_from(fleet.owner) != Ok(player) || fleet.is_empty() {
+            continue;
+        }
+        let [here, rest @ ..] = &mut fleet.waypoints[..] else {
+            continue;
+        };
+        if here.target_class == grobj::FLEET {
+            let planet = planet_at(here.position);
+            aim_at_place(here, planet, 0);
+        }
+        if here.task == task::NONE && rest.first().is_some_and(|w| w.task == task::PATROL) {
+            here.task = task::PATROL;
+            let settings = rest[0].task_data.get(..4).unwrap_or(&[0; 4]).to_vec();
+            here.task_data.resize(here.task_data.len().max(10), 0);
+            here.task_data[..4].copy_from_slice(&settings);
+        }
+        let chases = rest.first().is_some_and(|w| w.target_class == grobj::FLEET);
+        if here.task == task::PATROL && !chases {
+            if let Some(target) = find_target(state, index, view, marked) {
+                let quarry = &state.fleets[target];
+                let (word, at) = (quarry.word(), quarry.position);
+                let number = state.fleets[index].id;
+                ordered.push((number, quarry.id));
+                intercept(state, index, word, at);
+                state.messages.push(Message {
+                    player,
+                    id: id::PATROL_INTERCEPTS,
+                    object: fleet_object(number),
+                    params: vec![number as i16, word as i16],
+                });
+            }
+        }
+        if state.fleets[index].waypoints[0].task == task::TRANSPORT {
+            continue;
+        }
+        for leg in 1..state.fleets[index].waypoints.len() {
+            check_leg(state, (index, leg), player, view, &planet_at);
+        }
     }
     ordered
+}
+
+/// Aim a waypoint at the planet where it is, or at nothing but the place, which
+/// the file numbers by the `leg`.
+fn aim_at_place(waypoint: &mut Waypoint, planet: Option<u16>, leg: usize) {
+    (waypoint.target_class, waypoint.target) = match planet {
+        Some(planet) => (grobj::PLANET, Some(planet)),
+        None => (grobj::POSITION, u16::try_from(leg).ok()),
+    };
+}
+
+/// One of the settings a Patrol task keeps with its waypoint: the warp to
+/// intercept at, `0` for the best one, and the range.
+fn setting(waypoint: &Waypoint, which: usize) -> u16 {
+    let bytes = waypoint.task_data.get(which * 2..which * 2 + 2);
+    bytes.map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+/// The fleet a patrol goes after: of those its player sees, that its battle plan
+/// has it attack and whose class that names first, the nearest one within the
+/// patrol's range. One that nobody else is after goes before a nearer one that
+/// is `marked`, and is marked itself, even if it turns out to be too far away.
+fn find_target(
+    state: &GameState,
+    patrol: usize,
+    view: &View,
+    marked: &mut BTreeSet<(i16, u16)>,
+) -> Option<usize> {
+    let fleet = &state.fleets[patrol];
+    // In deep space with its orders repeated it looks from where it is going.
+    let from = match fleet.waypoints.get(1) {
+        Some(next) if fleet.orbiting.is_none() && fleet.repeat_orders => next.position,
+        _ => fleet.position,
+    };
+    let owner = usize::try_from(fleet.owner).ok()?;
+    let plans = &state.players.get(owner)?.battle_plans;
+    let plan = plans.get(usize::from(fleet.battle_plan));
+    let class = plan.map_or(TargetClass::Any, |p| {
+        TargetClass::from_raw(p.primary_target)
+    });
+
+    let mut best: Option<(usize, i64)> = None;
+    let mut only_unmarked = false;
+    for (index, target) in state.fleets.iter().enumerate() {
+        if target.owner == fleet.owner || !view.fleets.contains_key(&index) {
+            continue;
+        }
+        let dx = i64::from(target.position.x) - i64::from(from.x);
+        let dy = i64::from(target.position.y) - i64::from(from.y);
+        let distance = dx * dx + dy * dy;
+        let is_marked = marked.contains(&(target.owner, target.id));
+        let nearer = best.is_none_or(|(_, least)| distance < least);
+        let better = match only_unmarked {
+            true => nearer && !is_marked,
+            false => nearer || !is_marked,
+        };
+        if better
+            && matches_target(state, target, class, false)
+            && attacks(state, fleet, target.owner)
+        {
+            best = Some((index, distance));
+            only_unmarked = !is_marked;
+        }
+    }
+    let range = i64::from(patrol_range(setting(&fleet.waypoints[0], 1)));
+    let (target, distance) = best?;
+    if only_unmarked {
+        marked.insert((state.fleets[target].owner, state.fleets[target].id));
+    }
+    (distance != 0 && distance <= range * range).then_some(target)
+}
+
+/// Put a leg to another fleet before the others of a patrol. If it has no others
+/// it goes on patrolling there, and with its orders repeated comes back to where
+/// it is now.
+fn intercept(state: &mut GameState, patrol: usize, word: u16, at: Point) {
+    let fleet = &state.fleets[patrol];
+    let designs = usize::try_from(fleet.owner)
+        .ok()
+        .and_then(|owner| state.designs.get(owner))
+        .map_or(&[][..], Vec::as_slice);
+    let ideal = crate::movement::ideal_warp(&fleet.stacks, designs, false);
+    let ideal = u8::try_from(ideal).unwrap_or(0);
+    let warp_for = |waypoint: &Waypoint| match setting(waypoint, 0) {
+        0 => ideal,
+        warp => (warp & 0xf) as u8,
+    };
+    let here = &fleet.waypoints[0];
+    let mut legs = Vec::new();
+    if let Some(next) = fleet.waypoints.get(1) {
+        legs.push(Waypoint {
+            warp: warp_for(next),
+            ..next.clone()
+        });
+    } else {
+        let mut task_data = here.task_data.get(..4).unwrap_or(&[0; 4]).to_vec();
+        task_data.resize(10, 0);
+        legs.push(Waypoint {
+            warp: warp_for(here),
+            flags: stars_formats::waypoint_flags::VALID_TASK,
+            task: task::PATROL,
+            transport: None,
+            task_data,
+            ..here.clone()
+        });
+        if fleet.repeat_orders {
+            legs.push(Waypoint {
+                warp: ideal,
+                ..here.clone()
+            });
+        }
+    }
+    legs[0].position = at;
+    legs[0].target = Some(word);
+    legs[0].target_class = grobj::FLEET;
+    state.fleets[patrol].waypoints.splice(1..1, legs);
+}
+
+/// Whether what a leg is aimed at can still be seen, and if not make it a leg to
+/// a place.
+fn check_leg(
+    state: &mut GameState,
+    (index, leg): (usize, usize),
+    player: usize,
+    view: &View,
+    planet_at: &dyn Fn(Point) -> Option<u16>,
+) {
+    let fleet = &state.fleets[index];
+    let waypoint = &fleet.waypoints[leg];
+    let Some(target) = waypoint.target else {
+        return;
+    };
+    let (number, at) = (fleet.id, waypoint.position);
+    let mut news: Option<(u16, Vec<i16>)> = None;
+    let planet = match waypoint.target_class {
+        grobj::THING => {
+            let (visible, vanished) = match target >> 13 {
+                ITH_MINEFIELD => {
+                    let bit = 1u16 << (player & 15);
+                    let named = |f: &&crate::minefield::Minefield| {
+                        crate::orders::split_fleet_id(target) == (f.owner, f.id)
+                    };
+                    let field = state.minefields.iter().find(named);
+                    let visible = field.map(|f| f.visible_to & bit != 0);
+                    (visible, id::MINEFIELD_VANISHED)
+                }
+                ITH_WORMHOLE => {
+                    let mut holes = state.wormholes.iter();
+                    let hole = holes.position(|w| w.id == target & 0x1ff);
+                    let visible = hole.map(|i| view.wormholes.contains(&i));
+                    (visible, id::WORMHOLE_VANISHED)
+                }
+                ITH_TRADER => {
+                    let there = state.traders.iter().any(|t| t.id == target & 0x1ff);
+                    (there.then_some(true), id::TRADER_VANISHED)
+                }
+                _ => {
+                    let mut packets = state.packets.iter();
+                    let there =
+                        packets.any(|p| crate::orders::packet_word(p.owner, p.id) == target);
+                    (there.then_some(true), 0)
+                }
+            };
+            if visible == Some(true) {
+                return;
+            }
+            if visible.is_some() {
+                news = Some((vanished, Vec::new()));
+            }
+            None
+        }
+        grobj::FLEET => {
+            let gone_through_a_gate = waypoint.flags & NO_AUTO_TRACK != 0;
+            state.fleets[index].waypoints[leg].flags &= !NO_AUTO_TRACK;
+            let quarry = crate::orders::split_fleet_id(target);
+            let mut fleets = state.fleets.iter();
+            let quarry = fleets.position(|f| (f.owner, f.id) == quarry && !f.is_empty());
+            let behind = |q: usize| state.fleets[q].orbiting.filter(|_| !gone_through_a_gate);
+            news = Some(match quarry {
+                None => (id::CHASED_FLEET_GONE, vec![target as i16]),
+                Some(q) if view.fleets.contains_key(&q) => return,
+                Some(q) => match behind(q) {
+                    Some(planet) => (id::CHASED_FLEET_DUCKED, vec![planet as i16]),
+                    None => (id::CHASED_FLEET_OUTRUN, Vec::new()),
+                },
+            });
+            planet_at(at)
+        }
+        _ => return,
+    };
+    aim_at_place(&mut state.fleets[index].waypoints[leg], planet, leg);
+    if let Some((id, params)) = news {
+        state.messages.push(Message {
+            player,
+            id,
+            object: fleet_object(number),
+            params: [vec![number as i16], params].concat(),
+        });
+    }
 }

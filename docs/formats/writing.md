@@ -92,11 +92,14 @@ plaintext footer. `stars_core::save` builds the body:
        any planet that has one), every player's ship designs, every player's
        fleets each followed by its waypoints, every player's starbase designs,
        the object section, five battle plans each
-.mN    that player's block, their planets, their designs, their fleets and
-       waypoints, their starbase designs, their battle plans
+.mN    the year's battles, the players known of, messages, planets (each of
+       the player's own with its queue), ship designs, fleets and waypoints,
+       starbase designs, scores, the object section, five battle plans
 ```
 
-which is the order `fixtures/incoming/turn0/` uses.
+which is the order `fixtures/incoming/turn0/` uses, and `FWriteDataFile` in
+2.60i (`14:35d4`). The planets, designs and fleets of other players stand among
+the player's own, in the order of their numbers and owners.
 
 ## Checked against the original engine
 
@@ -149,23 +152,30 @@ reveals*). What the passes mark goes into the file as:
 
 - a **short player record** (type 6, `det` 3: the header and the names, no
   race) for every other player with a planet, fleet, design or space
-  object on the map or in a battle with the player; in full for a dead
+  object on the map or in a battle with the player, or who wrote to the
+  player. A **Packet Physics** player knows of every packet, and so of
+  everybody who has one. In full for a dead
   player (`WriteRtPlr`, `1070:551c`) and, for a **Claim Adjuster**, for
   every one (`1070:5964`);
 - a **partial planet** (type 14) per planet on the map that is not the
   player's: `det` 1 with the id, owner and starbase; 3 with the
-  environment, concentrations and the owner's guesses (`fInclude` clear
-  when seen only obscurely); 4 with the surface minerals when there are
-  any. A starbase is named by its design alone;
+  environment, concentrations and the owner's guesses; 4 with the surface
+  minerals when there are any. A starbase is named by its design alone, and
+  left out when the planet is seen only obscurely. Whether the planet has been
+  terraformed is said only together with its environment. A planet the player
+  was told they lost this year, or bombed empty, is on the map too
+  (`6:81b4`);
 - a **partial fleet** (type 17) per fleet on the map that is not the
   player's: the ships, `dirFltX`/`dirFltY` and `iwarpFlt` — the heading
   as the mover set it (`10b0:4686`), zero for a fleet not moving — the
   mass (hulls, minerals and colonists), and at `det` 4 the minerals
-  aboard (`WriteFleet`, `1070:81c6`);
+  aboard (`WriteFleet`, `1070:81c6`). Bit 4 of the byte with the warp is set
+  for a fleet the player's scanners found (`14:5053`), and not for one known
+  only from a battle;
 - the other players' **designs**: every design of a fleet on the map and
   the starbase design of a planet seen in any detail but obscurely, in
-  outline (`det` 3: hull, picture, mass, name; `WriteRtShDef`,
-  `1070:574e`), or in full where the player has been shown it — a **War
+  outline (`det` 3: hull, picture, mass, and the hull's name instead of the
+  design's; `WriteRtShDef`, `1070:574e`), or in full where the player has been shown it — a **War
   Monger** always (`SetVisPFFinish`, `1070:c41c`), anyone for a design
   that fought them this year (`WriteBattles`, `1070:709c`), a **Space
   Demolition** player for every design of a fleet their field hit
@@ -174,15 +184,25 @@ reveals*). What the passes mark goes into the file as:
   `SHDEF.grbitPlr`, which the original never saves and zeroes on loading
   its designs, so they last the one generation:
   `GameState::revealed_designs`, cleared at the start of a turn;
+  A design in full says how many ships of it there are. All of them are
+  counted again after each file, but not before the first: in player 1's file
+  the count is last year's with this year's ships added and no losses taken
+  off;
 - a battle this year puts the other side's surviving fleets on the map
-  in some detail and the planet it was fought over by name;
+  in some detail and the planet it was fought over by name. Its recording
+  begins with the tokens as they stood before the first round, shuffled and
+  with the weight they were given for the order of moving;
 - the **space objects** (type 43, after the scores and before the battle
   plans, and no section at all with nothing in it): the player's own
-  minefields and every one they have ever detected, the packets they
+  minefields and every one they see this year, the packets they
   see, every Mystery Trader, and the wormhole ends their scanners reach
-  this year, each with `fInclude` set.
+  this year, each with `fInclude` set. Who knows of a minefield or a wormhole
+  is noted as the files are written one after the other, so a file does not
+  yet name the players after its own who found it this year;
+- of the **messages** to a computer player only four kinds.
 
-Checked in `crates/stars-core/tests/player_files.rs`; the turn-0 fixture
+Checked in `crates/stars-core/tests/player_files.rs`, and against the original
+with `PLAYER_FILES=1` in the `compare_turn` example. The turn-0 fixture
 files, with nothing yet in range of anybody, rebuild as before.
 
 ## What is not written

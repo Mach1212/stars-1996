@@ -96,6 +96,30 @@ pub struct Waypoint {
     pub task_data: Vec<u8>,
 }
 
+/// Which way a fleet was flying, and how fast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heading {
+    /// From where it set out to where it was bound, made shorter until neither
+    /// part is over 127 light years.
+    pub dx: i16,
+    /// The same, down the map.
+    pub dy: i16,
+    /// The warp it flew at.
+    pub warp: u8,
+}
+
+impl Heading {
+    /// The heading of a flight, unless it goes nowhere.
+    #[must_use]
+    pub fn new(from: Point, to: Point, warp: u8) -> Option<Self> {
+        let (mut dx, mut dy) = (to.x - from.x, to.y - from.y);
+        while dx.abs() > 127 || dy.abs() > 127 {
+            (dx, dy) = (dx / 2, dy / 2);
+        }
+        ((dx, dy) != (0, 0)).then_some(Self { dx, dy, warp })
+    }
+}
+
 /// What a year has done to a fleet. Its record keeps this until the next year
 /// does it again, and what is done before anything moves goes by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,14 +175,9 @@ pub struct Fleet {
     pub repeat_orders: bool,
     /// What the year has done to it.
     pub marks: Marks,
-    /// Which way a fleet seen at a distance is heading, when that is known.
-    ///
-    /// Only fleets described in **part** carry this — another player's, seen
-    /// by scanner. A player's own fleets are described in full and their
-    /// course is read from their waypoints instead, so this is `None` for
-    /// them. See [`stars_formats::FleetRecord::direction`], which applies the
-    /// bias and the validity flags.
-    pub direction: Option<(i16, i16)>,
+    /// How it last flew this year (`FLEET.dirLong`), which is what others who
+    /// see it are told.
+    pub heading: Option<Heading>,
 }
 
 impl Fleet {
@@ -439,7 +458,7 @@ pub fn primary_design(fleet: &Fleet, designs: &[crate::design::ShipDesign]) -> O
             // A tanker holds the picture less firmly than anything else.
             if designs
                 .get(usize::from(slot))
-                .is_some_and(|design| matches!(design.hull_id, 25 | 26))
+                .is_some_and(crate::design::ShipDesign::is_fuel_transport)
             {
                 beat -= 1;
             }
@@ -449,6 +468,19 @@ pub fn primary_design(fleet: &Fleet, designs: &[crate::design::ShipDesign]) -> O
 }
 
 impl crate::GameState {
+    /// How a message names a fleet that is about to be gone.
+    pub(crate) fn fleet_name_word(&self, index: usize) -> i16 {
+        let fleet = &self.fleets[index];
+        let designs = usize::try_from(fleet.owner)
+            .ok()
+            .and_then(|o| self.designs.get(o))
+            .map_or(&[][..], Vec::as_slice);
+        let (design, mixed) = primary_design(fleet, designs).map_or((0, false), |main| {
+            (u8::try_from(main.design).unwrap_or(0), main.distinct > 1)
+        });
+        crate::message::fleet_name_word(fleet.id, design, mixed)
+    }
+
     /// Put a new fleet in its place: they are kept by owner and number, which
     /// is the order they do everything in (`LpflNew`). Returns where that is.
     pub(crate) fn add_fleet(&mut self, fleet: Fleet) -> usize {
@@ -490,6 +522,33 @@ impl crate::GameState {
     }
 }
 
+/// `held × part ÷ whole`, which the original works out in whole numbers as long
+/// as neither factor is over 45,000, and beyond that on the coprocessor as
+/// `part ÷ whole × held`. Rounded twice to the 64 bits that keeps, a share that
+/// comes out even can end up one short.
+fn share_of(held: i64, part: i64, whole: i64) -> i64 {
+    const LARGEST: i64 = 45_000;
+    const SCALE: u32 = 96;
+    if held <= LARGEST && part <= LARGEST {
+        return held * part / whole;
+    }
+    let rounded = |value: u128, inexact: bool| {
+        let bits = u128::BITS - value.leading_zeros();
+        let excess = bits.saturating_sub(64);
+        if excess == 0 {
+            return value;
+        }
+        let (kept, rest) = (value >> excess, value & ((1 << excess) - 1));
+        let half = 1 << (excess - 1);
+        let up = rest > half || rest == half && (inexact || kept & 1 == 1);
+        (kept + u128::from(up)) << excess
+    };
+    let [held, part, whole] = [held, part, whole].map(|n| u128::try_from(n).unwrap_or(0));
+    let scaled = part << SCALE;
+    let quotient = rounded(scaled / whole, !scaled.is_multiple_of(whole));
+    i64::try_from(rounded(quotient * held, false) >> SCALE).unwrap_or(i64::MAX)
+}
+
 /// Share two fleets' cargo and fuel out after ships have passed between them.
 ///
 /// `FleetTransferCargoBalance` (`1050:ae7d`), which the original runs on
@@ -529,7 +588,7 @@ pub fn balance_cargo(fleets: [&mut Fleet; 2], before: [&[ShipStack]; 2], designs
             }
         }
         if fuel_cap != 0 {
-            delta[side][4] -= i64::from(fleet.cargo.fuel) * fuel_lost / fuel_cap;
+            delta[side][4] -= share_of(i64::from(fleet.cargo.fuel), fuel_lost, fuel_cap);
         }
         if cargo_cap != 0 {
             let holds = [
@@ -540,10 +599,10 @@ pub fn balance_cargo(fleets: [&mut Fleet; 2], before: [&[ShipStack]; 2], designs
             ];
             let total: i64 = holds.iter().map(|h| i64::from(*h)).sum();
             if total != 0 {
-                let moving = total * cargo_lost / cargo_cap;
+                let moving = share_of(total, cargo_lost, cargo_cap);
                 let mut left = moving;
                 for (kind, held) in holds.iter().enumerate() {
-                    let part = (i64::from(*held) * moving / total).min(left);
+                    let part = share_of(i64::from(*held), moving, total).min(left);
                     delta[side][kind] -= part;
                     left -= part;
                 }
@@ -583,9 +642,9 @@ pub fn balance_cargo(fleets: [&mut Fleet; 2], before: [&[ShipStack]; 2], designs
 /// ships moved — go across. A taker with no damage of its own takes the
 /// giver's damage figure (`pctDp`) as it is; one with damage already
 /// averages the two, ship-weighted and rounded up. Each side's `pctSh` is
-/// then its damaged ships over its ships now, rounded up, or nothing when
-/// none are left damaged. `before` is each fleet's stacks before the
-/// transfer.
+/// then its damaged ships over its ships now, rounded up, and a giver with none
+/// left damaged has no damage at all. `before` is each fleet's stacks before
+/// the transfer.
 pub fn balance_damage(fleets: [&mut Fleet; 2], before: [&[ShipStack]; 2]) {
     let [a, b] = fleets;
     let designs: std::collections::BTreeSet<u8> = before[0]
@@ -652,66 +711,31 @@ pub fn balance_damage(fleets: [&mut Fleet; 2], before: [&[ShipStack]; 2]) {
         } else {
             (&mut *b, &mut *a)
         };
-        let giver_now = giver
-            .stacks
-            .iter()
-            .find(|s| s.design == design)
-            .map_or(0, |s| s.count);
-        let taker_now = taker
-            .stacks
-            .iter()
-            .find(|s| s.design == design)
-            .map_or(0, |s| s.count);
-        let set = |fleet: &mut Fleet, damaged_pct: Option<i32>, damage_pct: Option<i32>| {
-            if let Some(stack) = fleet.stacks.iter_mut().find(|s| s.design == design) {
-                if let Some(p) = damaged_pct {
-                    stack.damaged_pct = p;
-                }
-                if let Some(d) = damage_pct {
-                    stack.damage_pct = d;
-                }
-            }
+        if damaged_src == 0 && damaged_dst == 0 {
+            continue;
+        }
+        let ships = |fleet: &Fleet| {
+            let stack = fleet.stacks.iter().find(|s| s.design == design);
+            stack.map_or(0, |s| s.count)
         };
-        if damaged_src == 0 || damaged_dst == 0 {
-            if damaged_src == 0 {
-                if damaged_dst == 0 {
-                    set(taker, Some(0), None);
-                } else {
-                    set(taker, Some(ceil_pct(damaged_dst, taker_now)), None);
-                }
-            } else {
-                let moved = damaged_src.min(moved_ships);
-                set(
-                    taker,
-                    Some(ceil_pct(moved, taker_now)),
-                    Some(giver_old.damage_pct),
-                );
-                let left = if moved == damaged_src {
-                    0
-                } else {
-                    ceil_pct(damaged_src - moved, giver_now)
-                };
-                set(giver, Some(left), None);
-            }
+        let (giver_now, taker_now) = (ships(giver), ships(taker));
+        let moved = damaged_src.min(moved_ships);
+        let taker = taker.stack_mut(design);
+        taker.damaged_pct = ceil_pct(damaged_dst + moved, taker_now);
+        if damaged_src == 0 {
+            continue;
+        }
+        taker.damage_pct = if damaged_dst == 0 {
+            giver_old.damage_pct
         } else {
-            let moved = damaged_src.min(moved_ships);
-            let merged = if taker_now < 1 {
-                0
-            } else {
-                (moved * giver_old.damage_pct + damaged_dst * taker_old.damage_pct + taker_now - 1)
-                    / taker_now
-            };
-            set(
-                taker,
-                Some(ceil_pct(damaged_dst + moved, taker_now)),
-                Some(merged),
-            );
-            let left = if moved == damaged_src {
-                0
-            } else {
-                ceil_pct(damaged_src - moved, giver_now)
-            };
-            set(giver, Some(left), None);
+            let sum = moved * giver_old.damage_pct + damaged_dst * taker_old.damage_pct;
+            (sum + taker_now - 1) / taker_now
+        };
+        let giver = giver.stack_mut(design);
+        if moved == damaged_src {
+            (giver.damaged_pct, giver.damage_pct) = (0, 0);
+        } else {
+            giver.damaged_pct = ceil_pct(damaged_src - moved, giver_now);
         }
     }
 }
@@ -757,7 +781,7 @@ mod primary_tests {
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
         }
     }
 
@@ -811,6 +835,16 @@ mod primary_tests {
                 "hull {tanker} keeps it when it really is the most numerous"
             );
         }
+    }
+
+    /// Ships that take 29,900 of a full 50,900 with them get one unit less, as
+    /// they did in the original.
+    #[test]
+    fn a_big_share_is_rounded_like_the_coprocessor() {
+        assert_eq!(share_of(50_900, 29_900, 50_900), 29_899);
+        assert_eq!(share_of(45_000, 29_900, 45_000), 29_900);
+        assert_eq!(share_of(100_000, 50_000, 100_000), 50_000);
+        assert_eq!(share_of(100_000, 0, 100_000), 0);
     }
 
     /// A fleet with nothing in it has no picture.

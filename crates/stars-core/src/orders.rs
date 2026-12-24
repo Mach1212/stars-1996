@@ -11,6 +11,7 @@
 
 use stars_formats::{CargoTransferRecord, GrobjClass};
 
+use crate::design::{DesignSlot, ShipDesign};
 use crate::ground::Landing;
 use crate::message::id as message_id;
 use crate::planet::MINERALS;
@@ -510,13 +511,7 @@ pub fn resolve_colonist_drops_with(
             let planet = &mut state.planets[index];
             planet.starbase = true;
             planet.starbase_design = Some(0);
-            if let Some(base) = state
-                .designs
-                .get_mut(who)
-                .and_then(|d| d.get_mut(usize::from(crate::startup::FIRST_STARBASE_SLOT)))
-            {
-                base.built = base.built.saturating_add(1);
-            }
+            state.count_built(who, usize::from(crate::startup::FIRST_STARBASE_SLOT), 1);
         }
         // And the artifact, if the planet held one and the game has them.
         if state.planets[index].artifact && state.random_events {
@@ -847,6 +842,20 @@ fn merge_into_target(state: &mut GameState, index: usize) -> bool {
     true
 }
 
+/// The slot of a design somebody gave the player before that is built like
+/// `design` (`IshFindSimilarDesign`): one of their own does not count.
+fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option<usize> {
+    let alike = |a: &DesignSlot, b: &DesignSlot| a == b || (a.count == 0 && b.count == 0);
+    let limit = usize::from(crate::startup::FIRST_STARBASE_SLOT);
+    theirs.iter().take(limit).position(|d| {
+        let fitted = d.slots.iter().zip(&design.slots);
+        d.gift
+            && d.hull_id == design.hull_id
+            && d.slots.len() == design.slots.len()
+            && fitted.into_iter().all(|(a, b)| alike(a, b))
+    })
+}
+
 /// Give a fleet to another player.
 ///
 /// The arm is at `10b0:932b`, on pass 4. The original checks, in this
@@ -862,8 +871,8 @@ fn merge_into_target(state: &mut GameState, index: usize) -> bool {
 ///   `10b0:9436`; `0x149`). You cannot hand people over.
 /// * **The receiving player must have room for the designs**, and for one
 ///   more fleet (512 at most). Every design the fleet uses is looked for
-///   in the recipient's own list first, and only a design they do not
-///   already have needs a free slot. If any design has nowhere to go, the
+///   among those the recipient was given before, and only one that is not
+///   there needs a free slot. If any design has nowhere to go, the
 ///   whole gift is refused and both are told (`0x14a`, `0x14b`).
 /// * The fleet then changes hands: its stacks are renumbered to the
 ///   recipient's design slots, the designs they gain start with nothing
@@ -938,45 +947,27 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     }
 
     // Work out where each of the fleet's designs would live, without changing
-    // anything: a design the recipient already has is reused, and the rest need
+    // anything: one the recipient was given before is reused, and the rest need
     // free slots. Ship designs live below the starbase slots.
     let limit = usize::from(crate::startup::FIRST_STARBASE_SLOT);
-    let mut moved: Vec<(u8, u8)> = Vec::new();
-    let mut claimed: Vec<usize> = Vec::new();
-    for stack in &state.fleets[index].stacks {
-        if stack.count <= 0 {
-            continue;
-        }
+    let theirs = &state.designs[to];
+    let is_free = |slot: &usize| theirs.get(*slot).is_none_or(|d| d.hull_id < 0);
+    let mut free = (0..limit).filter(is_free);
+    let mut moved: Vec<(crate::fleet::ShipStack, usize)> = Vec::new();
+    for stack in state.fleets[index].stacks.iter().filter(|s| s.count > 0) {
         let design = mine.get(usize::from(stack.design))?;
-        let theirs = &state.designs[to];
-        let slot = theirs.iter().position(|d| d == design).or_else(|| {
-            (0..limit).find(|slot| {
-                !claimed.contains(slot)
-                    && theirs
-                        .get(*slot)
-                        .is_none_or(|d| d.hull_id < 0 || d.name.is_empty())
-            })
-        });
-        let Some(slot) = slot else {
+        let Some(slot) = given_before(theirs, design).or_else(|| free.next()) else {
             // No room for one of the designs: the whole gift is refused.
             return refuse_for_room(state);
         };
-        claimed.push(slot);
-        let Ok(slot) = u8::try_from(slot) else {
-            return refuse_for_room(state);
-        };
-        moved.push((stack.design, slot));
+        moved.push((*stack, slot));
     }
 
     // Nothing has been changed until here.
-    for (old, new) in &moved {
-        let mut design = mine[usize::from(*old)].clone();
-        // A design gained this way starts its books afresh (`10b0:94c8`).
-        design.built = 0;
-        design.obsolete = false;
+    for (stack, slot) in &moved {
         let theirs = &mut state.designs[to];
-        if theirs.len() <= usize::from(*new) {
-            theirs.resize_with(usize::from(*new) + 1, || crate::design::ShipDesign {
+        if theirs.len() <= *slot {
+            theirs.resize_with(slot + 1, || ShipDesign {
                 name: String::new(),
                 picture: 0,
                 stored_armor: 0,
@@ -988,7 +979,18 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
                 slots: Vec::new(),
             });
         }
-        theirs[usize::from(*new)] = design;
+        if theirs[*slot].hull_id < 0 {
+            theirs[*slot] = ShipDesign {
+                built: 0,
+                gift: true,
+                ..mine[usize::from(stack.design)].clone()
+            };
+            if let Some(counted) = state.ships_counted.get_mut(to) {
+                counted.resize(counted.len().max(slot + 1), 0);
+                counted[*slot] = 0;
+            }
+        }
+        state.count_built(to, *slot, u32::try_from(stack.count).unwrap_or(0));
     }
 
     let id = crate::turn::next_fleet_id(state, recipient);
@@ -1005,10 +1007,12 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     );
     let mut fleet = state.fleets[index].clone();
     state.fleets[index].stacks.clear();
-    for stack in &mut fleet.stacks {
-        if let Some((_, new)) = moved.iter().find(|(old, _)| *old == stack.design) {
-            stack.design = *new;
-        }
+    fleet.stacks.clear();
+    for (stack, slot) in &moved {
+        let given = fleet.stack_mut(u8::try_from(*slot).unwrap_or(0));
+        given.count += stack.count;
+        given.damaged_pct = stack.damaged_pct;
+        given.damage_pct = stack.damage_pct;
     }
     fleet.owner = recipient;
     fleet.id = id;
@@ -1171,7 +1175,7 @@ mod tests {
             name: None,
             repeat_orders: false,
             marks: Default::default(),
-            direction: None,
+            heading: None,
             id,
             owner,
             position: Point::new(0, 0),

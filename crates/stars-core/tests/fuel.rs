@@ -45,7 +45,7 @@ fn a_freighter(fuel: i32, cargo: i32) -> GameState {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id: 1,
         owner: 0,
         position: Point::new(1000, 1000),

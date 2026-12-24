@@ -42,7 +42,7 @@ fn fleet(id: u16, owner: i16, at: Point, task: u8) -> Fleet {
         name: None,
         repeat_orders: false,
         marks: Default::default(),
-        direction: None,
+        heading: None,
         id,
         owner,
         position: at,
@@ -179,10 +179,22 @@ fn what_counts_as_a_target() {
     state.fleets = vec![fleet(1, 0, Point::new(0, 0), 0)];
     let scout = state.fleets[0].clone();
     // The Scout hull's category is 2, one of the armed ones.
-    assert!(matches_target(&state, &scout, TargetClass::ArmedShips));
-    assert!(!matches_target(&state, &scout, TargetClass::UnarmedShips));
-    // And everything matches the classes the original's fall-through covers.
-    assert!(matches_target(&state, &scout, TargetClass::Any));
+    assert!(matches_target(
+        &state,
+        &scout,
+        TargetClass::ArmedShips,
+        false
+    ));
+    assert!(!matches_target(
+        &state,
+        &scout,
+        TargetClass::UnarmedShips,
+        false
+    ));
+    // And everything matches the ones that are no class of ship, unless the
+    // match has to be exact.
+    assert!(matches_target(&state, &scout, TargetClass::Any, false));
+    assert!(!matches_target(&state, &scout, TargetClass::Any, true));
 }
 
 /// Through a whole generated year: the patrol is set up at the end of it, so
