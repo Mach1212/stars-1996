@@ -1000,7 +1000,7 @@ pub(super) fn turn_with_yearly(
                 // Destroyers: after the enemy once there are enough of them
                 // for the year's attack strength, or already under way.
                 if 2 * count(4) >= attack_str || has_leg {
-                    if let Some(to) = target_attack(
+                    match target_attack(
                         state,
                         player,
                         me,
@@ -1009,7 +1009,13 @@ pub(super) fn turn_with_yearly(
                         rng,
                         &mut attack_return_flags,
                     ) {
-                        report.attacking.push((fleet_id, to));
+                        Some(super::robotoid::AttackMove::Target(to)) => {
+                            report.attacking.push((fleet_id, to))
+                        }
+                        Some(super::robotoid::AttackMove::Refuel) => {
+                            report.cyber_refuels.push(fleet.word())
+                        }
+                        None => {}
                     }
                 }
                 if state.fleets[index].waypoints.len() == 1

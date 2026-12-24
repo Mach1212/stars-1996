@@ -1592,7 +1592,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
+        if let Some(super::robotoid::AttackMove::Target(to)) =
+            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
+        {
             report.attacking.push((fleet_id, to));
         }
     }

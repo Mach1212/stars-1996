@@ -1394,7 +1394,9 @@ fn run(
                 continue;
             }
         }
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
+        if let Some(AttackMove::Target(to)) =
+            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
+        {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1510,7 +1512,7 @@ pub(crate) fn target_attack(
     attack_fleets: &[u16],
     rng: &mut Rng,
     return_flags: &mut u8,
-) -> Option<i16> {
+) -> Option<AttackMove> {
     let fleet = state.fleets[index].clone();
     let ships: i32 = fleet.stacks.iter().map(|s| s.count).sum();
     let from = fleet.position;
@@ -1576,7 +1578,7 @@ pub(crate) fn target_attack(
                 if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
                     leg.flags |= *return_flags;
                 }
-                return None;
+                return Some(AttackMove::Refuel);
             }
             let claimed: BTreeSet<u16> = state
                 .fleets
@@ -1631,6 +1633,12 @@ pub(crate) fn target_attack(
     });
     f.warp = Some(4);
     word.and_then(|w| i16::try_from(w).ok())
+        .map(AttackMove::Target)
+}
+
+pub(crate) enum AttackMove {
+    Target(i16),
+    Refuel,
 }
 
 /// The nearest planet somebody else holds, else the nearest nobody holds,

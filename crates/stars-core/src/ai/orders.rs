@@ -172,6 +172,24 @@ fn cyber_payloads(
             .position(|f| f.word() == word)
             .and_then(|i| fleet_pointer(heaps, i))
     };
+    for &word in &report.cyber_refuels {
+        if let Some((_, selector)) = pointer(word) {
+            if let Some(leg) = state
+                .fleets
+                .iter_mut()
+                .find(|f| f.word() == word)
+                .and_then(|f| f.waypoints.last_mut())
+            {
+                // The fuel-stat call leaves ES and DS in the no-task
+                // union (10:2953, 10:2982). Even at the base, 18:270d
+                // copies these words and logs the changed current order.
+                leg.task_data = [selector, 0x118]
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+            }
+        }
+    }
     for (armada, events) in [
         (false, &report.cyber_returns),
         (true, &report.cyber_armadas),
