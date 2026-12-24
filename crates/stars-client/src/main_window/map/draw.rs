@@ -447,10 +447,13 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
-    /// The paths of the player's fleets, below everything else that is theirs.
+    /// The paths of the player's fleets, below everything else that is theirs. The commanded
+    /// fleet's path lies above everything, and is drawn with its waypoints.
     fn paths(&mut self) {
+        let commanded = find::commanded(self.sight.game, self.sight.view);
         for fleet in self.sight.game.own_fleets() {
-            if fleet.waypoints.len() < 2 || !self.is_shown(fleet) {
+            let above = commanded.is_some_and(|commanded| std::ptr::eq(commanded, fleet));
+            if fleet.waypoints.len() < 2 || above || !self.is_shown(fleet) {
                 continue;
             }
             for leg in fleet.waypoints.windows(2) {

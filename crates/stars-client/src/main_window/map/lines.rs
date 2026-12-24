@@ -185,28 +185,31 @@ fn path(canvas: &mut Canvas, sight: &Sight) {
     }
     let spots: Vec<Point> = places.iter().map(|at| sight.frame.in_pane(*at)).collect();
     let shown = sight.view.fleet_paths;
-    if shown {
-        for leg in spots.windows(2) {
-            line(canvas, leg[0], leg[1], Color::BLUE);
-        }
-    }
     let repeats = repeats(&places);
-    for (to, repeat) in repeats.iter().enumerate().skip(1) {
+    for (stop, repeat) in repeats.iter().enumerate().skip(1) {
+        let (from, to, holes) = (spots[stop - 1], spots[stop], &spots[..=stop]);
         let pen = match repeat {
             Repeat::No => Color::GREEN,
             Repeat::First if shown => Color::YELLOW,
             Repeat::First => Color::WHITE,
-            Repeat::Again => continue,
+            Repeat::Again => {
+                if shown {
+                    line(canvas, from, to, Color::BLUE);
+                }
+                continue;
+            }
         };
-        // Over the blue path the pen's color is known; elsewhere it goes by what is there.
-        let (mix, color) = if shown {
-            (Mix::Over, Mix::Xor.of(pen, Color::BLUE))
+        // The pen goes over the blue path, which then only shows around the waypoints. Without
+        // the path it goes by whatever is there.
+        if shown {
+            broken(canvas, from, to, holes, Color::BLUE, true);
+            let color = Mix::Xor.of(pen, Color::BLUE);
+            broken(canvas, from, to, holes, color, false);
         } else {
-            (Mix::Xor, pen)
-        };
-        canvas.mixing(mix, |canvas| {
-            broken(canvas, spots[to - 1], spots[to], &spots[..=to], color);
-        });
+            canvas.mixing(Mix::Xor, |canvas| {
+                broken(canvas, from, to, holes, pen, false);
+            });
+        }
     }
 }
 
@@ -236,9 +239,16 @@ fn repeats(places: &[Place]) -> Vec<Repeat> {
     repeats
 }
 
-/// A line without what lies in the squares around some spots.
+/// A line without what lies in the squares around some spots, or only what lies in them.
 #[allow(clippy::cast_precision_loss)]
-fn broken(canvas: &mut Canvas, from: Point, to: Point, holes: &[Point], color: Color) {
+fn broken(
+    canvas: &mut Canvas,
+    from: Point,
+    to: Point,
+    holes: &[Point],
+    color: Color,
+    within: bool,
+) {
     let (dx, dy) = ((to.x - from.x) as f32, (to.y - from.y) as f32);
     let length = dx.hypot(dy);
     if length == 0.0 {
@@ -273,10 +283,17 @@ fn broken(canvas: &mut Canvas, from: Point, to: Point, holes: &[Point], color: C
     };
     // A stroke reaches half a pixel beyond its ends, so it starts and stops that much later.
     let half = 0.5 / length;
+    let mut stroke = |start: f32, end: f32| {
+        if end - start > 2.0 * half {
+            canvas.stroke(spot(start + half), spot(end - half), color);
+        }
+    };
     let mut start = 0.0;
     for (enter, leave) in inside.into_iter().chain([(1.0, 1.0)]) {
-        if enter - start > 2.0 * half {
-            canvas.stroke(spot(start + half), spot(enter - half), color);
+        if within {
+            stroke(enter.max(start), leave);
+        } else {
+            stroke(start, enter);
         }
         start = leave.max(start);
     }
