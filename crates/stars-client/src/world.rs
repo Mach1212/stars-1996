@@ -126,6 +126,8 @@ pub struct World {
     pub guide: Guide,
     /// The report that is open, so that F3 goes on to the next one from anywhere.
     pub report: Option<crate::reports::Kind>,
+    /// The sheet the score window showed last, which it opens on again.
+    pub score_sheet: crate::dialogs::score::Sheet,
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
@@ -145,6 +147,7 @@ impl World {
             online: Online::default(),
             guide: Guide::default(),
             report: None,
+            score_sheet: crate::dialogs::score::Sheet::default(),
             tutorial: Tutorial::default(),
             now: 0.0,
             chance: 0,

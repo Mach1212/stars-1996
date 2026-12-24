@@ -130,6 +130,9 @@ pub struct Form {
     /// The button that goes on looking like the one Enter presses after the program moved the
     /// keyboard itself, as Windows leaves it until the keyboard moves again.
     left_default: Option<usize>,
+    /// Whether the keyboard is still where the dialog opened with it. Until it moves, Windows
+    /// leaves the dialog's own button looking like the one Enter presses beside the one that has it.
+    opening: bool,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
 }
@@ -163,9 +166,11 @@ impl Form {
             paper: FACE,
             focus: None,
             left_default: None,
+            opening: false,
             held: None,
         };
         form.focus_next(false);
+        form.opening = true;
         form
     }
 
@@ -315,6 +320,7 @@ impl Form {
     fn focus_on(&mut self, at: usize) {
         if self.focus != Some(at) {
             self.close_combos();
+            self.opening = false;
         }
         self.focus = Some(at);
         self.left_default = None;
@@ -403,14 +409,13 @@ impl Form {
             group_box(canvas, control.area, &control.text);
         }
         let in_use = !canvas.is_idle();
-        let default = self.default_look().filter(|_| in_use);
         for (at, control) in self.controls.iter().enumerate() {
             if control.visible {
                 let state = State {
                     focused: in_use && self.focus == Some(at),
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
-                    default: default == Some(at),
+                    default: in_use && self.looks_default(at),
                 };
                 control.draw(canvas, state, self.paper, item);
             }
@@ -454,6 +459,11 @@ impl Form {
         let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
         let looked = self.left_default.or(self.focus.filter(push));
         looked.or_else(|| self.own_default())
+    }
+
+    fn looks_default(&self, at: usize) -> bool {
+        let own = self.own_default().filter(|_| self.opening);
+        self.default_look() == Some(at) || own == Some(at)
     }
 
     /// The button that Enter presses: the one with the keyboard when it looks like it, and the
@@ -1483,6 +1493,20 @@ mod tests {
         let act = form.handle(&input(Event::Key(Key::Escape), 0, 0));
         assert_eq!(act.map(|a| a.id), Some(CANCEL));
         assert_eq!(form.dropped(), None);
+    }
+
+    #[test]
+    fn the_dialogs_own_button_looks_default_until_the_keyboard_moves() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "First"),
+            (Class::Button, 1, OK, "OK"),
+        ]));
+        let look = |form: &Form| [form.looks_default(0), form.looks_default(1)];
+        assert_eq!(look(&form), [true, true]);
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        assert_eq!(look(&form), [false, true]);
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        assert_eq!(look(&form), [true, false]);
     }
 
     #[test]

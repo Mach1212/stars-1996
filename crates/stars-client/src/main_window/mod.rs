@@ -25,6 +25,7 @@ use crate::battle::BattleWindow;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
+use crate::dialogs::score::ScoreWindow;
 use crate::dump;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
@@ -60,6 +61,9 @@ const SHIP_DESIGN: u16 = 0x7d;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
+
+/// Report > Score.
+const SCORE: u16 = 0x5f;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -235,6 +239,7 @@ impl MainWindow {
             RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            SCORE => ScoreWindow::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
             DUMP_PLANETS => return dump::planets(world),
@@ -404,6 +409,7 @@ impl Window for MainWindow {
             Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
             Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
+            Event::Key(Key::F(10)) => self.choose(SCORE, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {
                     if !matches!(answer, Answer::Nothing) {

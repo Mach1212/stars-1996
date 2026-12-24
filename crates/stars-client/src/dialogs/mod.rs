@@ -10,6 +10,7 @@ pub mod relations;
 pub mod rename;
 pub mod research;
 pub mod save_turn;
+pub mod score;
 pub mod split;
 pub mod templates;
 pub mod transfer;

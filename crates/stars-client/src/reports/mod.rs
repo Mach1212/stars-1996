@@ -6,7 +6,7 @@ mod fleets;
 mod others;
 mod planets;
 
-pub use columns::Kind;
+pub use columns::{count_text, Kind};
 pub use fleets::{destination, eta, location, space, stays, task_name};
 pub use others::ships_of;
 pub use planets::{coverage_text, queue_line, queue_top};
