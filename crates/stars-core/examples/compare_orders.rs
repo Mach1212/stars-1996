@@ -56,8 +56,9 @@ fn main() -> Result<ExitCode, Failure> {
         return Err("too many arguments".into());
     }
     let input = |ext: &str| Path::new(before).join(format!("{base}.{ext}"));
-    let mut run = stars_core::ai::orders::OrderRun::new(seed.parse()?);
     let (host, _) = GameState::from_file(&StarsFile::decode(&fs::read(input("HST"))?)?);
+    let mut run =
+        stars_core::ai::orders::OrderRun::with_host_fleets(seed.parse()?, host.fleets.len());
     let universe = Universe::decode(&fs::read(input("XY"))?)?;
     let starbases = std::env::var_os("STARS_EXE")
         .map(|path| -> Result<_, Failure> {

@@ -178,6 +178,14 @@ impl Menu {
             let on_frame = self.area().contains(input.at);
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
+                // A button on the line that opened the child leaves it open.
+                let button = matches!(
+                    input.event,
+                    Event::Press(_) | Event::Double(_) | Event::Release(_)
+                );
+                if own.is_some() && button {
+                    return Outcome::Open;
+                }
                 let back = Event::Key(Key::Left);
                 if input.event == back && child.child.is_none() {
                     self.child = None;
@@ -235,7 +243,13 @@ impl Menu {
                 .map(|(_, place)| place);
             let place = place.unwrap_or_default();
             let corner = Point::new(self.area().right - 8, place.top - 1);
-            self.child = Some(Box::new(Self::open(items.clone(), corner)));
+            let mut child = Self::open(items.clone(), corner);
+            // Where there is no room at the right, the child opens at the left instead.
+            let width = child.area().width();
+            if corner.x + width > SCREEN.width {
+                child.corner.x = (self.area().left + 1 - width).max(0);
+            }
+            self.child = Some(Box::new(child));
         }
     }
 

@@ -2,7 +2,6 @@
 
 pub mod board;
 mod hold;
-pub mod targets;
 
 use stars_core::fleet::grobj;
 use stars_core::orders::{
@@ -16,6 +15,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Event, Input};
+use crate::tutorial::{self, Dialog};
 use crate::view::Object;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::TEXT;
@@ -23,6 +23,8 @@ use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
 const TOPIC: u32 = 1075;
+/// Space as the other side of a transfer, which has the name of deep space.
+const DEEP_SPACE: Object = Object::Space(stars_core::movement::Point { x: -1, y: -1 });
 const FUEL_NAME: u16 = 0x1a8;
 const HOLD_NAME: u16 = 0x1a9;
 /// The name of ironium; those of boranium, germanium and colonists follow it.
@@ -60,22 +62,16 @@ pub struct TransferDialog {
 }
 
 impl TransferDialog {
-    /// Between one of the player's fleets and a planet, a fleet, a packet or salvage where it is,
-    /// or [`targets::DEEP_SPACE`].
+    /// Between a fleet or a planet of the player's, which is on the left, and what is where it
+    /// is: a planet, a fleet, a packet or salvage, or space, where cargo is thrown away.
     #[must_use]
-    pub fn new(world: &World, fleet: u16, target: Object) -> Option<Self> {
-        Self::between(world, [Object::Fleet(fleet), target])
-    }
-
-    /// Between a planet of the player's, which is on the left, and a fleet or a packet at it.
-    #[must_use]
-    pub fn of_planet(world: &World, planet: i16, target: Object) -> Option<Self> {
-        Self::between(world, [Object::Planet(planet), target])
-    }
-
-    fn between(world: &World, ends: [Object; 2]) -> Option<Self> {
+    pub fn new(world: &World, one: Object, other: Object) -> Option<Self> {
         let game = &world.session.as_ref()?.game;
-        let form = Form::new(&world.art.pack().dialog(board::TEMPLATE).ok()?);
+        let form = board::form(world)?;
+        let ends = [one, other].map(|end| match end {
+            Object::Space(_) => DEEP_SPACE,
+            end => end,
+        });
         let [left, right] = ends;
         let sides = [side(game, left, right)?, side(game, right, left)?];
         let rows = board::side(form.size, false);
@@ -353,11 +349,11 @@ impl Window for TransferDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        board::place(world)
+        world.settings.place(board::PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        board::keep_place(world, corner);
+        world.settings.set_place(board::PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
@@ -370,6 +366,14 @@ impl Window for TransferDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::CargoTransfer, &answer);
+        answer
+    }
+}
+
+impl TransferDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         match self.arrows.handle(input, self.form.size.width / 2) {
             Some(Step::Move {
                 pair,
@@ -385,9 +389,7 @@ impl Window for TransferDialog {
         }
         Answer::Nothing
     }
-}
 
-impl TransferDialog {
     fn act(&mut self, input: &Input, world: &mut World) -> Answer {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;

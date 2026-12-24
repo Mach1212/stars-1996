@@ -166,7 +166,7 @@ fn the_race_emblems_tile_eight_across() {
 
 /// The empty-slot pictures: bitmap 119, twenty-one cells eight to a row,
 /// one per mask `IEmptyBmpFromGrhst` knows, and the Combo cell for any
-/// other — including the four whose table entries are byte-swapped.
+/// other.
 #[test]
 fn the_empty_slot_pictures_follow_the_mask_table() {
     let engine = art::empty_slot(0x0001);
@@ -175,11 +175,10 @@ fn the_empty_slot_pictures_follow_the_mask_table() {
     assert_eq!((bomb.x, bomb.y), (0, 64), "index 8 starts the second row");
     let shield_elect_mech = art::empty_slot(0x1804);
     assert_eq!((shield_elect_mech.x, shield_elect_mech.y), (256, 128));
-    for swapped in [0x0800u16, 0x1000, 0x0a00, 0x1900] {
-        let cell = art::empty_slot(swapped);
-        assert_eq!((cell.x, cell.y), (0, 0), "{swapped:#06x} wears Combo");
-    }
-    assert_eq!(art::EMPTY_SLOT_MASKS[16], 0x000a);
+    let elect = art::empty_slot(0x0800);
+    assert_eq!((elect.x, elect.y), (128, 128));
+    let unknown = art::empty_slot(0x0003);
+    assert_eq!((unknown.x, unknown.y), (0, 0), "wears Combo");
 
     let Some(pack) = pack() else { return };
     let picture = bitmap(&pack, Name::Id(art::EMPTY_SLOT_SHEET));

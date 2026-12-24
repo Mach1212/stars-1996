@@ -754,7 +754,8 @@ impl crate::GameState {
 
     /// How many ships of one design slot the player has in play, or how many
     /// planets fly a starbase design.
-    pub(crate) fn ships_of(&self, player: usize, slot: usize) -> u32 {
+    #[must_use]
+    pub fn ships_of(&self, player: usize, slot: usize) -> u32 {
         let owner = i16::try_from(player).unwrap_or(-1);
         let first_base = usize::from(crate::startup::FIRST_STARBASE_SLOT);
         let ships: i64 = if let Some(base) = slot.checked_sub(first_base) {

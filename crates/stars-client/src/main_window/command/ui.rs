@@ -113,6 +113,8 @@ pub struct State {
     /// Which cargo the orders of a transport are shown for, fuel first.
     pub cargo: usize,
     pub quantity: NumberField,
+    /// The order the field shows the amount of: the waypoint, the cargo, the task and what to do.
+    pub quantity_of: Option<(usize, usize, u8, u8)>,
     /// What a bar shows while it is dragged, before the order is given, and what it showed before.
     pub dragged: Option<(Gauge, i32)>,
     pub dragged_from: i32,

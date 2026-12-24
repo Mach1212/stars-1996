@@ -34,6 +34,8 @@ pub struct Online {
     pub discord: Option<String>,
     /// The link the player came by, until they are where it leads.
     pub link: Option<Link>,
+    /// A game of the player's whose room was closed, for the Multiplayer window to show.
+    pub left_room: Option<String>,
     /// Games that have a new year since the player last looked.
     pub new_years: Vec<(String, u16)>,
     last: u32,

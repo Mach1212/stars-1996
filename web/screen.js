@@ -144,6 +144,7 @@ export class Screen {
     });
     canvas.addEventListener("keyup", modifiers);
     document.addEventListener("paste", (event) => {
+      if (document.activeElement !== canvas) return;
       app.paste(event.clipboardData?.getData("text") ?? "", event.timeStamp);
     });
   }

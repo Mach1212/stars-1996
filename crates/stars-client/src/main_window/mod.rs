@@ -1,5 +1,6 @@
 //! The window the game is played in.
 
+mod circle;
 mod command;
 mod layout;
 mod map;
@@ -10,6 +11,7 @@ mod toolbar;
 
 use stars_formats::resources::window::MenuItem;
 
+use self::circle::Circle;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
@@ -17,14 +19,18 @@ use self::messages::MessagesPane;
 use self::pane::Pane;
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
+use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
+use crate::dialogs::research::ResearchDialog;
+use crate::dump;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
+use crate::print::PrintMapDialog;
+use crate::reports;
 use crate::tutorial;
 use crate::view::Layout;
-use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
@@ -39,6 +45,12 @@ const SHOW_TOOLBAR: u16 = 179;
 const FIRST_ZOOM: u16 = 3901;
 const FIRST_LAYOUT: u16 = 130;
 const PLAYER_COLORS: u16 = 2445;
+
+/// File > Print Map, and the lines of Report > Dump to Text File.
+const PRINT_MAP: u16 = 213;
+const DUMP_UNIVERSE: u16 = 85;
+const DUMP_PLANETS: u16 = 84;
+const DUMP_FLEETS: u16 = 83;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -60,6 +72,7 @@ pub struct MainWindow {
     /// What opened the window above this one.
     asked: Option<Part>,
     play: Play,
+    circle: Circle,
 }
 
 impl MainWindow {
@@ -83,6 +96,7 @@ impl MainWindow {
             held: None,
             asked: None,
             play: Play::default(),
+            circle: Circle::default(),
         }
     }
 
@@ -170,15 +184,32 @@ impl MainWindow {
 
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
+        if Circle::takes(command) {
+            return self.circle.choose(command, world, &mut self.play);
+        }
         let window: Option<Box<dyn Window>> = match command {
+            126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
+            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
+            DUMP_UNIVERSE => return dump::universe(world),
+            DUMP_PLANETS => return dump::planets(world),
+            DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
             TUTORIAL => return tutorial::open(world),
-            _ => {
-                self.show(command, world);
-                None
-            }
+            command => match reports::Kind::of_command(command) {
+                // The report that is open closes; the window hears that at its next tick.
+                Some(kind) if world.report == Some(kind) => {
+                    world.report = None;
+                    None
+                }
+                Some(kind) => reports::ReportWindow::new(world, kind).map(|w| Box::new(w) as _),
+                None => {
+                    self.show(command, world);
+                    None
+                }
+            },
         };
         window.map_or(Answer::Nothing, Answer::Open)
     }
@@ -214,7 +245,7 @@ impl MainWindow {
             PLAYER_COLORS => view.player_colors,
             FIRST_ZOOM..=3909 => id == zoom,
             FIRST_LAYOUT..=132 => id == layout,
-            _ => false,
+            _ => reports::Kind::of_command(id).is_some_and(|kind| world.report == Some(kind)),
         };
         fn mark(items: &mut [Item], on: &dyn Fn(u16) -> bool) {
             for item in items {
@@ -227,6 +258,20 @@ impl MainWindow {
         }
         for (_, items) in &mut self.menu.menus {
             mark(items, &on);
+        }
+    }
+
+    /// The Turn menu's Generate is for the player who hosts the game alone.
+    fn enable_generate(&mut self, world: &World) {
+        let single = crate::files::is_single_player(world);
+        for (_, items) in &mut self.menu.menus {
+            for item in items {
+                if let Item::Command { id, enabled, .. } = item {
+                    if *id == circle::GENERATE {
+                        *enabled = single;
+                    }
+                }
+            }
         }
     }
 }
@@ -249,7 +294,7 @@ fn item(item: &MenuItem) -> Item {
 
 impl Window for MainWindow {
     fn frame(&self) -> Frame {
-        Frame::Bare
+        Frame::Main
     }
 
     fn title(&self, world: &World) -> String {
@@ -259,7 +304,7 @@ impl Window for MainWindow {
         let game = &session.game;
         let race = game.race_name(game.me, true);
         let (title, file) = (&game.info.name, &session.name);
-        format!("Stars! \u{2013} {title} \u{2013} {race} \u{2013} {file}")
+        format!("Stars! -- {title} -- {race} -- {file}")
     }
 
     fn size(&self) -> Size {
@@ -271,8 +316,8 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        canvas.fill(Rect::at(0, 0, SCREEN.width, SCREEN.height), FACE);
-        main_title(canvas, &self.title(world), true);
+        self.enable_generate(world);
+        canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
         if let Some(session) = &world.session {
             let places = self.panes.places(&session.view);
@@ -301,8 +346,19 @@ impl Window for MainWindow {
             Some(_) => return Answer::Nothing,
             None => {}
         }
+        if let Some(command) = Circle::shortcut(input) {
+            return self.choose(command, world);
+        }
         match input.event {
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
+            Event::Key(Key::F(3)) => {
+                let kind = world
+                    .report
+                    .map_or(reports::Kind::Planets, reports::Kind::next);
+                self.choose(kind.command(), world)
+            }
+            Event::Key(Key::F(5)) => self.choose(135, world),
+            Event::Key(Key::F(4)) => self.choose(0x7d, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {
@@ -318,6 +374,9 @@ impl Window for MainWindow {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
+            return answer;
+        }
         let Some(part) = self.asked.take() else {
             self.play.reply(&reply, world);
             return Answer::Nothing;

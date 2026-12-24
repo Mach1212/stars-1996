@@ -234,7 +234,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         bases.refresh(state, player, rng, &mut report);
     }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
     let history_count =
         i32::try_from(state.players[player].starbase_history.len()).unwrap_or(i32::MAX);
 

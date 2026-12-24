@@ -7,33 +7,28 @@
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
 //! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
+//! name), `vcr:N` to open the Battle VCR on battle `N`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
 //! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
-//! `open:transfer,<fleet>,<target>` opens the cargo transfer of a fleet, by its owner and number in
-//! one word, with a planet by its number, `f<fleet>`, `t<packet or salvage>` or `space`, and
-//! `open:cargo,<planet>,<target>` that of a planet, `open:split,<fleet>` the split of a fleet,
-//! `open:split,<fleet>,<fleet>` the ship transfer between two and `open:merge,<fleet>` the merge.
-//! `splitall:<fleet>` splits a fleet into its ships, `command:<fleet>` takes command of one and
-//! `command:?` says who is in command.
+//! A player of `0` starts at the title screen instead, with the folder's files in the game's folder,
+//! and `save:folder` writes the game's folder out as it stands.
 
 use std::path::Path;
 
 use stars_client::art::Art;
-use stars_client::dialogs::merge::MergeDialog;
-use stars_client::dialogs::split::{split_all, SplitDialog};
-use stars_client::dialogs::transfer::{targets, TransferDialog};
+use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
-use stars_client::view::{Command, Object};
+use stars_client::title::TitleScreen;
 use stars_client::win::{Desk, Window};
-use stars_client::world::World;
+use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
 
 type Failure = Box<dyn std::error::Error>;
@@ -49,28 +44,40 @@ fn main() -> Result<(), Failure> {
     let exe = std::fs::read(original.join("STARS.exe"))?;
     let pack = Pack::from_original(&exe, std::fs::read(original.join("STARS!.HLP"))?)?;
     let mut world = World::new(Art::new(pack));
-    let read =
-        |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
-    let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
-    let history = read(&format!("H{player}")).ok();
-    let orders = read(&format!("X{player}")).ok();
-    let game = Game::open(&TurnFiles {
-        universe: &universe,
-        turn: &turn,
-        history: history.as_deref(),
-        orders: orders.as_deref(),
-    })?;
-    world.start(format!("{base}.M{player}").to_lowercase(), game);
+    let window: Box<dyn Window> = if player == "0" {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if let (Some(name), Ok(bytes)) = (path.file_name(), std::fs::read(&path)) {
+                world.files.write(&name.to_string_lossy(), bytes);
+            }
+        }
+        Box::new(TitleScreen::new())
+    } else {
+        let read =
+            |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
+        let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
+        let history = read(&format!("H{player}")).ok();
+        let orders = read(&format!("X{player}")).ok();
+        let game = Game::open(&TurnFiles {
+            universe: &universe,
+            turn: &turn,
+            history: history.as_deref(),
+            orders: orders.as_deref(),
+        })?;
+        world.start(format!("{base}.M{player}").to_lowercase(), game);
+        Box::new(MainWindow::new(&world))
+    };
     let mut player = Player {
         desk: Desk::default(),
         world,
         at: Point::default(),
         canvas: Canvas::new(1024),
     };
-    let window = Box::new(MainWindow::new(&player.world));
     player.desk.open(window, &player.world);
+    let folder = Path::new(out).parent().unwrap_or(Path::new("."));
     for step in steps {
         player.step(step)?;
+        player.keep_downloads(folder)?;
     }
     player.shot(out)
 }
@@ -89,6 +96,14 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "save" => {
+                std::fs::create_dir_all(how)?;
+                for name in self.world.files.list() {
+                    if let Some(bytes) = self.world.files.read(&name) {
+                        std::fs::write(Path::new(how).join(name), bytes)?;
+                    }
+                }
+            }
             "lobby" => {
                 let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
                 self.world.online.lobby = Some(lobby);
@@ -105,7 +120,7 @@ impl Player {
                 self.world.settings.set(name, value);
             }
             "settings" => {
-                let lines = self.world.settings.0.iter();
+                let lines = self.world.settings.values.iter();
                 let lines: Vec<String> = lines
                     .map(|(name, value)| format!("{name}={value}"))
                     .collect();
@@ -119,17 +134,10 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
-            "open" => {
-                let window = self.dialog(how)?;
-                self.desk.open(window, &self.world);
-            }
-            "splitall" => split_all(&mut self.world, number(how)?),
-            "command" => {
-                let session = self.world.session.as_mut().ok_or("no game is open")?;
-                match how {
-                    "?" => println!("{:?}", session.view.command),
-                    fleet => session.view.take_command(Command::Fleet(number(fleet)?)),
-                }
+            "vcr" => {
+                let window =
+                    BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;
+                self.desk.open(Box::new(window), &self.world);
             }
             "key" => {
                 let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
@@ -174,31 +182,6 @@ impl Player {
         Ok(())
     }
 
-    /// A dialog by its name and what it is about.
-    fn dialog(&self, how: &str) -> Result<Box<dyn Window>, Failure> {
-        let mut parts = how.split(',');
-        let mut part = || parts.next().ok_or("a dialog is name,what,...");
-        let window = match part()? {
-            "transfer" => TransferDialog::new(&self.world, number(part()?)?, target(part()?)?),
-            "cargo" => {
-                let planet = i16::try_from(number(part()?)?)?;
-                TransferDialog::of_planet(&self.world, planet, target(part()?)?)
-            }
-            "split" => {
-                let (fleet, other) = (number(part()?)?, parts.next().map(number).transpose()?);
-                return Ok(Box::new(
-                    SplitDialog::new(&self.world, fleet, other).ok_or("that cannot be opened")?,
-                ));
-            }
-            "merge" => {
-                let dialog = MergeDialog::new(&self.world, number(part()?)?);
-                return Ok(Box::new(dialog.ok_or("that cannot be opened")?));
-            }
-            name => return Err(format!("there is no dialog {name}").into()),
-        };
-        Ok(Box::new(window.ok_or("that cannot be opened")?))
-    }
-
     fn write(&mut self, letter: char) {
         self.tell(
             Event::Key(Key::Char(letter.to_ascii_lowercase())),
@@ -218,6 +201,16 @@ impl Player {
         self.desk.handle(&input, &mut self.world);
     }
 
+    /// Writes the files the game offered beside the picture, under their own names.
+    fn keep_downloads(&mut self, folder: &Path) -> Result<(), Failure> {
+        for wish in std::mem::take(&mut self.world.wishes) {
+            if let Wish::Download { name, bytes, .. } = wish {
+                std::fs::write(folder.join(name), bytes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn shot(&mut self, path: &str) -> Result<(), Failure> {
         self.desk.draw(&mut self.canvas, &self.world);
         let size = self.canvas.size();
@@ -230,23 +223,6 @@ impl Player {
             .write_image_data(self.canvas.pixels())?;
         Ok(())
     }
-}
-
-/// A number, which may be written as `0x` and sixteens.
-fn number(text: &str) -> Result<u16, Failure> {
-    Ok(match text.strip_prefix("0x") {
-        Some(digits) => u16::from_str_radix(digits, 16)?,
-        None => text.parse()?,
-    })
-}
-
-fn target(text: &str) -> Result<Object, Failure> {
-    Ok(match (text, text.split_at_checked(1)) {
-        ("space", _) => targets::DEEP_SPACE,
-        (_, Some(("f", word))) => Object::Fleet(number(word)?),
-        (_, Some(("t", word))) => Object::Thing(number(word)?),
-        _ => Object::Planet(i16::try_from(number(text)?)?),
-    })
 }
 
 fn key(name: &str) -> Result<Key, Failure> {

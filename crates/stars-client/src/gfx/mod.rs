@@ -351,36 +351,62 @@ impl Canvas {
     }
 
     /// The edge of a rectangle, a pixel wide and inside it.
-    pub fn frame(&mut self, area: Rect, color: Color) {
+    pub fn frame(&mut self, area: Rect, paint: impl Into<Paint>) {
+        let paint = paint.into();
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left, top, right, top + 1), color);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), color);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), color);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), color);
+        self.fill(Rect::new(left, top, right, top + 1), paint);
+        self.fill(Rect::new(left, bottom - 1, right, bottom), paint);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), paint);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), paint);
     }
 
     /// The dotted rectangle that shows what has the keyboard.
     pub fn focus_frame(&mut self, area: Rect) {
+        self.frame(area, Self::DOTS);
+    }
+
+    /// Every other pixel, black.
+    pub const DOTS: Pattern = Pattern {
+        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+        on: Color::BLACK,
+        off: None,
+    };
+
+    /// The dotted rectangle around what has the keyboard as Windows draws it: every other pixel of
+    /// its edge, counted from the `corner` of its control, and none at its own corners.
+    pub fn dotted_frame(&mut self, area: Rect, corner: Point, color: Color) {
+        let even = (self.origin.x + corner.x + self.origin.y + corner.y) % 2 == 0;
+        let (first, second) = if even { (0x55, 0xAA) } else { (0xAA, 0x55) };
         let dots = Pattern {
-            rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-            on: Color::BLACK,
+            rows: [first, second, first, second, first, second, first, second],
+            on: color,
             off: None,
         };
+        self.on_edge(area, |canvas| canvas.fill(area, dots));
+    }
+
+    /// Draws four times, each time only on one side of the edge of `area`, which is a pixel wide
+    /// and has no corners.
+    pub fn on_edge(&mut self, area: Rect, draw: impl Fn(&mut Self)) {
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left, top, right, top + 1), dots);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), dots);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+        for side in [
+            Rect::new(left + 1, top, right - 1, top + 1),
+            Rect::new(left + 1, bottom - 1, right - 1, bottom),
+            Rect::new(left, top + 1, left + 1, bottom - 1),
+            Rect::new(right - 1, top + 1, right, bottom - 1),
+        ] {
+            self.clipped(side, &draw);
+        }
     }
 
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
@@ -488,6 +514,40 @@ impl Canvas {
             });
             self.fill_path(&turned, color);
         }
+    }
+
+    /// Writes a font's letters `scale` times as large, from the top left corner of the line, and
+    /// says how wide it came.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn text_scaled(
+        &mut self,
+        at: Point,
+        text: &str,
+        font: Font,
+        scale: f32,
+        color: Color,
+    ) -> i32 {
+        let mut along = 0;
+        for letter in text.chars() {
+            let outline = self.fonts.outline(font, letter);
+            let start = (at.x + along) as f32;
+            let grown = outline.map(|(x, y)| (start + x * scale, at.y as f32 + y * scale));
+            self.fill_path(&grown, color);
+            along += Self::scaled_letter(letter, font, scale);
+        }
+        along
+    }
+
+    /// How wide a text comes out of [`Self::text_scaled`]: each letter's width grown and rounded.
+    pub fn scaled_width(&self, text: &str, font: Font, scale: f32) -> i32 {
+        text.chars()
+            .map(|letter| Self::scaled_letter(letter, font, scale))
+            .sum()
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn scaled_letter(letter: char, font: Font, scale: f32) -> i32 {
+        (font.letter_width(letter) as f32 * scale).round() as i32
     }
 
     /// Draws the `from` part of an image into `to`, smoothed.

@@ -138,6 +138,8 @@ pub struct Page {
     pub widest: i32,
     pub pieces: Vec<Piece>,
     pub hot: Vec<Hot>,
+    /// Where tabs went: the top of their line and the stop they reached, for the check tool.
+    pub tabs: Vec<(i32, i32)>,
 }
 
 /// What the layout asks of the file: its fonts, and its pictures with their hotspots.
@@ -279,6 +281,7 @@ impl<'a> Layout<'a> {
                     let next = stops.iter().copied().find(|stop| *stop > line.x);
                     let default = left + (line.x - left) / TAB * TAB + TAB;
                     line.x = next.unwrap_or(default).min(line.right);
+                    self.page.tabs.push((self.y, line.x));
                     self.pending_space = 0;
                 }
                 Run::Break => {
@@ -504,6 +507,7 @@ impl<'a> Layout<'a> {
         jump: Option<&Jump>,
     ) {
         if let Some(Item {
+            x: last_x,
             width: last_width,
             ink:
                 Ink::Text {
@@ -515,7 +519,9 @@ impl<'a> Layout<'a> {
             ..
         }) = line.items.last_mut()
         {
-            if last_look == look && *last_underline == underline && last_jump.as_ref() == jump {
+            let alike =
+                last_look == look && *last_underline == underline && last_jump.as_ref() == jump;
+            if alike && *last_x + *last_width == line.x {
                 text.push_str(word);
                 *last_width += width;
                 line.x += width;
@@ -619,6 +625,59 @@ mod tests {
         assert_eq!(words, ["one ", "two  ", "three "]);
         let words: Vec<&str> = split_words("  led").collect();
         assert_eq!(words, ["  led"]);
+    }
+
+    struct Plain;
+
+    impl Source for Plain {
+        fn look(&self, _font: u16) -> Look {
+            Look {
+                font: Font::Arial10,
+                color: Color::BLACK,
+                underline: false,
+            }
+        }
+
+        fn face(&self, _font: u16) -> &str {
+            "Arial"
+        }
+
+        fn picture(&self, _number: u16) -> Option<&help::Picture> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_tab_keeps_its_gap_between_runs_written_alike() {
+        let text = |text: &str| Run::Text {
+            font: 0,
+            text: text.to_string(),
+            jump: None,
+            marked: true,
+        };
+        let paragraph = Paragraph {
+            style: Style {
+                left: 36,
+                first: -35,
+                tabs: vec![36],
+                ..Style::default()
+            },
+            runs: vec![text("1."), Run::Tab, text("If necessary")],
+        };
+        let page = Layout::new(&Plain).lay(&[Block::Text(vec![paragraph])], 400);
+        let lefts: Vec<(i32, i32)> = page
+            .pieces
+            .iter()
+            .map(|p| (p.area.left, p.area.width()))
+            .collect();
+        assert_eq!(
+            lefts,
+            [
+                (1, Font::Arial10.width("1.")),
+                (24, Font::Arial10.width("If necessary"))
+            ]
+        );
+        assert_eq!(page.tabs, [(0, 24)]);
     }
 
     #[test]

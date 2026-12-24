@@ -30,11 +30,12 @@ pub enum Availability {
     Available,
     /// One level short, in the field being researched — so it arrives next.
     Nearly,
-    /// Exactly one field is short. The figure is the game's own: the number of
-    /// levels missing **plus one**, which is what `TechStatus` returns and what
-    /// the research screen counts down.
+    /// Only the field being researched is short, by more than a level. The
+    /// figure is the game's own: the number of levels missing **plus one**,
+    /// which is what `TechStatus` returns and what the research screen counts
+    /// down.
     Levels(i16),
-    /// More than one field is short.
+    /// A field that is not being researched is short, or more than one is.
     Far,
 }
 
@@ -550,12 +551,17 @@ pub fn tech_status(
     let mut short_field = None;
     let mut nearly = false;
 
+    // Only the field being researched is counted down: a part that waits for
+    // another field is simply far, however little it lacks there.
     for field in 0..TECH_FIELDS {
         let have = i16::from(levels[field]);
         let want = i16::from(need[field]);
         if have < want {
             missing += 1;
-            if field == researching && have + 1 == want {
+            if field != researching {
+                continue;
+            }
+            if have + 1 == want {
                 nearly = true;
             } else {
                 short_field = Some(field);

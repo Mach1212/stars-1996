@@ -1,6 +1,6 @@
 //! What each person sees of it all.
 
-use stars_protocol::{self as protocol, Guest, Invitation, Lobby, Me};
+use stars_protocol::{self as protocol, Access, Guest, Invitation, Lobby, Me};
 
 use super::{Game, Hall, Sitter, Stage};
 
@@ -13,17 +13,18 @@ impl Hall {
         let (mut games, mut invitations) = (Vec::new(), Vec::new());
         let (mut public, mut of_friends) = (Vec::new(), Vec::new());
         for game in self.games.values() {
-            let friend_plays = || game.people().any(|other| self.are_friends(who, other));
             if game.maker == who || game.seat_of(who).is_some() {
                 games.push(game);
             } else if game.stage == Stage::Forming && self.is_invited(who, game) {
                 invitations.push(game);
-            } else if !self.may_see(who, game) {
-                continue;
-            } else if friend_plays() {
-                of_friends.push(game);
-            } else if !matches!(game.stage, Stage::Over { .. }) {
-                public.push(game);
+            } else if self.may_see(who, game) {
+                let over = matches!(game.stage, Stage::Over { .. });
+                if game.setup.access == Access::Public && !over {
+                    public.push(game);
+                }
+                if self.is_of_friends(who, game) {
+                    of_friends.push(game);
+                }
             }
         }
         let waits = |game: &&Game| !game.waits_for().any(|id| id == who);

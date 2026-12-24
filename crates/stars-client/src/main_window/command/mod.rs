@@ -25,20 +25,21 @@ use stars_formats::{XferAction, CARGO_ORDER};
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
+use crate::art::pointer;
+use crate::dialogs::merge::MergeDialog;
+use crate::dialogs::production::ProductionDialog;
+use crate::dialogs::split::SplitDialog;
+use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
 use crate::view::{Command, Layout, Object};
-use crate::win::{Answer, Reply};
+use crate::win::{Answer, Reply, Window};
 use crate::world::World;
 
 /// The names the arrangement of the tiles is remembered under.
 const PLANET_TILES: &str = "PlanetTiles";
 const SHIP_TILES: &str = "ShipTiles";
-/// The pointers of the original over what explains itself and over what can be set, by their
-/// numbers among its cursors.
-const HELP_ARROW: &str = "264";
-const HAND: &str = "265";
 
 /// What the mouse holds from a press until it is let go.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,6 +66,8 @@ enum Held {
     },
     Scroll(List, Rect),
     Items(List, Rect),
+    /// The field of an amount, whose digits the pointer selects as it moves.
+    Amount(Rect),
 }
 
 /// What the window above the pane was opened for.
@@ -77,41 +80,54 @@ enum Asked {
     ClearQueue,
     Rename,
     Customize,
+    /// Ships to split off, to move to another fleet or to merge: the list of the others starts
+    /// over when that was done.
+    Ships,
 }
 
 pub struct CommandPane {
     planet: Tiles,
     fleet: Tiles,
     state: State,
-    /// What the state belongs to: what is commanded, and which waypoint is chosen.
-    shown: Option<(Command, usize)>,
+    /// What the state belongs to: what is commanded, and which waypoint is chosen. The waypoint
+    /// is forgotten when its orders change, so that the tile shows them from their start.
+    shown: Option<Command>,
+    waypoint: Option<usize>,
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
+    /// Where the pane's corner is on the screen, as the last press told, and how large it is.
+    corner: Point,
+    size: Size,
 }
 
 /// The dialogs of other parts of the client that the tiles lead to.
-pub fn open_production(_world: &mut World, _planet: i16) -> Answer {
-    Answer::Nothing
+pub fn open_production(world: &mut World, planet: i16) -> Answer {
+    let dialog = ProductionDialog::new(world, planet);
+    dialog.map_or(Answer::Nothing, |dialog| Answer::Open(Box::new(dialog)))
+}
+
+fn open<W: Window + 'static>(window: Option<W>) -> Answer {
+    window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
 }
 
 /// Cargo between two of a planet, a fleet, a packet and space.
-pub fn open_cargo(_world: &mut World, _one: Object, _other: Object) -> Answer {
-    Answer::Nothing
+pub fn open_cargo(world: &mut World, one: Object, other: Object) -> Answer {
+    open(TransferDialog::new(world, one, other))
 }
 
-pub fn open_split(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+pub fn open_split(world: &mut World, fleet: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, None))
 }
 
 /// The fleets where a fleet is, to merge some into one.
-pub fn open_merge(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+pub fn open_merge(world: &mut World, fleet: u16) -> Answer {
+    open(MergeDialog::new(world, fleet))
 }
 
 /// Ships between two fleets.
-pub fn open_ship_transfer(_world: &mut World, _fleet: u16, _other: u16) -> Answer {
-    Answer::Nothing
+pub fn open_ship_transfer(world: &mut World, fleet: u16, other: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, Some(other)))
 }
 
 pub fn open_battle_plans(_world: &mut World) -> Answer {
@@ -187,9 +203,12 @@ impl CommandPane {
             fleet: Tiles::new(true, &kept(SHIP_TILES)),
             state: State::default(),
             shown: None,
+            waypoint: None,
             held: None,
             focus: None,
             asked: None,
+            corner: Point::default(),
+            size: Size::default(),
         }
     }
 
@@ -230,7 +249,9 @@ impl CommandPane {
         };
         let (game, view) = (&session.game, &session.view);
         let small = view.layout == Layout::Small;
-        if self.shown.map(|shown| shown.0) != Some(view.command) {
+        if self.shown != Some(view.command) {
+            self.shown = Some(view.command);
+            self.waypoint = None;
             self.state = State::default();
             self.focus = None;
         }
@@ -239,13 +260,14 @@ impl CommandPane {
             Command::Planet(_) => None,
         };
         let waypoint = fleet.and_then(|fleet| fleet.waypoints.get(view.waypoint));
-        if self.shown != Some((view.command, view.waypoint)) {
-            self.shown = Some((view.command, view.waypoint));
+        if self.waypoint != Some(view.waypoint) {
+            self.waypoint = Some(view.waypoint);
             let orders = waypoint.map(task::transport);
             let busy = |kind: &usize| {
                 orders.is_some_and(|orders| orders.items[*kind].action != XferAction::None)
             };
             self.state.cargo = CARGO_ORDER.iter().position(busy).unwrap_or(0);
+            self.state.quantity_of = None;
             let (chosen, scroll) = (view.waypoint, &mut self.state.waypoints);
             let keep = if small { 1 } else { 2 };
             let chosen = i32::try_from(chosen).unwrap_or(0);
@@ -277,10 +299,15 @@ impl CommandPane {
             (scroll.total, scroll.shown) = (count(designs), composition::rows(small));
             scroll.go(scroll.at);
         }
-        if let (Some(waypoint), false) = (waypoint, self.focus == Some(Focus::Quantity)) {
+        if let Some(waypoint) = waypoint {
+            // The field of an amount is written anew when it comes to stand for another order.
             let kind = CARGO_ORDER[self.state.cargo.min(CARGO_ORDER.len() - 1)];
-            let quantity = task::transport(waypoint).items[kind].quantity;
-            self.state.quantity.set(i32::from(quantity));
+            let order = task::transport(waypoint).items[kind];
+            let of = (view.waypoint, kind, waypoint.task, order.action.to_raw());
+            if self.state.quantity_of != Some(of) {
+                self.state.quantity_of = Some(of);
+                self.state.quantity.set(i32::from(order.quantity));
+            }
         }
         let others = orbit::others(game, view).len();
         self.state.other = self.state.other.min(others.saturating_sub(1));
@@ -316,6 +343,7 @@ impl CommandPane {
 
     fn press(&mut self, input: &Input, world: &mut World) -> Answer {
         self.focus = None;
+        self.corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         let small = is_small(world);
         let Some(tiles) = self.tiles(world) else {
             return Answer::Nothing;
@@ -325,7 +353,9 @@ impl CommandPane {
         };
         let place = tiles.places(small)[index];
         if input.at.y < place.top + tile::BODY {
-            self.held = Some(if input.at.x >= place.right - 16 {
+            // The button begins a pixel below the top of the title.
+            let on_button = input.at.x >= place.right - 16 && input.at.y > place.top;
+            self.held = Some(if on_button {
                 Held::Close {
                     tile: index,
                     inside: true,
@@ -351,7 +381,7 @@ impl CommandPane {
                     inside: true,
                 });
             }
-            Zone::Drop(drop) => return self.open_drop(drop, area, input, world),
+            Zone::Drop(drop) => return self.open_drop(drop, area, None, world),
             Zone::List(list) => return self.press_list(list, area, input, world),
             Zone::Gauge(gauge) => {
                 self.held = Some(Held::Gauge { gauge, area });
@@ -360,7 +390,15 @@ impl CommandPane {
             }
             Zone::Hold { other } => return self.open_hold(other, world),
             Zone::Info(info) => return self.note(info, input, world),
-            Zone::Quantity => self.focus = Some(Focus::Quantity),
+            Zone::Quantity => {
+                self.focus = Some(Focus::Quantity);
+                self.held = Some(Held::Amount(area));
+                if input.event == Event::Double(Button::Left) {
+                    self.state.quantity.select_all();
+                } else {
+                    self.state.quantity.press(input.at.x - area.left);
+                }
+            }
         }
         Answer::Nothing
     }
@@ -400,17 +438,25 @@ impl CommandPane {
         })
     }
 
-    fn open_drop(&mut self, drop: Drop, area: Rect, input: &Input, world: &World) -> Answer {
+    /// Opens the list of a field. `again` is the first item to show when it opens anew after a
+    /// key chose in it.
+    fn open_drop(&mut self, drop: Drop, area: Rect, again: Option<i32>, world: &World) -> Answer {
         let Some(ctx) = self.ctx(world) else {
             return Answer::Nothing;
         };
         let Some((items, chosen, style, full)) = self.drop_items(&ctx, drop) else {
             return Answer::Nothing;
         };
-        let corner = (input.screen.x - input.at.x, input.screen.y - input.at.y);
-        self.focus = Some(Focus::Drop(drop));
         self.asked = Some(Asked::Drop(drop));
-        DropList::answer(area.shift(corner.0, corner.1), full, items, style, chosen)
+        let field = area.shift(self.corner.x, self.corner.y);
+        DropList::answer(field, full, items, (style, chosen), again)
+    }
+
+    /// Where the field of a list is in the pane, if it shows.
+    fn drop_area(&self, drop: Drop, world: &World) -> Option<Rect> {
+        let mut zones = self.zones(world).into_iter();
+        let field = zones.find(|(_, zone)| *zone == Zone::Drop(drop));
+        field.map(|(area, _)| area)
     }
 
     fn note(&mut self, info: Info, input: &Input, world: &World) -> Answer {
@@ -464,6 +510,7 @@ impl CommandPane {
                 let (list, area) = (*list, *area);
                 self.pick_item(list, area, input, world);
             }
+            Some(Held::Amount(area)) => self.state.quantity.drag(input.at.x - area.left),
             None => {}
         }
     }
@@ -519,7 +566,8 @@ impl Pane for CommandPane {
         }
     }
 
-    fn handle(&mut self, input: &Input, _size: Size, world: &mut World) -> Answer {
+    fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
+        self.size = size;
         self.sync(world);
         match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input, world),
@@ -551,8 +599,8 @@ impl Pane for CommandPane {
         let mut zones = self.zones(world).into_iter();
         let (_, zone) = zones.find(|(area, _)| area.contains(at))?;
         match zone {
-            Zone::Info(_) => Some(HELP_ARROW),
-            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(HAND),
+            Zone::Info(_) => Some(pointer::HELP),
+            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(pointer::HAND),
             _ => None,
         }
     }
