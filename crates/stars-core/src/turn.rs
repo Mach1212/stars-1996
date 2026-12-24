@@ -912,7 +912,12 @@ fn check_races(state: &mut GameState) {
 /// come out of the same generator in between.
 fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u16, u16)> {
     const GENERATIONS: i16 = 8;
-    const SALTS: i16 = 2000;
+    // WriteBOF (14:5470) adds GetTickCount to each draw. The turn
+    // clock starts on 1 Jan 1980 and reads noon on 1 Jan 1996.
+    const TICKS: u64 = (5844 * 24 + 12) * 3_600_000;
+    let salt =
+        |rng: &mut Rng| ((TICKS as u16).wrapping_add(rng.random(2000).unsigned_abs())) & 0x7ff;
+    state.player_salts.clear();
     state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
     state.caught_in_minefields.clear();
     state.patrol_marks.clear();
@@ -955,9 +960,9 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
         }
         let ordered = crate::patrol::look_over_fleets(state, player, &view);
         patrols.extend(ordered);
-        rng.random(SALTS);
+        state.player_salts.push(salt(rng));
     }
-    rng.random(SALTS);
+    state.host_salt = Some(salt(rng));
     patrols
 }
 
