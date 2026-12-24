@@ -5,7 +5,7 @@ use stars_protocol::{Answer as Told, Ask, Bytes, Turn};
 
 use super::waiting::Waiting;
 use crate::game::{Game, TurnFiles};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Answer, Reply};
 use crate::world::{Origin, World};
 
@@ -88,15 +88,15 @@ impl Play {
                 (session.game.changed, session.game.submitted) = (true, false);
             }
             let text = format!("Your orders were not saved. {why}");
-            return MessageBox::answer(text, Buttons::Ok);
+            return MessageBox::stop(text);
         }
         match self.fetching.check(world) {
             Some(Ok(Told::Turn(turn))) => {
                 if let Err(why) = open(world, &turn) {
-                    return MessageBox::answer(why, Buttons::Ok);
+                    return MessageBox::stop(why);
                 }
             }
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             _ => {}
         }
         self.look_for_next(world)
@@ -129,7 +129,7 @@ impl Play {
             "The year {} has begun, and what you have not saved is lost. Open the new turn?",
             2400 + u32::from(next)
         );
-        MessageBox::answer(text, Buttons::YesNo)
+        MessageBox::question(text)
     }
 
     pub fn reply(&mut self, reply: &Reply, world: &mut World) {

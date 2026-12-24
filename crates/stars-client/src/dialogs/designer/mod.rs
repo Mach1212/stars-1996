@@ -366,11 +366,7 @@ impl Designer {
             .tutorial
             .designer_allows(turn, action, &self.state(game))
             .err()?;
-        Some(
-            MessageBox::new(world.text(text), Buttons::Ok)
-                .with_icon(Icon::Hand)
-                .open(),
-        )
+        Some(MessageBox::stop(world.text(text)))
     }
 
     /// Copies the chosen design or hull into a free slot and goes on to edit it.
@@ -397,9 +393,7 @@ impl Designer {
             };
             let item = usize::try_from(item).unwrap_or(usize::MAX);
             if !availability(&who, category, item).is_available() {
-                return MessageBox::new(world.text(CANT_COPY), Buttons::Ok)
-                    .with_icon(Icon::Hand)
-                    .open();
+                return MessageBox::stop(world.text(CANT_COPY));
             }
             design.gift = false;
             for fitted in &mut design.slots {
@@ -483,9 +477,7 @@ impl Designer {
         };
         let engine = editing.design.slots.first().is_some_and(|s| s.count > 0);
         if !self.starbase && !engine {
-            return MessageBox::new(world.text(NO_ENGINES), Buttons::Ok)
-                .with_icon(Icon::Hand)
-                .open();
+            return MessageBox::stop(world.text(NO_ENGINES));
         }
         let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
         let name = self.form.text(NAME);
@@ -493,9 +485,7 @@ impl Designer {
             .tutorial
             .design_accepted(turn, &editing.design, &name, &world.art);
         if let Err(text) = asked {
-            return MessageBox::new(world.text(text), Buttons::Ok)
-                .with_icon(Icon::Hand)
-                .open();
+            return MessageBox::stop(world.text(text));
         }
         editing.design.name = name;
         let slot = editing.slot;
@@ -571,9 +561,8 @@ impl Designer {
             fill(world.text(kind + 2), &[&exist, name, &plural(exist)])
         };
         self.asking = Some(slot);
-        MessageBox::new(question, Buttons::YesNo)
+        MessageBox::new(Icon::Question, question, Buttons::YesNo)
             .titled(world.text(DELETE_DESIGN))
-            .with_icon(Icon::Question)
             .open()
     }
 

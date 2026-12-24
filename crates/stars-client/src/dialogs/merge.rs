@@ -11,7 +11,7 @@ use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::FACE;
-use crate::win::message::{Buttons, Icon, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -181,10 +181,6 @@ impl MergeDialog {
             .map(|(i, _)| i)
             .collect();
         let text = world.tutorial.merge_allows(turn, &marked).err()?;
-        Some(
-            MessageBox::new(world.text(text), Buttons::Ok)
-                .with_icon(Icon::Hand)
-                .open(),
-        )
+        Some(MessageBox::stop(world.text(text)))
     }
 }

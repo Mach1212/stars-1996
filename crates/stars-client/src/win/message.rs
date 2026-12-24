@@ -1,5 +1,5 @@
 //! The boxes that say something or ask a question, as Windows 3.11 lays them out: white, in the
-//! system font, with an icon at the left when there is one.
+//! system font, with an icon at the left.
 
 use super::desk::{Answer, Frame, Reply, Window};
 use super::look::{mark, push_button, State, HILITE, TEXT};
@@ -17,12 +17,13 @@ pub enum Buttons {
 }
 
 /// The picture at the left of a box: a stop sign for what cannot be, a question mark for a
-/// question, an exclamation mark for a warning.
+/// question, an exclamation mark for a warning, an i for what is good to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Hand,
     Question,
     Exclamation,
+    Information,
 }
 
 /// The question mark above its dot, in the icon.
@@ -45,10 +46,13 @@ const HOOK: [(i32, i32); 16] = [
     (15, 12),
 ];
 
+/// The dot below a question mark and an exclamation mark, in the icon.
+const DOT: Rect = Rect::new(12, 22, 20, 30);
+
 pub struct MessageBox {
     title: String,
     text: String,
-    icon: Option<Icon>,
+    icon: Icon,
     buttons: Vec<(&'static str, Reply)>,
     focus: usize,
     held: Option<(usize, bool)>,
@@ -62,23 +66,22 @@ const ICON: i32 = 32;
 /// The text is this far from the top, and the buttons this far below it.
 const TOP: i32 = 16;
 const ABOVE_BUTTONS: i32 = 22;
-const BOTTOM: i32 = 9;
-/// What a box with an icon leaves at the right of its text and below its buttons, as measured on
-/// the original's.
+/// What a box leaves at the right of its text and below its buttons, as measured on the original's.
 const RIGHT_OF_TEXT: i32 = 17;
-const BOTTOM_WITH_ICON: i32 = 10;
+const BOTTOM: i32 = 10;
+const TEXT_LEFT: i32 = MARGIN + ICON + MARGIN;
 /// A box is at most five eighths of the screen wide.
 const WIDEST: i32 = SCREEN.width * 5 / 8;
 
 impl MessageBox {
     #[must_use]
-    pub fn new(text: impl Into<String>, buttons: Buttons) -> Self {
+    pub fn new(icon: Icon, text: impl Into<String>, buttons: Buttons) -> Self {
         let (ok, cancel) = (("OK", Reply::Ok), ("Cancel", Reply::Cancel));
         let (yes, no) = (("&Yes", Reply::Yes), ("&No", Reply::No));
         Self {
             title: "Stars!".to_string(),
             text: text.into(),
-            icon: None,
+            icon,
             buttons: match buttons {
                 Buttons::Ok => vec![ok],
                 Buttons::OkCancel => vec![ok, cancel],
@@ -90,23 +93,22 @@ impl MessageBox {
         }
     }
 
-    /// An [`Answer`] that opens it.
-    #[must_use]
-    pub fn answer(text: impl Into<String>, buttons: Buttons) -> Answer {
-        Self::new(text, buttons).open()
-    }
-
     /// Says that something cannot be done.
     #[must_use]
     pub fn stop(text: impl Into<String>) -> Answer {
-        Self::new(text, Buttons::Ok).with_icon(Icon::Hand).open()
+        Self::new(Icon::Hand, text, Buttons::Ok).open()
+    }
+
+    /// Says that something was done.
+    #[must_use]
+    pub fn inform(text: impl Into<String>) -> Answer {
+        Self::new(Icon::Information, text, Buttons::Ok).open()
     }
 
     /// Asks something that Yes or No answers.
     #[must_use]
     pub fn question(text: impl Into<String>) -> Answer {
-        let question = Self::new(text, Buttons::YesNo);
-        question.with_icon(Icon::Question).open()
+        Self::new(Icon::Question, text, Buttons::YesNo).open()
     }
 
     #[must_use]
@@ -116,25 +118,12 @@ impl MessageBox {
     }
 
     #[must_use]
-    pub fn with_icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    #[must_use]
     pub fn open(self) -> Answer {
         Answer::Open(Box::new(self))
     }
 
-    fn text_left(&self) -> i32 {
-        match self.icon {
-            Some(_) => MARGIN + ICON + MARGIN,
-            None => MARGIN,
-        }
-    }
-
     fn lines(&self) -> Vec<String> {
-        let widest = WIDEST - self.text_left() - 20;
+        let widest = WIDEST - TEXT_LEFT - 20;
         lines(&self.text, FONT, widest)
     }
 
@@ -153,14 +142,11 @@ impl MessageBox {
     /// Where the first line of the text begins: at the top, or so that a text lower than the
     /// icon stands beside its middle.
     fn text_top(&self) -> i32 {
-        let icon = if self.icon.is_some() { ICON } else { 0 };
-        TOP + (icon - self.text_size().height).max(0) / 2
+        TOP + (ICON - self.text_size().height).max(0) / 2
     }
 
     fn buttons_top(&self) -> i32 {
-        let shown = self.text_size().height;
-        let icon = if self.icon.is_some() { ICON } else { 0 };
-        TOP + shown.max(icon) + ABOVE_BUTTONS
+        TOP + self.text_size().height.max(ICON) + ABOVE_BUTTONS
     }
 
     fn button(&self, i: usize) -> Rect {
@@ -190,15 +176,11 @@ impl Window for MessageBox {
     fn size(&self) -> Size {
         let count = i32::try_from(self.buttons.len()).unwrap_or(1);
         let buttons = count * BUTTON.width + (count - 1) * GAP;
-        let text = self.text_left() + self.text_size().width;
         // Windows lays a box out in units of two pixels.
-        let (text, bottom) = match self.icon {
-            Some(_) => ((text + RIGHT_OF_TEXT) / 2 * 2, BOTTOM_WITH_ICON),
-            None => (text + 20, BOTTOM),
-        };
+        let text = (TEXT_LEFT + self.text_size().width + RIGHT_OF_TEXT) / 2 * 2;
         Size::new(
             text.max(buttons + 2 * MARGIN),
-            self.buttons_top() + BUTTON.height + bottom,
+            self.buttons_top() + BUTTON.height + BOTTOM,
         )
     }
 
@@ -216,12 +198,10 @@ impl Window for MessageBox {
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         let size = self.size();
         canvas.fill(Rect::at(0, 0, size.width, size.height), HILITE);
-        if let Some(icon) = self.icon {
-            draw_icon(canvas, icon, Rect::at(MARGIN, TOP, ICON, ICON));
-        }
-        let (left, top) = (self.text_left(), self.text_top());
+        draw_icon(canvas, self.icon, Rect::at(MARGIN, TOP, ICON, ICON));
+        let top = self.text_top();
         for (i, line) in (0..).zip(self.lines()) {
-            canvas.text(left, top + i * FONT.height(), &line, FONT, TEXT);
+            canvas.text(TEXT_LEFT, top + i * FONT.height(), &line, FONT, TEXT);
         }
         for (i, (label, _)) in self.buttons.iter().enumerate() {
             let state = State {
@@ -305,20 +285,29 @@ fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
             canvas.text(x, area.top + 9, label, font, HILITE);
         }
         Icon::Question => {
-            disk(canvas, area, Color(0, 128, 0), HILITE);
+            disk(canvas, area, Color(0, 128, 0));
+            canvas.fill_ellipse(DOT.shift(area.left, area.top), HILITE);
             let hook = HOOK.map(|(x, y)| Point::new(area.left + x, area.top + y));
             canvas.fill_polygon(&hook, HILITE);
         }
         Icon::Exclamation => {
-            disk(canvas, area, Color(255, 255, 0), TEXT);
+            disk(canvas, area, Color(255, 255, 0));
+            canvas.fill_ellipse(DOT.shift(area.left, area.top), TEXT);
             canvas.fill(Rect::at(area.left + 12, area.top + 3, 8, 18), TEXT);
+        }
+        Icon::Information => {
+            disk(canvas, area, Color::DARK_BLUE);
+            canvas.fill_ellipse(Rect::at(area.left + 12, area.top + 2, 8, 7), HILITE);
+            for part in [(11, 11, 9, 2), (14, 13, 6, 12), (11, 25, 12, 3)] {
+                let part = Rect::at(part.0, part.1, part.2, part.3);
+                canvas.fill(part.shift(area.left, area.top), HILITE);
+            }
         }
     }
 }
 
-/// The disk with a black rim that a mark stands on, and the dot of the mark.
-fn disk(canvas: &mut Canvas, area: Rect, color: Color, mark: Color) {
+/// The disk with a black rim that a mark stands on.
+fn disk(canvas: &mut Canvas, area: Rect, color: Color) {
     canvas.fill_ellipse(area, TEXT);
     canvas.fill_ellipse(area.grow(-1, -1), color);
-    canvas.fill_ellipse(Rect::at(area.left + 12, area.top + 22, 8, 8), mark);
 }
