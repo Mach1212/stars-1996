@@ -17,6 +17,7 @@ use self::circle::Circle;
 pub use self::command::next_planet;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
+pub use self::map::object_at;
 use self::map::MapPane;
 use self::messages::MessagesPane;
 pub use self::messages::{all_read, pointed_at, read_all};

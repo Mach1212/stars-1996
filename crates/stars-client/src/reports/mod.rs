@@ -18,6 +18,7 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
+use crate::main_window::object_at;
 use crate::part;
 use crate::tutorial::{self, Deed, Dialog};
 use crate::view::{Object, View};
@@ -602,8 +603,8 @@ impl ReportWindow {
                     return BattleWindow::new(world, index)
                         .map_or(Answer::Nothing, |w| Answer::Open(Box::new(w)));
                 }
-                let (planet, at) = battles::place(battle);
-                view.selected = planet.map_or(Object::Space(at), Object::Planet);
+                let (_, at) = battles::place(battle);
+                view.selected = object_at(game, view, at);
                 view.center = at;
             }
         }
