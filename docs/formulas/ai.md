@@ -1,5 +1,19 @@
 # The computer players
 
+## Comparing orders
+
+Run `compare_orders` with the `trace` feature and `STARS_EXE` set to the
+2.60i executable. Pass the original folder, a copy processed by the
+oracle's `orders` step, the base name, the seed and the oracle trace.
+The comparison checks each player's records in order and every draw limit.
+It reports and skips only the unused ten-byte task field of a no-task
+waypoint, including its shortened form with trailing zeros omitted.
+The insert or update kind and all twelve header bytes must still agree.
+
+For a march, compare both engines on the same starting files each year.
+Count matching player logs separately from years with every draw aligned.
+For initial files, see [Comparing a seeded game](new-game.md#comparing-a-seeded-game).
+
 ## Writing orders
 
 The host remembers each player's control word. It visits computer players in
@@ -1199,7 +1213,8 @@ of the mode word (`Control::skill_bits`). In order:
    - bombers (newest of 9–10): where an own fleet here passes
      `FPotentRobWarFleet` (ships in 2–5 plus twice those in 6–7 at least
      `potency[0]`) and holds under `potency[2]` bombers, four — six on
-     a rich planet (every surface mineral at 5,000 kT or more) — and
+     a rich planet (ironium and boranium at least 5,000 kT each,
+     germanium below 5,000 kT, `17:0a8b`) — and
      the planet is done;
    - warships (newest of 2–5, or one roll in two the newest of 6–7):
      skipped one roll in two once `planets/7 + 6` of the newest exist;

@@ -1107,7 +1107,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let f = &mut state.fleets[index];
             if f.waypoints[0].task != stars_formats::task::LAY_MINES {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
-                f.waypoints[0].task_data = vec![5, 0];
+                f.waypoints[0].task_data = vec![5, 0, 5, 0];
                 report.laying.push(fleet_id);
             }
         }

@@ -788,7 +788,9 @@ fn run(
                 added.push((LAYER_SLOT, 4));
             }
         }
-        let rich = planet.surface_min.iter().all(|m| *m >= 5000);
+        // 17:0a8b tests the index of the first shortage for equality
+        // with two. Three abundant minerals do not pass.
+        let rich = planet.surface_min.iter().position(|m| *m < 5000) == Some(2);
         // Bombers: where a potent war fleet of ours sits with fewer bombers
         // than the third potency, four of them — six on a rich planet — and
         // nothing more this year.

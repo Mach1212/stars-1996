@@ -179,9 +179,12 @@ impl Report {
             return;
         }
         for &(design, count) in ships {
-            for _ in 0..count {
+            // TurinDrone pushes layers and bombers as one group
+            // (17:29ca, 17:2db9). Rototill uses only slots 0 and 1.
+            let grouped = matches!(design, 12..=14);
+            for _ in 0..if grouped { 1 } else { count } {
                 planet.queue.push(QueueItem {
-                    count: 1,
+                    count: if grouped { count } else { 1 },
                     item: u16::from(design),
                     ship: true,
                     completion: 0,
@@ -780,13 +783,13 @@ pub fn turn_as(
             continue;
         }
 
-        // A mine layer on its own, with no task: lay mines for ever.
+        // 17:32b7 sets both the duration and repeat count to five.
         let only_layers = fleet.stacks.iter().all(|s| s.design == 12);
         if only_layers && carries(12) {
             let fleet = &mut state.fleets[index];
             if fleet.waypoints.len() == 1 && fleet.waypoints[0].task == stars_formats::task::NONE {
                 fleet.waypoints[0].task = stars_formats::task::LAY_MINES;
-                fleet.waypoints[0].task_data = vec![5, 0];
+                fleet.waypoints[0].task_data = vec![5, 0, 5, 0];
                 report.laying.push(fleet_id);
             }
             continue;
@@ -1451,6 +1454,10 @@ fn first_pass(
                     action: XferAction::UnloadAll,
                 };
                 let first = &mut state.fleets[index].waypoints[0];
+                // 17:30be builds a fresh order, not a task change on
+                // the arriving leg. The drop takes place at warp zero.
+                first.warp = 0;
+                first.flags = stars_formats::waypoint_flags::VALID_TASK;
                 first.task = task::TRANSPORT;
                 first.transport = Some(TransportTask { items });
                 first.task_data = Vec::new();
