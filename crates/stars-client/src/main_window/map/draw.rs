@@ -26,7 +26,8 @@ use crate::win::look::FACE;
 /// The colors of what is the player's own, a friend's and anybody else's.
 const RELATIONS: [Color; 3] = [Color::BLUE, Color::YELLOW, Color::RED];
 const DETONATING: Color = Color(255, 0, 255);
-const SELECTED_FIELD: Color = Color(0, 255, 255);
+/// The selected minefield, and the mystery traders.
+const CYAN: Color = Color(0, 255, 255);
 /// The colors the players have in the score sheet's history, and here where names and counts take
 /// their owners' colors.
 pub const PLAYERS: [Color; 16] = [
@@ -330,7 +331,7 @@ impl<'a> Painter<'a, '_> {
         });
         if let Some(field) = field {
             let one = std::iter::once((field.position, field.mines));
-            self.fill_fields(one, field.kind, SELECTED_FIELD, origin);
+            self.fill_fields(one, field.kind, CYAN, origin);
         }
     }
 
@@ -445,7 +446,7 @@ impl<'a> Painter<'a, '_> {
             let (stamp, size) = self.arrow_to(dx, dy);
             let corner = Point::new(at.x - size / 2, at.y - size / 2);
             self.canvas.mixing(Mix::Or, |canvas| {
-                canvas.stamp(stamp, corner, Some(Color::YELLOW));
+                canvas.stamp(stamp, corner, Some(CYAN));
             });
         }
     }

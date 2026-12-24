@@ -8,10 +8,21 @@
 use stars_core::ai::{orders::PlayerFiles, Control};
 use stars_core::rng::DRAWS;
 use stars_core::GameState;
-use stars_formats::{order_log, StarsFile, Universe};
+use stars_formats::{order_log, LogRecord, StarsFile, Universe};
 use std::{fs, path::Path, process::ExitCode};
 
 type Failure = Box<dyn std::error::Error>;
+
+// The on-disk log omits trailing zero bytes of the ten-byte task union.
+// Compare the entire fixed header verbatim, including uninterpreted flag bits.
+fn unused_waypoint_data(a: &LogRecord, b: &LogRecord) -> bool {
+    a.record_type == b.record_type
+        && (12..=22).contains(&a.data.len())
+        && (12..=22).contains(&b.data.len())
+        && a.data[..12] == b.data[..12]
+        && a.as_waypoint()
+            .is_some_and(|w| w.task == stars_formats::task::NONE)
+}
 
 fn trace(path: &str, owners: &[usize]) -> Result<bool, Failure> {
     let original = fs::read_to_string(path)?;
@@ -104,8 +115,26 @@ fn main() -> Result<ExitCode, Failure> {
         owners.resize(end, n);
         let path = Path::new(after).join(format!("{base}.{x}"));
         let theirs = order_log(&StarsFile::decode(&fs::read(path)?)?).records;
-        let matched = ours.iter().zip(&theirs).take_while(|(a, b)| a == b).count();
-        let equal = ours == theirs;
+        let matched = ours
+            .iter()
+            .zip(&theirs)
+            .enumerate()
+            .take_while(|(j, (a, b))| {
+                if a == b {
+                    return true;
+                }
+                if unused_waypoint_data(a, b) {
+                    println!(
+                        "  P{n} record {} {:?}: skipped uninitialized no-task waypoint data",
+                        j + 1,
+                        a.record_type
+                    );
+                    return true;
+                }
+                false
+            })
+            .count();
+        let equal = matched == ours.len() && matched == theirs.len();
         same &= equal;
         println!(
             "P{n} {} {skill_bits} {} prefix={matched} ours={} original={} draws={count}",

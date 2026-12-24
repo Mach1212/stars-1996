@@ -62,10 +62,10 @@ pub fn toggle_filtered(session: &mut Session) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn game(kinds: &[u16], filtered: &[u16], letters: usize) -> Option<Game> {
+    pub fn game(kinds: &[u16], filtered: &[u16], letters: usize) -> Option<Game> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
         let read = |name: &str| std::fs::read(format!("{folder}/{name}")).ok();
         let (universe, turn) = (read("Game.xy")?, read("Game.m1")?);

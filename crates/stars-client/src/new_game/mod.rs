@@ -185,9 +185,9 @@ impl Setup {
     }
 }
 
-/// Keeps where a dialog stands under a setting, as `StickyDlgPos` does when one closes: the corner
+/// Keeps where a dialog stands under a name, as `StickyDlgPos` does when one closes: the corner
 /// of its frame, from where the input says its inside is.
-pub fn remember(world: &mut World, key: &str, input: &Input) {
+pub fn remember(world: &mut World, key: &'static str, input: &Input) {
     let (side, top, _) = crate::win::Frame::Dialog.margins();
     let corner = Point::new(
         input.screen.x - input.at.x - side,

@@ -1113,7 +1113,7 @@ impl Designer {
             return Answer::Nothing;
         }
         if let Event::Press(button) | Event::Double(button) = input.event {
-            if !self.form.dropped_down() {
+            if self.form.dropped().is_none() {
                 if let Some(answer) = self.press(input, button, world) {
                     return answer;
                 }

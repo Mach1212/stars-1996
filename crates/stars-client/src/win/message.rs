@@ -1,8 +1,8 @@
 //! The boxes that say something or ask a question, as Windows 3.11 lays them out: white, in the
 //! system font, with an icon at the left when there is one.
 
-use super::desk::{Answer, Reply, Window};
-use super::look::{mark, push_button_in, State, HILITE, TEXT};
+use super::desk::{Answer, Frame, Reply, Window};
+use super::look::{mark, push_button_with, State, HILITE, TEXT};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
@@ -17,12 +17,20 @@ pub enum Buttons {
 }
 
 /// The picture at the left of a box: a stop sign for what cannot be, a question mark for a
-/// question.
+/// question, an exclamation mark for a warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Hand,
     Question,
+    Exclamation,
 }
+
+/// The warning's yellow disk: how far from the left its black rim starts in each of its rows,
+/// from the top to the middle.
+const DISK: [i32; 16] = [12, 9, 7, 6, 5, 4, 3, 2, 2, 1, 1, 1, 0, 0, 0, 0];
+const YELLOW: Color = Color(255, 255, 0);
+/// The dot of its mark, as the rows it starts in and how far from the middle each reaches.
+const DOT: [i32; 8] = [1, 3, 3, 4, 4, 3, 3, 1];
 
 pub struct MessageBox {
     title: String,
@@ -35,13 +43,17 @@ pub struct MessageBox {
 
 const FONT: Font = Font::System;
 const BUTTON: Size = Size::new(58, 28);
-const GAP: i32 = 16;
+const GAP: i32 = 18;
 const MARGIN: i32 = 18;
 const ICON: i32 = 32;
 /// The text is this far from the top, and the buttons this far below it.
 const TOP: i32 = 16;
 const ABOVE_BUTTONS: i32 = 22;
 const BOTTOM: i32 = 9;
+/// What a box with an icon leaves at the right of its text and below its buttons, as measured on
+/// the original's.
+const RIGHT_OF_TEXT: i32 = 17;
+const BOTTOM_WITH_ICON: i32 = 10;
 /// A box is at most five eighths of the screen wide.
 const WIDEST: i32 = SCREEN.width * 5 / 8;
 
@@ -100,11 +112,23 @@ impl MessageBox {
         lines(&self.text, FONT, widest)
     }
 
+    /// How much room the text takes. Windows counts the space a line was broken at as part of
+    /// the line.
     fn text_size(&self) -> Size {
         let lines = self.lines();
-        let width = lines.iter().map(|line| FONT.width(line)).max();
+        let last = lines.len().saturating_sub(1);
+        let broken = |at: usize| if at < last { FONT.width(" ") } else { 0 };
+        let widths = lines.iter().enumerate();
+        let width = widths.map(|(at, line)| FONT.width(line) + broken(at)).max();
         let count = i32::try_from(lines.len()).unwrap_or(1);
         Size::new(width.unwrap_or(0), count * FONT.height())
+    }
+
+    /// Where the first line of the text begins: at the top, or so that a text lower than the
+    /// icon stands beside its middle.
+    fn text_top(&self) -> i32 {
+        let icon = if self.icon.is_some() { ICON } else { 0 };
+        TOP + (icon - self.text_size().height).max(0) / 2
     }
 
     fn buttons_top(&self) -> i32 {
@@ -116,7 +140,8 @@ impl MessageBox {
     fn button(&self, i: usize) -> Rect {
         let count = i32::try_from(self.buttons.len()).unwrap_or(1);
         let all = count * BUTTON.width + (count - 1) * GAP;
-        let left = (self.size().width - all) / 2;
+        // On the grid of two pixels, like the rest of the box.
+        let left = ((self.size().width - all) / 2 + 1) / 2 * 2;
         let i = i32::try_from(i).unwrap_or(0);
         Rect::at(
             left + i * (BUTTON.width + GAP),
@@ -139,11 +164,27 @@ impl Window for MessageBox {
     fn size(&self) -> Size {
         let count = i32::try_from(self.buttons.len()).unwrap_or(1);
         let buttons = count * BUTTON.width + (count - 1) * GAP;
-        let text = self.text_left() + self.text_size().width + 20;
+        let text = self.text_left() + self.text_size().width;
+        // Windows lays a box out in units of two pixels.
+        let (text, bottom) = match self.icon {
+            Some(_) => ((text + RIGHT_OF_TEXT) / 2 * 2, BOTTOM_WITH_ICON),
+            None => (text + 20, BOTTOM),
+        };
         Size::new(
             text.max(buttons + 2 * MARGIN),
-            self.buttons_top() + BUTTON.height + BOTTOM,
+            self.buttons_top() + BUTTON.height + bottom,
         )
+    }
+
+    /// Windows lays a box out in units of two pixels: what is inside its frame begins on one, at
+    /// the middle of the screen or just after it.
+    fn place(&self, _world: &World) -> Option<Point> {
+        let size = self.size();
+        let (side, top, bottom) = Frame::Dialog.margins();
+        let even = |inside: i32| (inside + 1) / 2 * 2;
+        let x = (SCREEN.width - size.width - 2 * side) / 2;
+        let y = (SCREEN.height - size.height - top - bottom) / 2;
+        Some(Point::new(even(x + side) - side, even(y + top) - top))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
@@ -152,9 +193,9 @@ impl Window for MessageBox {
         if let Some(icon) = self.icon {
             draw_icon(canvas, icon, Rect::at(MARGIN, TOP, ICON, ICON));
         }
-        let left = self.text_left();
+        let (left, top) = (self.text_left(), self.text_top());
         for (i, line) in (0..).zip(self.lines()) {
-            canvas.text(left, TOP + i * FONT.height(), &line, FONT, TEXT);
+            canvas.text(left, top + i * FONT.height(), &line, FONT, TEXT);
         }
         for (i, (label, _)) in self.buttons.iter().enumerate() {
             let state = State {
@@ -163,7 +204,7 @@ impl Window for MessageBox {
                 down: self.held == Some((i, true)),
                 disabled: false,
             };
-            push_button_in(canvas, self.button(i), label, FONT, state);
+            push_button_with(canvas, self.button(i), label, FONT, state, HILITE);
         }
     }
 
@@ -243,6 +284,34 @@ fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
             let font = Font::System;
             let x = area.left + (area.width() - font.width("?")) / 2;
             canvas.text(x, area.top + 6, "?", font, HILITE);
+        }
+        Icon::Exclamation => {
+            let rim = |row: i32| DISK[usize::try_from(row.min(ICON - 1 - row)).unwrap_or(0)];
+            let across = |row: i32, from: i32| {
+                Rect::new(
+                    area.left + from,
+                    area.top + row,
+                    area.right - from,
+                    area.top + row + 1,
+                )
+            };
+            for row in 0..ICON {
+                canvas.fill(across(row, rim(row)), TEXT);
+                // The yellow begins where the rim of the row nearer the edge began.
+                let outer = if row < ICON / 2 { row - 1 } else { row + 1 };
+                if (0..ICON).contains(&outer) {
+                    canvas.fill(across(row, rim(outer).max(rim(row) + 1)), YELLOW);
+                }
+            }
+            let middle = area.left + ICON / 2;
+            canvas.fill(
+                Rect::new(middle - 4, area.top + 3, middle + 4, area.top + 21),
+                TEXT,
+            );
+            for (row, half) in (22..).zip(DOT) {
+                let y = area.top + row;
+                canvas.fill(Rect::new(middle - half, y, middle + half, y + 1), TEXT);
+            }
         }
     }
 }

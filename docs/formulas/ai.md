@@ -1,5 +1,19 @@
 # The computer players
 
+## Comparing orders
+
+Run `compare_orders` with the `trace` feature and `STARS_EXE` set to the
+2.60i executable. Pass the original folder, a copy processed by the
+oracle's `orders` step, the base name, the seed and the oracle trace.
+The comparison checks each player's records in order and every draw limit.
+It reports and skips only the unused ten-byte task field of a no-task
+waypoint, including its shortened form with trailing zeros omitted.
+The insert or update kind and all twelve header bytes must still agree.
+
+For a march, compare both engines on the same starting files each year.
+Count matching player logs separately from years with every draw aligned.
+For initial files, see [Comparing a seeded game](new-game.md#comparing-a-seeded-game).
+
 ## Writing orders
 
 The host remembers each player's control word. It visits computer players in
@@ -15,6 +29,11 @@ for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
 another order for the same leg. It checks fuel and slows the fleet if this
 costs no time (`11:5650`).
 
+Scrapping an obsolete ship changes the current task, not the remaining
+route (`17:15ac`). A stationary colony order does not reserve a future
+destination. Two adjacent updates of the same fleet and waypoint leave
+only the last update (`9:5ca1`). An insert is never replaced this way.
+
 An existing ship order blocks more ship orders. An upgrade in a starbase
 slot does not (`17:0832`). The AI reserves the full price of each queued
 item, including ships already under construction (`18:3600`).
@@ -22,9 +41,29 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+Cyber creates designs before merging, then retires obsolete groups.
+Splitting off old designs copies the fleet’s route and logs the split
+followed by a negative ship transfer from the source (`18:5ca3`).
+When retargeting to the current position, the computer deletes the
+old leg before replacing waypoint zero (`18:26ea`).
+
+A full enemy design seen in a previous year stays known until a
+replacement is seen. Cyber checks the remembered driver before firing.
+Freighters ignore zero-score salvage, including when their hold is full.
+
+Macinti searches the shuffled home planets for hauler destinations.
+The first equal score wins. A failed warship strength test leaves its
+output untouched (`20:2d54`). The next launch decision can use the
+last pickup score or the saved fleet offset instead.
+
 Cyber reads the last armada thresholds set by another personality
 (`21:33d0`). Opening its turn file does not reset them. Two repeat
 scanner launches share a cooldown even before the first new target.
+After a failed search the target is −1. The next repeat reads the
+cooldown bits from the memory length word (`21:18f5`).
+Before a search, the same index can point into the previous player's
+temporary flags. The fleet pass indexes from the last recorded planet
+(`21:050a`), not the last position on the map.
 Cyber clears the yearly words just past the map's lasting words.
 A longer history block saves the part of that table it overlaps.
 
@@ -34,6 +73,7 @@ four are in use, roll for a picture before rolling for the name (`18:04d6`).
 New designs are priced for armor before they have full detail. Regenerating
 Shields does not halve their fitted armor in the order (`7:2dca`).
 Merging fleets writes a ship transfer for each donor. Removing the donor
+retargets pursuers without a separate waypoint order. It also
 shifts the next fleet into its place, but the scan advances past it (`18:3846`).
 Macinti counts each orbiting mining fleet's output separately when budgeting
 destroyers. A batch of destroyers is one counted queue entry (`20:113d`).
@@ -806,14 +846,13 @@ tutorial's Berserkers have. `ai::parts` holds the tables, `pick_part` and
 | 123 | Miner | engine, mechanical, mining ×4 |
 
 `PickANameAndBmp` names the design from one of nine lists of the game's
-(strings `0x03d4`–`0x0431`: Easter Bunny, Lying Bastard, Pidgeon, Ground
+(strings `0x03c3`–`0x0420`: Easter Bunny, Lying Bastard, Pidgeon, Ground
 Hog, Egg, Glovebox, Prickly Pear, Zombie, Scrapper), choosing a name no
-live design carries and, after twenty misses, a name with a number; which
-list a hull takes is read from a word of the hull's not yet pinned down,
-so `ai::parts::name_group` goes by the hull's role — which agrees with the
-tutorial, whose Berserker mine layers are *Saguaros*, a Prickly Pear
-name. The picture is the hull's, the first of its four variants not in
-use.
+live design carries and, after twenty misses, a name with a number.
+The hull ID selects the list (`18:0104`). Destroyers use Scrapper,
+hulls 7–10 use Lying Bastard, and hulls 11–13 use Prickly Pear.
+Hulls 25–31 use Zombie regardless of fitting. The first unused picture
+wins; when all four are taken the computer rolls for one.
 
 A design slot is **free** when its retired bit (`det` bit 9) is set,
 which is also how an empty slot reads; `ShipDesign::obsolete` is that bit,
@@ -1191,7 +1230,8 @@ of the mode word (`Control::skill_bits`). In order:
    - bombers (newest of 9–10): where an own fleet here passes
      `FPotentRobWarFleet` (ships in 2–5 plus twice those in 6–7 at least
      `potency[0]`) and holds under `potency[2]` bombers, four — six on
-     a rich planet (every surface mineral at 5,000 kT or more) — and
+     a rich planet (ironium and boranium at least 5,000 kT each,
+     germanium below 5,000 kT, `17:0a8b`) — and
      the planet is done;
    - warships (newest of 2–5, or one roll in two the newest of 6–7):
      skipped one roll in two once `planets/7 + 6` of the newest exist;
@@ -1567,7 +1607,8 @@ never builds them:
    the warps are the two drivers' (`IWarpMAFromLppl` `1090:5d5e`, plus
    one for a pair) — `FEnumNeedMinerals` (`10a8:3f5e`); for each such
    mineral up to seven packets (of the `res/2/5`) are queued and the
-   driver aimed at the lesser of the two drivers' warps.
+   driver aimed at the lesser of the two drivers' warps. Each batch
+   goes to the front, so germanium precedes boranium and ironium.
 2. **Attack**, otherwise, at skill 2 or more or at skill 1 one in three:
    the throwable — each mineral less 70 kT summed, capped at `70 × ((res
    /2 − 5)/5)` — over 150 kT finds the nearest other player's planet

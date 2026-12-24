@@ -31,7 +31,8 @@ pub enum Target {
     Planet(i16),
     Fleet(u16),
     Thing(u16),
-    /// A battle by its number, and where it was: -1 and a planet or a fleet, or a place in space.
+    /// A battle by the number its recording has, and where it was: -1 and a planet or a fleet, or a
+    /// place in space.
     Battle(usize, i16, i16),
     Command(u16),
     Part(u16, usize),
@@ -61,79 +62,54 @@ pub fn of(game: &Game, message: &Message) -> Target {
 
 /// Goes where a message points. `seen` says that Goto was pressed on it before. Says what the
 /// main window has to do, and whether the next press is the second.
-pub fn go(session: &mut Session, message: &Message, seen: bool) -> (Option<Request>, bool) {
+pub fn go(session: &mut Session, message: &Message, seen: bool) -> (Vec<Request>, bool) {
     match of(&session.game, message) {
-        Target::Nothing => (None, seen),
+        Target::Nothing => (Vec::new(), seen),
         Target::Planet(id) => {
-            show_planet(session, id);
+            session.show_planet(id);
             let about_queue = QUEUE_EMPTY.contains(&message.id) || BUILT_ALL.contains(&message.id);
             let commanded = session.view.command == Command::Planet(id);
             let open = (about_queue && seen && commanded).then_some(Request::Key(QUEUE));
-            (open, about_queue)
+            let asked = std::iter::once(Request::PointOut).chain(open);
+            (asked.collect(), about_queue)
         }
         Target::Fleet(word) => {
-            show_fleet(session, word);
-            (None, seen)
+            session.show_fleet(word);
+            (vec![Request::PointOut], seen)
         }
         Target::Thing(word) => {
-            show_thing(session, word);
-            (None, seen)
+            if let Some(at) = session.game.thing_position(word) {
+                session.view.selected = Object::Thing(word);
+                session.view.center = at;
+            }
+            (Vec::new(), seen)
         }
         Target::Battle(battle, x, y) => {
-            show_battle(session, x, y);
-            (seen.then_some(Request::Recording(battle)), true)
+            let salvage = show_battle(session, x, y).then_some(Request::PointOut);
+            let mut recordings = session.game.battles.iter();
+            let recording = recordings.position(|recorded| usize::from(recorded.id) == battle);
+            let recording = recording.filter(|_| seen).map(Request::Recording);
+            (salvage.into_iter().chain(recording).collect(), true)
         }
-        Target::Command(command) => (Some(Request::Command(command)), seen),
-        Target::Part(category, item) => (Some(Request::Part(category, item)), seen),
-    }
-}
-
-/// Selects a planet as a click on the map does, takes command of one of the player's, and brings it
-/// to the middle of the map.
-pub fn show_planet(session: &mut Session, id: i16) {
-    let (game, view) = (&session.game, &mut session.view);
-    if game.planet(id).is_some_and(|planet| game.is_mine(planet)) {
-        view.take_command(Command::Planet(id));
-    } else {
-        view.selected = Object::Planet(id);
-    }
-    if let Some(at) = game.planet_position(id) {
-        view.center = at;
-    }
-}
-
-/// The same for a fleet. Somebody else's at a planet gives way to the planet.
-pub fn show_fleet(session: &mut Session, word: u16) {
-    let (game, view) = (&session.game, &mut session.view);
-    let Some(fleet) = game.fleet(word) else {
-        return;
-    };
-    if fleet.owner == game.owner() {
-        view.take_command(Command::Fleet(word));
-    } else {
-        let planet = game.planet_at(fleet.position);
-        view.selected = planet.map_or(Object::Fleet(word), Object::Planet);
-    }
-    view.center = fleet.position;
-}
-
-fn show_thing(session: &mut Session, word: u16) {
-    if let Some(at) = session.game.thing_position(word) {
-        session.view.selected = Object::Thing(word);
-        session.view.center = at;
+        Target::Command(command) => (vec![Request::Command(command)], seen),
+        Target::Part(category, item) => (vec![Request::Part(category, item)], seen),
     }
 }
 
 /// Selects what the player has where a battle was: a fleet of theirs, else the planet, else the
-/// wreckage, else somebody else's fleet.
-fn show_battle(session: &mut Session, x: i16, y: i16) {
+/// wreckage, else somebody else's fleet. The wreckage is shown with as little movement of the map
+/// as it takes; whether it was that.
+fn show_battle(session: &mut Session, x: i16, y: i16) -> bool {
     let game = &session.game;
     let at = match (x, y) {
-        (-1, fleet) if fleet < 0 => return show_fleet(session, fleet.cast_unsigned() & 0x7fff),
+        (-1, fleet) if fleet < 0 => {
+            session.show_fleet(fleet.cast_unsigned() & 0x7fff);
+            return false;
+        }
         (-1, planet) => game.planet_position(planet),
         (x, y) => Some(Point::new(x, y)),
     };
-    let Some(at) = at else { return };
+    let Some(at) = at else { return false };
     let here = || {
         game.state
             .fleets
@@ -147,13 +123,17 @@ fn show_battle(session: &mut Session, x: i16, y: i16) {
         .iter()
         .find(|p| p.position == at && p.warp == 0);
     if let Some(fleet) = ours {
-        show_fleet(session, fleet.word());
+        session.show_fleet(fleet.word());
     } else if let Some(planet) = game.planet_at(at) {
-        show_planet(session, planet);
+        session.show_planet(planet);
     } else if let Some(salvage) = salvage {
         let owner = u16::try_from(salvage.owner).unwrap_or(0) & 0xf;
-        show_thing(session, PACKET << 13 | owner << 9 | salvage.id & 0x1ff);
+        let word = PACKET << 13 | owner << 9 | salvage.id & 0x1ff;
+        session.view.selected = Object::Thing(word);
+        session.view.reveal = Some(at);
+        return true;
     } else if let Some(fleet) = here().next() {
-        show_fleet(session, fleet.word());
+        session.show_fleet(fleet.word());
     }
+    false
 }

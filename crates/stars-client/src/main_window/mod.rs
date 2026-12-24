@@ -9,10 +9,12 @@ pub mod pane;
 mod summary;
 mod toolbar;
 
+use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
 use self::command::CommandPane;
+pub use self::command::{aim_at, aim_for};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
@@ -21,12 +23,13 @@ use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
 use crate::dialogs::designer::Designer;
+use crate::dialogs::find::FindDialog;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
 use crate::dump;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
-use crate::input::{Button, Event, Input, Key};
+use crate::input::{Button, Event, Input, Key, Mods};
 use crate::multiplayer::play::Play;
 use crate::print::PrintMapDialog;
 use crate::reports;
@@ -51,9 +54,16 @@ const PLAYER_COLORS: u16 = 2445;
 
 /// File > Print Map, and the lines of Report > Dump to Text File.
 const PRINT_MAP: u16 = 213;
+/// Research has one number in the menu and another for its key.
+const RESEARCH: u16 = 126;
+const RESEARCH_KEY: u16 = 135;
+const SHIP_DESIGN: u16 = 0x7d;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
+
+/// View > Find, which Ctrl+F chooses too.
+const FIND: u16 = 4200;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -73,8 +83,23 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    /// The line of the menu that opened it, when no pane did, and what the player researched then.
+    chosen: Option<(u16, Option<Researching>)>,
     play: Play,
     circle: Circle,
+}
+
+/// What the research dialog can change: the share of the resources, the field and the one after.
+type Researching = (u8, usize, NextField);
+
+fn researching(world: &World) -> Option<Researching> {
+    let player = world.session.as_ref()?.game.player();
+    let research = &player.research;
+    Some((
+        player.research_pct,
+        research.current_field,
+        research.next_field,
+    ))
 }
 
 impl MainWindow {
@@ -97,6 +122,7 @@ impl MainWindow {
             summary: SummaryPane::default(),
             held: None,
             asked: None,
+            chosen: None,
             play: Play::default(),
             circle: Circle::default(),
         }
@@ -149,7 +175,20 @@ impl MainWindow {
                 window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
             }
             Request::Part(..) => Answer::Nothing,
+            Request::PointOut => self.point_out(world),
         }
+    }
+
+    /// Has the map show its cross where the selection is: the original sends it the letter for that.
+    fn point_out(&mut self, world: &mut World) -> Answer {
+        let letter = Input {
+            event: Event::Text('v'),
+            at: Point::default(),
+            screen: Point::default(),
+            mods: Mods::default(),
+            now: world.now,
+        };
+        self.tell(Part::Map, &letter, world)
     }
 
     fn mouse(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -174,7 +213,9 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
-                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                // The toolbar is part of the frame, which takes the keyboard from nobody.
+                let others = Part::ALL.into_iter().filter(|other| Some(*other) != part);
+                for other in others.filter(|_| part != Some(Part::Toolbar)) {
                     self.pane(other).blur();
                 }
             }
@@ -210,9 +251,10 @@ impl MainWindow {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
-            126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
-            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
+            RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
+            SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            FIND => FindDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
             DUMP_PLANETS => return dump::planets(world),
@@ -232,6 +274,7 @@ impl MainWindow {
                 }
             },
         };
+        self.chosen = window.is_some().then(|| (command, researching(world)));
         window.map_or(Answer::Nothing, Answer::Open)
     }
 
@@ -378,9 +421,10 @@ impl Window for MainWindow {
                     .map_or(reports::Kind::Planets, reports::Kind::next);
                 self.choose(kind.command(), world)
             }
-            Event::Key(Key::F(5)) => self.choose(135, world),
-            Event::Key(Key::F(4)) => self.choose(0x7d, world),
+            Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
+            Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
+            Event::Key(Key::Char('f')) if input.mods.ctrl => self.choose(FIND, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {
                     if !matches!(answer, Answer::Nothing) {
@@ -399,6 +443,16 @@ impl Window for MainWindow {
             return answer;
         }
         let Some(part) = self.asked.take() else {
+            // The original fills the queue's list anew when the designer closes, and after
+            // research only when that was changed.
+            match self.chosen.take() {
+                Some((FIND, _)) if reply == Reply::Ok => return self.point_out(world),
+                Some((SHIP_DESIGN, _)) => self.command.queue_refilled(world, false),
+                Some((RESEARCH | RESEARCH_KEY, before)) if before != researching(world) => {
+                    self.command.queue_refilled(world, false);
+                }
+                _ => {}
+            }
             self.play.reply(&reply, world);
             return Answer::Nothing;
         };

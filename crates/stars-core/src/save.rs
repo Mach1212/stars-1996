@@ -92,9 +92,6 @@ const HOME_PLANET_OFFSET: usize = 8;
 const RANK_OFFSET: usize = 10;
 const FLAGS_OFFSET: usize = 84;
 
-/// The salt `GenerateWorld` gives every computer player.
-const AI_SALT: u32 = 0x094D_ABEE;
-
 /// The `det` byte of a design block, and the low bit of its second byte, as
 /// every design block in the fixtures carries them.
 const DESIGN_FLAGS0: u8 = 3;
@@ -512,13 +509,7 @@ fn player_record(state: &GameState, index: usize, player: &Player) -> Result<Pla
         plural_name: player.plural_name.clone(),
         research: Some(research_state(player)),
         default_queue: Some(player.default_queue.clone()),
-        password: Some(
-            if state.writing_initial_files && player.control.is_computer() {
-                AI_SALT
-            } else {
-                player.password
-            },
-        ),
+        password: Some(player.password),
         trader_parts: Some(player.trader_parts),
         fixed,
         // A player block whose plural name is empty carries one extra zero

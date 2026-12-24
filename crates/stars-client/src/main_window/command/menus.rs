@@ -10,6 +10,7 @@ use crate::view::Object;
 use crate::win::menu::Item;
 
 const CUSTOMIZE: u16 = 0x4af;
+const DEEP_SPACE: u16 = 0x351;
 /// The orders the game has of its own, as it calls them.
 const BUILT_IN: [(&str, Zip); 4] = [
     ("QuikLoad", Zip::QuikLoad),
@@ -97,7 +98,7 @@ pub fn targets(ctx: &Ctx) -> Option<(Vec<Item>, Vec<Target>)> {
         }
         for target in group {
             let name = match target {
-                Target::Space => "Deep Space".to_string(),
+                Target::Space => ctx.text(DEEP_SPACE).to_string(),
                 Target::Planet(id) => game.planet_name(id.cast_signed()).to_string(),
                 Target::Fleet(word) => game.place_name(Object::Fleet(word), &ctx.world.art),
                 Target::Thing(word) => game.place_name(Object::Thing(word), &ctx.world.art),

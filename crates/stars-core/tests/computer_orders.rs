@@ -4,6 +4,17 @@ use stars_core::{rng::Rng, GameState};
 use stars_formats::{OrderLog, StarsFile, Universe};
 use std::path::Path;
 
+#[test]
+fn a_meta_morph_name_uses_the_eight_choice_fallback_even_on_a_warship() {
+    use stars_core::ai::parts::{names, pick_name};
+    let mut actual = Rng::randomize(37);
+    let mut expected = actual.clone();
+    for _ in 0..16 {
+        let index = usize::try_from(expected.random(8)).unwrap();
+        assert_eq!(pick_name(31, &[], &mut actual), names::ZOMBIE[index]);
+    }
+}
+
 fn opening(game: &str, players: usize) -> Option<OrderLog> {
     orders(game, "2401", players)
 }

@@ -8,12 +8,12 @@ use stars_core::stargate::WARP as STARGATE;
 
 use super::controls::{colored_figure, list_rows, Item, ListLook, Style, BOLD, CARGO, LINE};
 use super::starbase::WARP;
-use super::text::fill;
 use super::tile;
 use super::ui::{Ctx, Focus, Gauge, Info, List, Ui, Zone};
 use crate::game::Game;
 use crate::gfx::{Color, Point, Rect};
 use crate::view::Object;
+use crate::win::text::fill;
 
 pub const TITLE: u16 = 0x370;
 const COMING_FROM: u16 = 0x371;
@@ -144,7 +144,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
         .collect();
     let look = ListLook {
         style: Style::System,
-        selected: Some(ctx.view.waypoint),
+        selected: ctx.state.shown(List::Waypoints, Some(ctx.view.waypoint)),
         focused: ui.focus == Some(Focus::List(List::Waypoints)),
         always_bar: true,
     };

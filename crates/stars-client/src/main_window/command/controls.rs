@@ -361,6 +361,22 @@ pub fn list_item_at(
     (inside && index < count).then_some(index)
 }
 
+/// The item of a list at the height of a place, for a pointer that goes anywhere while the list
+/// holds the mouse: above the list it is the first item that shows, below the items the last.
+#[must_use]
+pub fn list_item_level(
+    area: Rect,
+    scroll: &Scroll,
+    look: ListLook,
+    count: usize,
+    at: Point,
+) -> Option<usize> {
+    let line = (at.y - area.top - 1).div_euclid(look.style.line());
+    let last = i32::try_from(count).ok()?.min(scroll.at + scroll.shown) - 1;
+    let index = (scroll.at + line).clamp(scroll.at, last.max(scroll.at));
+    usize::try_from(index).ok().filter(|index| *index < count)
+}
+
 pub fn draw_list(canvas: &mut Canvas, area: Rect, items: &[Item], scroll: &Scroll, look: ListLook) {
     canvas.fill(area, HILITE);
     canvas.frame(area, TEXT);

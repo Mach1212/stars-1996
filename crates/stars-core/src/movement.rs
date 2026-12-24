@@ -154,9 +154,10 @@ pub fn fuel_used(stacks: &[FuelStack], distance: i32, improved_fuel_efficiency: 
 /// this engine burns less than 121% fuel?** Then two adjustments, in the
 /// original's order:
 ///
-/// * if that warp costs anything at all and the engine is not a ram scoop, and
-///   a **free** warp (zero fuel) lies one, two or three steps below it, drop to
-///   that instead — the difference is not worth the fuel;
+/// * if that warp costs anything at all, and a **free** warp (zero fuel) lies
+///   one, two or three steps below it, drop to that instead — the difference is
+///   not worth the fuel. Only the Trans-Galactic Mizer Scoop and the Galaxy
+///   Scoop stay where they are (engines 14 and 15 in 2.60i's routine);
 /// * warp 10 is only offered by the five engines that can hold it: Interspace-10,
 ///   the Enigma Pulsar, Trans-Star 10 and the two Mizer/Galaxy scoops. Every
 ///   other engine is capped at 9.
@@ -184,6 +185,9 @@ pub fn ideal_warp(
         "Galaxy Scoop",
     ];
 
+    /// The engines that stay at a warp that costs fuel though a free one lies just below.
+    const NO_DROP: [&str; 2] = ["Trans-Galactic Mizer Scoop", "Galaxy Scoop"];
+
     let mut worst: i16 = 10;
     for stack in stacks.iter().filter(|s| s.count > 0) {
         let Some(design) = designs.get(usize::from(stack.design)) else {
@@ -198,7 +202,7 @@ pub fn ideal_warp(
             // A design with no engine cannot fly at all.
             return 0;
         };
-        let scoop = engine.name.contains("Scoop");
+        let stays = NO_DROP.contains(&engine.name);
         while worst > 0 {
             let index = usize::try_from(worst).unwrap_or(0);
             let burn = engine.fuel_used.get(index).copied().unwrap_or(i16::MAX);
@@ -207,7 +211,7 @@ pub fn ideal_warp(
                 continue;
             }
             // Drop to a free warp just below, if there is one.
-            if burn > 0 && !ignore_scoops && !scoop {
+            if burn > 0 && !ignore_scoops && !stays {
                 let free = |w: i16| {
                     usize::try_from(w)
                         .ok()
@@ -339,6 +343,19 @@ mod warp_tests {
             let burn = engine.fuel_used[usize::try_from(warp).unwrap_or(0)];
             assert!(burn < 121, "{} burns {burn}% at warp {warp}", engine.name);
         }
+
+        // A ram scoop drops to the free warp that lies up to three steps below, but for the
+        // two that hold warp 10.
+        let cruise = |name: &str| {
+            let index = ENGINES.iter().position(|engine| engine.name == name);
+            let item = index.and_then(|index| u8::try_from(index).ok()).unwrap();
+            ideal_warp(&one(1), &[design(item)], false)
+        };
+        assert_eq!(cruise("Sub-Galactic Fuel Scoop"), 5);
+        assert_eq!(cruise("Trans-Galactic Fuel Scoop"), 6);
+        assert_eq!(cruise("Trans-Galactic Super Scoop"), 7);
+        assert_eq!(cruise("Trans-Galactic Mizer Scoop"), 10);
+        assert_eq!(cruise("Galaxy Scoop"), 10);
 
         // A design with no engine cannot fly.
         let mut stranded = design(0);

@@ -17,9 +17,16 @@ Source: `MineWndProc` (`1028:0000`), `DrawMineSurvey` (`1028:065a`),
 `Summary` appended — or **`Deep Space`** when the selection is empty
 (`idsDeepSpace`).
 
-The title bar carries one control, and only in one case: a **minefield of the
-player's own**, when the player is Space Demolition, gets a checkbox there for
-whether the field is armed to detonate.
+At the right end of the title bar is an arrow that goes on to what else is at
+the place — the planet, then the fleets, then the space objects, and round
+again — and is dim when there is nothing else. The right button on it opens
+the list of them, with a tick at the one shown and a line between the planet,
+the fleets and the objects.
+
+A standard **minefield of the player's own**, when the player is Space
+Demolition, gets a check box at the foot of the pane, `Detonate Mine Field Next
+Year`, for whether the field is armed. Arming it is an order: record type 43
+of the `.xN`.
 
 ## Nothing is fixed but the shape
 
@@ -113,7 +120,7 @@ plus half their own width again would fit, dividing the scale by that, and then
 
 | `cMinGrafMax` | rounded up to a multiple of |
 | --- | --- |
-| under 500 | 10 |
+| under 500 | 10, after dividing by 50 rounded up |
 | under 1000 | 50 |
 | under 2500 | 100 |
 | under 7500 | 250 |
@@ -271,19 +278,18 @@ is the click itself in mR — and gravity is not:
 d = |clicks − 50|
 value = d < 26 ? d × 4 + 100 : (d − 25) × 24 + 200
 if clicks < 50: value = 10000 / value        the bottom half is the reciprocal
-print value / 100 "." value % 100
+print value / 100 "." value % 100 "g"
 ```
 
 So the scale is **two straight pieces measured from the middle**, with the lower
-half the reciprocal of the upper: 1.00 in the middle, 0.12 at one end and 8.00
-at the other. Note that gravity prints **no unit** — the row's own label carries
-it — where temperature and radiation print theirs.
+half the reciprocal of the upper: 1.00g in the middle, 0.12g at one end and
+8.00g at the other.
 
 ## Rescaling the graph
 
 The scale is a hit area of its own, `htMineScale`, and `MineClick`
-(`1028:4020`) answers a click on it — **either button**, since it passes
-`fRightBtn` — with a menu of nine:
+(`1028:4020`) answers a click of the **left** button on it — in 2.60i the
+right one does nothing there — with a menu of nine:
 
 ```
 100kT  500kT  1000kT  2500kT  5000kT  7500kT  10000kT  20000kT  30000kT
@@ -302,10 +308,22 @@ than clamping to the nearer end. A value inside the range but not on the
 ladder is kept and simply leaves nothing ticked, which is a thing only a
 hand-edited file can arrange.
 
+## What a press tells
+
+While the left button is held on a part of the pane, a note tells more about
+it, and the pointer is the arrow with a question mark over those parts: the
+lines above a planet's bars, the owner's name there, each environment row and
+each mineral row; a fleet's picture and ship count and its owner's emblem; the
+emblem of a space object's owner. The mark of a planet's starbase tells of its
+design, and the right button on a fleet's picture or count of its designs.
+Over the arrow of the title bar the pointer is the hand.
+
 ## What this project does
 
-`crates/stars-ui/src/views/survey.rs`, over methods on `App` that build the rows
-and bars so the text can be tested without drawing it.
+`crates/stars-client/src/main_window/summary/`: `mod.rs` is the pane with its
+title bar, arrow and menus, `planet.rs`, `fleet.rs` and `thing.rs` draw the
+three kinds of selection, `here.rs` knows what else is at a place, and
+`popups.rs` words the notes.
 
 Reproduced: the title, including `Deep Space`; the planet's value, population,
 owner and the rows that follow, in **both** the wide and the narrow wording,
@@ -353,14 +371,8 @@ Three of them are worth a note:
   notice asks for is in `../formulas/wanderers.md`; the wording here is this
   project's own, as the game's message text always is.
 
-Not reproduced: the **bitmaps** themselves — `DrawFleetBitmap`, `hdibRaces`,
-`hdibThings` and `hbmpUnknownPlanet` — so the plinths are drawn and left black;
-the detonate checkbox; and the clicks the pane takes, which raise six more of
-the `Popup` kinds (`MineClick`, `1028:3c0f` onwards). `grPopupFleet`, the one a
-click on the ship picture raises, this project already has from the scanner's
-status bar instead.
-
-One gap is in the model rather than the pane: the original prints how old a
-planet's report is from `PLANET.turn`, and this engine does not keep that stamp.
-A planet the player owns is reported as current; for anything else the row is
-left out rather than guessed at.
+The **pictures** are drawn from the player's own copy of the game: the ship,
+the race emblems, the space objects and the unknown planet. The detonate box,
+the arrow with its menu, the scale's menu and the notes are reproduced as
+well. How old a planet's report is comes from the turn the planet was last
+seen in, which the client keeps for every planet (`Game::seen`).

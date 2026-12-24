@@ -17,9 +17,8 @@ const REDO_TURN: u16 = 2505;
 const COMPLETE_TURN: u16 = 2506;
 /// "Stars! Tutor - Page %d of 80".
 const PAGE_TITLE: u16 = 0x4bd;
-/// Where the window stands between runs, as the original's `ptStickyTutorDlg`.
-const SETTING: &str = "TutorDlg";
-const FIRST_CORNER: Point = Point::new(380, 220);
+/// Where the window was left, as the original's `ptStickyTutorDlg`.
+const PLACE: &str = "TutorDlg";
 /// The text's font, and how far the box and the text stand from the edges, in its line height.
 const FONT: Font = Font::Arial8;
 
@@ -192,10 +191,7 @@ impl Window for TutorWindow {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        let kept = world.settings.get::<String>(SETTING)?;
-        let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
-        let corner = (|| Some(Point::new(parts.next()?, parts.next()?)))();
-        Some(corner.unwrap_or(FIRST_CORNER))
+        world.settings.place(PLACE)
     }
 
     fn is_modal(&self) -> bool {
@@ -256,9 +252,7 @@ impl Window for TutorWindow {
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        world
-            .settings
-            .set(SETTING, format!("{},{}", corner.x, corner.y));
+        world.settings.set_place(PLACE, corner);
     }
 }
 

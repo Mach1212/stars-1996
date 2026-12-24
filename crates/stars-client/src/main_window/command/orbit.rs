@@ -6,12 +6,12 @@ use stars_core::packet::Packet;
 
 use super::controls::{Item, Style, BOLD, BUTTON, CARGO, DROP, LINE};
 use super::picture::BUTTON_TEXTS;
-use super::text::fill;
 use super::tile;
 use super::ui::{Button, Ctx, Drop, Gauge, Ui, Zone};
 use crate::game::Game;
 use crate::gfx::{Color, Rect};
 use crate::view::{Command, View};
+use crate::win::text::fill;
 
 pub const IN_ORBIT: u16 = 0x327;
 pub const HERE: u16 = 0x328;
