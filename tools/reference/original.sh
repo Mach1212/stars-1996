@@ -34,6 +34,9 @@ output=surface
 showmenu=false
 autolock=false
 mouse_emulation=integration
+clip_mouse_button=none
+clip_key_modifier=none
+middle_unlock=none
 windowposition=0,0
 [dosbox]
 memsize=64

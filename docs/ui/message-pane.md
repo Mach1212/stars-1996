@@ -95,6 +95,18 @@ ones" and "step through only the hidden ones".
 `+`, `-` and Enter are forwarded to the pane from the frame wherever the player
 is (`mdi.c:1880`), so they work without clicking on it first.
 
+**Where a key goes is settled before the frame sees it.** `FHandleKey` hands ↑,
+↓, Home and End to the pane unless the keyboard is with one of the frame's own
+controls, and it counts the text field of send-message mode among those even
+while the field is put away. The mode arm ends by giving that field the
+keyboard whichever way the mode goes, so after **Done** — or after the envelope
+takes the pane out of the mode — these keys, the digits of the toolbar and `+`,
+`-` and `v` (`FHandleChar`) do nothing until the keyboard is taken back: by a
+button of the pane, or a click on the map, the summary or a command tile. A
+click on the toolbar, on the pane's title bar or on its text leaves the
+keyboard where it is; the same holds while a letter is written, so the toolbar
+can be used without leaving the field. The keys of the menu work throughout.
+
 ## What the text says
 
 Three cases, and only the first is the message itself:
@@ -132,29 +144,55 @@ across the text, corner to corner (`DiaganolTextOut`).
 
 A filtered message's button is dead even while it is on screen.
 
-Goto **selects on the map**: `SelectAdjPlanet(0, id)` or
-`SelectAdjFleet(0, id)`, the same two calls a click on the scanner makes. It
-opens no report — the reports are windows of their own. After a fleet it
-posts the scanner a `v`, the key that centres on the selection, which is how
-the tutorial's *"Hit the v key to pinpoint it"* and Goto come to do the same
-thing.
+Which kinds are silenced is kept with what the player knows of the galaxy, in
+the `.hN` file, not with the orders: silencing a kind and saving writes
+nothing to the `.xN`.
 
-There is a two-stage Goto worth noting, and the second stage is not a count
-of clicks. `1030:6e4c` compares `sel.grobj` and `sel.idpl` against the
-message's object: a production message whose planet is **already the
-selection** opens **Change Production** instead of selecting it again. Which
-is the same shape as the Battles report's two-step, where a row selects the
-place first and plays the recording only once the place is already
-selected.
+Goto **selects on the map**: `SelectAdjPlanet(0, id)` or
+`SelectAdjFleet(0, id)`, which take command of what is the player's own and
+put the place in the middle of the map (`ShowSelAt`). It opens no report — the
+reports are windows of their own. After a planet and after a fleet it sends
+the scanner a `v`, the key that draws a yellow cross through the selection for
+150 ms, which is how the tutorial's *"Hit the v key to pinpoint it"* and Goto
+come to do the same thing. A space object is put in the middle without the
+cross.
+
+What ends up selected on the map is not always what took command. A fleet of
+the player's that is at a planet takes command, and the **planet** is the
+map's selection. Somebody else's fleet stands for its place: the planet there,
+else a fleet of the player's there, else the first fleet there. A battle
+selects what the player has at the place — a fleet of theirs, else the planet,
+else the salvage, else somebody else's fleet; salvage is brought into view
+with as little scrolling as it takes (`FEnsurePointOnScreen`) and gets the
+cross too.
+
+There is a two-stage Goto, for the messages about a planet's production — the
+queue is empty, or building by itself has come to its limit — and for a
+battle. The first press selects and turns the button into **View**
+(`gd.fGotoVCR`); the next press on the same message opens **Change
+Production**, provided the planet is still in command, or plays the
+recording. Going to another message turns the button back.
+
+## A message that does not fit
+
+When the text is higher or wider than the frame has room for, the pane shows
+it in a read-only field of its own (`hwndMsgScroll`) that fills the frame,
+with a scroll bar at its right. The field scrolls until the last line is the
+top one, and a press beside the thumb moves by as many lines as fit.
 
 ## What this project does
 
-`crates/stars-ui/src/views/messages.rs`, driven by the pane state and methods on
-`App` so the behaviour is testable without drawing anything.
+`crates/stars-client/src/main_window/messages/`: `mod.rs` is the pane,
+`wording.rs` words a message, `news.rs` makes the messages the client adds to
+the host's as it reads a turn, `steps.rs` steps over what is filtered,
+`target.rs` is Goto, `letters.rs` the writing to other players, `marks.rs` and
+`watermark.rs` the pictures of the title bar and the word across a filtered
+message.
 
 Reproduced: one message at a time; the title bar and its two filter controls,
 including the condition for showing the second; Prev/Next stepping over what is
-filtered; the three bodies of text; Goto to a planet or a fleet; the keys.
+filtered; the three bodies of text; the field for a long message; Goto; the
+keys, and where the keyboard is after Done.
 
 Also the **diagonal FILTERED watermark**. `DiaganolTextOut` builds a `LOGFONT`
 at `lfWeight = 900` — the heaviest there is — points its `lfEscapement` down
@@ -167,8 +205,8 @@ extent scales with the size, and turns the galley by the same angle.
 Goto goes where the original sends it: a planet or a fleet becomes the
 selection on the map, a space object is found by the **id** its message
 carries — a `-6` message's first parameter is the `THING`'s own id, not an
-index — and a battle at a place opens the **VCR**, which this project now
-has.
+index — and a battle at a place opens the **VCR** at the second press. The
+lines of the menu it chooses open what the main window has for them.
 
 ### The title bar's bitmaps
 
@@ -196,10 +234,9 @@ as well as row when the kind is already silenced — 15 × 14 becomes
 it, so it is a picture on a black ground rather than a shape.
 
 This project draws the two controls from those bitmaps, read at run time
-out of the player's own copy of the game, and falls back to the short
-labels it used to have when there is no copy to read. The third — the
-envelope on the mode strip — is drawn straight over a black rectangle,
-as the original blits it, whenever the game is not single-player.
+out of the player's own copy of the game. The third — the envelope on the
+mode strip — is drawn straight over a black rectangle, as the original blits
+it, whenever the game is not single-player.
 
 ## Writing to other players
 
@@ -236,13 +273,15 @@ is `−1`, Next `+1`, Done `0` and then the mode bit off, and Delete is
 Prev while writing, Enter is Done, and Home and End do nothing. The letters
 are `../formats/player-message.md`.
 
-Reproduced: `App::start_writing`, `finish_letter` and the buttons on it,
-`message_recipients`, `can_write_messages`; the letters go into the order
-file from `App::outgoing` and to the host with the turn. Not reproduced:
-`ptSticky…`-style positions, and the `det` bits `MarkPlayersThatSentMsgs`
-sets in the recipients' files, which nothing reads.
+The list of recipients names **every** player, the one who writes among them.
+A letter that was answered is found again by Reply: the answer is taken up
+instead of a new one begun.
+
+Reproduced in `letters.rs`: the mode with its list, field and buttons, and the
+letters as records of the order file, the same bytes the original writes. Not
+reproduced: the `det` bits `MarkPlayersThatSentMsgs` sets in the recipients'
+files, which nothing reads.
 
 The window Gotos above are `MessageWndProc`'s Goto arm (`1030:6d8d`, a
-`switch` on `mdMsgObj`); each opens the same window here, except the
-serial-number box, which this project has no use for, so that button alone
-stays dead.
+`switch` on `mdMsgObj`); the serial-number box is one this project has no use
+for, so that button alone stays dead.

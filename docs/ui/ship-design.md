@@ -291,6 +291,16 @@ The left column is `Ironium` / `Boranium` / `Germanium`, each with `kT`, then
 ("some of the values shown in this figure are not displayed in resolutions
 lower than 800x600", p. 9-3).
 
+The amounts end, and their `kT` begins, at the left of the panel plus 8, the
+width of `Germanium` in bold plus 6, and `dxMaxMineralQuan` less the width of
+`kT`; the right column begins at the left of the panel plus the same two
+widths and 24. In 2.60i `dxMaxMineralQuan` is the width of `888888kT`, six
+digits and the unit in plain Arial 8, as its Cargo Transfer dialog shows as
+well; later releases measure eight digits. A starbase has no mass, but its
+line is left empty all the same, so the right column begins on the line of
+the ironium for ships and starbases alike. The pop-up of a design is drawn
+by the same routine, with a starbase's heading one line lower.
+
 The cost shown is the **true** cost, not the table price: see
 `../formulas/design.md` for miniaturisation and the two starbase adjustments.
 

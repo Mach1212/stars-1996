@@ -17,9 +17,9 @@ const REDO_TURN: u16 = 2505;
 const COMPLETE_TURN: u16 = 2506;
 /// "Stars! Tutor - Page %d of 80".
 const PAGE_TITLE: u16 = 0x4bd;
-/// Where the window stands between runs, as the original's `ptStickyTutorDlg`.
-const SETTING: &str = "TutorDlg";
-const FIRST_CORNER: Point = Point::new(380, 220);
+/// Where the window was left, as the original's `ptStickyTutorDlg`.
+const PLACE: &str = "TutorDlg";
+const MIDDLE: Point = Point::new(380, 220);
 /// The text's font, and how far the box and the text stand from the edges, in its line height.
 const FONT: Font = Font::Arial8;
 
@@ -28,8 +28,6 @@ pub struct TutorWindow {
     told: bool,
     /// The page it opened on: the title names the page only once it changes, as the original's does.
     opened_on: Option<(usize, Option<usize>)>,
-    /// Where its frame stands, for the Panic! dialog to open at.
-    corner: Point,
 }
 
 impl TutorWindow {
@@ -38,7 +36,6 @@ impl TutorWindow {
             form: Form::new(&template(world, TUTOR)),
             told: false,
             opened_on: world.tutorial.page(),
-            corner: kept_corner(world).unwrap_or(FIRST_CORNER),
         }
     }
 
@@ -197,8 +194,8 @@ impl Window for TutorWindow {
         self.form.size
     }
 
-    fn place(&self, _world: &World) -> Option<Point> {
-        Some(self.corner)
+    fn place(&self, world: &World) -> Option<Point> {
+        Some(corner(world))
     }
 
     fn is_modal(&self) -> bool {
@@ -223,10 +220,6 @@ impl Window for TutorWindow {
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         self.draw_text(canvas, world);
         self.form.draw(canvas);
-    }
-
-    fn set_active(&mut self, active: bool) {
-        self.form.set_active(active);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -256,7 +249,7 @@ impl Window for TutorWindow {
                 Answer::Close(Reply::Cancel)
             }
             HELP => guide::open(world, world.tutorial.help_topic()),
-            PANIC_BUTTON => Answer::Open(Box::new(PanicWindow::new(world, self.corner))),
+            PANIC_BUTTON => Answer::Open(Box::new(PanicWindow::new(world))),
             _ => Answer::Nothing,
         }
     }
@@ -269,33 +262,25 @@ impl Window for TutorWindow {
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        self.corner = corner;
-        world
-            .settings
-            .set(SETTING, format!("{},{}", corner.x, corner.y));
+        world.settings.set_place(PLACE, corner);
     }
 }
 
-/// Where the tutor's window was left, as the settings keep it.
-fn kept_corner(world: &World) -> Option<Point> {
-    let kept = world.settings.get::<String>(SETTING)?;
-    let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
-    Some(Point::new(parts.next()?, parts.next()?))
+/// Where the tutor's window stands: where it was left, or in the middle of the screen.
+fn corner(world: &World) -> Point {
+    world.settings.place(PLACE).unwrap_or(MIDDLE)
 }
 
-/// "Something's Really Gone Wrong!": a way out of a page the player cannot get past. It opens at the
-/// tutor's corner, as a dialog of the original's opens at its owner's.
+/// "Something's Really Gone Wrong!": a way out of a page the player cannot get past.
 pub struct PanicWindow {
     form: Form,
-    corner: Point,
 }
 
 impl PanicWindow {
-    pub fn new(world: &World, corner: Point) -> Self {
-        Self {
-            form: Form::new(&template(world, PANIC)),
-            corner,
-        }
+    pub fn new(world: &World) -> Self {
+        let mut form = Form::new(&template(world, PANIC));
+        form.keep_own_default();
+        Self { form }
     }
 }
 
@@ -312,8 +297,9 @@ impl Window for PanicWindow {
         self.form.size
     }
 
-    fn place(&self, _world: &World) -> Option<Point> {
-        Some(self.corner)
+    /// The original's opens at the corner of the tutor's, which owns it.
+    fn place(&self, world: &World) -> Option<Point> {
+        Some(corner(world))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

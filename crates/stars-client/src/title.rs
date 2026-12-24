@@ -135,7 +135,7 @@ impl TitleScreen {
             Ok(Opened::Window(window)) => Answer::Open(window),
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
+                Answer::Open(Box::new(PasswordDialog::new(world, salt, Point::default())))
             }
             Err(message) => MessageBox::answer(message, Buttons::Ok),
         }

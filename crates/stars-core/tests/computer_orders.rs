@@ -4,6 +4,17 @@ use stars_core::{rng::Rng, GameState};
 use stars_formats::{OrderLog, StarsFile, Universe};
 use std::path::Path;
 
+#[test]
+fn a_meta_morph_name_uses_the_eight_choice_fallback_even_on_a_warship() {
+    use stars_core::ai::parts::{names, pick_name};
+    let mut actual = Rng::randomize(37);
+    let mut expected = actual.clone();
+    for _ in 0..16 {
+        let index = usize::try_from(expected.random(8)).unwrap();
+        assert_eq!(pick_name(31, &[], &mut actual), names::ZOMBIE[index]);
+    }
+}
+
 fn opening(game: &str, players: usize) -> Option<OrderLog> {
     orders(game, "2401", players)
 }
@@ -75,6 +86,125 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
     };
     let lay = log.records[12].as_waypoint().unwrap();
     assert_eq!(lay.task_data, [5, 0, 5]);
+}
+
+#[test]
+fn cyber_inherits_the_previous_armada_threshold_and_meets_at_home() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 11) else {
+        return;
+    };
+    assert_eq!(
+        log.records[1].record_type,
+        stars_formats::LogRecordType::FleetOrderUpdate
+    );
+    assert_eq!(
+        log.records[1].data,
+        [1, 20, 0, 0, 206, 4, 39, 4, 0, 20, 96, 18, 144, 0, 34, 0, 112, 163, 185, 51, 168]
+    );
+}
+
+#[test]
+fn cyber_uses_the_last_free_picture_then_rolls_for_the_next_design() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 12) else {
+        return;
+    };
+    let pictures: Vec<_> = log.records[1..4]
+        .iter()
+        .map(|r| {
+            let change = r.as_ship_design_change().unwrap();
+            (change.design_index, change.design.unwrap().pic)
+        })
+        .collect();
+    assert_eq!(pictures, [(11, 31), (10, 31), (13, 76)]);
+}
+
+#[test]
+fn robotoid_keeps_warship_claims_out_of_the_mineral_search() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 3) else {
+        return;
+    };
+    assert_eq!(
+        &log.records[6].data[..12],
+        &[8, 4, 1, 0, 68, 4, 248, 4, 18, 0, 65, 17]
+    );
+    assert_eq!(
+        &log.records[10].data[..12],
+        &[3, 4, 1, 0, 29, 4, 246, 4, 8, 0, 64, 17]
+    );
+}
+
+#[test]
+fn robotoid_assigns_meta_morphs_and_loads_the_departing_armada() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 4) else {
+        return;
+    };
+    assert_eq!(log.records[18].data, [124, 0, 4, 40, 4, 0]);
+    assert_eq!(
+        log.records[72].data,
+        [146, 6, 1, 0, 97, 5, 147, 6, 63, 0, 65, 17, 0, 0, 0, 0, 0, 16]
+    );
+    let load = log.records[77].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (load.id1, load.id2, load.quantities),
+        (0x629, 104, vec![422])
+    );
+    assert_eq!(
+        &log.records[78].data[12..],
+        &[0, 0, 0, 164, 251, 45, 144, 0, 137, 71]
+    );
+}
+
+#[test]
+fn turindrone_merges_before_retiring_designs_and_skips_the_shifted_fleet() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2450", 1) else {
+        return;
+    };
+    let base = log.records[0]
+        .as_ship_design_change()
+        .unwrap()
+        .design
+        .unwrap();
+    assert_eq!(base.armor, Some(1900));
+    let moves: Vec<_> = log
+        .records
+        .iter()
+        .filter(|r| r.record_type == stars_formats::LogRecordType::FleetCargoXfer)
+        .map(|r| {
+            let x = r.as_cargo_transfer().unwrap();
+            (x.id1, x.id2, x.items_mask)
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        [(5, 8, 1024), (5, 16, 1024), (5, 18, 1024), (13, 20, 1024)]
+    );
+    assert_eq!(log.records[10].as_ship_design_change().unwrap().mode, 0);
+}
+
+#[test]
+fn macinti_budgets_orbital_mining_for_a_counted_destroyer_group() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2450", 15) else {
+        return;
+    };
+    assert_eq!(log.records[4].data, [42, 1, 2, 8, 4, 0, 3, 48, 4, 0]);
 }
 
 #[test]

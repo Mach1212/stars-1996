@@ -8,6 +8,7 @@ use stars_formats::resources::art::{self, EmblemSize, ShipSize};
 use stars_formats::resources::Name;
 
 use self::board::{Board, Token, SQUARES};
+use crate::art::pointer;
 use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
@@ -17,6 +18,7 @@ use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::{raise, FACE, HILITE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
+use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -378,9 +380,7 @@ impl BattleWindow {
     fn design_text(&self, art: &Art, token: usize, ships: i32) -> String {
         let name = &self.looks[token].design;
         if ships > 1 {
-            art.string(DESIGN_COUNT)
-                .replacen("%s", name, 1)
-                .replacen("%d", &ships.to_string(), 1)
+            fill(art.string(DESIGN_COUNT), &[name, &ships])
         } else {
             name.clone()
         }
@@ -558,10 +558,7 @@ impl BattleWindow {
                 }
             }
             let (x, sy) = (i32::from(hit.square & 0xf), i32::from(hit.square >> 4));
-            let doing = art
-                .string(DOING)
-                .replacen("%d", &x.to_string(), 1)
-                .replacen("%d", &sy.to_string(), 1);
+            let doing = fill(art.string(DOING), &[&x, &sy]);
             canvas.text(TEXT_LEFT, y, &doing, font, TEXT);
             y += LINE;
             if shields_lost != 0 {
@@ -572,19 +569,13 @@ impl BattleWindow {
                 } else {
                     "."
                 };
-                let line = art
-                    .string(SHIELD_DAMAGE)
-                    .replacen("%ld", &shields_lost.to_string(), 1)
-                    .replacen("%s", tail, 1);
+                let line = fill(art.string(SHIELD_DAMAGE), &[&shields_lost, &tail]);
                 canvas.text(TEXT_LEFT, y, &line, font, TEXT);
                 y += LINE;
             }
             if armor_lost != 0 {
                 let tail = if killed > 0 { "," } else { "." };
-                let line = art
-                    .string(ARMOR_DAMAGE)
-                    .replacen("%ld", &armor_lost.to_string(), 1)
-                    .replacen("%c", tail, 1);
+                let line = fill(art.string(ARMOR_DAMAGE), &[&armor_lost, &tail]);
                 canvas.text(TEXT_LEFT, y, &line, font, TEXT);
                 y += LINE;
             }
@@ -594,9 +585,7 @@ impl BattleWindow {
             }
             if killed > 0 {
                 let tail = if killed == 1 { "." } else { "s." };
-                let line = art
-                    .string(DESTROYING)
-                    .replacen("%d", &killed.to_string(), 1);
+                let line = fill(art.string(DESTROYING), &[&killed]);
                 canvas.text(TEXT_LEFT, y, &format!("{line}{tail}"), font, TEXT);
                 y += LINE;
             }
@@ -618,10 +607,7 @@ impl BattleWindow {
         };
         let mut y = SELECTION_TOP;
         let (x, sy) = (i32::from(square & 0xf), i32::from(square >> 4));
-        let line = art
-            .string(SELECTION)
-            .replacen("%d", &x.to_string(), 1)
-            .replacen("%d", &sy.to_string(), 1);
+        let line = fill(art.string(SELECTION), &[&x, &sy]);
         canvas.text(TEXT_LEFT, y, &line, font, TEXT);
         y += LINE;
         let Some(focus) = self.board.focus else {
@@ -644,10 +630,8 @@ impl BattleWindow {
             self.looks[focus].design.clone()
         };
         if token.ships <= 1 && lost != 0 {
-            name = art
-                .string(DESIGN_COUNT)
-                .replacen("%s", &self.looks[focus].design, 1)
-                .replacen("%d", &token.ships.to_string(), 1);
+            let design = &self.looks[focus].design;
+            name = fill(art.string(DESIGN_COUNT), &[design, &token.ships]);
         }
         if lost != 0 {
             name.push_str(&format!(" (-{lost})"));
@@ -659,50 +643,31 @@ impl BattleWindow {
             canvas.text(TEXT_LEFT, y, art.string(DEAD), font, TEXT);
             y += 5 * LINE;
         } else {
-            let text = |id: u16, value: &str| {
-                art.string(id)
-                    .replacen("%d", value, 1)
-                    .replacen("%ld", value, 1)
-            };
+            let text = |id: u16, value: i32| fill(art.string(id), &[&value]);
             let initiative = if token.initiative == 0xff {
                 0
             } else {
                 i32::from(token.initiative)
             };
-            canvas.text(
-                TEXT_LEFT,
-                y,
-                &text(INITIATIVE, &initiative.to_string()),
-                font,
-                TEXT,
-            );
+            canvas.text(TEXT_LEFT, y, &text(INITIATIVE, initiative), font, TEXT);
             let moves = if token.starbase {
                 0
             } else {
                 usize::from(token.speed) + 1
             };
-            let movement = art.string(MOVEMENT).replacen("%s", MOVES[moves.min(9)], 1);
+            let movement = fill(art.string(MOVEMENT), &[&MOVES[moves.min(9)]]);
             canvas.text(right, y, &movement, font, TEXT);
             y += LINE;
-            canvas.text(
-                TEXT_LEFT,
-                y,
-                &text(ARMOR, &stats.armor.to_string()),
-                font,
-                TEXT,
-            );
+            canvas.text(TEXT_LEFT, y, &text(ARMOR, stats.armor), font, TEXT);
             if stats.damage.is_none() {
                 canvas.text(right, y, art.string(DAMAGE_NONE), font, TEXT);
             } else {
                 let hit = (stats.damage.ships_pct * stats.ships / 100).max(1);
                 let depth = (stats.damage.armor_pct / 5).max(1);
                 let line = if token.starbase {
-                    art.string(DAMAGE_BASE)
-                        .replacen("%d", &depth.to_string(), 1)
+                    fill(art.string(DAMAGE_BASE), &[&depth])
                 } else {
-                    art.string(DAMAGE_SHIPS)
-                        .replacen("%ld", &hit.to_string(), 1)
-                        .replacen("%d", &depth.to_string(), 1)
+                    fill(art.string(DAMAGE_SHIPS), &[&hit, &depth])
                 };
                 canvas.text(right, y, &line, font, HURT);
             }
@@ -711,7 +676,7 @@ impl BattleWindow {
             let line = if shields <= 0 {
                 art.string(SHIELDS_NONE).to_string()
             } else {
-                text(SHIELDS, &shields.to_string())
+                text(SHIELDS, shields)
             };
             canvas.text(TEXT_LEFT, y, &line, font, TEXT);
             y += LINE;
@@ -719,7 +684,7 @@ impl BattleWindow {
                 canvas.text(
                     TEXT_LEFT,
                     y,
-                    &text(JAMMING, &token.jamming.to_string()),
+                    &text(JAMMING, i32::from(token.jamming)),
                     font,
                     TEXT,
                 );
@@ -728,13 +693,9 @@ impl BattleWindow {
             if !token.starbase {
                 let tactic = art.string(TACTICS + u16::from(token.tactic));
                 let line = if token.tactic == 0 {
-                    art.string(TACTIC_MOVES).replacen("%s", tactic, 1).replacen(
-                        "%d",
-                        &token.disengage.to_string(),
-                        1,
-                    )
+                    fill(art.string(TACTIC_MOVES), &[&tactic, &token.disengage])
                 } else {
-                    art.string(TACTIC).replacen("%s", tactic, 1)
+                    fill(art.string(TACTIC), &[&tactic])
                 };
                 canvas.text(TEXT_LEFT, y, &line, font, TEXT);
                 y += LINE;
@@ -743,9 +704,7 @@ impl BattleWindow {
                 (PRIMARY, token.primary_target),
                 (SECONDARY, token.secondary_target),
             ] {
-                let line =
-                    art.string(id)
-                        .replacen("%s", art.string(TARGETS + u16::from(target)), 1);
+                let line = fill(art.string(id), &[&art.string(TARGETS + u16::from(target))]);
                 canvas.text(TEXT_LEFT, y, &line, font, TEXT);
                 y += LINE;
             }
@@ -884,8 +843,7 @@ fn squares_apart(from: u8, to: u8) -> (i32, i32) {
 }
 
 fn speed_text(art: &Art, speed: i32) -> String {
-    art.string(SPEED_TEXT)
-        .replacen("%d", &(speed + 1).to_string(), 1)
+    fill(art.string(SPEED_TEXT), &[&(speed + 1)])
 }
 
 impl Window for BattleWindow {
@@ -915,12 +873,9 @@ impl Window for BattleWindow {
         self.draw_board(canvas, art);
         self.draw_attack_marks(canvas, art);
         let mut y = 8;
-        let phase = art
-            .string(PHASE_TEXT)
-            .replacen("%d", &(self.board.step + 2).to_string(), 1)
-            .replacen("%d", &(self.board.last + 2).to_string(), 1)
-            .replacen("%d", &(self.board.round + 1).to_string(), 1)
-            .replacen("%d", &(self.board.rounds + 1).to_string(), 1);
+        let (step, last) = (self.board.step + 2, self.board.last + 2);
+        let (round, rounds) = (self.board.round + 1, self.board.rounds + 1);
+        let phase = fill(art.string(PHASE_TEXT), &[&step, &last, &round, &rounds]);
         canvas.text(TEXT_LEFT, y, &phase, font, TEXT);
         y += LINE + GAP;
         canvas.text(TEXT_LEFT, y, &speed_text(art, self.speed), font, TEXT);
@@ -989,7 +944,7 @@ impl Window for BattleWindow {
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        Self::square_at(at).map(|_| "hand")
+        Self::square_at(at).map(|_| pointer::HAND)
     }
 }
 

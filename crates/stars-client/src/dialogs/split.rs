@@ -85,10 +85,12 @@ fn ship_orders(fleets: [u16; 2], new: bool, moved: &[(u8, i32)]) -> Vec<LogRecor
 
 /// Makes a fleet of every ship of one of the player's fleets but the first.
 pub fn split_all(world: &mut World, fleet: u16) {
-    let Some(session) = &mut world.session else {
-        return;
-    };
-    let game = &mut session.game;
+    if let Some(session) = &mut world.session {
+        split_into_ships(&mut session.game, fleet);
+    }
+}
+
+fn split_into_ships(game: &mut Game, fleet: u16) {
     if !can_split_all(game, fleet) {
         return;
     }
@@ -275,5 +277,56 @@ impl SplitDialog {
             HELP => guide::open(world, Some(TOPIC)),
             _ => Answer::Nothing,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::TurnFiles;
+    use stars_formats::{FleetMerge, LogRecordType};
+
+    fn game() -> Option<Game> {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
+        let read = |name: &str| std::fs::read(std::path::Path::new(folder).join(name)).ok();
+        let (universe, turn) = (read("Game.xy")?, read("Game.m1")?);
+        let files = TurnFiles {
+            universe: &universe,
+            turn: &turn,
+            history: None,
+            orders: None,
+        };
+        Game::open(&files).ok()
+    }
+
+    fn ships(game: &Game) -> Vec<(u16, Vec<(u8, i32)>)> {
+        let designs = |f: &Fleet| f.stacks.iter().map(|s| (s.design, s.count)).collect();
+        game.own_fleets().map(|f| (f.word(), designs(f))).collect()
+    }
+
+    #[test]
+    fn fleets_merged_into_one_split_into_their_ships_again() {
+        use LogRecordType::{FleetCargoXfer, FleetMerge as Merge, FleetSplit as Split};
+        let Some(mut game) = game() else { return };
+        let (before, fuel) = (ships(&game), |game: &Game| -> i32 {
+            game.own_fleets().map(|f| f.cargo.fuel).sum()
+        });
+        let all = fuel(&game);
+        // Four fleets of one ship each stand at home, numbered from 3 on.
+        let fleets = vec![2, 3, 4, 5];
+        assert!(!can_split(&game, 2));
+        assert!(game.give(LogRecord::merge_fleets(&FleetMerge { fleets })));
+        assert_eq!(game.fleet(2).map(Fleet::ships), Some(4));
+        assert!(can_split(&game, 2) && can_split_all(&game, 2));
+        split_into_ships(&mut game, 2);
+        assert_eq!(
+            ships(&game),
+            before,
+            "the new fleets take the lowest free numbers"
+        );
+        assert_eq!(fuel(&game), all);
+        let kinds: Vec<_> = game.log.iter().map(|r| r.record_type).collect();
+        let pairs = [Split, FleetCargoXfer].repeat(3);
+        assert_eq!(kinds, [&[Merge][..], &pairs].concat());
     }
 }

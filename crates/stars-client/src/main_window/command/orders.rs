@@ -1,5 +1,7 @@
 //! The orders the tiles give, as the records the host reads.
 
+use std::cmp::Ordering;
+
 use stars_core::fleet::{grobj, Fleet, Waypoint};
 use stars_core::Planet;
 use stars_formats::waypoint_flags::{NO_AUTO_TRACK, VALID_TASK};
@@ -54,22 +56,47 @@ pub fn change_waypoint(
     game.give(record)
 }
 
-/// Takes a waypoint out of a fleet's orders, and the one after it too if the fleet would then
-/// fly to the same place twice in a row.
+/// Gives the one order that turns a fleet's stops into `after`, as the original finds it when a
+/// fleet is written back: at the first stop that differs one or two are taken out, one is put in,
+/// or that one is changed.
+pub fn set_waypoints(game: &mut Game, word: u16, after: &[Waypoint]) -> bool {
+    let Some(fleet) = game.fleet(word) else {
+        return false;
+    };
+    let before = &fleet.waypoints;
+    let same = before.iter().zip(after).take_while(|(a, b)| a == b);
+    let at = same.count();
+    let record = match (after.len().cmp(&before.len()), after.get(at)) {
+        (Ordering::Less, _) => LogRecord::delete_waypoint(FleetOrderDelete {
+            fleet_id: word,
+            order_index: u16::try_from(at).unwrap_or(0),
+            delete_extra: before.len() - after.len() == 2,
+        }),
+        (longer, Some(stop)) => {
+            let order = waypoint_order(fleet, at, stop);
+            LogRecord::waypoint(&order, longer == Ordering::Greater)
+        }
+        (_, None) => return false,
+    };
+    game.give(record)
+}
+
+/// Takes a stop out of a fleet's orders, and the next one with it when the fleet would then fly
+/// to the same place twice in a row.
 pub fn delete_waypoint(game: &mut Game, word: u16, index: usize) -> bool {
     let Some(fleet) = game.fleet(word) else {
         return false;
     };
-    let before = index.checked_sub(1).and_then(|at| fleet.waypoints.get(at));
-    let after = fleet.waypoints.get(index + 1);
-    let twice = before
-        .zip(after)
-        .is_some_and(|(a, b)| a.position == b.position);
-    game.give(LogRecord::delete_waypoint(FleetOrderDelete {
-        fleet_id: word,
-        order_index: u16::try_from(index).unwrap_or(0),
-        delete_extra: twice,
-    }))
+    if index == 0 || index >= fleet.waypoints.len() {
+        return false;
+    }
+    let mut stops = fleet.waypoints.clone();
+    stops.remove(index);
+    let before = stops[index - 1].position;
+    if stops.get(index).is_some_and(|next| next.position == before) {
+        stops.remove(index);
+    }
+    set_waypoints(game, word, &stops)
 }
 
 pub fn repeat_orders(game: &mut Game, word: u16, repeat: bool) -> bool {

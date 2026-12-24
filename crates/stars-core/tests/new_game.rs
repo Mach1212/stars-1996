@@ -435,7 +435,8 @@ fn turn0_starting_designs_are_reproduced() {
     /// A template index, the hull it should end up on, and its fitted slots.
     type Expected = (usize, i16, &'static [(u16, u8, u8)]);
 
-    let joat = [3u8; 6];
+    let mut joat = stars_core::Player::new(Race::humanoid());
+    joat.research.levels = [3; 6];
     let want: [Expected; 3] = [
         (ship::TEAMSTER, 1, &[(1, 3, 1), (2, 1, 1), (8, 1, 1)]),
         (
@@ -471,7 +472,8 @@ fn turn0_starting_designs_are_reproduced() {
 
     // The two computer players start at Electronics 5 and Propulsion 1, so
     // they get a Possum Scanner but keep the Quick Jump 5.
-    let turindrone = [0u8, 0, 1, 0, 5, 0];
+    let mut turindrone = stars_core::Player::new(opponents::opponent(1, 1).unwrap().race.clone());
+    turindrone.research.levels = [0, 0, 1, 0, 5, 0];
     let mut scout = SHIPS[ship::SMAUGARIAN_PEEPING_TOM].design();
     upgrade_slots(&mut scout, &turindrone);
     let got: Vec<(u16, u8, u8)> = scout
@@ -908,7 +910,7 @@ fn generated_computer_players_get_their_bonuses() {
 
 /// A new universe starts with wormholes, in pairs that name each other,
 /// as many as the size's table allows, each inside the galaxy and on top
-/// of nothing — and none at all without random events.
+/// of nothing — even without random events.
 #[test]
 fn a_new_universe_has_its_wormholes() {
     use stars_core::newgame::{WORMHOLES_MIN, WORMHOLES_VAR};
@@ -962,7 +964,11 @@ fn a_new_universe_has_its_wormholes() {
         ..NewGame::default()
     };
     let made = generate(&config, &mut Rng::randomize(1)).expect("generates");
-    assert!(made.state.wormholes.is_empty());
+    assert_eq!(made.state.wormholes.len(), 6);
+    assert_eq!(
+        made.state.wormholes[0].position,
+        stars_core::movement::Point::new(1624, 1188)
+    );
 }
 
 /// A player whose race is the wizard's "Random" is rolled a real one at
@@ -1091,8 +1097,7 @@ fn the_simple_games_roster_follows_the_size_and_difficulty() {
 }
 
 /// Every player starts with the five stock battle plans under their own
-/// number, and alone against the computer the Default plan attacks
-/// everyone.
+/// number. In single-player games relations, not the plan, make enemies.
 #[test]
 fn every_player_starts_with_the_stock_battle_plans() {
     let config = NewGame {
@@ -1125,8 +1130,10 @@ fn every_player_starts_with_the_stock_battle_plans() {
     let made = generate(&config, &mut Rng::randomize(3)).expect("generates");
     assert_eq!(
         made.state.players[0].battle_plans[0].attack_who,
-        stars_core::combat::attack_who::EVERYONE
+        stars_core::combat::attack_who::NEUTRALS_AND_ENEMIES
     );
+    assert_eq!(made.state.players[0].relations, [0, 2]);
+    assert_eq!(made.state.players[1].relations, [2, 0]);
     assert_eq!(
         made.state.players[0].battle_plans[1].attack_who,
         stars_core::combat::attack_who::NEUTRALS_AND_ENEMIES

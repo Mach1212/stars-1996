@@ -9,11 +9,13 @@ use super::controls::{
 };
 use super::picture::BUTTON_TEXTS;
 use super::status::NONE;
-use super::text::fill;
 use super::tile;
 use super::ui::{Button, Ctx, Drop, Focus, List, Ui};
+use crate::dialogs::merge::can_merge;
+use crate::dialogs::split::{can_split, can_split_all};
 use crate::game::Game;
 use crate::gfx::Rect;
+use crate::win::text::fill;
 
 pub const TITLE: u16 = 0x361;
 const BATTLE_PLAN: u16 = 0x4ea;
@@ -26,8 +28,6 @@ const WIDEST_RANGE: u16 = 0x362;
 const SPLIT: u16 = BUTTON_TEXTS + 8;
 /// How high the original makes the list of battle plans with its field.
 pub const PLANS_FULL: i32 = 5 * DROP;
-/// The most fleets a player can have.
-const MOST_FLEETS: usize = 512;
 /// A range that has no end: nothing is burnt at the best speed.
 const NO_END: i32 = 1_000_000_000;
 
@@ -78,17 +78,12 @@ pub fn plans(ctx: &Ctx) -> Vec<Item> {
 }
 
 /// Whether the fleet may be split, split into single ships, and merged with others here.
-#[must_use]
-pub fn can(game: &Game, fleet: &Fleet) -> [bool; 3] {
-    let fleets = game.own_fleets().count();
-    let ships = usize::try_from(fleet.ships()).unwrap_or(0);
-    let here = |other: &&Fleet| other.position == fleet.position;
-    let together: i32 = game.own_fleets().filter(here).map(Fleet::ships).sum();
-    let others = game.own_fleets().filter(here).count() > 1;
+fn can(game: &Game, fleet: &Fleet) -> [bool; 3] {
+    let word = fleet.word();
     [
-        ships > 1 && fleets < MOST_FLEETS,
-        ships > 1 && ships - 1 + fleets <= MOST_FLEETS,
-        others && usize::try_from(together).unwrap_or(0) <= 32766 - (fleets - 1),
+        can_split(game, word),
+        can_split_all(game, word),
+        can_merge(game, word),
     ]
 }
 
@@ -99,7 +94,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
     let (selected, scroll) = &ctx.state.ships;
     let look = ListLook {
         style: Style::Plain,
-        selected: *selected,
+        selected: ctx.state.shown(List::Ships, *selected),
         focused: ui.focus == Some(Focus::List(List::Ships)),
         always_bar: false,
     };

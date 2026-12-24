@@ -186,11 +186,17 @@ pub struct Pattern {
     pub off: Option<Color>,
 }
 
-/// What a shape is filled with.
+/// An 8 by 8 brush of any colors, row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Tile(pub [Color; 64]);
+
+/// What a shape is filled with. A brush repeats from the origin of what is drawn, as Windows
+/// repeats it from the corner of a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Paint {
     Solid(Color),
     Pattern(Pattern),
+    Tile(Tile),
 }
 
 impl From<Color> for Paint {
@@ -202,6 +208,12 @@ impl From<Color> for Paint {
 impl From<Pattern> for Paint {
     fn from(pattern: Pattern) -> Self {
         Self::Pattern(pattern)
+    }
+}
+
+impl From<Tile> for Paint {
+    fn from(tile: Tile) -> Self {
+        Self::Tile(tile)
     }
 }
 
@@ -220,6 +232,8 @@ pub struct Canvas {
     shown: Marks,
     /// What is drawn, while it is only listed.
     listed: Option<Marks>,
+    /// Whether what is drawn belongs to a window that is not in use.
+    idle: bool,
 }
 
 impl Canvas {
@@ -237,6 +251,7 @@ impl Canvas {
             rasterizer: Rasterizer::new(0, 0),
             shown: Marks::default(),
             listed: None,
+            idle: false,
         };
         canvas.resize(width);
         canvas
@@ -308,6 +323,20 @@ impl Canvas {
         result
     }
 
+    /// Draws a window that is in use or, when `idle`, one that is not: Windows shows neither where
+    /// the keyboard is in such a window nor which button Enter presses.
+    pub fn idle<T>(&mut self, idle: bool, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.idle, idle);
+        let result = draw(self);
+        self.idle = before;
+        result
+    }
+
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.idle
+    }
+
     /// Draws so that every color goes together with the one under it as `mix` says.
     pub fn mixing<T>(&mut self, mix: Mix, draw: impl FnOnce(&mut Self) -> T) -> T {
         let before = std::mem::replace(&mut self.mix, mix);
@@ -338,10 +367,10 @@ impl Canvas {
                     }
                 }
             }
-            Paint::Pattern(pattern) => {
+            paint => {
                 for y in real.top..real.bottom {
                     for x in real.left..real.right {
-                        if let Some(color) = self.sample(&pattern, x, y) {
+                        if let Some(color) = self.sample(&paint, x, y) {
                             self.blend(x, y, color, 1.0);
                         }
                     }
@@ -606,17 +635,27 @@ impl Canvas {
         (y * self.size.width + x) as usize * 4
     }
 
+    /// The color of a brush at a real pixel, counted from the origin.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss
     )]
-    fn sample(&self, pattern: &Pattern, x: i32, y: i32) -> Option<Color> {
-        let cell = |at: i32| ((at as f32 + 0.5) / self.scale) as usize % 8;
-        if pattern.rows[cell(y)] & (0x80 >> cell(x)) != 0 {
-            Some(pattern.on)
-        } else {
-            pattern.off
+    fn sample(&self, paint: &Paint, x: i32, y: i32) -> Option<Color> {
+        let (column, row) = (
+            usize::from(self.cell(x, self.origin.x)),
+            usize::from(self.cell(y, self.origin.y)),
+        );
+        match paint {
+            Paint::Solid(color) => Some(*color),
+            Paint::Pattern(pattern) => {
+                if pattern.rows[row] & (0x80 >> column) != 0 {
+                    Some(pattern.on)
+                } else {
+                    pattern.off
+                }
+            }
+            Paint::Tile(tile) => Some(tile.0[row * 8 + column]),
         }
     }
 
@@ -679,11 +718,7 @@ impl Canvas {
         rasterizer.for_each_pixel_2d(|x, y, share| {
             if share > 0.004 {
                 let (x, y) = (area.left + x as i32, area.top + y as i32);
-                let color = match &paint {
-                    Paint::Solid(color) => Some(*color),
-                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
-                };
-                if let Some(color) = color {
+                if let Some(color) = self.sample(&paint, x, y) {
                     self.blend(x, y, color, share);
                 }
             }
@@ -716,11 +751,7 @@ impl Canvas {
                 if *share == 0 || x < self.clip.left || x >= self.clip.right {
                     continue;
                 }
-                let color = match &paint {
-                    Paint::Solid(color) => Some(*color),
-                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
-                };
-                if let Some(color) = color {
+                if let Some(color) = self.sample(&paint, x, y) {
                     self.blend(x, y, color, f32::from(*share) / 255.0);
                 }
             }

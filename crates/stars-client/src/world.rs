@@ -11,7 +11,7 @@ use crate::gfx::{Point, Size};
 use crate::guide::Guide;
 use crate::online::Online;
 use crate::tutorial::Tutorial;
-use crate::view::View;
+use crate::view::{Command, Object, View};
 
 /// A game that is open, and what the player looks at in it.
 pub struct Session {
@@ -20,6 +20,51 @@ pub struct Session {
     pub game: Game,
     pub view: View,
     pub origin: Origin,
+}
+
+impl Session {
+    /// Selects a planet as a click on the map does, takes command of one of the player's, and brings it
+    /// to the middle of the map.
+    pub fn show_planet(&mut self, id: i16) {
+        let (game, view) = (&self.game, &mut self.view);
+        if game.planet(id).is_some_and(|planet| game.is_mine(planet)) {
+            view.take_command(Command::Planet(id));
+        } else {
+            view.selected = Object::Planet(id);
+        }
+        if let Some(at) = game.planet_position(id) {
+            view.center = at;
+        }
+    }
+
+    /// The same for a fleet. On the map the planet it is at is selected instead, and somebody else's
+    /// stands for its place: the planet, else a fleet of the player's, else the first fleet there.
+    pub fn show_fleet(&mut self, word: u16) {
+        let (game, view) = (&self.game, &mut self.view);
+        let Some(fleet) = game.fleet(word) else {
+            return;
+        };
+        let at = fleet.position;
+        let mut shown = word;
+        if fleet.owner == game.owner() {
+            view.take_command(Command::Fleet(word));
+        } else {
+            let here = || {
+                game.state
+                    .fleets
+                    .iter()
+                    .filter(|other| other.position == at)
+            };
+            let ours = here().find(|other| other.owner == game.owner());
+            shown = ours
+                .or_else(|| here().next())
+                .map_or(word, |fleet| fleet.word());
+        }
+        view.selected = game
+            .planet_at(at)
+            .map_or(Object::Fleet(shown), Object::Planet);
+        view.center = at;
+    }
 }
 
 /// Where a turn came from, and where its orders go.
@@ -57,6 +102,8 @@ pub enum Wish {
 pub struct Settings {
     pub values: BTreeMap<String, String>,
     changed: bool,
+    /// Where dialogs were left. The original forgets that when it ends, so it is no setting to keep.
+    places: BTreeMap<&'static str, Point>,
 }
 
 impl Settings {
@@ -78,15 +125,14 @@ impl Settings {
         std::mem::take(&mut self.changed)
     }
 
-    /// Where a window was left, kept as `x,y`.
+    /// Where a dialog was left since the program started.
     #[must_use]
     pub fn place(&self, name: &str) -> Option<Point> {
-        let (x, y) = self.values.get(name)?.split_once(',')?;
-        Some(Point::new(x.parse().ok()?, y.parse().ok()?))
+        self.places.get(name).copied()
     }
 
-    pub fn set_place(&mut self, name: &str, at: Point) {
-        self.set(name, format!("{},{}", at.x, at.y));
+    pub fn set_place(&mut self, name: &'static str, at: Point) {
+        self.places.insert(name, at);
     }
 
     /// Where a window was left, and how big, as `STARS.INI` writes a window: a letter and the four
@@ -193,15 +239,11 @@ mod tests {
     }
 
     #[test]
-    fn a_place_is_read_as_it_is_kept() {
+    fn the_place_of_a_dialog_is_not_a_setting_to_keep() {
         let mut settings = Settings::default();
         settings.set_place("RenameDlg", Point::new(70, 144));
-        assert_eq!(
-            settings.get::<String>("RenameDlg").as_deref(),
-            Some("70,144")
-        );
         assert_eq!(settings.place("RenameDlg"), Some(Point::new(70, 144)));
-        settings.set("RenameDlg", "here");
-        assert_eq!(settings.place("RenameDlg"), None);
+        assert!(!settings.changed());
+        assert!(settings.values.is_empty());
     }
 }

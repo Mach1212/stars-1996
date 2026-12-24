@@ -36,7 +36,8 @@ pub struct Changed {
 #[wasm_bindgen(getter_with_clone)]
 pub struct Kept {
     pub name: String,
-    pub bytes: Vec<u8>,
+    /// Nothing when it was removed.
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// A picture for the pointer.
@@ -84,12 +85,12 @@ impl App {
         self.world.files.changed();
     }
 
-    /// The files written since this was last asked.
+    /// The files written or removed since this was last asked.
     pub fn changed_files(&mut self) -> Vec<Kept> {
         let names = self.world.files.changed();
-        let kept = names.into_iter().filter_map(|name| {
-            let bytes = self.world.files.read(&name)?;
-            Some(Kept { name, bytes })
+        let kept = names.into_iter().map(|name| Kept {
+            bytes: self.world.files.read(&name),
+            name,
         });
         kept.collect()
     }

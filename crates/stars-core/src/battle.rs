@@ -1918,7 +1918,8 @@ mod tactic_tests {
         assert_eq!(primary(3), TargetClass::UnarmedShips);
         assert_eq!(plans[4].name, "Chicken");
         assert_eq!(tactic(4), Tactic::Disengage);
-        assert_eq!(primary(4), TargetClass::None);
+        assert_eq!(plans[4].plan_id, 4);
+        assert_eq!(primary(4), TargetClass::Any);
         // Kill Starbase does what it says.
         assert_eq!(primary(1), TargetClass::Starbase);
     }

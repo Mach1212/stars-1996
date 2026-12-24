@@ -4,8 +4,9 @@
     drive.py <display> <step>...
 
 A step is click:x,y double:x,y right:x,y press:x,y rpress:x,y move:x,y release: rrelease: key:F5
-key:ctrl+f key:Return type:words wait:ms or shot:file.png. The example `screen` of stars-client takes
-the same ones, so that both can be compared after the same steps.
+key:ctrl+f key:Return type:words wait:ms or shot:file.png. A mouse step takes the keys held with it
+first, as in shift+click:x,y. The example `screen` of stars-client takes the same ones, so that both can
+be compared after the same steps.
 """
 
 import os
@@ -42,6 +43,10 @@ def main() -> None:
             mouse("1" if what == "release" else "3", "mouseup")
             time.sleep(0.3)
         else:
+            held, _, what = what.rpartition("+")
+            keys = held.split("+") if held else []
+            for key in keys:
+                tool("keydown", key)
             tool("mousemove", *how.split(","))
             time.sleep(0.12)
             button = "3" if what.startswith("r") else "1"
@@ -51,6 +56,8 @@ def main() -> None:
                 for _ in range(2 if what == "double" else 1):
                     mouse(button, "mousedown", "mouseup")
             time.sleep(0.35)
+            for key in keys:
+                tool("keyup", key)
 
 
 if __name__ == "__main__":

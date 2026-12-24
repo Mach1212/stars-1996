@@ -12,10 +12,12 @@ use stars_core::startup::FIRST_STARBASE_SLOT;
 use stars_core::visibility::{fleet_scan, planet_scan};
 use stars_formats::task;
 
-use super::find::{self, Scan, FLEET, MINEFIELD, THING};
+use super::find::{self, Scan, FLEET, THING};
 use super::geometry::{to_light_years, to_pixels, Frame, EDGE};
 use super::marks::{Marks, Whose};
+use super::mouse::Hold;
 use super::status;
+use crate::game::thing::{MINEFIELD, WORMHOLE};
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Disc, Font, Mix, Pattern, Point, Rect, Size, Stamp};
 use crate::view::{MapMode, View, ZOOMS};
@@ -24,7 +26,8 @@ use crate::win::look::FACE;
 /// The colors of what is the player's own, a friend's and anybody else's.
 const RELATIONS: [Color; 3] = [Color::BLUE, Color::YELLOW, Color::RED];
 const DETONATING: Color = Color(255, 0, 255);
-const SELECTED_FIELD: Color = Color(0, 255, 255);
+/// The selected minefield, and the mystery traders.
+const CYAN: Color = Color(0, 255, 255);
 /// The colors the players have in the score sheet's history, and here where names and counts take
 /// their owners' colors.
 pub const PLAYERS: [Color; 16] = [
@@ -70,6 +73,7 @@ pub struct Sight<'a> {
     pub frame: Frame,
     /// How large the map is in the pane, without the bars and the status lines.
     pub size: Size,
+    pub hold: Option<Hold>,
 }
 
 struct Painter<'a, 'c> {
@@ -327,7 +331,7 @@ impl<'a> Painter<'a, '_> {
         });
         if let Some(field) = field {
             let one = std::iter::once((field.position, field.mines));
-            self.fill_fields(one, field.kind, SELECTED_FIELD, origin);
+            self.fill_fields(one, field.kind, CYAN, origin);
         }
     }
 
@@ -420,10 +424,10 @@ impl<'a> Painter<'a, '_> {
         }
         for hole in &state.wormholes {
             let at = self.at(hole.position);
-            let own = find::WORMHOLE << 13 | hole.id;
+            let own = WORMHOLE << 13 | hole.id;
             let been = usize::try_from(me).is_ok_and(|me| hole.traversed_by >> me & 1 != 0);
             let mut others = state.wormholes.iter();
-            let other = others.find(|w| find::WORMHOLE << 13 | w.id == hole.partner);
+            let other = others.find(|w| WORMHOLE << 13 | w.id == hole.partner);
             if let Some(other) = other.filter(|_| own < hole.partner && been) {
                 let end = self.at(other.position);
                 line(self.canvas, at, end, Color::PURPLE);
@@ -442,15 +446,18 @@ impl<'a> Painter<'a, '_> {
             let (stamp, size) = self.arrow_to(dx, dy);
             let corner = Point::new(at.x - size / 2, at.y - size / 2);
             self.canvas.mixing(Mix::Or, |canvas| {
-                canvas.stamp(stamp, corner, Some(Color::YELLOW));
+                canvas.stamp(stamp, corner, Some(CYAN));
             });
         }
     }
 
-    /// The paths of the player's fleets, below everything else that is theirs.
+    /// The paths of the player's fleets, below everything else that is theirs. The commanded
+    /// fleet's path lies above everything, and is drawn with its waypoints.
     fn paths(&mut self) {
+        let commanded = find::commanded(self.sight.game, self.sight.view);
         for fleet in self.sight.game.own_fleets() {
-            if fleet.waypoints.len() < 2 || !self.is_shown(fleet) {
+            let above = commanded.is_some_and(|commanded| std::ptr::eq(commanded, fleet));
+            if fleet.waypoints.len() < 2 || above || !self.is_shown(fleet) {
                 continue;
             }
             for leg in fleet.waypoints.windows(2) {

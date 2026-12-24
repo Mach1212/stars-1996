@@ -244,16 +244,13 @@ pub struct Player {
 /// The five battle plans a new game gives every player.
 ///
 /// `(plan id, tactic, primary target, secondary target, attack who, name)`,
-/// transcribed from `rgbtlplanT` and checked byte for byte against the turn-0
-/// fixture. The plan id of the last two is **3 in both**, which is what the
-/// file holds; the field is four bits wide in the decoder but only the low two
-/// of them appear to be the plan number.
+/// as written by the 2.60i wizard.
 pub const DEFAULT_BATTLE_PLANS: [(u8, u8, u8, u8, u8, &str); 5] = [
     (0, 4, 3, 1, 2, "Default"),
     (1, 4, 2, 3, 2, "Kill Starbase"),
     (2, 3, 3, 4, 2, "Max-Defense"),
     (3, 1, 5, 0, 2, "Sniper"),
-    (3, 0, 0, 0, 2, "Chicken"),
+    (4, 0, 1, 0, 2, "Chicken"),
 ];
 
 /// The battle plans a new game gives player `player`.
@@ -500,6 +497,9 @@ pub struct GameState {
     /// stays in until all ships are counted again after the first player's file,
     /// which carries this count.
     pub ships_counted: Vec<Vec<u32>>,
+    /// The wizard writes its files before the first load computes mass and
+    /// cloak multipliers. A loaded year 2400 game already has those values.
+    pub(crate) writing_initial_files: bool,
     /// `gd.fGameOverMan`: somebody has won, or only one player is left.
     /// Set by the year's scoring (`UpdatePlayerScores`, `10b8:6258`) and
     /// carried in the file header's game-over bit; the game may be played
@@ -608,6 +608,7 @@ impl GameState {
             revealed_designs: std::collections::BTreeSet::new(),
             levels_at_load: Vec::new(),
             ships_counted: Vec::new(),
+            writing_initial_files: false,
             game_over: false,
             generation: 0,
             minefields_found: std::collections::BTreeMap::new(),

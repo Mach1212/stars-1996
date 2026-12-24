@@ -6,8 +6,10 @@ use std::f64::consts::FRAC_PI_4;
 use stars_core::movement::Point as Place;
 
 use super::draw::{line, Sight};
-use super::find::{self, Scan, FLEET, PACKET, THING, TRADER};
+use super::find::{self, Scan, FLEET, THING};
 use super::geometry::to_pixels;
+use super::mouse::Hold;
+use crate::game::thing::{PACKET, TRADER};
 use crate::gfx::{Canvas, Color, Mix, Point};
 use crate::view::Command;
 
@@ -21,6 +23,20 @@ pub fn draw(canvas: &mut Canvas, sight: &Sight, selected: Option<&Scan>) {
     match sight.view.command {
         Command::Planet(id) => targets(canvas, sight, id),
         Command::Fleet(_) => path(canvas, sight),
+    }
+    match sight.hold {
+        Some(Hold::Stop {
+            over: Some(target), ..
+        }) => rubber(canvas, sight, target.at),
+        // The line along which a distance is measured.
+        Some(Hold::Tape {
+            from,
+            over: Some(target),
+        }) => {
+            let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(target.at));
+            canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, Color::GREEN));
+        }
+        _ => {}
     }
 }
 
@@ -43,16 +59,9 @@ fn course(sight: &Sight, scan: &Scan) -> Option<(Place, (i32, i32), i32)> {
             let owner = i16::try_from(word >> 9 & 0xf).ok()?;
             let mut packets = state.packets.iter();
             let packet = packets.find(|p| p.owner == owner && p.id == word & 0x1ff)?;
-            let target = sight.game.planet(i16::try_from(packet.target).ok()?);
-            let target = target.and_then(|planet| planet.position);
-            let target = target.or_else(|| {
-                let places = sight.game.universe.planets_resolved();
-                let place = places.get(usize::from(packet.target))?;
-                Some(Place::new(
-                    i16::try_from(place.x).ok()?,
-                    i16::try_from(place.y).ok()?,
-                ))
-            })?;
+            let target = sight
+                .game
+                .planet_position(i16::try_from(packet.target).ok()?)?;
             let warp = if packet.warp == 0 { 0 } else { packet.speed() };
             (packet.position, toward(packet.position, target), warp)
         }
@@ -145,6 +154,52 @@ fn years(canvas: &mut Canvas, sight: &Sight, at: Place, (dx, dy): (i32, i32), wa
     });
 }
 
+/// Two lines across the selection that show where it is.
+pub fn cross(canvas: &mut Canvas, sight: &Sight) {
+    /// How far the lines reach from the selection, in pixels.
+    const REACH: i32 = 300;
+    let Some(scan) = find::selected(sight.game, sight.view) else {
+        return;
+    };
+    let at = sight.frame.in_pane(scan.at);
+    canvas.mixing(Mix::Xor, |canvas| {
+        for rise in [REACH, -REACH] {
+            let from = Point::new(at.x - REACH, at.y - rise);
+            let to = Point::new(at.x + REACH, at.y + rise);
+            line(canvas, from, to, Color::YELLOW);
+        }
+    });
+}
+
+/// What follows the mouse while it holds a stop of the commanded fleet: lines from the stop before it
+/// to where it would go, and on to the one after.
+fn rubber(canvas: &mut Canvas, sight: &Sight, to: Place) {
+    let spot = |at: Place| sight.frame.in_pane(at);
+    let stops = find::commanded(sight.game, sight.view).map(|fleet| &fleet.waypoints);
+    let stop = sight.view.waypoint;
+    let place = |at: usize| Some(spot(stops?.get(at)?.position));
+    let (Some(before), Some(held)) = (stop.checked_sub(1).and_then(place), place(stop)) else {
+        return;
+    };
+    // A stop between two legs along the same way has one line, in a color of its own.
+    let after = place(stop + 1).filter(|after| *after != before);
+    let color = match (after, place(stop + 1)) {
+        (None, Some(_)) => Color::WHITE,
+        _ => Color::GREEN,
+    };
+    let holes: Vec<Point> = [Some(held), Some(before), after]
+        .into_iter()
+        .flatten()
+        .collect();
+    let to = spot(to);
+    canvas.mixing(Mix::Xor, |canvas| {
+        broken(canvas, before, to, &holes, color, false);
+        if let Some(after) = after {
+            broken(canvas, to, after, &holes, color, false);
+        }
+    });
+}
+
 /// From the commanded planet to the one its mass driver aims at, and to the one it sends fleets to.
 fn targets(canvas: &mut Canvas, sight: &Sight, id: i16) {
     let game = sight.game;
@@ -152,21 +207,13 @@ fn targets(canvas: &mut Canvas, sight: &Sight, id: i16) {
         return;
     };
     let Some(from) = planet.position else { return };
-    let place = |id: i16| {
-        let places = game.universe.planets_resolved();
-        let place = places.get(usize::try_from(id).ok()?)?;
-        Some(Place::new(
-            i16::try_from(place.x).ok()?,
-            i16::try_from(place.y).ok()?,
-        ))
-    };
     let flung = planet.fling_dest.filter(|_| planet.starbase);
     let lines = [
         (flung, Color::PURPLE),
         (planet.route_dest, Color::DARK_GREEN),
     ];
     for (target, color) in lines {
-        if let Some(to) = target.and_then(place) {
+        if let Some(to) = target.and_then(|id| game.planet_position(id)) {
             let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(to));
             canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, color));
         }
@@ -185,28 +232,37 @@ fn path(canvas: &mut Canvas, sight: &Sight) {
     }
     let spots: Vec<Point> = places.iter().map(|at| sight.frame.in_pane(*at)).collect();
     let shown = sight.view.fleet_paths;
-    if shown {
-        for leg in spots.windows(2) {
-            line(canvas, leg[0], leg[1], Color::BLUE);
-        }
-    }
+    // The legs to and from a waypoint that the mouse has taken away lose the pen's color.
+    let taken = match sight.hold {
+        Some(Hold::Stop { over: Some(_), .. }) => Some(sight.view.waypoint),
+        _ => None,
+    };
     let repeats = repeats(&places);
-    for (to, repeat) in repeats.iter().enumerate().skip(1) {
+    for (stop, repeat) in repeats.iter().enumerate().skip(1) {
+        let (from, to, holes) = (spots[stop - 1], spots[stop], &spots[..=stop]);
+        let loose = taken.is_some_and(|taken| stop == taken || stop == taken + 1);
         let pen = match repeat {
-            Repeat::No => Color::GREEN,
-            Repeat::First if shown => Color::YELLOW,
-            Repeat::First => Color::WHITE,
-            Repeat::Again => continue,
+            Repeat::No if !loose => Color::GREEN,
+            Repeat::First if !loose && shown => Color::YELLOW,
+            Repeat::First if !loose => Color::WHITE,
+            _ => {
+                if shown {
+                    line(canvas, from, to, Color::BLUE);
+                }
+                continue;
+            }
         };
-        // Over the blue path the pen's color is known; elsewhere it goes by what is there.
-        let (mix, color) = if shown {
-            (Mix::Over, Mix::Xor.of(pen, Color::BLUE))
+        // The pen goes over the blue path, which then only shows around the waypoints. Without
+        // the path it goes by whatever is there.
+        if shown {
+            broken(canvas, from, to, holes, Color::BLUE, true);
+            let color = Mix::Xor.of(pen, Color::BLUE);
+            broken(canvas, from, to, holes, color, false);
         } else {
-            (Mix::Xor, pen)
-        };
-        canvas.mixing(mix, |canvas| {
-            broken(canvas, spots[to - 1], spots[to], &spots[..=to], color);
-        });
+            canvas.mixing(Mix::Xor, |canvas| {
+                broken(canvas, from, to, holes, pen, false);
+            });
+        }
     }
 }
 
@@ -236,9 +292,16 @@ fn repeats(places: &[Place]) -> Vec<Repeat> {
     repeats
 }
 
-/// A line without what lies in the squares around some spots.
+/// A line without what lies in the squares around some spots, or only what lies in them.
 #[allow(clippy::cast_precision_loss)]
-fn broken(canvas: &mut Canvas, from: Point, to: Point, holes: &[Point], color: Color) {
+fn broken(
+    canvas: &mut Canvas,
+    from: Point,
+    to: Point,
+    holes: &[Point],
+    color: Color,
+    within: bool,
+) {
     let (dx, dy) = ((to.x - from.x) as f32, (to.y - from.y) as f32);
     let length = dx.hypot(dy);
     if length == 0.0 {
@@ -273,10 +336,17 @@ fn broken(canvas: &mut Canvas, from: Point, to: Point, holes: &[Point], color: C
     };
     // A stroke reaches half a pixel beyond its ends, so it starts and stops that much later.
     let half = 0.5 / length;
+    let mut stroke = |start: f32, end: f32| {
+        if end - start > 2.0 * half {
+            canvas.stroke(spot(start + half), spot(end - half), color);
+        }
+    };
     let mut start = 0.0;
     for (enter, leave) in inside.into_iter().chain([(1.0, 1.0)]) {
-        if enter - start > 2.0 * half {
-            canvas.stroke(spot(start + half), spot(enter - half), color);
+        if within {
+            stroke(enter.max(start), leave);
+        } else {
+            stroke(start, enter);
         }
         start = leave.max(start);
     }
