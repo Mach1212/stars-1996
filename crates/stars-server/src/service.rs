@@ -532,7 +532,14 @@ mod tests {
             .await
             .unwrap();
         let site = "https://stars.example.com".to_string();
-        let service = Service::start(store, None, None, site, Extensions::default());
+        let service = Service::start(
+            store,
+            None,
+            None,
+            site,
+            Extensions::default(),
+            Resources::default(),
+        );
         service.await.unwrap()
     }
 
