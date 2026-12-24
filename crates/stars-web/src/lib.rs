@@ -116,13 +116,10 @@ impl App {
         self.tell(Event::Move, now);
     }
 
-    /// `button` is 0 for the left one and 2 for the right one, `count` 2 for a double click.
+    /// `button` is 0 for the left one, 1 for the middle one and 2 for the right one, `count` 2 for a
+    /// double click.
     pub fn pressed(&mut self, button: u8, count: u32, now: f64) {
-        let button = if button == 2 {
-            Button::Right
-        } else {
-            Button::Left
-        };
+        let button = mouse_button(button);
         let event = if count.is_multiple_of(2) && count > 0 {
             Event::Double(button)
         } else {
@@ -132,12 +129,7 @@ impl App {
     }
 
     pub fn released(&mut self, button: u8, now: f64) {
-        let button = if button == 2 {
-            Button::Right
-        } else {
-            Button::Left
-        };
-        self.tell(Event::Release(button), now);
+        self.tell(Event::Release(mouse_button(button)), now);
     }
 
     /// `notches` of the wheel, those away from the player above zero.
@@ -292,6 +284,14 @@ impl App {
         };
         self.desk.handle(&input, &mut self.world);
         self.stale = true;
+    }
+}
+
+fn mouse_button(number: u8) -> Button {
+    match number {
+        1 => Button::Middle,
+        2 => Button::Right,
+        _ => Button::Left,
     }
 }
 

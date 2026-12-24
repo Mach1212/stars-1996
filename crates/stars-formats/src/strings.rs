@@ -254,7 +254,7 @@ pub fn decode_user_string(field: &[u8]) -> String {
 #[must_use]
 pub fn encode_user_string(text: &str) -> Vec<u8> {
     let packed = encode_packed(text);
-    if packed.len() <= MAX_PACKED_LEN {
+    if !text.is_empty() && packed.len() <= MAX_PACKED_LEN {
         let mut out = Vec::with_capacity(packed.len() + 1);
         #[allow(clippy::cast_possible_truncation)]
         out.push(packed.len() as u8);
@@ -337,6 +337,13 @@ mod tests {
             let field = encode_user_string(text);
             assert_eq!(decode_user_string(&field), text, "{text:?}");
         }
+    }
+
+    /// Nothing is written as the literal escape and its end, as the original writes a name taken
+    /// away.
+    #[test]
+    fn nothing_is_two_zero_bytes() {
+        assert_eq!(encode_user_string(""), [0, 0]);
     }
 
     /// A name too long to pack falls back to the literal escape.

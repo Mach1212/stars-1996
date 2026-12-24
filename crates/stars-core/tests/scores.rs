@@ -10,6 +10,29 @@ use stars_core::score::{pack, scores, unpack};
 use stars_core::GameState;
 use stars_formats::StarsFile;
 
+#[test]
+fn overcrowded_alternate_reality_scores_use_station_capacity() {
+    use stars_core::{Planet, Player, Prt, Race, RaceStat, ShipDesign};
+
+    let mut state = GameState::new(7);
+    let mut player = Player::new(Race::humanoid());
+    player.race.attrs[RaceStat::MajorAdv as usize] = Prt::Ar as i16;
+    player.research.levels[0] = 4;
+    state.players.push(player);
+    let mut designs = vec![ShipDesign::none(); 17];
+    designs[16].hull_id = 34;
+    state.designs.push(designs);
+    let mut planet = Planet::unowned(0);
+    planet.owner = Some(0);
+    planet.starbase = true;
+    planet.starbase_design = Some(0);
+    planet.pop = 15_609;
+    state.planets.push(planet);
+
+    // 2.60i's score row after growth from 1,600,000 people at a Space Station.
+    assert_eq!(scores(&state)[0].resources, 716);
+}
+
 /// Every `.mN` under `fixtures/` that has a universe file beside it.
 fn player_files() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");

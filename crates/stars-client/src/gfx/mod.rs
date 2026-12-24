@@ -501,6 +501,19 @@ impl Canvas {
         at - x
     }
 
+    /// A brush laid from the screen's corner, as Windows lays all of them, instead of from the
+    /// place that is drawn in.
+    #[must_use]
+    #[allow(clippy::cast_sign_loss)]
+    pub fn from_screen(&self, pattern: Pattern) -> Pattern {
+        let [right, down] = [self.origin.x, self.origin.y].map(|at| at.rem_euclid(8) as usize);
+        let row = |at: usize| pattern.rows[(at + down) % 8].rotate_left(right as u32);
+        Pattern {
+            rows: std::array::from_fn(row),
+            ..pattern
+        }
+    }
+
     pub fn text_centered(
         &mut self,
         x: i32,

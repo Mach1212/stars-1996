@@ -1,5 +1,6 @@
 //! What the player is looking at in the main window.
 
+use stars_core::browser::Place;
 use stars_core::movement::Point;
 
 use crate::game::Game;
@@ -140,6 +141,8 @@ pub struct View {
     pub filtered_messages: bool,
     /// The most kT the mineral bars show.
     pub mineral_scale: i32,
+    /// Where the Technology Browser is among the parts, while it is open.
+    pub browser: Option<Place>,
 }
 
 impl View {
@@ -185,6 +188,7 @@ impl View {
             message: crate::main_window::first_message(game),
             filtered_messages: false,
             mineral_scale: SCALE,
+            browser: None,
         };
         if let Some(at) = view.position(game, selected) {
             view.center = at;
@@ -274,6 +278,22 @@ impl View {
         settings.set(TOOLBAR, u8::from(self.toolbar));
         settings.set(MINERAL_SCALE, self.mineral_scale);
         settings.set(LAYOUT, self.layout as u8);
+    }
+
+    /// Shows things as another view did, whatever is commanded and selected.
+    pub fn look_like(&mut self, other: &Self) {
+        let look = other.clone();
+        *self = Self {
+            command: self.command,
+            waypoint: self.waypoint,
+            selected: self.selected,
+            aim: self.aim,
+            center: self.center,
+            reveal: self.reveal,
+            message: self.message,
+            filtered_messages: self.filtered_messages,
+            ..look
+        };
     }
 
     /// Takes command of one of the player's planets or fleets, and selects it on the map.

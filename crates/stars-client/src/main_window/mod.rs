@@ -9,25 +9,31 @@ pub mod pane;
 mod summary;
 mod toolbar;
 
+use stars_core::browser::Place;
 use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
+pub use self::command::next_planet;
 use self::command::CommandPane;
-pub use self::command::{next_planet, open_part_note};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
+pub use self::messages::{all_read, pointed_at, read_all};
 use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
+use crate::dialogs::about::AboutDialog;
 use crate::dialogs::battle_plans::BattlePlansDialog;
+use crate::dialogs::browser;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::find::FindDialog;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
+use crate::dialogs::score::ScoreWindow;
 use crate::dump;
+use crate::files::is_single_player;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key, Mods};
@@ -59,16 +65,22 @@ const PRINT_MAP: u16 = 213;
 const RESEARCH: u16 = 126;
 const RESEARCH_KEY: u16 = 135;
 const SHIP_DESIGN: u16 = 0x7d;
+const BATTLE_PLANS: u16 = 0x7dc;
+const RELATIONS: u16 = 0x7de;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
 
 /// View > Find, which Ctrl+F chooses too.
 const FIND: u16 = 4200;
+/// Report > Score.
+const SCORE: u16 = 0x5f;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
+const TECHNOLOGY_BROWSER: u16 = 0x100;
+const ABOUT: u16 = 0x63;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -175,7 +187,7 @@ impl MainWindow {
                 let window = BattleWindow::new(world, battle);
                 window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
             }
-            Request::Part(..) => Answer::Nothing,
+            Request::Part(category, item) => browser::show(world, Place::at(category, item)),
             Request::PointOut => self.point_out(world),
         }
     }
@@ -211,6 +223,9 @@ impl MainWindow {
             }
             (None, None) => None,
         };
+        if input.is_middle() && part != Some(Part::Map) {
+            return Answer::Nothing;
+        }
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
@@ -248,21 +263,28 @@ impl MainWindow {
 
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
+        // The key of a gray line does nothing either.
+        if !self.menu.is_enabled(command) {
+            return Answer::Nothing;
+        }
         if Circle::takes(command) {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
             RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
-            0x7db | 0x7dc => BattlePlansDialog::new(world).map(|w| Box::new(w) as _),
-            0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            BATTLE_PLANS => BattlePlansDialog::new(world).map(|w| Box::new(w) as _),
+            RELATIONS => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             FIND => FindDialog::new(world).map(|w| Box::new(w) as _),
+            SCORE => ScoreWindow::new(world).map(|w| Box::new(w) as _),
+            ABOUT => AboutDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
             DUMP_PLANETS => return dump::planets(world),
             DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
+            TECHNOLOGY_BROWSER => return browser::toggle(world),
             command => match reports::Kind::of_command(command) {
                 // The report that is open closes; the window hears that at its next tick.
                 Some(kind) if world.report == Some(kind) => {
@@ -309,6 +331,7 @@ impl MainWindow {
         let on = |id: u16| match id {
             SHOW_TOOLBAR => view.toolbar,
             PLAYER_COLORS => view.player_colors,
+            TECHNOLOGY_BROWSER => view.browser.is_some(),
             FIRST_ZOOM..=3909 => id == zoom,
             FIRST_LAYOUT..=132 => id == layout,
             _ => reports::Kind::of_command(id).is_some_and(|kind| world.report == Some(kind)),
@@ -327,17 +350,23 @@ impl MainWindow {
         }
     }
 
-    /// The Turn menu's Generate is for the player who hosts the game alone.
-    fn enable_generate(&mut self, world: &World) {
-        let single = crate::files::is_single_player(world);
-        for (_, items) in &mut self.menu.menus {
-            for item in items {
-                if let Item::Command { id, enabled, .. } = item {
-                    if *id == circle::GENERATE {
-                        *enabled = single;
-                    }
-                }
-            }
+    /// Grays the lines that mean nothing in the open game. Most of them are for games with others
+    /// in them; one played alone has a password when its race had one.
+    fn gray_menu(&mut self, world: &World) {
+        let alone = is_single_player(world);
+        let salt = world.session.as_ref().map(|s| s.game.player().password);
+        // The original takes the salt for a number with a sign.
+        let locked = salt.is_some_and(|salt| salt.cast_signed() > 0);
+        for item in self.menu.menus.iter_mut().flat_map(|(_, items)| items) {
+            let Item::Command { id, enabled, .. } = item else {
+                continue;
+            };
+            *enabled = match *id {
+                circle::GENERATE => alone,
+                circle::SAVE_AND_SUBMIT | RELATIONS => !alone,
+                circle::CHANGE_PASSWORD => !alone || locked,
+                _ => continue,
+            };
         }
     }
 }
@@ -382,7 +411,7 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        self.enable_generate(world);
+        self.gray_menu(world);
         canvas.fill(Rect::new(0, MENU_TOP, SCREEN.width, SCREEN.height), FACE);
         self.menu.draw(canvas, MENU_TOP);
         if let Some(session) = &world.session {
@@ -417,6 +446,7 @@ impl Window for MainWindow {
         }
         match input.event {
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
+            Event::Key(Key::F(2)) => self.choose(TECHNOLOGY_BROWSER, world),
             Event::Key(Key::F(3)) => {
                 let kind = world
                     .report
@@ -425,8 +455,9 @@ impl Window for MainWindow {
             }
             Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
             Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
-            Event::Key(Key::F(6)) => self.choose(0x7dc, world),
-            Event::Key(Key::F(7)) => self.choose(0x7de, world),
+            Event::Key(Key::F(6)) => self.choose(BATTLE_PLANS, world),
+            Event::Key(Key::F(7)) => self.choose(RELATIONS, world),
+            Event::Key(Key::F(10)) => self.choose(SCORE, world),
             Event::Key(Key::Char('f')) if input.mods.ctrl => self.choose(FIND, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {

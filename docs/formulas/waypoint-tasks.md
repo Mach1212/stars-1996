@@ -284,7 +284,9 @@ uses is looked for first among those the recipient was **given** before
 own does not count, however alike. Only the rest need a free slot, which the
 original finds by walking their design array for one whose in-use bit is clear.
 If any design has nowhere to go, the whole gift is refused. At the end of every
-year a design its owner could not build is marked as given too.
+year a ship design its owner could not build is marked as given too. In
+2.60i the loop at `22:0be0` visits just the sixteen ship slots. An unavailable
+weapon, mass driver or gate on a starbase does not mark it as a gift.
 
 **Then it changes hands**: the original builds a fleet for the recipient and
 copies the position and orders across; this engine renumbers the fleet into the

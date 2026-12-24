@@ -248,10 +248,9 @@ cleared queue are the same byte for byte.
 A press of the right button does nothing in these tiles but take the keyboard
 from a list.
 
-What waits for a window that is not this pane's: the note of the scanner, the
-defense and the mass driver (`open_part_note`), which is a card of the
-technology browser. Set Dest and Route only say what is waited for
-(`View::aim`); the press on a planet that ends the wait is the map's
+The note of the scanner, the defense and the mass driver is the panel of the
+Technology Browser (`part::popup`). Set Dest and Route only say what is waited
+for (`View::aim`); the press on a planet that ends the wait is the map's
 (`map/mouse.rs`).
 
 ### What the packed word holds

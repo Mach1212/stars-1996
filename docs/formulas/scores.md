@@ -37,6 +37,11 @@ if the player is not dead:
 The planet itself is worth nothing: only its people count, and only in hundred
 thousands.
 
+For Alternate Reality the resource term uses the current station's capacity,
+just as production does. In a 2.60i turn ending with 1,560,900 people on a
+perfect world with a Space Station, energy 4 and resource divisor 10, the
+scoreboard counted 716 resources, not the 791 from uncapped population.
+
 Then the ships. Every design is classified once by its power (below) as
 **unarmed**, **escort** or **capital**, the ships of each class are counted
 across the player's fleets, and — this is the part worth knowing — the counts

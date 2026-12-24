@@ -9,6 +9,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Point, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::widest_amount;
@@ -253,6 +254,14 @@ impl Window for SplitDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::SplitFleet, &answer);
+        answer
+    }
+}
+
+impl SplitDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         match self.arrows.handle(input, self.form.size.width / 2) {
             Some(Step::Move {
                 pair,

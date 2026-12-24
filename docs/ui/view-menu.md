@@ -1,7 +1,7 @@
 # The View menu
 
-Status: **structure reproduced**; one of its seven entries stands in for
-something the original does more fully.
+Status: **reproduced**. Toolbar, Zoom, Window Layout and Player Colors are
+compared with release 2.60i.
 
 Menu resource, submenu 1, in the original's own order:
 
@@ -24,8 +24,8 @@ to make room: *"If the screen still seems too cramped try hiding the Toolbar
 using the menu item View (Toolbar). Most of the Toolbar functions are
 available"* from the menus.
 
-It is stored here the other way up, as `toolbar_hidden`, so that a
-default-built `App` still shows it.
+The map takes the room and puts the selection in its middle, and does so again
+when the toolbar comes back.
 
 ## Zoom
 
@@ -40,10 +40,34 @@ ticked.
 after which the original calls `EnsureTileSize` — passing whether the layout is
 the small one, the only one it treats specially — and `RefitFrameChildren`.
 
-The original is rearranging a frame full of tiled child windows. This frontend
-has one split to give, between the panes and the scanner, so it gives that:
-each layout has its own panel identity, so choosing one really moves the split
-and a width dragged out by hand is remembered per layout.
+| layout | the messages are | the summary is | the toolbar is |
+|--------|------------------|----------------|----------------|
+| Large Screen | below the tiles | below the messages | over the map only |
+| Medium Screen | below the tiles | below the map | over the whole width |
+| Small Screen | as Medium, with lower tiles | | |
+
+The panes meet at **bars** eight pixels wide that the mouse drags: an upright one
+between the tiles and the map, and one above the messages and one above the
+summary. Where two meet, both go along. While they are dragged a shaded bar shows
+where they would go, every other pixel turned over, and the panes follow when the
+button is let go. The pointers over them are the cursors 258 (sideways), 260 (up
+and down) and 263 (both ways).
+
+How far they go:
+
+* the tiles are **198 to 396** pixels wide, one column or two, and leave the map
+  100 in the Large layout and 200 in the others;
+* the messages stay at least `dyArial8 * 13 / 2 + 10` high and the summary
+  `dyArial8 * 13 - 36`;
+* the bar above the messages stays 50 pixels below the top in the Large layout
+  and 100 in the others;
+* the bar above the summary leaves the messages their least height in the Large
+  layout. In the others it leaves the map 100 pixels, with a sign turned round:
+  a bar that is taken too far up ends as far down.
+
+`[Windows]` keeps the sizes, as `Style1Width`, `Style1Height` for the messages and
+`Style1Height2` for the summary in the Large layout, and as `Style2…` for the two
+others. They start at 396, 110 and 192.
 
 ## Player Colors
 
@@ -117,7 +141,7 @@ save's own header instead. See `../formats/xy.md`.
 The victory conditions are the Score sheet's, listed the same way, with a
 condition the game is not playing for shown greyed beside its setting.
 
-## What is not reproduced
+## What this project does
 
-* Window Layout rearranges tiled child windows in the original; here it moves
-  one split.
+`crates/stars-client/src/main_window/layout.rs` divides the window and moves the
+bars; `main_window/mod.rs` does what the menu says.

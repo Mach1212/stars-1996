@@ -11,7 +11,7 @@ use crate::main_window::MainWindow;
 use crate::multiplayer::MultiplayerWindow;
 use crate::new_game::NewGameDialog;
 use crate::win::look::{mark, push_button_in, State, FACE};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
 
@@ -115,13 +115,16 @@ impl TitleScreen {
 
     fn press(&mut self, button: Button, world: &mut World) -> Answer {
         match button {
-            Button::New => Answer::Open(Box::new(NewGameDialog::new(world))),
+            Button::New => {
+                self.asked = Some(Asked::File);
+                Answer::Open(Box::new(NewGameDialog::new(world)))
+            }
             Button::Open => {
                 self.asked = Some(Asked::File);
                 FileDialog::open(world, &GAME_FILTERS, Point::default())
             }
             Button::Continue => match Self::last_file(world) {
-                Some(name) => self.open(&name, false, world),
+                Some(name) => self.open(&name, world),
                 None => Answer::Nothing,
             },
             Button::Multiplayer => Answer::Open(Box::new(MultiplayerWindow::new(world))),
@@ -129,25 +132,27 @@ impl TitleScreen {
         }
     }
 
-    fn open(&mut self, name: &str, unlocked: bool, world: &mut World) -> Answer {
-        match open_file(world, name, unlocked) {
+    fn open(&mut self, name: &str, world: &mut World) -> Answer {
+        match open_file(world, name) {
             Ok(Opened::Turn) => Answer::Replace(Box::new(MainWindow::new(world))),
             Ok(Opened::Window(window)) => Answer::Open(window),
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt, Point::default())))
+                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
             }
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => MessageBox::stop(message),
         }
     }
+}
 
-    fn version(world: &World) -> String {
-        let format = world.text(VERSION);
-        format
-            .replacen("%d", "2", 1)
-            .replacen("%02d", "60", 1)
-            .replacen("%c", "i", 1)
-    }
+/// `Version 2.60i`
+#[must_use]
+pub fn version(world: &World) -> String {
+    let format = world.text(VERSION);
+    format
+        .replacen("%d", "2", 1)
+        .replacen("%02d", "60", 1)
+        .replacen("%c", "i", 1)
 }
 
 impl Default for TitleScreen {
@@ -181,7 +186,7 @@ impl Window for TitleScreen {
         let font = Font::Arial10Bold;
         let band = 3 * LINE / 2;
         let top = places[0].top - 9 * LINE / 2 + (band - font.height()) / 2;
-        canvas.text_centered(SCREEN.width / 2, top, &Self::version(world), font, FACE);
+        canvas.text_centered(SCREEN.width / 2, top, &version(world), font, FACE);
         canvas.text_centered(SCREEN.width / 2, top + band, EDITION, font, FACE);
         for (button, place) in Button::ALL.into_iter().zip(places) {
             let state = State {
@@ -232,8 +237,9 @@ impl Window for TitleScreen {
             return Answer::Replace(Box::new(MainWindow::new(world)));
         }
         match (self.asked.take(), reply) {
-            (Some(Asked::File), Reply::Text(name)) => self.open(&name, false, world),
-            (Some(Asked::Password(name)), Reply::Ok) => self.open(&name, true, world),
+            (Some(Asked::File), Reply::Text(name)) | (Some(Asked::Password(name)), Reply::Ok) => {
+                self.open(&name, world)
+            }
             _ => Answer::Nothing,
         }
     }

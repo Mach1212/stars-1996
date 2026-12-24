@@ -20,7 +20,7 @@ use crate::guide;
 use crate::input::Input;
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{Repeat, FACE, TEXT};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Act, Answer, Form, Frame, Reply, Window};
 use crate::world::World;
 
@@ -173,9 +173,12 @@ pub struct RaceWizard {
 impl RaceWizard {
     #[must_use]
     pub fn new(world: &World, subject: Subject, read_only: bool, owner: Point) -> Self {
+        // A race opened by its password shows it.
+        let typed = subject.salt != 0 && !world.is_locked(subject.salt);
+        let password = typed.then(|| world.password.clone());
         let mut wizard = Self {
             subject,
-            password: String::new(),
+            password: password.unwrap_or_default(),
             page: 1,
             form: Form::new(&stars_formats::resources::window::Dialog::default()),
             read_only,
@@ -296,11 +299,11 @@ impl RaceWizard {
                 .text(IN_THE_HOLE)
                 .replacen("%d", &(-points).to_string(), 1);
             self.asked = Some(Asked::Points);
-            return MessageBox::answer(text, Buttons::Ok);
+            return MessageBox::stop(text);
         }
         if self.subject.salt != 0 {
             self.asked = Some(Asked::Password);
-            let dialog = PasswordDialog::new(world, self.subject.salt, self.owner);
+            let dialog = PasswordDialog::new(world, self.subject.salt);
             return Answer::Open(Box::new(dialog));
         }
         self.ask_file(world)
@@ -332,7 +335,7 @@ impl RaceWizard {
             }
             Err(_) => {
                 self.turn_to(1, world);
-                MessageBox::answer(world.text(COULD_NOT_SAVE), Buttons::Ok)
+                MessageBox::stop(world.text(COULD_NOT_SAVE))
             }
         }
     }

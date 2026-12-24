@@ -73,7 +73,9 @@ In order, each failure sending one message and leaving the fleet where it is:
    the player's own refuse the jump (`0x15e`); otherwise every mineral and
    colonist aboard is **put down on the source planet** and the player told
    (`0xec` minerals, `0xed` colonists, `0xee` both — and the planet's owner
-   too, when that is somebody else).
+   too, when that is somebody else). In 2.60i the single-cargo messages
+   (`22:2406`, `22:2465`) carry four words: fleet, quantity low, quantity
+   high, source planet. The mixed load has both quantities before the planet.
 
 The distance is `DGetDistance` between the two waypoints, truncated to a whole
 light year. A jump crosses no minefield and burns no fuel.

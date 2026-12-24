@@ -462,6 +462,9 @@ impl MenuBar {
 
     /// `None` when it was not meant for the menu, or not for it alone.
     pub fn handle(&mut self, input: &Input, top: i32) -> Option<Outcome> {
+        if input.is_middle() {
+            return self.is_open().then_some(Outcome::Open);
+        }
         match input.event {
             Event::Press(_) | Event::Double(_) | Event::Release(_) | Event::Move => {
                 self.point(input, top)

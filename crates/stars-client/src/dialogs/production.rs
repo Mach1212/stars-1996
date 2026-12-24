@@ -17,7 +17,7 @@ use crate::guide;
 use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::next_planet;
 use crate::names::MINERALS;
-use crate::tutorial::{self, Deed, Dialog};
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{Item, CANCEL, HELP, OK};
 use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
@@ -722,7 +722,6 @@ impl ProductionDialog {
             (PREV | NEXT, _) => self.step(id == NEXT, input.mods.shift, world),
             (OK, _) => {
                 self.write(world);
-                world.tutorial.did(Deed::QueueAccepted);
                 return Answer::Close(Reply::Ok);
             }
             (CANCEL, _) => return Answer::Close(Reply::Cancel),
