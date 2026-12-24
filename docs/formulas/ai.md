@@ -1041,7 +1041,7 @@ queue and factories at the back. Of those:
   750 units of 400 colonists. Rejected targets consume no draw.
 * `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
-  next year (`PszProductionETA`; "as needed" is taken as 600 years),
+  next year (`PszProductionETA`),
   when the planet's resources after the research share over the years
   until it is due would cover its resource cost — so it is waiting on
   minerals — mines go in front of it: the resources divided by the

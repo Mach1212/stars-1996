@@ -3323,8 +3323,8 @@ fn ai_fling(
 
 /// `AddMinesToBlockedQueues` (`1090:1792`): at every own planet whose
 /// queue's first item is neither a mine, alchemy (auto or plain) nor
-/// terraforming, and is not due next year (`PszProductionETA`; "as needed"
-/// counts as 600 years), the planet's resources — less the research share
+/// terraforming, and is not due next year (`PszProductionETA`),
+/// the planet's resources — less the research share
 /// — over the years until it is due are compared with the item's resource
 /// cost: when they would cover it, the item is waiting on minerals, and
 /// mines go in front of it — as many as the resources buy at the race's
@@ -3369,7 +3369,9 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         if due == 1 {
             continue;
         }
-        let due = i64::from(if due == -1 { 600 } else { due });
+        // 18:0f83 excludes auto alchemy. Only that item can have ETA
+        // -1, and both later estimates still query this same head.
+        let due = i64::from(due);
         let cost = if head.ship {
             crate::production::design_cost_at(&planet, &designs, usize::from(head.item), &who, &who)
                 .map(|c| c.resources)
@@ -3411,12 +3413,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
             // mines in front, then with a single auto-alchemy in front.
             let mut selected = state.planets[index].clone();
             let next = |p: &crate::Planet| {
-                let eta = eta_with_orbit(p, &who, research_pct, &designs, 1, &orbital).first;
-                if eta == -1 {
-                    700
-                } else {
-                    i64::from(eta)
-                }
+                i64::from(eta_with_orbit(p, &who, research_pct, &designs, 1, &orbital).first)
             };
             let with_mines = next(&selected);
             selected.queue[0].item = item::AUTO_ALCHEMY;

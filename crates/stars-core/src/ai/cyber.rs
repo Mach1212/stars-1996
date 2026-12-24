@@ -2112,22 +2112,20 @@ fn cyber_packets(
                     } else {
                         0
                     };
-                    if speed == their_warp {
+                    // Equal speeds (21:2ab2) give a zero numerator.
+                    let (pop_guess, defense_guess) = guesses(other);
+                    let want = (4 * (pop_guess + 25)).min(1000);
+                    let Some(need) = packet_need(speed, their_warp, defense_guess, want) else {
                         continue;
-                    }
+                    };
                     let distance = crate::movement::distance(from, at);
                     if distance > f64::from(speed * speed) * 2.5 {
                         continue;
                     }
                     let arrival = (total as f64 * decay(my_paired, distance, speed)) as i64;
-                    let (pop_guess, defense_guess) = guesses(other);
                     if pop_guess == 0 {
                         continue;
                     }
-                    let want = (4 * (pop_guess + 25)).min(1000);
-                    let Some(need) = packet_need(speed, their_warp, defense_guess, want) else {
-                        continue;
-                    };
                     if arrival < need {
                         continue;
                     }
