@@ -103,6 +103,7 @@ impl Game {
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
+        game.add_own_messages(&turn, old.as_ref());
         if let Some(orders) = files.orders {
             let orders = StarsFile::decode(orders)?;
             let of = &orders.latest_segment().header;

@@ -13,6 +13,9 @@
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
+//! `select:` with `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` says what is selected
+//! on the map, and `pointer:x,y` prints the name of the pointer over a place.
+//!
 //! A player of `0` starts at the title screen instead, with the folder's files in the game's folder,
 //! and `save:folder` writes the game's folder out as it stands.
 
@@ -27,6 +30,7 @@ use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
+use stars_client::view::Object;
 use stars_client::win::{Desk, Window};
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -134,6 +138,13 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
+            "select" => self.select(how)?,
+            "pointer" => {
+                let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
+                let at = Point::new(x.parse()?, y.parse()?);
+                let name = self.desk.pointer(at, &self.world).unwrap_or("arrow");
+                println!("{how} {name}");
+            }
             "vcr" => {
                 let window =
                     BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;
@@ -178,6 +189,30 @@ impl Player {
                     self.tell(*event, mods);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn select(&mut self, what: &str) -> Result<(), Failure> {
+        let number = |text: &str| match text.strip_prefix("0x") {
+            Some(hex) => i32::from_str_radix(hex, 16),
+            None => text.parse(),
+        };
+        let mut parts = what.split(',');
+        let kind = parts.next().unwrap_or("");
+        let numbers = parts.map(number).collect::<Result<Vec<i32>, _>>()?;
+        let object = match (kind, numbers.as_slice()) {
+            ("planet", [id]) => Object::Planet(i16::try_from(*id)?),
+            ("fleet", [word]) => Object::Fleet(u16::try_from(*word)?),
+            ("thing", [word]) => Object::Thing(u16::try_from(*word)?),
+            ("space", [x, y]) => {
+                let at = stars_core::movement::Point::new(i16::try_from(*x)?, i16::try_from(*y)?);
+                Object::Space(at)
+            }
+            _ => return Err(format!("nothing to select is called {what}").into()),
+        };
+        if let Some(session) = &mut self.world.session {
+            session.view.selected = object;
         }
         Ok(())
     }

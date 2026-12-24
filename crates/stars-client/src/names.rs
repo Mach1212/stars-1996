@@ -9,6 +9,27 @@ use crate::view::Object;
 
 pub const MINERALS: [&str; 3] = ["Ironium", "Boranium", "Germanium"];
 pub const MINEFIELDS: [&str; 3] = ["Standard", "Heavy", "Speed Bump"];
+pub const ENVIRONMENT: [&str; 3] = ["Gravity", "Temperature", "Radiation"];
+
+/// A reading of gravity, temperature or radiation as the original writes it, from its 0 to 100.
+#[must_use]
+pub fn environment_value(variable: usize, value: i32) -> String {
+    match variable {
+        0 => {
+            let off = (value - 50).abs();
+            let above = if off <= 25 {
+                off * 4 + 100
+            } else {
+                (off - 25) * 24 + 200
+            };
+            // Below the middle it is one g divided by what it is as far above it.
+            let hundredths = if value < 50 { 10000 / above } else { above };
+            format!("{}.{:02}g", hundredths / 100, hundredths % 100)
+        }
+        1 => format!("{}\u{ba}C", value * 4 - 200),
+        _ => format!("{value}mR"),
+    }
+}
 
 /// All of a race's people: the plural name it was given, or its name with an `s`.
 #[must_use]

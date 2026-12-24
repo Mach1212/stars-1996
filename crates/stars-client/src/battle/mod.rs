@@ -8,6 +8,7 @@ use stars_formats::resources::art::{self, EmblemSize, ShipSize};
 use stars_formats::resources::Name;
 
 use self::board::{Board, Token, SQUARES};
+use crate::art::pointer;
 use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
@@ -989,7 +990,7 @@ impl Window for BattleWindow {
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        Self::square_at(at).map(|_| "hand")
+        Self::square_at(at).map(|_| pointer::HAND)
     }
 }
 
