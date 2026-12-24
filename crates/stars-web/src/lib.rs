@@ -116,13 +116,10 @@ impl App {
         self.tell(Event::Move, now);
     }
 
-    /// `button` is 0 for the left one and 2 for the right one, `count` 2 for a double click.
+    /// `button` is 0 for the left one, 1 for the middle one and 2 for the right one, `count` 2 for a
+    /// double click.
     pub fn pressed(&mut self, button: u8, count: u32, now: f64) {
-        let button = if button == 2 {
-            Button::Right
-        } else {
-            Button::Left
-        };
+        let button = mouse_button(button);
         let event = if count.is_multiple_of(2) && count > 0 {
             Event::Double(button)
         } else {
@@ -132,12 +129,7 @@ impl App {
     }
 
     pub fn released(&mut self, button: u8, now: f64) {
-        let button = if button == 2 {
-            Button::Right
-        } else {
-            Button::Left
-        };
-        self.tell(Event::Release(button), now);
+        self.tell(Event::Release(mouse_button(button)), now);
     }
 
     /// `notches` of the wheel, those away from the player above zero.
@@ -154,11 +146,14 @@ impl App {
         let Some(key) = key(name) else {
             return false;
         };
-        self.tell(Event::Key(key), now);
         let mut letters = name.chars();
-        if let (Some(letter), None, false) = (letters.next(), letters.next(), self.mods.ctrl) {
-            self.tell(Event::Text(letter), now);
-        }
+        let letter = match (letters.next(), letters.next()) {
+            (Some(letter), None) if !self.mods.ctrl && !self.mods.alt => Some(letter),
+            _ => None,
+        };
+        let input = self.input(Event::Key(key), now);
+        self.desk.key(&input, letter, &mut self.world);
+        self.stale = true;
         true
     }
 
@@ -282,16 +277,28 @@ impl App {
     }
 
     fn tell(&mut self, event: Event, now: f64) {
+        let input = self.input(event, now);
+        self.desk.handle(&input, &mut self.world);
+        self.stale = true;
+    }
+
+    fn input(&mut self, event: Event, now: f64) -> Input {
         self.world.now = now;
-        let input = Input {
+        Input {
             event,
             at: self.at,
             screen: self.at,
             mods: self.mods,
             now,
-        };
-        self.desk.handle(&input, &mut self.world);
-        self.stale = true;
+        }
+    }
+}
+
+fn mouse_button(number: u8) -> Button {
+    match number {
+        1 => Button::Middle,
+        2 => Button::Right,
+        _ => Button::Left,
     }
 }
 
@@ -338,6 +345,7 @@ fn key(name: &str) -> Option<Key> {
         "ArrowRight" => Key::Right,
         "ArrowUp" => Key::Up,
         "ArrowDown" => Key::Down,
+        "Alt" => Key::Alt,
         _ => {
             let mut letters = name.chars();
             let letter = letters.next()?;

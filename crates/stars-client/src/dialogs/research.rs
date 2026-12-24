@@ -196,8 +196,7 @@ impl ResearchDialog {
     }
 
     /// The part of a line of that list, as [`stars_core::parts`] names it.
-    #[must_use]
-    pub fn benefit_at(&self, at: Point) -> Option<(u16, usize)> {
+    fn benefit_at(&self, at: Point) -> Option<(u16, usize)> {
         let (frame, lines) = self.benefit_frame();
         let shown = self.benefits.len().min(lines).min(NOTED);
         let line = usize::try_from((at.y - frame.top - LINE).div_euclid(LINE)).ok()?;

@@ -99,8 +99,12 @@ Double-clicking a row in either list does what its button does: the handler
 falls through from the list's `LBN_DBLCLK` into the same code.
 
 **Prev** and **Next** move to another planet without closing the dialog —
-`FinishProduction(1)` writes the queue out first, and holding **Shift** jumps
-to the next planet **with a starbase** instead of the next planet.
+`FinishProduction(1)` writes the queue out first. `SelectAdjPlanet` goes through
+the list of the Planets report, so they follow whatever column that is sorted by
+and which way, open or not; without a setting it is the names from Z to A, and
+**Next** goes backwards through the alphabet. With **Shift** they go to the next
+planet **with a starbase** that has a dock, by the planets' numbers. The buttons
+of the planet pane do the same.
 
 ## The inventory
 
@@ -392,10 +396,11 @@ contents listed below (`FillZipProdLB`, `10d0:5e58`); and **Import** (`0x816`),
   alchemy whatever its count — is shown by name alone. An empty template reads
   `<No Auto Build Orders>`.
 
-The array is `ZIPPRODQ[5]` and both the reader and the writer walk all five,
-but the dialog's radio buttons only reach the first four, so the fifth
-round-trips through `stars.ini` without ever being usable. The manual's count
-of "three other templates" is the dialog's, not the array's.
+The array is `ZIPPRODQ[5]`, and the dialog's radio buttons reach the first four.
+The fifth is the tutorial's: while that runs it stands in the first place, and
+the player's own default is put aside and comes back when the tutorial is left
+(`SaveGameState`, `RestoreGameState`). It is empty when the tutorial begins
+afresh, and as it was when an earlier one is gone on with.
 
 The dialog makes itself as high as its list's lower edge plus a line and six
 pixels, and writes whether research gets its share two pixels below that edge —
@@ -419,8 +424,8 @@ its note and its menu, and a working copy that **Cancel** throws away and **OK**
 — or stepping to another planet — writes back. `templates.rs` is `<Customize>`
 with Import, Delete, Rename and its restoring Cancel; the templates are kept in
 the settings under the names `stars.ini` has for them. `rename.rs` is the small
-dialog that asks for a name. The queue's lines are drawn by `draw_line`, which
-the planet pane's Production tile can use for its own list.
+dialog that asks for a name. What a line of the queue says comes from
+`queue_line`, which the planet pane's Production tile uses for its own list.
 
 In `crates/stars-core/src/production.rs`:
 
@@ -439,13 +444,13 @@ In `crates/stars-core/src/production.rs`:
 
 ## What is not reproduced
 
-* **Prev** and **Next** go through the player's planets in the order the Planets
-  report has them. Its setting `ReportPlanSort` says which column that is and
-  which way; without the setting it is the names from Z to A, so **Next** goes
-  backwards through the alphabet. Here only the way is taken from the setting
-  and the column is always the name.
 * At forty entries the original takes what was to be added out of the
   inventory all the same; here it stays there.
-* After a name was asked for in `<Customize>`, the original leaves the thick
-  frame of the button last pressed where it was although the keyboard is with a
-  radio button; here OK has it again.
+* The original fills the planet pane's list as if it were the dialog's while the
+  dialog is up. After **Prev** or **Next** and then **Cancel** that list begins
+  with `--- Top of the Queue ---`, and **Completion** tells of the line below the
+  one that is chosen. Here it is the planet's queue as always.
+* A tutorial gone on with where the settings have no template of its has no
+  default template in the original: the menu has no `<Default>` line, and the
+  dialog calls the first one `<Unused 1>`, after an Import too. Here it is there
+  and empty.

@@ -901,7 +901,7 @@ pub(crate) fn target_scout(
                     continue;
                 }
                 let d = d2(other.position, from);
-                if best.is_none_or(|(b, _, _)| d < b) {
+                if d < best.map_or(1_000_000, |(b, _, _)| b) {
                     best = Some((d, word, other.position));
                 }
             }
@@ -932,11 +932,19 @@ pub(crate) fn target_scout(
                 let mut nearest: Option<(i64, i16, Point)> = None;
                 for planet in &state.planets {
                     let Some(p) = planet.position else { continue };
+                    // 18:3e54 walks the recorded planets, not the XY map.
+                    let player = &state.players[player];
+                    if planet.owner.is_none()
+                        && !player.explored.contains(&planet.id)
+                        && !player.minimal_sightings.contains(&planet.id)
+                    {
+                        continue;
+                    }
                     if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
                         continue;
                     }
                     let d = d2(p, at);
-                    if nearest.is_none_or(|(b, _, _)| d < b) {
+                    if d < nearest.map_or(1_000_000, |(b, _, _)| b) {
                         nearest = Some((d, planet.id, p));
                     }
                 }

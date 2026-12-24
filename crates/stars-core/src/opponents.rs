@@ -92,6 +92,7 @@ impl Opponent {
                 #[allow(clippy::cast_possible_truncation)]
                 skill_bits: self.level as u8,
             },
+            password: 0,
         }
     }
 }

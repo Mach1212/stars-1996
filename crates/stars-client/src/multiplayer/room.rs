@@ -179,6 +179,7 @@ impl RoomDialog {
         let items = kinds.map(|(kind, name)| menu::Item::Menu {
             text: name.to_string(),
             items: strengths(kind),
+            checked: false,
         });
         PopupMenu::answer(items.collect(), at)
     }

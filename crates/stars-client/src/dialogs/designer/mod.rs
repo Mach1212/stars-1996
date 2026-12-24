@@ -26,14 +26,16 @@ use crate::hull::{
 };
 use crate::input::{Button, Event, Input, Key};
 use crate::part;
-use crate::tutorial::{Deed, DesignerAction, DesignerState, Dialog};
+use crate::tutorial::{Deed, DesignerAction, DesignerList, DesignerState, DesignerView, Dialog};
 use crate::win::form::{plain_item, Item, CANCEL, HELP, OK};
-use crate::win::look::{group_frame, triangle_button, Arrow, FACE, HILITE, TEXT};
+use crate::win::look::{group_frame, triangle_button, Arrow, Repeat, FACE, HILITE, TEXT};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::Popup;
 use crate::win::text::{fill, lines};
 use crate::win::{Act, Answer, Form, Reply, What, Window};
 use crate::world::World;
+
+pub use self::catalog::own_designs;
 
 const TEMPLATE: u16 = 92;
 const PARTS: u16 = 2060;
@@ -89,9 +91,6 @@ const SUMMARY: Rect = Rect::new(8, INFO_TOP, 264, HEIGHT - 8);
 const PROPERTIES: Rect = Rect::new(WIDTH - 324, INFO_TOP, WIDTH - 4, HEIGHT - 32);
 /// How long a name may be on the screen, in Arial 8.
 const NAME_WIDTH: i32 = 160;
-/// The arrows under the picture step again after this long, and then at this pace.
-const FIRST_STEP: f64 = 240.0;
-const STEP: f64 = 80.0;
 /// The picture of a part in its list, and how high an item is.
 const PART_PICTURE: i32 = 64;
 const ITEM: i32 = 66;
@@ -663,7 +662,7 @@ impl Designer {
         if self.editing.is_some() {
             if let Some(i) = SPIN.iter().position(|area| area.contains(at)) {
                 self.step_picture(if i == 0 { -1 } else { 1 });
-                self.spin = Some((i, true, input.now + FIRST_STEP));
+                self.spin = Some((i, true, input.now + Repeat::FIRST));
                 return Some(Answer::Nothing);
             }
         }
@@ -1035,35 +1034,31 @@ impl Window for Designer {
 }
 
 impl Designer {
-    /// What the tutorial watches for: whether the designer is up and editing, what it shows, and the
-    /// parts of the design being made.
+    /// What the tutorial watches for: whether the designer is up, what it shows, and the parts of the
+    /// design being made.
     fn tell_tutorial(&self, world: &mut World, closing: bool) {
-        if !world.tutorial.is_running() {
-            return;
-        }
-        let editing = self.editing.is_some();
         if closing {
-            world
-                .tutorial
-                .did(Deed::Closed(Dialog::Designer { editing }));
+            world.tutorial.did(Deed::Closed(Dialog::Designer));
             return;
         }
-        world
-            .tutorial
-            .did(Deed::Opened(Dialog::Designer { editing }));
-        world.tutorial.did(Deed::DesignerShows {
-            starbase: self.starbase,
-            design: self.chosen().unwrap_or(0),
+        let list = match (&self.editing, self.view) {
+            (Some(_), _) => DesignerList::Editing,
+            (None, View::Existing) => DesignerList::Existing,
+            (None, View::Hulls) => DesignerList::Hulls,
+            (None, View::Enemy) => DesignerList::Enemy,
+            (None, View::Components) => DesignerList::Components,
+        };
+        let slots = self.editing.as_ref().map(|editing| {
+            let slots = editing.design.slots.iter();
+            slots.map(|s| (s.category, s.item, s.count)).collect()
         });
-        if let Some(editing) = &self.editing {
-            for (slot, fitted) in editing.design.slots.iter().enumerate() {
-                world.tutorial.did(Deed::SlotFilled {
-                    slot,
-                    item: u16::from(fitted.item),
-                    count: fitted.count,
-                });
-            }
-        }
+        world.tutorial.did(Deed::Opened(Dialog::Designer));
+        world.tutorial.did(Deed::DesignerShows(DesignerView {
+            list,
+            starbase: self.starbase,
+            chosen: self.chosen().unwrap_or(0),
+            slots: slots.unwrap_or_default(),
+        }));
     }
 
     fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -1087,7 +1082,7 @@ impl Designer {
                     let mut next = again;
                     if on && input.now >= again {
                         self.step_picture(if i == 0 { -1 } else { 1 });
-                        next = input.now + STEP;
+                        next = input.now + Repeat::NEXT;
                     }
                     self.spin = Some((i, on, next));
                 }

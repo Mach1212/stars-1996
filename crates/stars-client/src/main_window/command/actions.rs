@@ -23,6 +23,8 @@ use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::reports;
+use crate::tutorial::Deed;
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -37,10 +39,6 @@ const MOST_AMOUNT: i32 = 4000;
 const MOST_PERCENT: i32 = 100;
 /// The first mass driver among the parts of starbases is two below the warp it throws at.
 const DRIVER_BELOW_WARP: usize = 2;
-/// The settings the planet and fleet reports keep their order in, and the bit for rising order.
-const PLANET_SORT: u16 = 0x0b6;
-const FLEET_SORT: u16 = 0x0b8;
-const RISING: i32 = 0x100;
 
 /// Scrolls a list as little as brings one of its rows into sight.
 fn show_row(scroll: &mut Scroll, row: usize) {
@@ -145,37 +143,29 @@ fn merge_target(game: &Game, fleet: &Fleet, waypoint: &Waypoint) -> Option<u16> 
     best.map(Fleet::word)
 }
 
-/// Puts names in the order of a report, which Prev and Next go through: by name, falling unless
-/// the report's setting has the bit for rising order. The setting is named by a text of the
-/// original, and what else a report can be sorted by is the report's to know.
-fn in_report_order<T>(world: &World, setting: u16, mut named: Vec<(String, T)>) -> Vec<T> {
-    let sort: i32 = world.settings.get(world.text(setting)).unwrap_or(0);
-    named.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    if sort & RISING == 0 {
-        named.reverse();
-    }
-    named.into_iter().map(|(_, item)| item).collect()
-}
-
-fn planets_in_order(world: &World, game: &Game) -> Vec<i16> {
-    let known = game.own_planets().filter(|planet| planet.detail.is_full());
-    let named = known.map(|planet| (game.planet_name(planet.id).to_string(), planet.id));
-    in_report_order(world, PLANET_SORT, named.collect())
-}
-
-fn fleets_in_order(world: &World, game: &Game) -> Vec<u16> {
-    let named = game.own_fleets().map(|fleet| {
-        let word = fleet.word();
-        (game.fleet_name(word, &world.art), word)
-    });
-    in_report_order(world, FLEET_SORT, named.collect())
-}
-
-fn neighbor<T: Copy + PartialEq>(all: &[T], of: T, step: i32) -> Option<T> {
+/// What a step from a row of a report leads to, in the order the report is sorted by.
+fn neighbor(world: &World, report: reports::Kind, of: u32, step: i32) -> Option<u32> {
+    let all = reports::in_order(world, report);
     let at = all.iter().position(|other| *other == of)?;
     let count = i32::try_from(all.len()).ok()?;
     let next = (i32::try_from(at).ok()? + step).rem_euclid(count);
     all.get(usize::try_from(next).ok()?).copied()
+}
+
+/// The planet Next leads to, or Prev with a step back; only starbases with a dock if asked for.
+#[must_use]
+pub fn next_planet(world: &World, of: i16, step: i32, starbases: bool) -> Option<i16> {
+    if starbases {
+        return starbase_neighbor(&world.session.as_ref()?.game, of, step > 0);
+    }
+    let row = u32::try_from(of).ok()?;
+    let next = neighbor(world, reports::Kind::Planets, row, step)?;
+    i16::try_from(next).ok()
+}
+
+fn next_fleet(world: &World, of: u16, step: i32) -> Option<u16> {
+    let next = neighbor(world, reports::Kind::Fleets, u32::from(of), step)?;
+    u16::try_from(next).ok()
 }
 
 /// The next of the player's planets with a starbase that has a dock, in the order of their numbers.
@@ -251,17 +241,9 @@ impl CommandPane {
         let Some(session) = &world.session else {
             return;
         };
-        let game = &session.game;
         let next = match session.view.command {
-            Command::Planet(id) if starbases => {
-                starbase_neighbor(game, id, step > 0).map(Command::Planet)
-            }
-            Command::Planet(id) => {
-                neighbor(&planets_in_order(world, game), id, step).map(Command::Planet)
-            }
-            Command::Fleet(word) => {
-                neighbor(&fleets_in_order(world, game), word, step).map(Command::Fleet)
-            }
+            Command::Planet(id) => next_planet(world, id, step, starbases).map(Command::Planet),
+            Command::Fleet(word) => next_fleet(world, word, step).map(Command::Fleet),
         };
         if let Some(next) = next {
             self.command(world, next, false);
@@ -482,7 +464,10 @@ impl CommandPane {
         };
         match list {
             List::Waypoints => session.view.waypoint = item,
-            List::Queue => self.state.queue.0 = Some(item),
+            List::Queue => {
+                self.state.queue.0 = Some(item);
+                world.tutorial.did(Deed::QueueLinePicked);
+            }
             List::Ships => {
                 self.state.ships.0 = Some(item);
                 return self.open_ship_note(world);
@@ -732,6 +717,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    world.tutorial.did(Deed::QueueLinePicked);
                 }
             }
             Focus::List(List::Ships) => {
@@ -834,6 +820,7 @@ impl CommandPane {
         };
         match button {
             MouseButton::Left => self.press(&input, world),
+            MouseButton::Middle => Answer::Nothing,
             MouseButton::Right => self.menu(&input, world),
         }
     }

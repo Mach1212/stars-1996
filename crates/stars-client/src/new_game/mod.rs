@@ -17,7 +17,7 @@ use crate::input::Input;
 use crate::race_wizard::{RaceWizard, Subject};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{group_frame, TEXT};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::text::lines;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -310,7 +310,7 @@ impl NewGameDialog {
                 self.asked = Some(Asked::Race);
                 Answer::Open(Box::new(RaceWizard::new(world, subject, false, corner)))
             }
-            Err(message) => MessageBox::answer(message, Buttons::Ok),
+            Err(message) => MessageBox::stop(message),
         }
     }
 
@@ -347,13 +347,12 @@ pub fn ask_name(world: &World, owner: Point) -> Answer {
     FileDialog::save(world, CHOOSE_NAME, &filters, &suggestion, "xy", owner)
 }
 
-/// Makes the game of a setup under a file name: the dialog closes on its first turn, or gives way
-/// to the host dialog when several people play.
+/// Makes the game of a setup under a file name: the dialog closes with the file to open, the first
+/// turn or the host's.
 pub fn begin(world: &mut World, setup: &Setup, file: &str) -> Answer {
     match crate::files::create_game(world, setup, file) {
-        Ok(None) => Answer::Close(Reply::Ok),
-        Ok(Some(host)) => Answer::Replace(host),
-        Err(message) => MessageBox::answer(message, Buttons::Ok),
+        Ok(name) => Answer::Close(Reply::Text(name)),
+        Err(message) => MessageBox::stop(message),
     }
 }
 
@@ -365,15 +364,14 @@ pub fn ask_saving(world: &World) -> Option<Answer> {
 
 /// Saves the open turn as the question was answered, before the new game takes its place.
 pub fn saved_as_answered(world: &mut World, reply: &Reply) -> Result<(), Answer> {
-    save_as_answered(world, reply).map_err(|message| MessageBox::answer(message, Buttons::Ok))
+    save_as_answered(world, reply).map_err(MessageBox::stop)
 }
 
 /// Starts the tutorial afresh; the dialog closes on its first turn.
 fn tutorial(world: &mut World) -> Answer {
-    let begun = crate::files::begin_tutorial(world).and_then(|()| crate::tutorial::start(world));
-    match begun {
+    match crate::files::begin_tutorial(world) {
         Ok(()) => Answer::Close(Reply::Ok),
-        Err(message) => MessageBox::answer(message, Buttons::Ok),
+        Err(message) => MessageBox::stop(message),
     }
 }
 
@@ -444,7 +442,7 @@ impl Window for NewGameDialog {
             TUTORIAL => {
                 if crate::files::tutorial_exists(world) {
                     self.asked = Some(Asked::Tutorial);
-                    return MessageBox::answer(world.text(TUTORIAL_AGAIN), Buttons::YesNo);
+                    return MessageBox::question(world.text(TUTORIAL_AGAIN));
                 }
                 tutorial(world)
             }

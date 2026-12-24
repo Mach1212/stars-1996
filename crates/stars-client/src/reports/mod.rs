@@ -6,20 +6,20 @@ mod fleets;
 mod others;
 mod planets;
 
-pub use columns::Kind;
+pub use columns::{count_text, Kind};
 pub use fleets::{destination, eta, location, space, stays, task_name};
 pub use others::ships_of;
 pub use planets::{coverage_text, queue_line, queue_top};
 
 use std::cmp::Ordering;
 
-use self::columns::{Cell, Key};
+use self::columns::Cell;
 use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
 use crate::part;
-use crate::tutorial::{self, Dialog};
+use crate::tutorial::{self, Deed, Dialog};
 use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
@@ -57,6 +57,8 @@ const MINERALS: [&str; 4] = ["Ironium", "Boranium", "Germanium", "Colonists"];
 const WINDOW_NAMES: [u16; 4] = [0x0b1, 0x0b2, 0x0b3, 0x0b4];
 const FIELD_NAMES: [u16; 4] = [0x0b5, 0x0b7, 0x0b9, 0x0bb];
 const SORT_NAMES: [u16; 4] = [0x0b6, 0x0b8, 0x0ba, 0x0bc];
+/// The report on the player's fleets as the tutorial has it: by the column after the names, upwards.
+pub const FIRST_COLUMN_UPWARDS: i32 = 0x101;
 /// What a line of a column's menu answers with.
 const SORT_UP: i32 = 1000;
 const SORT_DOWN: i32 = 2000;
@@ -93,12 +95,18 @@ fn index(kind: Kind) -> usize {
     Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
 
+/// The setting that keeps how a report is sorted: the column, and 0x100 for upwards.
+#[must_use]
+pub fn sort_setting(kind: Kind, world: &World) -> String {
+    world.text(SORT_NAMES[index(kind)]).to_string()
+}
+
 impl Memory {
     fn load(kind: Kind, world: &World) -> Self {
         let settings = &world.settings;
         let name = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
         let own = |what: &str| format!("Report{}{what}", kind.setting());
-        let sort: i32 = settings.get(&name(SORT_NAMES)).unwrap_or(0);
+        let sort: i32 = settings.get(&sort_setting(kind, world)).unwrap_or(0);
         let (place, size) = settings
             .window(&name(WINDOW_NAMES))
             .unwrap_or((Point::new(-1, -1), FIRST_SIZE));
@@ -118,16 +126,23 @@ impl Memory {
 
     fn save(&self, kind: Kind, world: &mut World) {
         let names = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
-        let (window, fields, sort) = (names(WINDOW_NAMES), names(FIELD_NAMES), names(SORT_NAMES));
+        let (window, fields) = (names(WINDOW_NAMES), names(FIELD_NAMES));
         let own = |what: &str| format!("Report{}{what}", kind.setting());
+        self.save_sort(kind, world);
         let settings = &mut world.settings;
         settings.keep_window(&window, self.place, self.size);
         settings.set(&fields, i64::from(self.visible & 0xffff));
-        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
-        settings.set(&sort, sort_word);
-        settings.set(&own("Sub"), self.mineral);
         settings.set(&own("First"), self.first_column);
         settings.set(&own("Row"), self.first_row);
+    }
+
+    /// Keeps the column and direction of the sort, and its mineral.
+    fn save_sort(&self, kind: Kind, world: &mut World) {
+        let sort = sort_setting(kind, world);
+        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
+        world.settings.set(&sort, sort_word);
+        let own = format!("Report{}Sub", kind.setting());
+        world.settings.set(&own, self.mineral);
     }
 
     fn shows(&self, column: usize) -> bool {
@@ -155,6 +170,60 @@ impl Previous {
         let text = format!("{sort} {} {}", self.mineral, u8::from(self.ascending));
         settings.set("ReportSortPrev", text);
     }
+}
+
+/// What a report lists, in the order the player last sorted it by, whether it is open or not: Prev
+/// and Next go through it too.
+#[must_use]
+pub fn in_order(world: &World, kind: Kind) -> Vec<u32> {
+    let Some(session) = &world.session else {
+        return Vec::new();
+    };
+    let memory = Memory::load(kind, world);
+    let previous = Previous::load(&world.settings);
+    sorted(kind, &memory, previous, &session.game, world)
+}
+
+/// What a report lists, in the order of the game's file.
+fn list(kind: Kind, game: &Game) -> Vec<u32> {
+    match kind {
+        Kind::Planets => planets::rows(game),
+        Kind::Fleets => fleets::rows(game),
+        Kind::Others => others::rows(game),
+        Kind::Battles => battles::rows(game),
+    }
+}
+
+/// What a report lists, in the order of its sort, and of the sort before it where that leaves rows
+/// equal.
+fn sorted(kind: Kind, now: &Memory, before: Previous, game: &Game, world: &World) -> Vec<u32> {
+    let art = &world.art;
+    let key = |row: u32, column: usize, mineral: usize| match kind {
+        Kind::Planets => planets::key(game, art, row, column, mineral),
+        Kind::Fleets => fleets::key(game, art, row, column, mineral),
+        Kind::Others => others::key(game, art, row, column),
+        Kind::Battles => battles::key(game, art, row, column),
+    };
+    let compare = |a: u32, b: u32, column: usize, mineral: usize, ascending: bool| {
+        let order = key(a, column, mineral).compare(&key(b, column, mineral));
+        if ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    };
+    let another = |sort: &usize| *sort != now.sort || before.mineral != now.mineral;
+    let before_it = before.sort.filter(another);
+    let mut rows = list(kind, game);
+    rows.sort_by(|a, b| {
+        let first = compare(*a, *b, now.sort, now.mineral, now.ascending);
+        first.then_with(|| {
+            before_it.map_or(Ordering::Equal, |sort| {
+                compare(*a, *b, sort, before.mineral, before.ascending)
+            })
+        })
+    });
+    rows
 }
 
 /// Which bar of the window the mouse is held on.
@@ -215,26 +284,6 @@ impl ReportWindow {
         Some(window)
     }
 
-    /// What the report lists.
-    fn list(&self, game: &Game) -> Vec<u32> {
-        match self.kind {
-            Kind::Planets => planets::rows(game),
-            Kind::Fleets => fleets::rows(game),
-            Kind::Others => others::rows(game),
-            Kind::Battles => battles::rows(game),
-        }
-    }
-
-    fn key(&self, game: &Game, world: &World, row: u32, column: usize, mineral: usize) -> Key {
-        let art = &world.art;
-        match self.kind {
-            Kind::Planets => planets::key(game, art, row, column, mineral),
-            Kind::Fleets => fleets::key(game, art, row, column, mineral),
-            Kind::Others => others::key(game, art, row, column),
-            Kind::Battles => battles::key(game, art, row, column),
-        }
-    }
-
     fn cell(&self, game: &Game, world: &World, view: &View, row: u32, column: usize) -> Cell {
         let art = &world.art;
         match self.kind {
@@ -245,35 +294,9 @@ impl ReportWindow {
         }
     }
 
-    /// Two rows in the order of the sort, and of the sort before it where that leaves them equal.
-    fn compare(&self, game: &Game, world: &World, a: u32, b: u32) -> Ordering {
-        let memory = &self.memory;
-        let order = |sort: usize, mineral: usize, ascending: bool| {
-            let order = self
-                .key(game, world, a, sort, mineral)
-                .compare(&self.key(game, world, b, sort, mineral));
-            if ascending {
-                order
-            } else {
-                order.reverse()
-            }
-        };
-        let first = order(memory.sort, memory.mineral, memory.ascending);
-        let Some(before) = self.previous.sort else {
-            return first;
-        };
-        let same = before == memory.sort && self.previous.mineral == memory.mineral;
-        if first != Ordering::Equal || same {
-            return first;
-        }
-        order(before, self.previous.mineral, self.previous.ascending)
-    }
-
     /// Lists what the report shows anew, in order.
     fn sort(&mut self, game: &Game, world: &World) {
-        let mut rows = self.list(game);
-        rows.sort_by(|a, b| self.compare(game, world, *a, *b));
-        self.rows = rows;
+        self.rows = sorted(self.kind, &self.memory, self.previous, game, world);
     }
 
     /// Takes up a sort the player chose, remembering the one before.
@@ -289,6 +312,8 @@ impl ReportWindow {
         if let Some(session) = &world.session {
             self.sort(&session.game, world);
         }
+        // The command pane's Prev and Next walk through the sort at once, open report or not.
+        self.memory.save_sort(self.kind, world);
         self.previous.save(&mut world.settings);
     }
 
@@ -477,6 +502,7 @@ impl ReportWindow {
                     items.push(Item::Menu {
                         text: label,
                         items: minerals,
+                        checked: false,
                     });
                 }
             }
@@ -617,7 +643,7 @@ impl ReportWindow {
         let Some(session) = &world.session else {
             return;
         };
-        if self.list(&session.game) != self.unsorted() {
+        if list(self.kind, &session.game) != self.unsorted() {
             self.sort(&session.game, world);
             self.fit();
         }
@@ -645,6 +671,19 @@ fn waypoint_object(waypoint: &stars_core::fleet::Waypoint) -> Object {
         (Some(id), grobj::FLEET) => Object::Fleet(id),
         (Some(id), grobj::THING) => Object::Thing(id),
         _ => Object::Space(waypoint.position),
+    }
+}
+
+impl ReportWindow {
+    fn tell_tutorial(&self, world: &mut World, answer: &Answer) {
+        let number = |at: usize| i16::try_from(at).unwrap_or(0);
+        let memory = &self.memory;
+        world.tutorial.did(Deed::ReportSorted(
+            number(memory.sort),
+            memory.ascending,
+            number(memory.mineral),
+        ));
+        tutorial::watch(world, Dialog::Report, answer);
     }
 }
 
@@ -697,23 +736,13 @@ impl Window for ReportWindow {
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         let answer = self.answer(input, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         let answer = self.replied(reply, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 

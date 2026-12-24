@@ -2,6 +2,7 @@
 
 pub mod art;
 pub mod battle;
+pub mod desktop;
 pub mod dialogs;
 pub mod dump;
 pub mod files;

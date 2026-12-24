@@ -7,6 +7,17 @@ const NEAR = 6;
 // A finger held still this long holds down the right button.
 const HOLD = 500;
 
+/**
+ * Whether Alt is held only to write another sign, as for @ on many keyboards: AltGr, which Windows takes
+ * for Ctrl and Alt, and Option on a Mac.
+ * @param {MouseEvent | KeyboardEvent} event
+ */
+function writesWithAlt(event) {
+  if (event.getModifierState("AltGraph")) return true;
+  const sign = event instanceof KeyboardEvent && event.key.length === 1 && !/[a-z0-9]/i.test(event.key);
+  return sign && event.altKey && navigator.platform.startsWith("Mac");
+}
+
 export class Screen {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -84,8 +95,10 @@ export class Screen {
 
   listen() {
     const { canvas, app } = this;
-    const modifiers = (/** @type {MouseEvent | KeyboardEvent} */ event) =>
-      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
+    const modifiers = (/** @type {MouseEvent | KeyboardEvent} */ event) => {
+      const writes = writesWithAlt(event);
+      app.modifiers(event.shiftKey, !writes && (event.ctrlKey || event.metaKey), !writes && event.altKey);
+    };
     const move = (/** @type {PointerEvent} */ event) => {
       const area = canvas.getBoundingClientRect();
       const scale = canvas.width / area.width;
@@ -97,6 +110,8 @@ export class Screen {
     /** A finger that may still turn out to hold down the right button. */
     let hold = 0;
     let button = 0;
+    /** Alt is down and nothing else was done since: letting it go is a key of its own then. */
+    let alone = false;
     const press = (/** @type {PointerEvent} */ event, /** @type {number} */ which) => {
       const near = Math.hypot(event.clientX - last.x, event.clientY - last.y) < NEAR;
       const again = near && event.timeStamp - last.time < DOUBLE && which === button;
@@ -105,8 +120,9 @@ export class Screen {
       app.pressed(which, last.count, event.timeStamp);
     };
     canvas.addEventListener("pointerdown", (event) => {
-      if (!event.isPrimary || event.button === 1) return;
+      if (!event.isPrimary || event.button > 2) return;
       event.preventDefault();
+      alone = false;
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
       move(event);
@@ -124,13 +140,15 @@ export class Screen {
       move(event);
     });
     const release = (/** @type {PointerEvent} */ event) => {
-      if (!event.isPrimary || event.button === 1) return;
+      if (!event.isPrimary || event.button > 2) return;
       clearTimeout(hold);
       app.released(event.pointerType === "touch" ? button : Math.max(0, event.button), event.timeStamp);
     };
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    // Some browsers paste what is selected elsewhere when the middle button is let go.
+    canvas.addEventListener("auxclick", (event) => event.preventDefault());
     canvas.addEventListener(
       "wheel",
       (event) => {
@@ -141,9 +159,17 @@ export class Screen {
     );
     canvas.addEventListener("keydown", (event) => {
       modifiers(event);
-      if (!this.isForBrowser(event) && app.key(event.key, event.timeStamp)) event.preventDefault();
+      alone = event.key === "Alt";
+      if (alone || (!this.isForBrowser(event) && app.key(event.key, event.timeStamp))) event.preventDefault();
     });
-    canvas.addEventListener("keyup", modifiers);
+    canvas.addEventListener("keyup", (event) => {
+      modifiers(event);
+      if (alone && event.key === "Alt") app.key(event.key, event.timeStamp);
+      alone = false;
+    });
+    canvas.addEventListener("blur", () => {
+      alone = false;
+    });
     document.addEventListener("paste", (event) => {
       if (document.activeElement !== canvas) return;
       app.paste(event.clipboardData?.getData("text") ?? "", event.timeStamp);

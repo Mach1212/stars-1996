@@ -21,6 +21,7 @@ pub(super) mod waypoints;
 
 use stars_formats::{XferAction, CARGO_ORDER};
 
+pub use self::actions::next_planet;
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
@@ -35,6 +36,7 @@ use crate::hull::{design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
 use crate::part;
+use crate::tutorial::Deed;
 use crate::view::{Command, Layout, Object};
 use crate::win::{Answer, Reply, Window};
 use crate::world::World;
@@ -268,6 +270,11 @@ impl CommandPane {
         world.settings.set(SHIP_TILES, self.fleet.arrangement());
     }
 
+    /// The cargo whose orders the task tile shows.
+    fn cargo_kind(&self) -> usize {
+        CARGO_ORDER[self.state.cargo.min(CARGO_ORDER.len() - 1)]
+    }
+
     /// Brings what the pane keeps of its own in step with what is commanded.
     fn sync(&mut self, world: &World) {
         let Some(session) = &world.session else {
@@ -328,7 +335,7 @@ impl CommandPane {
         }
         if let Some(waypoint) = waypoint {
             // The field of an amount is written anew when it comes to stand for another order.
-            let kind = CARGO_ORDER[self.state.cargo.min(CARGO_ORDER.len() - 1)];
+            let kind = self.cargo_kind();
             let order = task::transport(waypoint).items[kind];
             let of = (view.waypoint, kind, waypoint.task, order.action.to_raw());
             if self.state.quantity_of != Some(of) {
@@ -598,6 +605,7 @@ impl Pane for CommandPane {
     fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
         self.size = size;
         self.sync(world);
+        world.tutorial.did(Deed::CargoOffered(self.cargo_kind()));
         match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input, world),
             Event::Press(Button::Right) | Event::Double(Button::Right) => self.menu(input, world),
@@ -608,11 +616,15 @@ impl Pane for CommandPane {
             Event::Release(_) => self.release(input, world),
             Event::Key(key) => self.key(key, input.mods, world),
             Event::Text(letter) => self.write(letter, world),
-            Event::Wheel(_) => Answer::Nothing,
+            Event::Press(Button::Middle) | Event::Double(Button::Middle) | Event::Wheel(_) => {
+                Answer::Nothing
+            }
         }
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        // The production dialog may have gone on to another planet.
+        self.sync(world);
         self.answered(reply, world)
     }
 

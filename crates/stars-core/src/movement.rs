@@ -147,7 +147,12 @@ pub fn fuel_used(stacks: &[FuelStack], distance: i32, improved_fuel_efficiency: 
     ((total + 9) / 10) as i32
 }
 
-/// The best speed a fleet can cruise at (`IFindIdealWarp`, `1050:a76e`).
+/// The highest warp considered by `IFindIdealWarp`.
+pub const MAX_WARP: u8 = 10;
+/// A speed burning this much fuel or more is rejected.
+pub const FUEL_LIMIT: i16 = 121;
+
+/// The best speed a fleet can cruise at (`IFindIdealWarp`, `2:50a5`).
 ///
 /// The client suggests this warp whenever it sets a leg for you, and it is the
 /// slowest engine's answer to one question: **what is the fastest warp at which
@@ -175,49 +180,40 @@ pub fn ideal_warp(
 ) -> i16 {
     use crate::components::{slot, ENGINES};
 
-    /// The engines that can hold warp 10, by name — the original tests their
-    /// component ids.
-    const WARP_TEN: [&str; 5] = [
-        "Interspace-10",
-        "Enigma Pulsar",
-        "Trans-Star 10",
-        "Trans-Galactic Mizer Scoop",
-        "Galaxy Scoop",
-    ];
+    let engines = stacks
+        .iter()
+        .filter(|s| s.count > 0)
+        .filter_map(|s| designs.get(usize::from(s.design)))
+        .map(|d| {
+            d.slots
+                .iter()
+                .find(|s| s.category & slot::ENGINE != 0)
+                .filter(|s| usize::from(s.item) < ENGINES.len())
+                .map(|s| s.item)
+        });
+    i16::from(cruise_warp(engines, ignore_scoops))
+}
 
-    /// The engines that stay at a warp that costs fuel though a free one lies just below.
-    const NO_DROP: [&str; 2] = ["Trans-Galactic Mizer Scoop", "Galaxy Scoop"];
-
-    let mut worst: i16 = 10;
-    for stack in stacks.iter().filter(|s| s.count > 0) {
-        let Some(design) = designs.get(usize::from(stack.design)) else {
-            continue;
-        };
-        let Some(engine) = design
-            .slots
-            .iter()
-            .find(|s| s.category & slot::ENGINE != 0)
-            .and_then(|s| ENGINES.get(usize::from(s.item)))
-        else {
-            // A design with no engine cannot fly at all.
+/// Walk the fleet in stack order, starting each engine at the speed the
+/// previous one chose. The original tests table indices, not component IDs.
+pub(crate) fn cruise_warp(engines: impl Iterator<Item = Option<u8>>, ignore_scoops: bool) -> u8 {
+    let mut worst = MAX_WARP;
+    for fitted in engines {
+        let Some(item) = fitted else {
             return 0;
         };
-        let stays = NO_DROP.contains(&engine.name);
+        let Some(engine) = crate::components::ENGINES.get(usize::from(item)) else {
+            continue;
+        };
         while worst > 0 {
-            let index = usize::try_from(worst).unwrap_or(0);
-            let burn = engine.fuel_used.get(index).copied().unwrap_or(i16::MAX);
-            if burn >= 121 {
+            let burn = engine.fuel_used[usize::from(worst)];
+            if burn >= FUEL_LIMIT {
                 worst -= 1;
                 continue;
             }
             // Drop to a free warp just below, if there is one.
-            if burn > 0 && !ignore_scoops && !stays {
-                let free = |w: i16| {
-                    usize::try_from(w)
-                        .ok()
-                        .and_then(|i| engine.fuel_used.get(i))
-                        .is_some_and(|f| *f == 0)
-                };
+            if burn > 0 && !ignore_scoops && !matches!(item, 14 | 15) {
+                let free = |w: u8| engine.fuel_used[usize::from(w)] == 0;
                 if worst >= 5 && free(worst - 1) {
                     worst -= 1;
                 } else if worst >= 6 && free(worst - 2) {
@@ -226,7 +222,7 @@ pub fn ideal_warp(
                     worst -= 3;
                 }
             }
-            if worst == 10 && !WARP_TEN.contains(&engine.name) {
+            if worst == MAX_WARP && !matches!(item, 7..=9 | 14 | 15) {
                 worst = 9;
             }
             break;

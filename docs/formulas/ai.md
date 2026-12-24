@@ -61,6 +61,8 @@ Cyber reads the last armada thresholds set by another personality
 scanner launches share a cooldown even before the first new target.
 After a failed search the target is −1. The next repeat reads the
 cooldown bits from the memory length word (`21:18f5`).
+If that repeat sends a packet, it sets the cooldown bits in the length
+word itself (`21:192c`). The longer history includes the first yearly flags.
 Before a search, the same index can point into the previous player's
 temporary flags. The fleet pass indexes from the last recorded planet
 (`21:050a`), not the last position on the map.
@@ -1565,8 +1567,8 @@ years, or bound for a planet somebody else holds, an own planet with a
 starbase, or a planet not seen this year. Its weight of war is the ships
 in slots 6, 7, 10 and 11 plus twice those in 8 and 12; its bombers those
 in 9 and 13. In deep space, `MoveToNearestPlanetOrEnemy(450)`
-(`1090:7040`): the nearest enemy planet within 450 ly of its next
-waypoint, else the nearest planet, at warp 4. At an own planet it waits
+(`18:4597`): the nearest enemy planet within 450 ly of its current
+waypoint, else the nearest planet to the fleet, at warp 4. At an own planet it waits
 under the first and third potencies unless, at skill 2 or more, its
 weight is over 60 and over twice the first potency and a run of rolls
 (five in ten; then over three times the potency or three in ten; then

@@ -6,6 +6,7 @@ use super::menu::{Item, Menu, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
+use crate::tutorial::Deed;
 use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
@@ -79,12 +80,17 @@ impl Window for Popup {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        match input.event {
-            Event::Release(_) => Answer::Close(Reply::Ok),
+        let closes = match input.event {
+            Event::Release(_) => true,
             // The game reads this key for its notes, which the loop of a dialog does not.
-            Event::Key(Key::Escape) if !world.in_dialog => Answer::Close(Reply::Ok),
-            _ => Answer::Nothing,
+            Event::Key(Key::Escape) => !world.in_dialog,
+            _ => false,
+        };
+        if !closes {
+            return Answer::Nothing;
         }
+        world.tutorial.did(Deed::PopupClosed);
+        Answer::Close(Reply::Ok)
     }
 }
 
@@ -95,16 +101,14 @@ impl PopupMenu {
     /// Opens it under the button of the mouse that was pressed for it.
     #[must_use]
     pub fn answer(items: Vec<Item>, at: Point) -> Answer {
-        let mut menu = Menu::open(items, at);
-        menu.held = true;
-        Answer::Open(Box::new(Self(menu)))
+        Answer::Open(Box::new(Self(Menu::open(items, at))))
     }
 
     /// Opens it for a key.
     #[must_use]
     pub fn for_key(items: Vec<Item>, at: Point) -> Answer {
         let mut menu = Menu::open(items, at);
-        menu.start();
+        menu.rest();
         Answer::Open(Box::new(Self(menu)))
     }
 }

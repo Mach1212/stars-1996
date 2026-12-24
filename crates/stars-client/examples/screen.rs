@@ -6,12 +6,12 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
-//! name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the player's fleet
-//! of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a setting,
-//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
-//! the server had sent that. A mouse step takes the keys held with it first, as in
+//! `release:x,y`, `rpress:x,y`, `mpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`,
+//! `wait:ms`, `shot:file.png` (a file the game offers to download is written beside `out.png`, under
+//! its own name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the
+//! player's fleet of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a
+//! setting, `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window
+//! as if the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
 //! `select:` with `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` says what is selected
@@ -165,7 +165,12 @@ impl Player {
                     ctrl: mods.contains("ctrl"),
                     alt: mods.contains("alt"),
                 };
-                self.tell(Event::Key(key(name)?), mods);
+                let key = key(name)?;
+                let letter = match key {
+                    Key::Char(letter) if !mods.ctrl && !mods.alt => Some(letter),
+                    _ => None,
+                };
+                self.key(key, letter, mods);
             }
             _ => {
                 let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
@@ -182,6 +187,8 @@ impl Player {
                     "press" => &[Event::Press(left)],
                     "rpress" => &[Event::Press(Button::Right)],
                     "rrelease" => &[Event::Release(Button::Right)],
+                    "mpress" => &[Event::Press(Button::Middle)],
+                    "mrelease" => &[Event::Release(Button::Middle)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],
@@ -226,22 +233,28 @@ impl Player {
     }
 
     fn write(&mut self, letter: char) {
-        self.tell(
-            Event::Key(Key::Char(letter.to_ascii_lowercase())),
-            Mods::default(),
-        );
-        self.tell(Event::Text(letter), Mods::default());
+        let key = Key::Char(letter.to_ascii_lowercase());
+        self.key(key, Some(letter), Mods::default());
+    }
+
+    fn key(&mut self, key: Key, letter: Option<char>, mods: Mods) {
+        let input = self.input(Event::Key(key), mods);
+        self.desk.key(&input, letter, &mut self.world);
     }
 
     fn tell(&mut self, event: Event, mods: Mods) {
-        let input = Input {
+        let input = self.input(event, mods);
+        self.desk.handle(&input, &mut self.world);
+    }
+
+    fn input(&self, event: Event, mods: Mods) -> Input {
+        Input {
             event,
             at: self.at,
             screen: self.at,
             mods,
             now: self.world.now,
-        };
-        self.desk.handle(&input, &mut self.world);
+        }
     }
 
     /// Writes the files the game offered beside the picture, under their own names.
@@ -284,6 +297,7 @@ fn key(name: &str) -> Result<Key, Failure> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Alt" => Key::Alt,
         name if name.len() == 1 => Key::Char(name.chars().next().unwrap_or(' ')),
         name => match name.strip_prefix('F') {
             Some(number) => Key::F(number.parse()?),

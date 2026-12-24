@@ -5,8 +5,9 @@ use stars_formats::password::salt;
 use crate::gfx::{Canvas, Point, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::main_window::TOP;
 use crate::win::form::{owned_corner, CANCEL, HELP, OK};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -37,11 +38,25 @@ pub struct PasswordDialog {
     form: Form,
     salt: u32,
     told: bool,
-    /// The corner of the inside of the window that asks; the dialog opens there, as in the original.
     owner: Point,
 }
 
+/// The corner of the inside of the main window.
+pub const IN_MAIN_WINDOW: Point = Point::new(0, TOP);
+
+/// The corner of the inside of the title screen or the main window, whichever a dialog lies over.
+/// The original asks for passwords from there.
+#[must_use]
+pub fn corner_below(world: &World) -> Point {
+    if world.session.is_some() {
+        IN_MAIN_WINDOW
+    } else {
+        Point::default()
+    }
+}
+
 impl PasswordDialog {
+    /// Over a window whose inside has its corner at `owner`.
     #[must_use]
     pub fn new(world: &World, salt: u32, owner: Point) -> Self {
         let dialog = world.art.pack().dialog(ASK_TEMPLATE).unwrap_or_default();
@@ -82,11 +97,13 @@ impl Window for PasswordDialog {
         };
         match id {
             OK => {
-                if salt(&self.form.text(FIELD)) == self.salt {
+                let typed = self.form.text(FIELD);
+                if salt(&typed) == self.salt {
+                    world.password = typed;
                     return Answer::Close(Reply::Ok);
                 }
                 self.told = true;
-                MessageBox::answer(world.text(WRONG_PASSWORD), Buttons::Ok)
+                MessageBox::stop(world.text(WRONG_PASSWORD))
             }
             CANCEL => Answer::Close(Reply::Cancel),
             HELP => guide::open(world, Some(ASK_TOPIC)),
@@ -102,20 +119,22 @@ impl Window for PasswordDialog {
     }
 }
 
-/// Asks for a new password twice over. It replies with what it folds to as [`Reply::Number`].
+/// Asks for a new password twice over. It replies with it as [`Reply::Text`].
 pub struct NewPasswordDialog {
     form: Form,
-    host: bool,
+    /// The corner of the inside of the host's dialog, when it is the host who asks.
+    host: Option<Point>,
     told: bool,
 }
 
 impl NewPasswordDialog {
-    /// For the host when `host`, else for the player whose turn is open.
+    /// For the host, from a dialog whose inside has its corner at `host`, or else for the player
+    /// whose turn is open.
     #[must_use]
-    pub fn new(world: &World, host: bool) -> Self {
+    pub fn new(world: &World, host: Option<Point>) -> Self {
         let dialog = world.art.pack().dialog(NEW_TEMPLATE).unwrap_or_default();
         let mut form = Form::new(&dialog);
-        let note = if host { AT_ONCE } else { NEXT_TURN };
+        let note = if host.is_some() { AT_ONCE } else { NEXT_TURN };
         form.set_text(NOTE, world.text(note));
         form.limit(FIELD, NEW_LIMIT);
         form.limit(AGAIN, NEW_LIMIT);
@@ -130,7 +149,7 @@ impl NewPasswordDialog {
 
 impl Window for NewPasswordDialog {
     fn title(&self, world: &World) -> String {
-        if self.host {
+        if self.host.is_some() {
             return world.text(HOST_TITLE).to_string();
         }
         let dialog = world.art.pack().dialog(NEW_TEMPLATE);
@@ -139,6 +158,10 @@ impl Window for NewPasswordDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(owned_corner(self.host.unwrap_or(IN_MAIN_WINDOW)))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
@@ -151,12 +174,12 @@ impl Window for NewPasswordDialog {
         };
         match id {
             OK => {
-                let first = salt(&self.form.text(FIELD));
-                if first != salt(&self.form.text(AGAIN)) {
+                let typed = self.form.text(FIELD);
+                if salt(&typed) != salt(&self.form.text(AGAIN)) {
                     self.told = true;
-                    return MessageBox::answer(world.text(NOT_THE_SAME), Buttons::Ok);
+                    return MessageBox::stop(world.text(NOT_THE_SAME));
                 }
-                Answer::Close(Reply::Number(i32::from_ne_bytes(first.to_ne_bytes())))
+                Answer::Close(Reply::Text(typed))
             }
             CANCEL => Answer::Close(Reply::Cancel),
             HELP => guide::open(world, Some(NEW_TOPIC)),
@@ -169,14 +192,5 @@ impl Window for NewPasswordDialog {
             self.form.focus(FIELD);
         }
         Answer::Nothing
-    }
-}
-
-/// The salt a [`NewPasswordDialog`] replied with.
-#[must_use]
-pub fn salt_of(reply: &Reply) -> Option<u32> {
-    match reply {
-        Reply::Number(number) => Some(u32::from_ne_bytes(number.to_ne_bytes())),
-        _ => None,
     }
 }

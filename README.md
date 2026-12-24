@@ -6,9 +6,7 @@ Stars! is a turn-based space strategy game for Windows 3.1, from 1996. This is a
 that runs in the web browser as WebAssembly, without an emulator, and with multiplayer over a server
 instead of files sent by email.
 
-**Play it at <https://stars.mach12.net>**, alone against computer players or with others. A few windows of
-the original are still being built: the technology browser, battle plans, score, changing the password and
-About.
+**Play it at <https://stars.mach12.net>**, alone against computer players or with others.
 
 ## What is here
 

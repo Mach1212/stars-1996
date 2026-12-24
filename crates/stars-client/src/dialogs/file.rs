@@ -6,8 +6,8 @@ use crate::files::{matches, split};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::input::Input;
 use crate::win::form::{owned_corner, Item, CANCEL, OK};
-use crate::win::look::{HILITE, SHADOW, TEXT};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Act, Answer, Form, Reply, What, Window};
 use crate::world::World;
 
@@ -200,7 +200,7 @@ impl FileDialog {
         let mut form = Form::new(&template(mode, title));
         let labels = filters.iter().map(|(label, _)| label.clone()).collect();
         form.fill(TYPES, labels, Some(0));
-        form.fill(FOLDERS, vec![ROOT.to_string()], Some(0));
+        form.fill(FOLDERS, vec![ROOT.to_string()], None);
         form.fill(DRIVES, vec![ROOT[..2].to_string()], Some(0));
         let mut dialog = Self {
             form,
@@ -252,22 +252,32 @@ impl FileDialog {
         };
         let exists = world.files.read(&name).is_some();
         match (self.mode, exists) {
-            (Mode::Open, false) => MessageBox::answer(
-                format!("{name}\nThis file was not found. Please check the name and try again."),
+            (Mode::Open, false) => self.warn(
+                &format!("{name}\nCannot find this file.\n\nPlease verify that the correct path and filename are given."),
                 Buttons::Ok,
             ),
             (Mode::Save, true) => {
                 self.asked = Some(name.clone());
-                MessageBox::answer(
-                    format!("{name}\nThis file already exists.\nReplace existing file?"),
+                self.warn(
+                    &format!("{name}\nThis file already exists.\n\nReplace existing file?"),
                     Buttons::YesNo,
                 )
             }
-            _ => Answer::Close(Reply::Text(name)),
+            _ => Self::answer(&name),
         }
     }
 
-    fn item(canvas: &mut Canvas, item: &Item) {
+    /// Windows 3.1 hands names over in capitals.
+    fn answer(name: &str) -> Answer {
+        Answer::Close(Reply::Text(name.to_ascii_uppercase()))
+    }
+
+    fn warn(&self, text: &str, buttons: Buttons) -> Answer {
+        let warning = MessageBox::new(text, buttons).titled(&self.title);
+        warning.with_icon(Icon::Exclamation).open()
+    }
+
+    fn item(&self, canvas: &mut Canvas, item: &Item) {
         let y = item.area.top + (item.area.height() - Font::Dialog.height()) / 2;
         let mut x = item.area.left;
         match item.list {
@@ -281,8 +291,11 @@ impl FileDialog {
             }
             _ => {}
         }
+        // Save As lists the files that are there in gray.
+        let gray = self.mode == Mode::Save && item.list == LIST;
+        let color = if gray { FACE } else { item.color };
         canvas.clipped(item.area, |canvas| {
-            canvas.text(x, y, item.text, Font::Dialog, item.color);
+            canvas.text(x, y, item.text, Font::Dialog, color);
         });
     }
 }
@@ -327,7 +340,8 @@ impl Window for FileDialog {
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         let size = self.size();
         canvas.fill(Rect::at(0, 0, size.width, size.height), HILITE);
-        self.form.draw_items(canvas, &mut Self::item);
+        let mut item = |canvas: &mut Canvas, item: &Item| self.item(canvas, item);
+        self.form.draw_items(canvas, &mut item);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -366,7 +380,7 @@ impl Window for FileDialog {
 
     fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
         match (self.asked.take(), reply) {
-            (Some(name), Reply::Yes) => Answer::Close(Reply::Text(name)),
+            (Some(name), Reply::Yes) => Self::answer(&name),
             _ => {
                 self.form.focus(NAME);
                 Answer::Nothing

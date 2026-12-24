@@ -259,12 +259,13 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     let planet_id = planet_here.map(|i| state.planets[i].id);
     let planet_owner = planet_here.and_then(|i| state.planets[i].owner);
 
-    // The far side, and what the fleet may take from it: `iSteal` is 3 at
-    // a planet of the player's own, the scanners' allowance elsewhere.
+    // SatisfyOrders starts iSteal at zero for another player's cargo
+    // (22:3fe0, 22:410c). GetFleetScannerRange only ORs in scanner rights
+    // when the destination word is already nonzero (7:3327). Scanners thus
+    // reveal cargo but cannot authorize a waypoint load in 2.60i.
     let mut target = Target::Space;
     let mut place = (target_point.x, target_point.y);
-    let mut steal: i16 = 1;
-    let mut stealing = false;
+    let mut can_load = true;
     let mut mining: u8 = 0;
     let mut fueling = false;
     let mut miner: Option<usize> = None;
@@ -273,34 +274,24 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
             let pid = planet_id?;
             target = Target::Planet(pid);
             place = (-1, pid);
-            steal = if planet_owner == Some(owner) { 3 } else { 0 };
-            if steal == 0 {
-                steal = steal_level(state, index);
-                if steal == 1 {
-                    steal = 0;
-                }
-                if steal == 0 {
-                    if planet_owner.is_none() {
-                        // Another fleet of ours, here all turn, with
-                        // mining robots: the load is what they dug.
-                        let robots = state.fleets.iter().enumerate().find(|(i, f)| {
-                            *i != index
-                                && f.owner == owner
-                                && !f.is_empty()
-                                && f.orbiting == fleet.orbiting
-                                && f.marks.here_all_turn
-                                && crate::mining::remote_mines(&designs, &f.stacks) > 0
-                        });
-                        if let Some((i, _)) = robots {
-                            mining = 2;
-                            steal = 1;
-                            miner = Some(i);
-                            target = Target::Fleet(i);
-                            place = (-1, fleet_object(state.fleets[i].word()));
-                        }
-                    }
-                } else {
-                    stealing = true;
+            can_load = planet_owner == Some(owner);
+            if planet_owner.is_none() {
+                // Another fleet of ours, here all turn, with
+                // mining robots: the load is what they dug.
+                let robots = state.fleets.iter().enumerate().find(|(i, f)| {
+                    *i != index
+                        && f.owner == owner
+                        && !f.is_empty()
+                        && f.orbiting == fleet.orbiting
+                        && f.marks.here_all_turn
+                        && crate::mining::remote_mines(&designs, &f.stacks) > 0
+                });
+                if let Some((i, _)) = robots {
+                    mining = 2;
+                    can_load = true;
+                    miner = Some(i);
+                    target = Target::Fleet(i);
+                    place = (-1, fleet_object(state.fleets[i].word()));
                 }
             }
         }
@@ -319,14 +310,8 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
             };
             target = Target::Fleet(far);
             place = (-1, fleet_object(word));
-            let theirs = state.fleets[far].owner != owner;
-            steal = i16::from(!theirs);
-            if theirs {
-                steal = steal_level(state, index);
-                if steal != 0 {
-                    stealing = true;
-                }
-            } else if state.fleets[far].marks.here_all_turn && planet_here.is_some() {
+            can_load = state.fleets[far].owner == owner;
+            if can_load && state.fleets[far].marks.here_all_turn && planet_here.is_some() {
                 let robots = crate::mining::remote_mines(&designs, &state.fleets[far].stacks);
                 let unowned_or_ours = planet_owner.is_none() || planet_owner == Some(owner);
                 if robots < 1 || !unowned_or_ours {
@@ -360,7 +345,6 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         _ => {}
     }
     let planet_target = Target::Planet(planet_id.unwrap_or(-1));
-    let from_fleet = matches!(target, Target::Fleet(_));
 
     let loading = pass.loads();
     let mut done = true;
@@ -553,7 +537,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                         continue;
                     }
                     amount = amount.min(room(state, index, kind));
-                    if steal == 0 || matches!(target, Target::Space) {
+                    if !can_load || matches!(target, Target::Space) {
                         if kind == FUEL && opt_fuel {
                             // The optimal-fuel item speaks for the tank.
                         } else if pass.is_last() {
@@ -570,9 +554,6 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                             done = false;
                         }
                         continue;
-                    }
-                    if stealing && (kind == COLONISTS || kind == FUEL) {
-                        done = true;
                     }
                     if amount == 0 {
                         if code == XferAction::WaitPercent {
@@ -592,25 +573,23 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                         if got != 0 {
                             out.acted = true;
                             let [lo, hi] = Message::long(got);
-                            #[allow(clippy::cast_possible_truncation)]
-                            if from_fleet && stealing {
-                                tell(
-                                    state,
-                                    id::HAS_STOLEN,
-                                    vec![fleet_param, lo, hi, kind as i16, place.1 & 0x7fff],
-                                );
+                            let which = if kind == COLONISTS {
+                                id::HAS_BEAMED_UP
                             } else {
-                                let which = if kind == COLONISTS {
-                                    id::HAS_BEAMED_UP
-                                } else {
-                                    id::HAS_LOADED
-                                };
-                                tell(
-                                    state,
-                                    which,
-                                    vec![fleet_param, lo, hi, kind as i16, place.0, place.1],
-                                );
-                            }
+                                id::HAS_LOADED
+                            };
+                            tell(
+                                state,
+                                which,
+                                vec![
+                                    fleet_param,
+                                    lo,
+                                    hi,
+                                    i16::try_from(kind).unwrap_or(0),
+                                    place.0,
+                                    place.1,
+                                ],
+                            );
                         }
                     }
                     // A tanker or a miner in the way: the rest comes off
@@ -814,7 +793,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                                 vec![fleet_param, lo, hi, FUEL as i16, place.0, place.1],
                             );
                         }
-                        if pass.is_last() && steal == 0 {
+                        if pass.is_last() && !can_load {
                             tell(
                                 state,
                                 id::FUEL_LOAD_FAILED,
