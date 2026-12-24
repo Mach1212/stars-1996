@@ -357,22 +357,58 @@ fn dunnage_fills_what_room_is_left() {
     }
 }
 
-#[test]
-fn unloading_to_an_overfull_packet_takes_its_excess_instead() {
-    let mut state = a_game();
-    state.packets.push(stars_core::packet::Packet {
+fn packet_at(at: Point) -> stars_core::packet::Packet {
+    stars_core::packet::Packet {
         id: 0,
         owner: 0,
-        position: HOME,
+        position: at,
         target: 2,
         warp: 0,
         minerals: [50, 45, 44],
         decay_rate: 0,
-        size: 13,
+        size: 14,
         moved: false,
         include: true,
         turn: 0,
-    });
+    }
+}
+
+#[test]
+fn packet_transfers_follow_the_id_not_the_waypoint_position() {
+    for present in [true, false] {
+        let mut state = a_game();
+        if present {
+            state.packets.push(packet_at(AWAY));
+        }
+        let here = &mut state.fleets[0].waypoints[0];
+        here.target_class = stars_core::fleet::grobj::THING;
+        here.target = Some(stars_core::orders::packet_word(0, 0));
+        here.task = task::TRANSPORT;
+        here.transport = orders([
+            item(XferAction::LoadAll, 0),
+            nothing(),
+            nothing(),
+            nothing(),
+            nothing(),
+        ]);
+
+        let outcome =
+            stars_core::transport::run(&mut state, 0, stars_core::transport::Pass(2)).unwrap();
+        assert!(!outcome.keep);
+        assert_eq!(
+            state.fleets[0].cargo.minerals[0],
+            if present { 50 } else { 0 }
+        );
+        assert!(!state.messages.iter().any(|m| m.id == id::TRANSFER_FUTILE));
+    }
+}
+
+#[test]
+fn unloading_to_an_overfull_packet_takes_its_excess_instead() {
+    let mut state = a_game();
+    let mut packet = packet_at(HOME);
+    packet.size = 13;
+    state.packets.push(packet);
     let fleet = &mut state.fleets[0];
     fleet.cargo.minerals[1] = 104;
     let here = &mut fleet.waypoints[0];

@@ -68,6 +68,11 @@ positive deposit can thus run backwards: with 139 kT in a 130 kT packet,
 unloading boranium takes 9 kT of boranium out instead. The packet adds
 the low word of the change. Hand transfers use the same limit.
 
+At a Transport waypoint even a packet that has moved is found by its
+full id alone (`22:41bd`, `7:01a0`–`01de`). An order for a missing object
+is cancelled; only an object still there but **not** a packet gets the
+futile-pursuit notice (`22:41ee`–`4225`).
+
 Each item is one of the five kinds with an action and a quantity:
 
 | action | unload pass (1, 3) | load pass (2, 4) |

@@ -314,15 +314,31 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         }
         grobj::THING => {
             let word = target_id?;
-            let Some(i) = state.packets.iter().position(|p| {
-                crate::orders::packet_word(p.owner, p.id) == word && p.position == target_point
-            }) else {
-                // Not a packet, or not here: "a futile pursuit".
-                tell(
-                    state,
-                    id::TRANSFER_FUTILE,
-                    vec![fleet_param, (word >> 13) as i16],
-                );
+            // LpthFromId (7:01a0) tests the full id, not the position.
+            let packet =
+                |p: &crate::packet::Packet| crate::orders::packet_word(p.owner, p.id) == word;
+            let Some(i) = state.packets.iter().position(packet) else {
+                // Only a thing that still exists gets the notice (22:4209).
+                let (who, number) = crate::orders::split_fleet_id(word);
+                let kind = word >> 13;
+                let found = match kind {
+                    crate::turn::ITH_MINEFIELD => state
+                        .minefields
+                        .iter()
+                        .any(|m| (m.owner, m.id) == (who, number)),
+                    crate::turn::ITH_WORMHOLE => {
+                        who == 0 && state.wormholes.iter().any(|w| w.id == number)
+                    }
+                    crate::turn::ITH_TRADER => {
+                        who == 0 && state.traders.iter().any(|t| t.id == number)
+                    }
+                    _ => state.other_things.iter().any(|t| {
+                        (u16::from(t.ith), i16::from(t.player), t.id) == (kind, who, number)
+                    }),
+                };
+                if found {
+                    tell(state, id::TRANSFER_FUTILE, vec![fleet_param, kind as i16]);
+                }
                 out.keep = false;
                 return Some(out);
             };
