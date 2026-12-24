@@ -1,4 +1,5 @@
-//! The small dialog a new name is written in: for a fleet, or for orders the player keeps.
+//! The small dialog a new name is written in: for a fleet, a battle plan, or orders or a queue the
+//! player keeps.
 
 use crate::gfx::{Canvas, Font, Point, Size};
 use crate::guide;
@@ -11,8 +12,11 @@ const TEMPLATE: u16 = 2019;
 const NAME: u16 = 268;
 const RENAME_FLEET: u16 = 0x2cc;
 const RENAME_ZIP_ORDER: u16 = 0x4b1;
+const RENAME_TEMPLATE: u16 = 0x4b2;
 const FLEET_TOPIC: u32 = 1095;
 const ZIP_ORDER_TOPIC: u32 = 3103;
+const TEMPLATE_TOPIC: u32 = 1106;
+const BATTLE_PLAN_TOPIC: u32 = 1081;
 /// How many letters the name of a fleet and that of kept orders may have.
 const FLEET_LETTERS: usize = 31;
 const ZIP_ORDER_LETTERS: usize = 12;
@@ -23,17 +27,14 @@ const PLACE: &str = "RenameDlg";
 
 pub struct RenameDialog {
     form: Form,
-    title: u16,
+    /// The text of the title, or nothing for the template's own, which asks for a battle plan's name.
+    title: Option<u16>,
     topic: u32,
     /// A limit to how wide the name may be written.
     widest: Option<i32>,
     place: Option<Point>,
-}
-
-/// A place on the screen as the settings keep it.
-fn place_from(text: &str) -> Option<Point> {
-    let (x, y) = text.split_once(',')?;
-    Some(Point::new(x.parse().ok()?, y.parse().ok()?))
+    /// Whether the next one opens where this one closes.
+    sticks: bool,
 }
 
 impl RenameDialog {
@@ -52,10 +53,11 @@ impl RenameDialog {
         let toolbar = world.session.as_ref().is_some_and(|s| s.view.toolbar);
         Some(Self {
             form: Self::form(world, name, FLEET_LETTERS)?,
-            title: RENAME_FLEET,
+            title: Some(RENAME_FLEET),
             topic: FLEET_TOPIC,
             widest: Some(WIDEST),
             place: Some(Point::new(0, if toolbar { 74 } else { 38 })),
+            sticks: true,
         })
     }
 
@@ -63,13 +65,37 @@ impl RenameDialog {
     /// left the last time.
     #[must_use]
     pub fn zip_order(world: &World, name: &str) -> Option<Self> {
-        let kept: Option<String> = world.settings.get(PLACE);
+        Self::kept(world, name, RENAME_ZIP_ORDER, ZIP_ORDER_TOPIC)
+    }
+
+    /// The dialog for the name of a queue the player keeps as a template. It opens where the one for
+    /// orders does, and takes as many letters.
+    #[must_use]
+    pub fn production_template(world: &World, name: &str) -> Option<Self> {
+        Self::kept(world, name, RENAME_TEMPLATE, TEMPLATE_TOPIC)
+    }
+
+    fn kept(world: &World, name: &str, title: u16, topic: u32) -> Option<Self> {
         Some(Self {
             form: Self::form(world, name, ZIP_ORDER_LETTERS)?,
-            title: RENAME_ZIP_ORDER,
-            topic: ZIP_ORDER_TOPIC,
+            title: Some(title),
+            topic,
             widest: None,
-            place: kept.as_deref().and_then(place_from),
+            place: world.settings.place(PLACE),
+            sticks: true,
+        })
+    }
+
+    /// The dialog for the name of a battle plan, with its corner at `corner`.
+    #[must_use]
+    pub fn battle_plan(world: &World, name: &str, corner: Point) -> Option<Self> {
+        Some(Self {
+            form: Self::form(world, name, FLEET_LETTERS)?,
+            title: None,
+            topic: BATTLE_PLAN_TOPIC,
+            widest: None,
+            place: Some(corner),
+            sticks: false,
         })
     }
 
@@ -89,7 +115,13 @@ impl RenameDialog {
 
 impl Window for RenameDialog {
     fn title(&self, world: &World) -> String {
-        world.text(self.title).to_string()
+        match self.title {
+            Some(title) => world.text(title).to_string(),
+            None => {
+                let dialog = world.art.pack().dialog(TEMPLATE);
+                dialog.map_or_else(|_| String::new(), |d| d.caption)
+            }
+        }
     }
 
     fn size(&self) -> Size {
@@ -109,10 +141,8 @@ impl Window for RenameDialog {
             return Answer::Nothing;
         };
         // Where it closes is where the next dialog for a name opens.
-        if let (OK | CANCEL, Some(place)) = (act.id, self.place) {
-            world
-                .settings
-                .set(PLACE, format!("{},{}", place.x, place.y));
+        if let (OK | CANCEL, Some(place), true) = (act.id, self.place, self.sticks) {
+            world.settings.set_place(PLACE, place);
         }
         match (act.id, act.what) {
             (OK, _) => Answer::Close(Reply::Text(self.form.text(NAME))),
@@ -128,16 +158,5 @@ impl Window for RenameDialog {
 
     fn moved(&mut self, corner: Point, _world: &mut World) {
         self.place = Some(corner);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_place_is_read_as_it_is_kept() {
-        assert_eq!(place_from("70,144"), Some(Point::new(70, 144)));
-        assert_eq!(place_from("here"), None);
     }
 }

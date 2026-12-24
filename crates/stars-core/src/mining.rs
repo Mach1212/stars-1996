@@ -108,9 +108,25 @@ pub fn mine_minerals(
     mines: Option<i32>,
     rng: &mut Rng,
 ) -> [i32; MINERALS] {
+    mine(planet, race, mines, Some(rng))
+}
+
+/// A year of a planet's own mining as the estimates take it
+/// (`EstMineralsMined` outside turn generation): without the chance of a kT
+/// more, but wearing the concentrations down all the same.
+pub fn mine_minerals_estimated(planet: &mut Planet, race: &Race) -> [i32; MINERALS] {
+    mine(planet, race, None, None)
+}
+
+fn mine(
+    planet: &mut Planet,
+    race: &Race,
+    mines: Option<i32>,
+    rng: Option<&mut Rng>,
+) -> [i32; MINERALS] {
     let remote = mines.is_some();
     let count = mines_at_work(planet, race, mines);
-    let mined = minerals_mined(planet, race, mines, Some(rng));
+    let mined = minerals_mined(planet, race, mines, rng);
 
     for (i, &gain) in mined.iter().enumerate() {
         planet.surface_min[i] += gain;
