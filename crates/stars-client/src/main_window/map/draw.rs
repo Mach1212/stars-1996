@@ -12,10 +12,11 @@ use stars_core::startup::FIRST_STARBASE_SLOT;
 use stars_core::visibility::{fleet_scan, planet_scan};
 use stars_formats::task;
 
-use super::find::{self, Scan, FLEET, MINEFIELD, THING};
+use super::find::{self, Scan, FLEET, THING};
 use super::geometry::{to_light_years, to_pixels, Frame, EDGE};
 use super::marks::{Marks, Whose};
 use super::status;
+use crate::game::thing::{MINEFIELD, WORMHOLE};
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Disc, Font, Mix, Pattern, Point, Rect, Size, Stamp};
 use crate::view::{MapMode, View, ZOOMS};
@@ -420,10 +421,10 @@ impl<'a> Painter<'a, '_> {
         }
         for hole in &state.wormholes {
             let at = self.at(hole.position);
-            let own = find::WORMHOLE << 13 | hole.id;
+            let own = WORMHOLE << 13 | hole.id;
             let been = usize::try_from(me).is_ok_and(|me| hole.traversed_by >> me & 1 != 0);
             let mut others = state.wormholes.iter();
-            let other = others.find(|w| find::WORMHOLE << 13 | w.id == hole.partner);
+            let other = others.find(|w| WORMHOLE << 13 | w.id == hole.partner);
             if let Some(other) = other.filter(|_| own < hole.partner && been) {
                 let end = self.at(other.position);
                 line(self.canvas, at, end, Color::PURPLE);

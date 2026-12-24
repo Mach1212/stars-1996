@@ -6,8 +6,9 @@ use std::f64::consts::FRAC_PI_4;
 use stars_core::movement::Point as Place;
 
 use super::draw::{line, Sight};
-use super::find::{self, Scan, FLEET, PACKET, THING, TRADER};
+use super::find::{self, Scan, FLEET, THING};
 use super::geometry::to_pixels;
+use crate::game::thing::{PACKET, TRADER};
 use crate::gfx::{Canvas, Color, Mix, Point};
 use crate::view::Command;
 

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use stars_core::fleet::Fleet;
+use stars_core::movement::Point;
 use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
@@ -11,6 +12,14 @@ use stars_formats::{
     FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage, Result,
     StarsFile, Universe,
 };
+
+/// The kinds of things, as the highest bits of their numbers tell.
+pub mod thing {
+    pub const MINEFIELD: u16 = 0;
+    pub const PACKET: u16 = 1;
+    pub const WORMHOLE: u16 = 2;
+    pub const TRADER: u16 = 3;
+}
 
 /// The files of a player's turn.
 #[derive(Debug, Clone, Copy, Default)]
@@ -291,6 +300,24 @@ impl Game {
     #[must_use]
     pub fn is_mine(&self, planet: &Planet) -> bool {
         planet.owner == Some(self.owner())
+    }
+
+    /// The minefields, packets, wormholes and traders in the order the original keeps them: each
+    /// by its number with its kind and owner, and where it is.
+    pub fn things(&self) -> impl Iterator<Item = (u16, Point)> + '_ {
+        let state = &self.state;
+        let word = |kind: u16, owner: i16, id: u16| {
+            kind << 13 | (u16::try_from(owner).unwrap_or(0) & 0xf) << 9 | (id & 0x1ff)
+        };
+        let fields = state.minefields.iter();
+        let fields = fields.map(move |f| (word(thing::MINEFIELD, f.owner, f.id), f.position));
+        let packets = state.packets.iter();
+        let packets = packets.map(move |p| (word(thing::PACKET, p.owner, p.id), p.position));
+        let holes = state.wormholes.iter();
+        let holes = holes.map(move |w| (word(thing::WORMHOLE, 0, w.id), w.position));
+        let traders = state.traders.iter();
+        let traders = traders.map(move |t| (word(thing::TRADER, 0, t.id), t.position));
+        fields.chain(packets).chain(holes).chain(traders)
     }
 }
 

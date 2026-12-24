@@ -193,7 +193,10 @@ impl View {
             Object::Planet(id) => game.planet(id)?.position,
             Object::Fleet(word) => Some(game.fleet(word)?.position),
             Object::Space(at) => Some(at),
-            Object::Thing(_) => None,
+            Object::Thing(word) => {
+                let mut things = game.things();
+                things.find(|(thing, _)| *thing == word).map(|(_, at)| at)
+            }
         }
     }
 
@@ -270,6 +273,10 @@ impl View {
 
     /// Takes command of one of the player's planets or fleets, and selects it on the map.
     pub fn take_command(&mut self, command: Command) {
+        // Waypoints are no longer added once a planet is commanded instead of a fleet.
+        if let (Command::Fleet(_), Command::Planet(_)) = (self.command, command) {
+            self.add_waypoints = false;
+        }
         self.command = command;
         self.waypoint = 0;
         self.aim = None;
