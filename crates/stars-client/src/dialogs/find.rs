@@ -7,7 +7,7 @@ use crate::guide;
 use crate::input::Input;
 use crate::view::Object;
 use crate::win::form::{CANCEL, HELP, OK};
-use crate::win::message::{Buttons, Icon, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -140,9 +140,7 @@ impl Window for FindDialog {
             OK => {
                 self.told = true;
                 let text = world.text(NOT_FOUND).to_string();
-                MessageBox::new(text, Buttons::Ok)
-                    .with_icon(Icon::Hand)
-                    .open()
+                MessageBox::stop(text)
             }
             CANCEL => Answer::Close(Reply::Cancel),
             HELP => guide::open(world, Some(TOPIC)),

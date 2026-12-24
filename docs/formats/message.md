@@ -170,6 +170,11 @@ comparisons:
 | `0x79`–`0x7a` | a fleet loaded or beamed cargo from another fleet |
 | `0x91`–`0xa8` | a battle report, in any of its two dozen forms |
 
+Nobody ever gets `0x42` to `0x4d` in 2.60i. `TransferToOthers` (`23:1c2c`) would send
+them for cargo in a queue that the replay of the orders fills only for a negative
+quantity on its first pass, and that pass takes none for the far end (`9:6756`,
+`9:6a5a`). Such cargo changes hands at once.
+
 The pairs are adjacent ids, so a pair and a range are one rule. The original
 writes a pair as `id ^ a ^ b`, which for two adjacent ids comes to the same
 thing, and the community reconstruction's `^ 0x0f` and `^ 0x1f` companions do

@@ -274,8 +274,8 @@ impl BattlePlansDialog {
         if used {
             self.covered(world);
             self.asked = Some(Asked::Delete);
-            let ask = MessageBox::new(world.text(FLEETS_USE_IT), Buttons::OkCancel);
-            return ask.with_icon(Icon::Exclamation).open();
+            let text = world.text(FLEETS_USE_IT);
+            return MessageBox::new(Icon::Exclamation, text, Buttons::OkCancel).open();
         }
         self.remove(world);
         Answer::Nothing

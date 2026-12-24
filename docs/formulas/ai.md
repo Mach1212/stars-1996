@@ -37,6 +37,10 @@ only the last update (`9:5ca1`). An insert is never replaced this way.
 An existing ship order blocks more ship orders. An upgrade in a starbase
 slot does not (`17:0832`). The AI reserves the full price of each queued
 item, including ships already under construction (`18:3600`).
+An empty design slot keeps its hull word (`14:113c`). Cyber tests that
+word for a Frigate even when the design is unavailable (`21:0e7d`).
+Reopening production replaces an unavailable ship with a zero-count
+alchemy entry (`26:0734`). The replacement appears when the queue is saved.
 
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
@@ -50,6 +54,13 @@ old leg before replacing waypoint zero (`18:26ea`).
 A full enemy design seen in a previous year stays known until a
 replacement is seen. Cyber checks the remembered driver before firing.
 Freighters ignore zero-score salvage, including when their hold is full.
+Picking up salvage can replace the selected fleet without changing its
+cached ID (`18:24cc`). The speed pass reuses that selection (`9:2aa4`).
+
+TurinDrone marks an invasion target in the armada score (`17:36da`).
+Scouts that run out of unexplored worlds use that score, including the
+one-in-four roll for each claimed world (`17:2237`). An inbound drop
+is submitted at warp zero (`17:313e`) before the speed pass.
 
 Macinti searches the shuffled home planets for hauler destinations.
 The first equal score wins. A failed warship strength test leaves its
@@ -1002,12 +1013,16 @@ queue and factories at the back. Of those:
   guess under 750 (a quarter of the population — under 300,000 people),
   not Alternate Reality, and not Packet Physics if it has a starbase. The
   driver is aimed at it at warp 13 and the packets queued: eighty
-  germanium at 649 resources and a two-in-three roll; then thirty mixed
+  germanium with over 20,000 kT of germanium available and a two-in-three
+  roll (`18:4f8b`); then thirty mixed
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
-  The Rust `ai_fling` pass tests `pop / 4 < 750` without checking
-  sighting age or the defence estimate.
+  The sighting turn comes from the planet's history record. A current
+  sighting refreshes it. At `18:4e6e` the last eligible turn is the
+  sighting turn plus two. At `18:4e7d` a defence estimate of 14 or more
+  rules out the target only if the population estimate is at least
+  750 units of 400 colonists. Rejected targets consume no draw.
 * `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
@@ -1017,6 +1032,10 @@ queue and factories at the back. Of those:
   race's mine cost, at most the number of additional mines next year's
   population can operate. If none fit, it adds one auto alchemy instead.
   The order is written before the computer compares the two estimates.
+  Completing a part-paid alchemy job supplies one kT of each mineral
+  before the next item is estimated (`23:0cf9`). If alchemy wins both
+  comparisons (`18:11ad`), Cyber can save the edited queue when it writes
+  the same selected planet back for packet routing (`21:146a`).
 
 #### The starbase history
 
@@ -1424,7 +1443,9 @@ go. In order:
    a buddy (`FFindBuddyAndJoinUp(0, 0, 72, 108)`) when over 55 layer
    fleets fly (over 40, two rolls in three), a fleet of over six wanders
    one time in five to `IdRandomPlanetNearby(105)` with a Lay Mines leg
-   at warp 4, and the rest lay mines where they are.
+   at warp 4, and the rest lay mines where they are. Before moving, the
+   layer clears its current task without clearing its data (`21:0b1b`).
+   The new leg has no five-year duration field (`21:0b44`).
 7. **The planet pass**, over own planets in AI order: a planet that
    cannot pay for its queue is left; desirability under 10 queues
    terraforming, `resources left / 70 + 1` of it; else under the opt
@@ -1721,7 +1742,8 @@ there. In order:
    an own planet whose concentrations sum under 30 (under 60 one in
    three), `FRetargetMiner` (`10a0:3e7e`: the own planet within 80 light
    years worth the most — ironium × 8, boranium × 10, germanium × 7 —
-   when over six fifths of the one they sit at, at warp 6); else one
+   when over six fifths of the one they sit at, at warp 6 with no task
+   on the travel leg, `20:2385`); else one
    roll in ten. The tail: before turn 11 the starting scouts and slot-2
    ships are scrapped; a colony ship with no leg is scrapped at a planet
    once slot 1 is the colony design while slot 7 still is one; at skill

@@ -139,6 +139,10 @@ pub struct Marks {
     /// (`fDone`), so a fleet that is gone before anything moves has finished if
     /// this is set, and never does otherwise.
     pub byte_counts: bool,
+    /// It was scrapped, settled or given away this year (`fDead`). It no longer
+    /// exists, but keeps all it had until the year ends, and orders to load and
+    /// unload that are aimed at it still find that.
+    pub gone: bool,
 }
 
 /// A fleet.
@@ -217,10 +221,12 @@ impl Fleet {
         &mut self.stacks[at]
     }
 
-    /// Whether the fleet still exists.
+    /// Whether the fleet is gone. A jump through a gate can leave one with less
+    /// than no ships ([`crate::stargate::jump`]), which goes on until the end of
+    /// the year.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.ships() == 0
+        self.marks.gone || self.stacks.iter().all(|s| s.count == 0)
     }
 
     /// Mass of the fleet in kT, given the designs its stacks name.
@@ -400,8 +406,7 @@ impl Fleet {
         let per_1000 = i32::try_from(per_1000).unwrap_or(i32::MAX);
         match per_1000 {
             0 => 1_000_000_000, // a ramscoop at a free warp
-            1..=100_000 => self.cargo.fuel.wrapping_mul(1000) / per_1000,
-            _ => self.cargo.fuel / (per_1000 / 1000),
+            _ => self.cargo.fuel.wrapping_mul(1000) / per_1000,
         }
     }
 

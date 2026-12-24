@@ -33,7 +33,8 @@ pub trait Pane {
         Answer::Nothing
     }
 
-    /// A button of the mouse went down somewhere else: what had the keyboard here lets go of it.
+    /// A button of the mouse went down somewhere else, or another window is in use: what had the
+    /// keyboard here lets go of it.
     fn blur(&mut self) {}
 
     /// Whether something here has the keyboard, so that keys go to this pane alone.

@@ -9,7 +9,7 @@ use crate::gfx::{Canvas, Point, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::win::form::{CANCEL, HELP, OK};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::{Act, Answer, Form, Reply, What, Window};
 use crate::world::{Wish, World};
 
@@ -416,7 +416,7 @@ impl PrintMapDialog {
                 DOWN
             };
             self.form.focus(bad);
-            return MessageBox::answer(world.text(NOT_A_PAGE_COUNT), Buttons::Ok);
+            return MessageBox::stop(world.text(NOT_A_PAGE_COUNT));
         };
         world.settings.set(PAGES, format!("{across} {down}"));
         let bytes = print(world, across, down);

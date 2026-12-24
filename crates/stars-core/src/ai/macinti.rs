@@ -133,14 +133,9 @@ pub fn potency(turn: i16) -> [u8; 4] {
 
 /// `PctPlanetCapacity` (`1048:6b2c`): how full a planet is, in percent,
 /// `(max/2 + pop × 100) / max`, at most 999; zero when the maximum is
-/// unavailable. This helper has no design table, so it returns zero for
-/// Alternate Reality. The turn passes the designs to `capacity` instead.
+/// unavailable. Alternate Reality uses the fitted starbase hull.
 #[must_use]
-pub fn pct_planet_capacity(planet: &crate::planet::Planet, race: &crate::race::Race) -> i32 {
-    capacity(planet, race, &[])
-}
-
-pub(super) fn capacity(
+pub fn capacity(
     planet: &crate::Planet,
     race: &crate::Race,
     designs: &[crate::design::ShipDesign],
@@ -766,6 +761,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The planet pass.
     let mut armada_flags = 0;
+    let mut miner_flags = 0;
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -1136,6 +1132,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
         }
         report.queue_groups(&mut state.planets[index], &added, &items);
+        // 26:0865 writes back changed production. The saved BP at
+        // 9:5db4 overlaps the next miner's waypoint header.
+        miner_flags = if added.is_empty() && items.is_empty() {
+            0
+        } else {
+            0xa0
+        };
     }
 
     // --- The first fleet pass.
@@ -1313,14 +1316,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .map(|c| i32::from(*c))
                     .sum();
                 if sum < 30 || (sum < 60 && rng.random(3) == 0) {
-                    if let Some(to) = retarget_miner(state, me, index) {
+                    if let Some(to) = retarget_miner(state, me, index, miner_flags) {
                         report.mining.push((fleet_id, to));
                     }
                     continue;
                 }
             }
             if rng.random(10) == 0 {
-                if let Some(to) = retarget_miner(state, me, index) {
+                if let Some(to) = retarget_miner(state, me, index, miner_flags) {
                     report.mining.push((fleet_id, to));
                 }
             }
@@ -1663,8 +1666,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 /// `FRetargetMiner` (`10a0:3e7e`): the own planet within 80 light years
 /// worth the most — ironium concentration times 8, boranium times 10,
 /// germanium times 7 — when it is worth more than six fifths of the
-/// planet the miners sit at; a Remote Mining leg there at warp 6.
-fn retarget_miner(state: &mut GameState, me: i16, index: usize) -> Option<i16> {
+/// planet the miners sit at; a taskless leg there at warp 6.
+fn retarget_miner(state: &mut GameState, me: i16, index: usize, flags: u8) -> Option<i16> {
     let fleet = state.fleets[index].clone();
     let here = fleet.orbiting.and_then(|p| i16::try_from(p).ok());
     let mut best: Option<(i32, i16, Point)> = None;
@@ -1692,9 +1695,11 @@ fn retarget_miner(state: &mut GameState, me: i16, index: usize) -> Option<i16> {
         &mut state.fleets[index],
         at,
         target,
-        stars_formats::task::REMOTE_MINING,
+        // 20:2385 clears the task. The miner starts work after arrival.
+        stars_formats::task::NONE,
         6,
     );
+    state.fleets[index].waypoints[1].flags |= flags;
     Some(target)
 }
 

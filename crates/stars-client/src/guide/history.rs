@@ -1,13 +1,13 @@
-//! WinHelp's History window: every topic shown so far, the latest first; a click goes back to one.
+//! WinHelp's History window: the topics shown so far, the latest first. A double click goes back to one.
 
 use std::rc::Rc;
 
 use super::search::{dialog, list, paper};
-use super::Loaded;
+use super::{kept_corner, window, Loaded};
 use crate::gfx::{Canvas, Point, Size};
 use crate::input::{Event, Input, Key};
 use crate::win::form::{Act, What};
-use crate::win::{Answer, Form, Reply, Window};
+use crate::win::{Answer, Form, Window};
 use crate::world::World;
 
 const TOPICS: u16 = 1;
@@ -41,7 +41,9 @@ impl HistoryWindow {
         }
         self.listed = history.to_vec();
         let titles = history.iter().map(|t| self.loaded.title(*t)).collect();
-        self.form.fill(TOPICS, titles, Some(0));
+        // The one before the topic on show, to go back to.
+        self.form
+            .fill(TOPICS, titles, Some(1.min(history.len().saturating_sub(1))));
     }
 }
 
@@ -55,13 +57,15 @@ impl Window for HistoryWindow {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        let kept = world.settings.get::<String>(SETTING)?;
-        let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
-        Some(Point::new(parts.next()?, parts.next()?)).or(Some(FIRST_CORNER))
+        kept_corner(world, SETTING).or(Some(FIRST_CORNER))
     }
 
     fn is_modal(&self) -> bool {
         false
+    }
+
+    fn only_one(&self) -> Option<&'static str> {
+        Some("history")
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
@@ -71,25 +75,21 @@ impl Window for HistoryWindow {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        if input.event == Event::Key(Key::Escape) {
-            return Answer::Close(Reply::Cancel);
-        }
-        let Some(Act { id: TOPICS, what }) = self.form.handle(input) else {
+        let chosen = match (input.event, self.form.handle(input)) {
+            (Event::Key(Key::Enter), _)
+            | (
+                _,
+                Some(Act {
+                    what: What::Double, ..
+                }),
+            ) => self.form.selected(TOPICS),
+            _ => None,
+        };
+        let Some(topic) = chosen.and_then(|at| self.listed.get(at)) else {
             return Answer::Nothing;
         };
-        let chosen = self
-            .form
-            .selected(TOPICS)
-            .and_then(|at| self.listed.get(at).copied());
-        if let (What::Changed | What::Double, Some(topic)) = (what, chosen) {
-            if input.pressed()
-                || what == What::Double
-                || matches!(input.event, Event::Key(Key::Enter))
-            {
-                world.guide.show(topic);
-            }
-        }
-        Answer::Nothing
+        world.guide.show(*topic);
+        Answer::Front(window::NAME)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {

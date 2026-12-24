@@ -10,7 +10,7 @@ use crate::gfx::{Canvas, Size};
 use crate::input::Input;
 use crate::new_game::advanced::AdvancedWizard;
 use crate::win::form::{CANCEL, OK};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::plan::Plan;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
@@ -213,7 +213,7 @@ impl Window for SetupDialog {
                 return Answer::Replace(Box::new(RoomDialog::new(world, *game)))
             }
             Some(Ok(_)) => return Answer::Close(Reply::Ok),
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         match self.form.handle(input).map(|act| act.id) {

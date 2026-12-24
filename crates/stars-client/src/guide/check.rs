@@ -25,7 +25,7 @@ pub struct Report {
 #[must_use]
 pub fn check(file: HelpFile, width: i32) -> Report {
     let loaded = Loaded::new(file);
-    let text_width = width - 2 * MARGIN;
+    let text_width = width - MARGIN - 1;
     let mut report = Report {
         topics: 0,
         pictures: 0,

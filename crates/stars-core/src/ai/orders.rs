@@ -14,9 +14,12 @@ pub struct OrderRun {
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
+    cyber_ship_header: u8,
     production_hab_header: u8,
+    macinti_priced_alchemy: bool,
     priced_base_weapons: bool,
     design_years: [i16; 16],
+    slot_zero_hull: Option<i16>,
     colony_count: u32,
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
@@ -66,9 +69,12 @@ impl OrderRun {
             memory_frame: Vec::new(),
             factory_frame: None,
             fitting_header: 0,
+            cyber_ship_header: 0,
             production_hab_header: 0,
+            macinti_priced_alchemy: false,
             priced_base_weapons: false,
             design_years: [0; 16],
+            slot_zero_hull: None,
             colony_count: 0,
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
@@ -386,6 +392,7 @@ impl PlayerFiles<'_> {
             } else {
                 // A passing fleet can see a new owner without resurveying
                 // the environment remembered in the history.
+                slot.sighted_turn = world.sighted_turn;
                 slot.owner = world.owner;
                 slot.starbase = world.starbase;
                 slot.starbase_design = world.starbase_design;
@@ -449,6 +456,7 @@ impl PlayerFiles<'_> {
                         &profile,
                         &mut run.cyber_yearly,
                         sightings.last().copied(),
+                        run.slot_zero_hull,
                     )
                 } else if kind == super::AiPersonality::TurinDrone {
                     super::turindrone::turn_with_colony_count(
@@ -487,6 +495,11 @@ impl PlayerFiles<'_> {
                         .find(|f| f.word() == word)
                         .and_then(|f| f.waypoints.last_mut())
                     {
+                        // 7:0210 starts the lower bound at -1. Its high
+                        // bits survive in the buddy order at 18:5faa.
+                        if low == 0 && sightings.len() < state.planets.len() {
+                            leg.flags |= 0xe0;
+                        }
                         leg.task_data = [
                             scratch,
                             u16::try_from(high).unwrap_or(u16::MAX),
@@ -560,6 +573,10 @@ impl PlayerFiles<'_> {
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
                 }
+                // 14:113c marks the slot free without clearing its hull.
+                if let Some(slot) = state.designs[player].first().filter(|d| d.hull_id >= 0) {
+                    run.slot_zero_hull = Some(slot.hull_id);
+                }
                 let me = &state.players[player];
                 let research = (report.research != super::turindrone::PLAN_DONE
                     || before.players[player].research.current_field != me.research.current_field
@@ -574,8 +591,25 @@ impl PlayerFiles<'_> {
                 const STACK_POINTER_HIGH: u8 = 0b101;
                 let previous_fitting = run.fitting_header;
                 let previous_hab = std::mem::take(&mut run.production_hab_header);
+                let priced_alchemy = run.macinti_priced_alchemy;
+                // At Macinti's stack depth the final planet's alchemy cost
+                // saves BP over Cyber's scout deletion (26:21e4 via 21:20f9).
+                // A resource deficit returns at 21:1ed7 before that call.
+                run.macinti_priced_alchemy =
+                    kind == super::AiPersonality::Macinti && report.counted_factories;
                 let priced_base_weapons = std::mem::take(&mut run.priced_base_weapons);
                 if kind == super::AiPersonality::Macinti {
+                    // Macinti's speed pass reaches the same deep word
+                    // via the non-fleet distance calculation (11:5a2a).
+                    if state
+                        .fleets
+                        .iter()
+                        .filter(|f| f.owner == i16::from(number))
+                        .filter_map(|f| f.waypoints.get(1))
+                        .any(|w| w.warp > 1 && w.target_class != crate::fleet::grobj::FLEET)
+                    {
+                        run.cyber_ship_header = 0;
+                    }
                     // Same-hull upgrade pricing calls 10:7c5a for occupied
                     // weapon slots. The saved BP at 28:21f1 overlaps the
                     // following Cyber ship header (21:2d85).
@@ -646,6 +680,7 @@ impl PlayerFiles<'_> {
                 // saves DI over Robotoid's header (17:1b52), and 10:7a97
                 // saves SI over Cyber's (21:2cce). Both point into the stack.
                 let fitted_bases = report.designed.iter().any(|&(slot, _)| slot >= 16);
+                let mut scout_after_colony = false;
                 let mut before_fitting = Vec::new();
                 let mut after_merges = Vec::new();
                 for (slot, (old, current)) in
@@ -656,6 +691,15 @@ impl PlayerFiles<'_> {
                         && current.obsolete
                         && !report.retired_before_fitting.contains(&slot)
                     {
+                        // 19:1407 fits the colony freighter before 19:1449
+                        // retires the scout, even if no new scout fits.
+                        if kind == super::AiPersonality::Automitron
+                            && slot == 0
+                            && report.designed.iter().any(|&(s, _)| s == 1)
+                        {
+                            scout_after_colony = true;
+                            continue;
+                        }
                         // Cyber fits ships at 21:006e, then merges, then
                         // retires old groups in the checks from 21:01a6.
                         let late = kind == super::AiPersonality::Cyber && slot != 0;
@@ -675,20 +719,18 @@ impl PlayerFiles<'_> {
                             header_high: if kind == super::AiPersonality::Macinti
                                 && slot == 2
                                 && state.turn < 20
-                                && run
-                                    .factory_frame
-                                    .as_ref()
-                                    .is_some_and(|f| f.reached_capacity_check)
+                                && run.factory_frame.is_some()
                             {
                                 // The direct retirement at 20:1fb3 reuses the
                                 // pointer saved by 28:21f1 during Cyber's
-                                // final production costing (21:20c8).
+                                // final production costing (21:20c8), or
+                                // by 28:21ee via 9:4f1d before a deficit.
                                 STACK_POINTER_HIGH
                             } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
-                                && (fitted_bases || previous_hab != 0)
+                                && (fitted_bases || previous_hab != 0 || priced_alchemy)
                             {
                                 // Rototill's final capacity calculation also
                                 // saves BP at 34:1c38, read at 21:2cce.
@@ -757,6 +799,7 @@ impl PlayerFiles<'_> {
                     });
                 }
                 let mut early = 0;
+                let mut station_header = inherited;
                 let mut retirement = if matches!(
                     kind,
                     super::AiPersonality::TurinDrone
@@ -769,7 +812,12 @@ impl PlayerFiles<'_> {
                     // when the retired slot is fitted again this turn.
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
-                    turin_direct
+                    // 10:7a97 saves SI at the direct retirement depth.
+                    if fitted_bases {
+                        STACK_POINTER_HIGH
+                    } else {
+                        turin_direct
+                    }
                 } else {
                     inherited
                 };
@@ -824,8 +872,12 @@ impl PlayerFiles<'_> {
                         if priced_base_weapons {
                             STACK_POINTER_HIGH
                         } else {
-                            0
+                            run.cyber_ship_header
                         }
+                    } else if (kind == super::AiPersonality::TurinDrone && slot < 16)
+                        || (kind == super::AiPersonality::Robotoid && (2..=5).contains(&slot))
+                    {
+                        station_header
                     } else if kind == super::AiPersonality::Robotoid
                         && (11..=13).contains(&slot)
                         && design.hull_id == 11
@@ -853,6 +905,34 @@ impl PlayerFiles<'_> {
                         // 14:351b leaves its far return offset here.
                         // Shallower passes do not overwrite this word.
                         run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
+                    } else if matches!(
+                        kind,
+                        super::AiPersonality::TurinDrone | super::AiPersonality::Robotoid
+                    ) && design.hull_id == 34
+                        && !merged
+                    {
+                        // 14:351b packs a station name at a17e for TurinDrone
+                        // and a176 for Robotoid. The ship headers read a181
+                        // and a17b respectively. Fort names start 28 bytes lower.
+                        // A fleet merge overwrites it at 7:1676.
+                        let offset = if kind == super::AiPersonality::Robotoid {
+                            5
+                        } else {
+                            3
+                        };
+                        if let Some(byte) =
+                            stars_formats::strings::encode_packed(&design.name).get(offset)
+                        {
+                            station_header = byte >> 5;
+                        }
+                    } else if kind == super::AiPersonality::Automitron && slot == 14 {
+                        // 19:13a2 packs the Destroyer name at a0e4. Its
+                        // sixth byte reaches Cyber's deeper frame at a0e9.
+                        if let Some(byte) =
+                            stars_formats::strings::encode_packed(&design.name).get(5)
+                        {
+                            run.cyber_ship_header = byte >> 5;
+                        }
                     } else if kind == super::AiPersonality::Macinti && slot >= 16 {
                         run.fitting_header = 0;
                     }
@@ -886,6 +966,15 @@ impl PlayerFiles<'_> {
                         }
                     }
                     log.records.push(change);
+                    if scout_after_colony && slot == 1 {
+                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: 0,
+                            header_high: retirement,
+                            design: None,
+                        })?);
+                    }
                     if slot >= 16 && kind != super::AiPersonality::Macinti {
                         early = log.records.len();
                     }

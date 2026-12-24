@@ -1400,6 +1400,9 @@ fn run(
                 continue;
             }
         }
+        // The attack-fleet walk ends with the null next selector in
+        // the word reused by the next armada's header (18:1541).
+        report.hauler_score = 0;
         if let Some(AttackMove::Target(to)) =
             target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
         {

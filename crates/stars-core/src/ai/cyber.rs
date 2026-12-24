@@ -616,7 +616,7 @@ fn add_attack_fleet(
 /// The Cybertron's turn.
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
     let last = state.planets.last().map(|p| p.id);
-    turn_with_yearly(state, player, rng, profile, &mut Vec::new(), last)
+    turn_with_yearly(state, player, rng, profile, &mut Vec::new(), last, None)
 }
 
 pub(super) fn turn_with_yearly(
@@ -626,6 +626,7 @@ pub(super) fn turn_with_yearly(
     profile: &Profile,
     yearly: &mut Vec<u16>,
     last_planet: Option<i16>,
+    previous_hull: Option<i16>,
 ) -> Report {
     let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
@@ -1144,6 +1145,8 @@ pub(super) fn turn_with_yearly(
                     if Some(id) != orbiting {
                         if let Some(at) = position_of(id) {
                             // `0x1146`: a leg at warp 4 ending in Lay Mines.
+                            // 21:0b1b clears only the current task nibble.
+                            state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                             move_fleet(
                                 &mut state.fleets[index],
                                 at,
@@ -1151,7 +1154,8 @@ pub(super) fn turn_with_yearly(
                                 grobj::PLANET,
                                 4,
                                 stars_formats::task::LAY_MINES,
-                                vec![5, 0],
+                                // 21:0b44 sets only the task and speed.
+                                Vec::new(),
                             );
                             report.scouted.push((fleet_id, id));
                             continue;
@@ -1252,10 +1256,13 @@ pub(super) fn turn_with_yearly(
                 }
                 // Mine layers, four at a time, one roll in four while under
                 // ten thousand Frigates fly.
-                if designs.first().is_some_and(|d| d.hull_id == 5)
-                    && rng.random(4) == 0
-                    && frigates < 10_000
-                {
+                // 21:0e7d reads the hull word even when slot zero is free.
+                let hull = designs
+                    .first()
+                    .map(|d| d.hull_id)
+                    .filter(|&h| h >= 0)
+                    .or(previous_hull);
+                if hull == Some(5) && rng.random(4) == 0 && frigates < 10_000 {
                     let here = state
                         .fleets
                         .iter()
@@ -1859,8 +1866,8 @@ fn decay(paired: bool, distance: f64, speed: i32) -> f64 {
 
 /// The population guess of another player's planet, as `uPopGuess` holds
 /// it: a quarter of the population, in hundreds, twelve bits; and the
-/// defence guess nibble, taken here from the defences built.
-fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
+/// defence guess nibble. Use actual counts only without a scanner estimate.
+pub(super) fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
     let pop = planet.pop_guess.map_or((planet.pop / 4) & 0xfff, |p| {
         i32::try_from(p / 400).unwrap_or_default()
     });
@@ -2295,6 +2302,27 @@ fn cyber_packets(
             }
         } else {
             state.players[player].cyber_words[idx] &= !lasting::SENT;
+        }
+    }
+    // Supply, attack and scanner packets all reopen production (26:0734).
+    for (position, old) in report.before_packets.iter_mut().enumerate() {
+        let Some(planet) = state.planets.iter_mut().find(|p| p.id == old.id) else {
+            continue;
+        };
+        // 21:146a writes the selected planet back before routing. If it
+        // still holds the ETA edit, that queue replaces the mines order.
+        if let Some((id, selected)) = &report.selected_queue {
+            if position == 0
+                && *id == old.id
+                && planet.queue == old.queue
+                && (planet.fling_dest != old.fling_dest || planet.fling_warp != old.fling_warp)
+            {
+                planet.queue.clone_from(selected);
+                old.queue.clone_from(selected);
+            }
+        }
+        if planet.queue != old.queue {
+            super::turindrone::validate_ship_entries(planet, &state.designs[player]);
         }
     }
 }

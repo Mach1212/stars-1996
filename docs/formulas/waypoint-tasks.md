@@ -45,8 +45,9 @@ fights*) performs no task for the rest of the year.
 
 `10b0:686a`–`80f5`, transcribed in `crates/stars-core/src/transport.rs`. The
 far side is the waypoint's object: the planet the fleet orbits, a fleet, a
-mineral packet (minerals only, and no fuel), or deep space (fuel and nothing
-else — and nothing at all can be *loaded* there). What may be **taken** is
+mineral packet (minerals only, and no fuel), or deep space, which has nothing to
+load and takes minerals, that are gone then (`ChgCargo` fills an empty planet it
+forgets, `10:3aec` in 2.60i). What may be **taken** is
 `iSteal`: 3 at the player's own planet, 1 for their own fleet, else zero.
 In 2.60i `SatisfyOrders` passes that zero to `GetFleetScannerRange`
 (`22:3ff4`, `22:4120`), which adds scanner permissions only to a **nonzero**
@@ -73,7 +74,7 @@ Each item is one of the five kinds with an action and a quantity:
 | Wait For % | — | the same, and the task waits while short |
 | Load Dunnage | — | after everything else, whatever room is left (a second round) |
 | Set Amount To | down to the quantity | up to it, saying so (`0x121`/`0x122`) when the far side falls short |
-| Set Waypoint To | give the far side up to the quantity | take its excess |
+| Set Waypoint To | give the far side up to the quantity | take its excess, even if that is nothing: in space the fleet waits for it and gives up (`22:4540`) |
 
 Fuel's Load Dunnage is **load optimal fuel**: once the rest is aboard, the next
 leg's need is found (`EstFuelUse`, asked again until the lighter tank settles)
@@ -90,11 +91,17 @@ the player an enemy takes nothing at all. Whether somebody lives on a planet is
 noted as `DoOrders` begins, before the battles (`PLANET.fWasInhabited`), so
 troops may still land on one that has only just been bombed empty.
 
-An unload pass keeps the task with each item done set to nothing; a load pass
+An unload pass keeps the task with each item done set to nothing, in the
+settings of the order itself, so that they are gone when a patrol takes their
+place; a load pass
 consumes it (`idmHasCompletedAssignedOrders` when nothing lies beyond) unless
 something is still waited for — a "Wait For" not met, a refused load before
 pass 4, fuel short — when the fleet stays put for it. Tests:
 `crates/stars-core/tests/transport.rs`.
+
+A fleet that was scrapped, given away or destroyed this year (`fDead`) keeps its
+ships and hold until the files are written, and the far side is looked up by
+number alone (`LpflFromId`): an order aimed at it still finds what it had.
 
 ## What the corpus contains
 
@@ -162,7 +169,10 @@ are the owner's with a gate on the starbase, the fleet carries nothing and its
 heaviest design would jump undamaged (`stargates.md`); below warp 9 with a dock
 at the far end, the fastest warp up to 9 whose range covers the leg; then
 walked down while it costs no more years, and lower while the tank will not
-stretch. The new leg carries the Route task on, so the chain continues, and
+stretch. The light years are the distance plus 0.999, cut off, also for the
+gate, and the years are those divided by the warp twice, cut off each time:
+72 light years take 2 at warp 5 as at 6 (`16:1667` in 2.60i). The new leg
+carries the Route task on, so the chain continues, and
 the player is told (`0x127`, or `0x128` when the warp came out 0 for want of
 fuel). `crate::turn::auto_route_fleet`.
 
@@ -172,7 +182,8 @@ the last pass a fleet that cannot be routed on is given work instead
 (`AutoFleetOrder`, `ship2.c`): at a planet nobody owns — or the owner's own,
 for an Alternate Reality race — a fleet with mining robots merges into
 another of the owner's fleets on the spot that mines under 4,000 kT a year,
-or, failing one, is set to Remote Mining where it is.
+or, failing one, is set to Remote Mining where it is. Work or none, it has the
+default battle plan from then on (`16:1934` in 2.60i).
 
 The current waypoint keeps Route even when the next leg is added, or there
 is no work to replace it. Only a lone waypoint in orbit can add a leg. The
@@ -238,9 +249,8 @@ union. The first word is the patrol's warp. The rules are in `save.c`:
   class** (`FMatchTarget`, `1038:6612`).
 - **One patroller per target.** A target that is not marked (`FLEET.fMark`)
   beats a nearer one that is, and the chosen target is marked, even if it turns
-  out to be too far away. The marks last from one player's file to the next, so
-  a target of one player's patrol counts as taken for everybody's. A fleet that
-  only follows another has the same bit set, and counts as marked too.
+  out to be too far away. Every mark is forgotten as a player's file is begun
+  (`SetVisPFInit`, `14:5b1b` in 2.60i), so only the player's own patrols count.
 - **The range** is `iDist × 50 + 50` light years, except that the tenth
   setting, which would be 550, means *as far as it takes*. Every patrol in the
   fixtures is set to `0`, so fifty light years.

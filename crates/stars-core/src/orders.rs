@@ -874,7 +874,7 @@ pub(crate) fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option
 ///   built, it takes the lowest fleet number they are not using, and it
 ///   stops where it is. Both are told (`0x14d`, `0x14e`).
 ///
-/// The fleet they get is a new one; the giver's is left without ships. Returns
+/// The fleet they get is a new one, and the giver's is gone. Returns
 /// where the new one is in the list, if there is one.
 fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     use crate::message::{fleet_object, id, Message};
@@ -997,7 +997,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     let id = crate::turn::next_fleet_id(state, recipient);
     let old_name = state.fleet_name_word(index);
     let mut fleet = state.fleets[index].clone();
-    state.fleets[index].stacks.clear();
+    state.fleets[index].marks.gone = true;
     fleet.stacks.clear();
     for (stack, slot) in &moved {
         let given = fleet.stack_mut(u8::try_from(*slot).unwrap_or(0));
@@ -1098,9 +1098,11 @@ fn route_fleet(state: &mut GameState, index: usize) -> bool {
 /// that has run out of route, at a planet nobody owns — or its own, for an
 /// Alternate Reality race — that carries mining robots is put to work: merged into another
 /// fleet of the owner's standing on the same spot that mines less than
-/// 4,000 kT a year, or set to Remote Mining on its own. Returns the task
-/// given, if any.
+/// 4,000 kT a year, or set to Remote Mining on its own. With work or without,
+/// it fights by the default battle plan from then on (`16:1934` in 2.60i).
+/// Returns the task given, if any.
 pub(crate) fn auto_fleet_order(state: &mut GameState, index: usize) -> Option<u8> {
+    state.fleets[index].battle_plan = 0;
     let fleet = &state.fleets[index];
     let owner = fleet.owner;
     let owner_index = usize::try_from(owner).ok()?;
@@ -1819,6 +1821,52 @@ mod tests {
             .any(|m| m.id == crate::message::id::REROUTED));
     }
 
+    /// A routed leg is as slow as the years over it stay the same, each
+    /// division cut off: 72 light years are 72 / 5 / 5 = 2 at warp 5, as at 6.
+    /// A gate is for a jump unharmed over the light years begun, not 260 of 250.
+    #[test]
+    fn a_routed_leg_is_as_slow_as_its_years_allow() {
+        use crate::components::slot;
+
+        let fitted = |hull_id, category, item| ShipDesign {
+            hull_id,
+            slots: vec![crate::design::DesignSlot {
+                category,
+                item,
+                count: 1,
+            }],
+            ..ShipDesign::none()
+        };
+        for (away, gated, warp) in [
+            (Point::new(166, 127), false, 5),
+            (Point::new(359, 100), true, crate::stargate::WARP),
+            (Point::new(359, 117), true, 6),
+        ] {
+            let mut state = game();
+            state.designs[0] = vec![fitted(1, slot::ENGINE, 3)];
+            state.designs[0].resize_with(16, ShipDesign::none);
+            state.designs[0].push(fitted(32, slot::SPECIAL_SB, 0));
+            let planet = |id, at| {
+                let mut planet = Planet::unowned(id);
+                (planet.owner, planet.position) = (Some(0), Some(at));
+                planet.starbase = gated;
+                planet.starbase_design = gated.then_some(0);
+                planet
+            };
+            let home = Point::new(100, 100);
+            state.planets = vec![planet(1, home), planet(4, away)];
+            state.planets[0].route_dest = Some(4);
+            let mut mine = fleet(0, 3, Cargo::default());
+            mine.cargo.fuel = 500;
+            mine.position = home;
+            mine.waypoints[0].task = stars_formats::task::ROUTE;
+            state.fleets = vec![mine];
+
+            execute_arrival_tasks(&mut state);
+            assert_eq!(state.fleets[0].waypoints[1].warp, warp, "to {away:?}");
+        }
+    }
+
     /// A routed fleet that arrives with mining robots at a planet nobody
     /// owns and no route on is put to work (`AutoFleetOrder`): merged into
     /// another of the owner's miners there, else set to remote mining.
@@ -1850,11 +1898,16 @@ mod tests {
         mine.orbiting = Some(4);
         mine.waypoints[0].target = Some(4);
         mine.waypoints[0].task = task::ROUTE;
+        mine.battle_plan = 2;
         state.fleets = vec![mine];
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert_eq!(done, vec![(3, task::ROUTE)]);
         assert_eq!(state.fleets[0].waypoints[0].task, task::REMOTE_MINING);
+        assert_eq!(
+            state.fleets[0].battle_plan, 0,
+            "the default one from now on"
+        );
 
         // With another miner of ours already there, it merges instead.
         let mut state2 = game();
@@ -1889,11 +1942,13 @@ mod tests {
         state.planets = vec![home];
         let mut mine = fleet(0, 3, Cargo::default());
         mine.waypoints[0].task = task::ROUTE;
+        mine.battle_plan = 2;
         state.fleets = vec![mine];
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert!(done.is_empty());
         assert_eq!(state.fleets[0].waypoints.len(), 1);
+        assert_eq!(state.fleets[0].battle_plan, 0);
     }
 
     /// A Colonize task settles the planet the fleet is orbiting.

@@ -97,6 +97,14 @@ pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
     }
 }
 
+/// The program's own file of the year after the open one, if the tutorial runs and has it.
+#[must_use]
+pub fn next(world: &World) -> Option<&Year> {
+    let turn = world.session.as_ref().map(|s| s.game.state.turn + 1);
+    let mut years = world.tutorial.run.iter().flat_map(|run| &run.years);
+    years.find(|year| i16::try_from(year.turn).ok() == turn)
+}
+
 /// Turn > Generate while the tutorial runs, once the turn is saved (`FWriteTutorialMFile`): the next
 /// year is the program's own file of it, opened with the tutor shown afresh. `Ok(false)` leaves the
 /// year to the host, when none is carried any more.
@@ -104,10 +112,7 @@ pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
 /// # Errors
 /// When the year cannot be opened.
 pub fn next_year(world: &mut World) -> Result<bool, String> {
-    let turn = world.session.as_ref().map(|s| s.game.state.turn + 1);
-    let years = world.tutorial.run.iter().flat_map(|run| &run.years);
-    let mut next = years.filter(|year| i16::try_from(year.turn).ok() == turn);
-    let Some(year) = next.next().cloned() else {
+    let Some(year) = next(world).cloned() else {
         return Ok(false);
     };
     restart(world, &year)?;

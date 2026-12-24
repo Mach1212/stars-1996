@@ -691,7 +691,7 @@ pub fn auto_build_cap(
             i32::from(max_operable_factories(planet, race, true)) - i32::from(planet.factories)
         }
         item::AUTO_DEFENSE => {
-            i32::from(max_operable_defenses(planet, race)) - i32::from(planet.defenses)
+            i32::from(max_operable_defenses(planet, race, true)) - i32::from(planet.defenses)
         }
         item::AUTO_ALCHEMY => return UNLIMITED,
         item::AUTO_MIN_TERRAFORM | item::AUTO_MAX_TERRAFORM => {
@@ -1350,6 +1350,13 @@ pub(crate) fn eta_with_orbit(
                 auto,
                 alchemy.take(),
             );
+            // A partial alchemy job finishes before the regular queue
+            // (26:2b22). Its minerals are available this pass (23:0756).
+            if !entry.ship && entry.item == item::ALCHEMY {
+                for mineral in &mut available[..3] {
+                    *mineral += outcome.built;
+                }
+            }
 
             if !auto {
                 let left = QueueItem {
@@ -1488,6 +1495,7 @@ pub fn import_template(queue: &[QueueItem], no_research: bool) -> stars_formats:
                 count: u16::try_from(entry.count).unwrap_or(0) & 0x03ff,
             })
             .collect(),
+        ..stars_formats::DefaultQueue::default()
     }
 }
 

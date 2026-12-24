@@ -18,6 +18,29 @@ use stars_core::production::item;
 use stars_core::GameState;
 use stars_formats::StarsFile;
 
+#[test]
+fn finishing_alchemy_supplies_the_next_item_in_the_same_eta_pass() {
+    use stars_core::production::{eta, QueueItem};
+
+    let player = stars_core::Player::new(stars_core::Race::humanoid());
+    let builder = stars_core::parts::Builder::player(&player);
+    let mut planet = stars_core::Planet::unowned(0);
+    planet.owner = Some(0);
+    planet.pop = 5_000;
+    planet.surface_min = [0, 0, 3];
+    let job = |item, completion| QueueItem {
+        item,
+        completion,
+        count: 1,
+        ship: false,
+    };
+    // No mines. The factory needs the fourth kT of germanium.
+    planet.queue = vec![job(item::ALCHEMY, 39), job(item::FACTORY, 0)];
+    assert_eq!(eta(&planet, &builder, 0, &[], 1).first, 1);
+    planet.queue.remove(0);
+    assert_eq!(eta(&planet, &builder, 0, &[], 0).first, 100);
+}
+
 /// Every year directory across both sixteen-player AI games.
 ///
 /// `all-computer-players` and `no-random-events` are the same shape — 101 turns

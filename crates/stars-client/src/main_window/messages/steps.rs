@@ -43,6 +43,12 @@ pub fn before(game: &Game, all: bool, from: Option<usize>, filtered: bool) -> Op
         .find(|at| is_filtered(game, *at) == filtered)
 }
 
+/// The message to go on with when the one before it was the last seen.
+#[must_use]
+pub fn unfiltered_after(game: &Game, before: usize) -> Option<usize> {
+    after(game, false, Some(before), false)
+}
+
 /// The message a turn opens with.
 #[must_use]
 pub fn first(game: &Game) -> Option<usize> {

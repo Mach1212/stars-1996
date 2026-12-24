@@ -22,6 +22,7 @@ The program runs as user 65532, who has to be able to write to `/data`.
 ## With Helm
 
 ```sh
+kubectl create namespace stars
 deploy/upload-original.sh <folder with the two files> stars
 kubectl create secret generic stars --namespace stars --from-literal=CLERK_SECRET_KEY=... --from-literal=SMTP_PASSWORD=...
 helm install stars deploy/chart --namespace stars \
@@ -31,6 +32,9 @@ helm install stars deploy/chart --namespace stars \
 
 `deploy/chart/values.yaml` explains every value. There is one server and never a second beside it: it is
 the one who knows who is online.
+
+Where volumes belong to one node, a claim with [extensions](extensions.md) has to be on the node of the
+claim with the original: fill it from a pod that mounts both.
 
 ## Settings
 

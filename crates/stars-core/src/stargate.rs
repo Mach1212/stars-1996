@@ -302,8 +302,7 @@ pub struct Jump {
 ///
 /// # Errors
 ///
-/// [`Refused`] when the jump does not happen; the fleet is untouched then,
-/// except that an annihilated one has lost every ship.
+/// [`Refused`] when the jump does not happen; the fleet is untouched then.
 pub fn jump(
     fleet: &mut Fleet,
     designs: &[ShipDesign],
@@ -314,7 +313,11 @@ pub fn jump(
     rng: &mut Rng,
 ) -> Result<Jump, Refused> {
     let mut damage = vec![0i32; fleet.stacks.len()];
-    let mut eligible = 0usize;
+    // The designs that are left (`cshdef`). The original takes one that cannot
+    // get through off twice, here and below, and gives a fleet up only when this
+    // is exactly zero. Of two designs one lost takes the other with it, and a
+    // fleet whose last ships are lost to the dice can arrive without any.
+    let mut designs_left = 0i32;
     let mut sent = 0i32;
     let mut damaged = false;
     for (at, stack) in fleet.stacks.iter().enumerate() {
@@ -322,6 +325,7 @@ pub fn jump(
             continue;
         }
         sent += stack.count;
+        designs_left += 1;
         let mass = designs
             .get(usize::from(stack.design))
             .and_then(ShipDesign::mass)
@@ -329,18 +333,17 @@ pub fn jump(
         match verdict(src, dst, distance, mass) {
             Verdict::TooFar => return Err(Refused::TooFar),
             Verdict::TooMassive => return Err(Refused::TooMassive(stack.design)),
-            Verdict::Lost => damage[at] = 100,
+            Verdict::Lost => {
+                designs_left -= 1;
+                damage[at] = 100;
+            }
             Verdict::Damage(pct) => {
-                eligible += 1;
                 damage[at] = pct;
                 damaged = true;
             }
         }
     }
-    if eligible == 0 {
-        for stack in &mut fleet.stacks {
-            stack.count = 0;
-        }
+    if designs_left == 0 {
         return Err(Refused::Annihilated);
     }
 
@@ -355,12 +358,12 @@ pub fn jump(
             stack.count = 0;
             stack.damaged_pct = 0;
             stack.damage_pct = 0;
+            designs_left -= 1;
             continue;
         }
         let armour = designs
             .get(usize::from(stack.design))
-            .and_then(|d| d.armor(false))
-            .unwrap_or(0);
+            .map_or(0, |d| i32::from(d.stored_armor));
         let kill_chance = if interstellar_traveler {
             0
         } else {
@@ -401,25 +404,30 @@ pub fn jump(
             if left != 0 {
                 let total = i64::from(old_per_ship) * i64::from(damaged_before)
                     + i64::from(new_per_ship) * i64::from(left);
-                let pct = if armour == 0 {
-                    1
-                } else {
-                    (total / i64::from(left) * 500 / i64::from(armour)).max(1)
-                };
+                let pct = (total / i64::from(left) * 500)
+                    .checked_div(i64::from(armour))
+                    .filter(|pct| *pct != 0)
+                    .unwrap_or(1);
+                // The ships that were damaged before and are lost now still
+                // count in it, and what is over nine bits is cut off.
                 #[allow(clippy::cast_possible_truncation)]
                 {
-                    stack.damage_pct = pct.min(511) as i32;
+                    stack.damage_pct = (pct & 0x1ff) as i32;
                 }
                 stack.damaged_pct = 100;
             }
         }
-        stack.count = left.max(0);
-        if stack.count == 0 {
+        // Below zero when more ships were damaged before than are left: those
+        // are taken off once more above.
+        stack.count = left;
+        if left == 0 {
             stack.damaged_pct = 0;
             stack.damage_pct = 0;
+            designs_left -= 1;
         }
     }
-    if fleet.stacks.iter().all(|s| s.count <= 0) {
+    if designs_left == 0 {
+        fleet.stacks = before;
         return Err(Refused::Annihilated);
     }
     let dead = before

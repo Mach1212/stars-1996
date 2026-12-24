@@ -833,6 +833,45 @@ fn colonists_are_dropped_on_a_neighbours_new_colony() {
     assert!(fleet.waypoints[1].warp > 0);
 }
 
+#[test]
+fn an_inbound_colony_ship_reissues_the_drop_before_the_speed_pass() {
+    use stars_formats::{task, XferAction};
+
+    let mut state = tutorial_world();
+    state.turn = 5;
+    for planet in &mut state.planets {
+        if planet.owner == Some(1) {
+            planet.starbase = false;
+            planet.starbase_design = None;
+        }
+    }
+    let target = state.planets.iter_mut().find(|p| p.id == 14).unwrap();
+    target.owner = Some(0);
+    target.pop = 25;
+    target.starbase = false;
+    let fleet = state
+        .fleets
+        .iter_mut()
+        .find(|f| f.owner == 1 && f.id == 1)
+        .unwrap();
+    fleet.cargo.colonists = 25;
+    let mut leg = fleet.waypoints[0].clone();
+    leg.position = target.position.unwrap();
+    leg.target = Some(14);
+    leg.task = task::COLONIZE;
+    leg.warp = 6;
+    fleet.waypoints = vec![fleet.waypoints[0].clone(), leg];
+    let report = turindrone::turn(&mut state, 1, &mut stars_core::rng::Rng::randomize(4));
+    let ship = report.fleet_passes[0].iter().find(|f| f.id == 1).unwrap();
+    let drop = &ship.waypoints[1];
+    assert_eq!((drop.task, drop.warp), (task::TRANSPORT, 0));
+    assert_eq!(
+        drop.transport.unwrap().items[3].action,
+        XferAction::UnloadAll
+    );
+    assert!(report.speed_changes.contains(&(1, 0)));
+}
+
 /// A Small Freighter design in the Berserkers' haulers' slot 8, and a
 /// hauler of it at home with the given fleet id.
 fn a_hauler_at_home(state: &mut stars_core::GameState, id: u16) -> stars_core::planet::Planet {

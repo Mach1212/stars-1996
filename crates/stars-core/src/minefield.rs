@@ -25,6 +25,7 @@ use crate::design::ShipDesign;
 use crate::fleet::Fleet;
 use crate::movement::Point;
 use crate::rng::Rng;
+use crate::GameState;
 
 /// How many kinds of minefield there are.
 pub const MINE_KINDS: usize = 3;
@@ -160,8 +161,19 @@ pub struct Laid {
     pub kind: u8,
     /// How many.
     pub mines: i32,
-    /// Whether they went into a field that was there already.
-    pub joined: bool,
+    /// Where they went.
+    pub place: Place,
+}
+
+/// Where mines went that were laid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Into a field that was there already.
+    Grown,
+    /// Into one of their own.
+    New,
+    /// Nowhere: there are too many objects in space for another field.
+    NoRoom,
 }
 
 /// Lay a fleet's mines, of every kind it can.
@@ -173,19 +185,17 @@ pub struct Laid {
 /// * the fleet's own fields of that kind that **contain** it are considered,
 ///   nearest first, and the nearest one that is not already full takes the
 ///   mines. Its centre moves toward the fleet, weighted by the two mine counts;
-/// * otherwise a new field starts where the fleet is.
+/// * otherwise a new field starts where the fleet is, if there is room for one.
 ///
-/// Returns what was laid, for each kind that laid anything.
-pub fn lay(
-    minefields: &mut Vec<Minefield>,
-    fleet: &Fleet,
-    designs: &[ShipDesign],
-    moved: bool,
-) -> Vec<Laid> {
+/// Returns what became of each kind the fleet lays.
+pub fn lay(state: &mut GameState, index: usize, moved: bool) -> Vec<Laid> {
+    let fleet = &state.fleets[index];
+    let (owner, position) = (fleet.owner, fleet.position);
     let mut laid = Vec::new();
     for kind in 0..MINE_KINDS {
         let kind = u8::try_from(kind).unwrap_or(0);
-        let mut mines = mines_laid(fleet, designs, kind);
+        let designs = usize::try_from(owner).map_or(&[][..], |owner| &state.designs[owner]);
+        let mut mines = mines_laid(&state.fleets[index], designs, kind);
         if mines == 0 {
             continue;
         }
@@ -195,25 +205,26 @@ pub fn lay(
         if mines == 0 {
             continue;
         }
-        let joined = add_mines(minefields, fleet.owner, fleet.position, kind, mines);
-        laid.push(Laid {
-            kind,
-            mines,
-            joined,
-        });
+        let place = add_mines(state, owner, position, kind, mines);
+        laid.push(Laid { kind, mines, place });
     }
     laid
 }
 
 /// Put `mines` of one kind at a point, growing the nearest field that holds
-/// them or starting a new one. Returns whether there was one.
+/// them or starting a new one.
 pub fn add_mines(
-    minefields: &mut Vec<Minefield>,
+    state: &mut GameState,
     owner: i16,
     position: Point,
     kind: u8,
     mines: i32,
-) -> bool {
+) -> Place {
+    let number = state.free_number(|id| {
+        let mut fields = state.minefields.iter();
+        fields.any(|f| (f.owner, f.id) == (owner, id))
+    });
+    let minefields = &mut state.minefields;
     let target = minefields
         .iter()
         .enumerate()
@@ -222,8 +233,8 @@ pub fn add_mines(
         .map(|(index, _)| index)
         .filter(|index| minefields[*index].mines <= MAX_MINES);
 
-    match target {
-        Some(index) => {
+    match (target, number) {
+        (Some(index), _) => {
             let field = &mut minefields[index];
             // The centre is the mine-weighted average of the two: 10b0:9cc9.
             let total = i64::from(field.mines) + i64::from(mines);
@@ -240,10 +251,10 @@ pub fn add_mines(
                 );
             }
             field.mines = field.mines.saturating_add(mines);
+            Place::Grown
         }
-        None => {
-            let taken = |id: u16| minefields.iter().any(|f| (f.owner, f.id) == (owner, id));
-            let id = (0..).find(|id| !taken(*id)).unwrap_or(0);
+        (None, None) => Place::NoRoom,
+        (None, Some(id)) => {
             // They are kept by owner and number (`LpthNew`), which is the order
             // everything that goes through them does so in.
             let at = minefields.partition_point(|f| (f.owner, f.id) < (owner, id));
@@ -261,9 +272,9 @@ pub fn add_mines(
                     turn: 0,
                 },
             );
+            Place::New
         }
     }
-    target.is_some()
 }
 
 /// One year's flying: where the fleet started, where it ended up, and how far
@@ -835,7 +846,8 @@ mod tests {
     /// proportion to what is laid.
     #[test]
     fn laying_into_a_field_moves_its_centre() {
-        let mut fields = vec![Minefield {
+        let mut state = GameState::new(0);
+        state.minefields = vec![Minefield {
             id: 0,
             owner: 0,
             position: Point::new(1000, 1000),
@@ -847,7 +859,8 @@ mod tests {
             turn: 0,
         }];
         // 10 light years away, well inside a field of radius sqrt(300) ≈ 17.3.
-        add_mines(&mut fields, 0, Point::new(1010, 1000), 0, 100);
+        add_mines(&mut state, 0, Point::new(1010, 1000), 0, 100);
+        let fields = &state.minefields;
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].mines, 400);
         // (1010×100 + 1000×300) / 400 = 1002.5, truncated.
@@ -858,7 +871,8 @@ mod tests {
     /// somebody else is never grown.
     #[test]
     fn mines_outside_a_field_start_another() {
-        let mut fields = vec![Minefield {
+        let mut state = GameState::new(0);
+        state.minefields = vec![Minefield {
             id: 0,
             owner: 1,
             position: Point::new(1000, 1000),
@@ -870,15 +884,28 @@ mod tests {
             turn: 0,
         }];
         // Inside player 1's field, but player 0 is laying.
-        add_mines(&mut fields, 0, Point::new(1010, 1000), 0, 100);
+        add_mines(&mut state, 0, Point::new(1010, 1000), 0, 100);
+        let fields = &state.minefields;
         assert_eq!(fields.len(), 2);
         assert_eq!(fields[0].owner, 0, "kept by owner and number");
         assert_eq!(fields[0].position, Point::new(1010, 1000));
 
         // Far outside its own field: another new one.
-        add_mines(&mut fields, 0, Point::new(2000, 2000), 0, 100);
+        add_mines(&mut state, 0, Point::new(2000, 2000), 0, 100);
+        let fields = &state.minefields;
         assert_eq!(fields.len(), 3);
         assert_eq!((fields[1].owner, fields[1].id), (0, 1));
+    }
+
+    /// A player has 511 fields at most. Mines can go into those, but start no other.
+    #[test]
+    fn there_is_no_room_for_a_field_too_many() {
+        let mut state = GameState::new(0);
+        let mut place = |x: i16, owner: i16| add_mines(&mut state, owner, Point::new(x, 0), 0, 1);
+        assert!((0..511).all(|i| place(i * 10, 0) == Place::New));
+        assert_eq!(place(5110, 0), Place::NoRoom);
+        assert_eq!(place(0, 0), Place::Grown);
+        assert_eq!(place(5110, 1), Place::New);
     }
 
     /// A field's radius is the square root of its mine count.

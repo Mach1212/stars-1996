@@ -146,7 +146,8 @@ pub struct PlanetRecord {
     /// `fIncSurfMin` — surface minerals (and, at full detail, population) are
     /// stored.
     pub has_surface_minerals: bool,
-    /// `fRouting` — a fleet route destination is stored.
+    /// `fRouting` — the planet has a route. Only its owner's record goes on to
+    /// say where to: the others have the flag alone.
     pub routing: bool,
     /// `fFirstYear` — first year this planet has been in the history file.
     pub first_year: bool,
@@ -181,7 +182,8 @@ pub struct PlanetRecord {
     pub installations: Option<Installations>,
     /// Starbase details, when a starbase is present and visible.
     pub starbase: Option<Starbase>,
-    /// Fleet route destination planet id, when [`routing`](Self::routing) is set.
+    /// Fleet route destination planet id, one-based, in the owner's record of a
+    /// planet that has one.
     pub route_dest: Option<u16>,
     /// Any bytes after the last field this module understands, kept so the
     /// block re-encodes exactly.
@@ -390,7 +392,7 @@ impl PlanetRecord {
             }
         }
 
-        if owner.is_some() && routing {
+        if type_id == 13 && owner.is_some() && routing {
             let route = read16(data, index)? & 0x03FF;
             record.route_dest = Some(route);
             index += 2;
@@ -530,7 +532,7 @@ impl PlanetRecord {
             }
         }
 
-        if self.owner.is_some() && self.routing {
+        if self.block_type == 13 && self.owner.is_some() && self.routing {
             out.extend_from_slice(&(self.route_dest.unwrap_or(0) & 0x03FF).to_le_bytes());
         }
 
@@ -637,6 +639,18 @@ mod tests {
         );
         assert_eq!(p.population, None);
         assert_eq!(p.installations, None);
+    }
+
+    /// Others see that a planet has a route, but not where it leads.
+    #[test]
+    fn a_report_has_no_more_than_the_flag_of_a_route() {
+        let report = [
+            0x0e, 0x08, 0x83, 0x43, 0x00, 0xc4, 0xc4, 0xd6, 0x50, 0x32, 0x32, 0x5d, 0x30, 0x00,
+        ];
+        let p = PlanetRecord::decode(&report, 14).unwrap();
+        assert!(p.routing && p.starbase.is_some());
+        assert_eq!((p.route_dest, p.trailing.as_slice()), (None, &[][..]));
+        assert_eq!(p.encode(), report);
     }
 
     #[test]

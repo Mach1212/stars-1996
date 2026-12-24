@@ -16,7 +16,7 @@ use crate::main_window::command::orders;
 use crate::main_window::command::waypoints::known_empty;
 use crate::view::{Aim, Command, View};
 use crate::win::menu::Item;
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
@@ -246,7 +246,7 @@ impl MapPane {
         if fleet.waypoints.len() >= MOST_STOPS {
             let text = world.art.string(TOO_MANY);
             let text = text.replace("%d", &(MOST_STOPS - 1).to_string());
-            return MessageBox::answer(text, Buttons::Ok);
+            return MessageBox::stop(text);
         }
         let Some(chosen) = fleet.waypoints.get(view.waypoint) else {
             return Answer::Nothing;
@@ -416,7 +416,7 @@ impl MapPane {
                 back: scan.at == before,
             });
             let text = world.art.string(DELETE_STOP).to_string();
-            return Some(MessageBox::answer(text, Buttons::YesNo));
+            return Some(MessageBox::question(text));
         }
         let mut flown = fleet.clone();
         let moved = &mut flown.waypoints[stop];

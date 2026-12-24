@@ -20,6 +20,7 @@ fn template(no_research: bool, items: &[(u8, u16)], name: &str) -> ProductionTem
                     count: *count,
                 })
                 .collect(),
+            ..DefaultQueue::default()
         }),
     }
 }

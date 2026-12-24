@@ -191,3 +191,14 @@ fn arriving_on_the_last_drop_is_not_running_dry() {
         .iter()
         .any(|m| m.id == id::OUT_OF_FUEL || m.id == id::OUT_OF_FUEL_SLOWED));
 }
+
+/// A fleet that burns more than 100,000 mg over a thousand light years gets no
+/// other division than any: 12,864 mg of 201,825 are 63 light years, not 64.
+#[test]
+fn a_thirsty_fleets_range_is_cut_off_once() {
+    let mut state = a_freighter(12_864, 0);
+    state.fleets[0].stacks[0].count = 65;
+    let designs = &state.designs[0];
+    assert_eq!(state.fleets[0].fuel_use(designs, 9, 1000, false), 201_825);
+    assert_eq!(state.fleets[0].fuel_range(designs, 9, false), 63);
+}

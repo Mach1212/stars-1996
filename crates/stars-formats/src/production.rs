@@ -127,10 +127,13 @@ pub struct DefaultQueue {
     pub no_research: bool,
     /// The entries, in build order.
     pub items: Vec<DefaultQueueItem>,
+    /// What the player block has behind them, of longer queues that were there
+    /// before. The game does not look at it.
+    pub rest: Vec<DefaultQueueItem>,
 }
 
 /// One entry of a [`DefaultQueue`] (`PRODQ1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DefaultQueueItem {
     /// The planetary item to build (`mdIdle`, six bits).
     pub item: u8,
@@ -159,20 +162,36 @@ impl DefaultQueue {
         if data.len() < 2 {
             return None;
         }
-        let declared = usize::from(data[1]).min(DEFAULT_QUEUE_MAX);
-        let available = (data.len() - 2) / 2;
+        let (entries, _) = data[2..].as_chunks::<2>();
+        let mut items: Vec<_> = entries
+            .iter()
+            .take(DEFAULT_QUEUE_MAX)
+            .map(|entry| {
+                let word = u16::from_le_bytes(*entry);
+                DefaultQueueItem {
+                    item: (word & 0x3F) as u8,
+                    count: word >> 6,
+                }
+            })
+            .collect();
+        let mut rest = items.split_off(items.len().min(usize::from(data[1])));
+        while rest.last() == Some(&DefaultQueueItem::default()) {
+            rest.pop();
+        }
         Some(Self {
             no_research: data[0] & 1 != 0,
-            items: (0..declared.min(available))
-                .map(|i| {
-                    let word = u16::from_le_bytes([data[2 + i * 2], data[3 + i * 2]]);
-                    DefaultQueueItem {
-                        item: (word & 0x3F) as u8,
-                        count: word >> 6,
-                    }
-                })
-                .collect(),
+            items,
+            rest,
         })
+    }
+
+    /// Puts this queue in the place of another one as `FRunLogRecord` does
+    /// (`9:7866` in 2.60i): over as many of its entries as this one has.
+    #[must_use]
+    pub fn over(mut self, old: &Self) -> Self {
+        let entries = old.items.iter().chain(&old.rest);
+        self.rest = entries.skip(self.items.len()).copied().collect();
+        self
     }
 
     /// Encode just the header and the entries, which is what the `.xN` order
@@ -184,21 +203,26 @@ impl DefaultQueue {
         out.push(u8::from(self.no_research));
         #[allow(clippy::cast_possible_truncation)]
         out.push(items.len() as u8);
-        for entry in items {
-            let word = u16::from(entry.item & 0x3F) | ((entry.count & 0x03FF) << 6);
-            out.extend_from_slice(&word.to_le_bytes());
-        }
+        out.extend(items.iter().flat_map(DefaultQueueItem::encode));
         out
     }
 
-    /// Encode the full fixed-size form the player block holds, zero-padded.
+    /// Encode the full fixed-size form the player block holds, with what a
+    /// longer queue left behind the entries and zeros after that.
     #[must_use]
     pub fn encode_fixed(&self) -> [u8; DEFAULT_QUEUE_LEN] {
         let mut out = [0u8; DEFAULT_QUEUE_LEN];
-        let packed = self.encode();
+        let mut packed = self.encode();
+        packed.extend(self.rest.iter().flat_map(DefaultQueueItem::encode));
         let n = packed.len().min(DEFAULT_QUEUE_LEN);
         out[..n].copy_from_slice(&packed[..n]);
         out
+    }
+}
+
+impl DefaultQueueItem {
+    fn encode(&self) -> [u8; 2] {
+        (u16::from(self.item & 0x3F) | ((self.count & 0x03FF) << 6)).to_le_bytes()
     }
 }
 
@@ -582,6 +606,7 @@ impl ProductionTemplate {
             queue: Some(DefaultQueue {
                 no_research: bytes[0] != b'a',
                 items,
+                rest: Vec::new(),
             }),
         })
     }

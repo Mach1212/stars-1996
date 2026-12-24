@@ -98,7 +98,9 @@ client asks both in the original's words.
 Generating writes the new files for everybody, because that is what a host
 generation is: the submitted orders are replayed, the year runs, and every
 player gets a turn file. In the client that is `files::next_year`, which calls
-`stars_core::host::next_year`.
+`stars_core::host::next_year`. A player who left no orders gets the year behind
+those that are in the file already
+([`blocks.md`](../formats/blocks.md#a-file-can-contain-several-files)).
 
 ## Auto Generate
 
@@ -177,9 +179,14 @@ a single person opens that person's turn.
 What differs:
 
 * **Auto Generate** can be pressed only when every turn is in, and then generates one
-  year. It does not wait for turns that are out.
+  year. It does not wait for turns that are out, because no file can arrive in the page's
+  own storage while it is open.
+* A run of years shows **Stars! Progress** (`menus.md`), which the original's host does not
+  unless its settings ask for it.
 * **Wait for New** hands the turn in and does not open this dialog (`menus.md`).
-* The `fHacker` and `fNoHostNames` flags change nothing in the list.
+* The list has no ` - HACKER` (`fHacker`) and never hides names (`fNoHostNames`): a race that
+  costs too much is refused when it is chosen, and there is no `stars.ini` to put
+  `NoHostNames` in.
 * The **Auto Generate Options** dialog is not there, because it does nothing in the
   original either.
 

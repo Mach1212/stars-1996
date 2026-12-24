@@ -585,8 +585,7 @@ impl CommandPane {
             (Button::Cargo, _) => return self.open_hold(true, world),
             (Button::Change, Command::Planet(id)) => return self.change_queue(world, id),
             (Button::Clear, Command::Planet(_)) => {
-                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo)
-                    .with_icon(Icon::Question);
+                let sure = MessageBox::new(Icon::Question, world.text(CLEAR_SURE), Buttons::YesNo);
                 return self.ask(Asked::ClearQueue, Some(sure));
             }
             (Button::Visit, _) => {
@@ -801,7 +800,7 @@ impl CommandPane {
             return Answer::Nothing;
         }
         self.state.quantity.set(amount);
-        MessageBox::answer(world.text(AMOUNT_LIMITS), Buttons::Ok)
+        MessageBox::stop(world.text(AMOUNT_LIMITS))
     }
 
     /// What follows from what an open list told as it closed.

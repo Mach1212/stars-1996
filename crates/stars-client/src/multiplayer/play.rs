@@ -4,10 +4,15 @@ use stars_core::history;
 use stars_protocol::{Answer as Told, Ask, Bytes, Turn};
 
 use super::waiting::Waiting;
+use crate::files::years_read;
 use crate::game::{Game, TurnFiles};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Reply};
 use crate::world::{Origin, World};
+
+/// `Sorry, but the turn has already been generated. Any changes not already saved have been lost.
+/// Would you like to load the new turn?`
+const CHANGES_ARE_LOST: u16 = 0x2b7;
 
 /// Opens a turn in place of whatever is open, and has the server keep what the player knows by now.
 pub fn open(world: &mut World, turn: &Turn) -> Result<(), String> {
@@ -88,15 +93,18 @@ impl Play {
                 (session.game.changed, session.game.submitted) = (true, false);
             }
             let text = format!("Your orders were not saved. {why}");
-            return MessageBox::answer(text, Buttons::Ok);
+            return MessageBox::stop(text);
         }
         match self.fetching.check(world) {
             Some(Ok(Told::Turn(turn))) => {
                 if let Err(why) = open(world, &turn) {
-                    return MessageBox::answer(why, Buttons::Ok);
+                    return MessageBox::stop(why);
+                }
+                if let Some(note) = years_read(world) {
+                    return note;
                 }
             }
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             _ => {}
         }
         self.look_for_next(world)
@@ -110,30 +118,22 @@ impl Play {
         let Origin::Server { game, year } = &session.origin else {
             return Answer::Nothing;
         };
-        let news = std::mem::take(&mut world.online.new_years);
-        let next = news
-            .iter()
-            .filter(|(id, _)| id == game)
-            .map(|(_, year)| *year)
-            .max();
-        let Some(next) = next.filter(|next| next > year) else {
+        let mut news = std::mem::take(&mut world.online.new_years).into_iter();
+        if !news.any(|(id, next)| id == *game && next > *year) {
             return Answer::Nothing;
-        };
+        }
         let game = game.clone();
         if !session.game.changed {
             self.fetching.ask(world, Ask::OpenTurn { game });
             return Answer::Nothing;
         }
         self.next = Some(game);
-        let text = format!(
-            "The year {} has begun, and what you have not saved is lost. Open the new turn?",
-            2400 + u32::from(next)
-        );
-        MessageBox::answer(text, Buttons::YesNo)
+        let text = world.text(CHANGES_ARE_LOST);
+        MessageBox::new(Icon::Exclamation, text, Buttons::OkCancel).open()
     }
 
     pub fn reply(&mut self, reply: &Reply, world: &mut World) {
-        if let (Some(game), Reply::Yes) = (self.next.take(), reply) {
+        if let (Some(game), Reply::Ok) = (self.next.take(), reply) {
             self.fetching.ask(world, Ask::OpenTurn { game });
         }
     }

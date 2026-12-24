@@ -242,14 +242,14 @@ pub fn position_score(
     partner: u16,
     others: &[(u16, Point)],
     planets: &[Point],
-    fleets: &[Point],
+    taken: &[Point],
 ) -> u8 {
     let span = universe_size * 400;
     let (x, y) = (i32::from(at.x), i32::from(at.y));
     if x < EDGE || y < EDGE || x > span + 1400 || y > span + 1400 {
         return 15;
     }
-    if others.iter().any(|(_, p)| *p == at) || planets.contains(&at) || fleets.contains(&at) {
+    if others.iter().any(|(_, p)| *p == at) || planets.contains(&at) || taken.contains(&at) {
         return 15;
     }
 

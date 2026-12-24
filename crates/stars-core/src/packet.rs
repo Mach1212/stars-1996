@@ -50,9 +50,6 @@ pub struct Packet {
     pub turn: u16,
 }
 
-/// How many packets and salvages one player can have in space.
-const MOST_PACKETS: u16 = 511;
-
 impl Packet {
     /// The warp it is actually flying at.
     #[must_use]
@@ -197,14 +194,13 @@ pub struct Flung {
 impl crate::GameState {
     /// Put a new packet in space under its owner's first free number, and in
     /// its place: they are kept by owner and number, which is the order they
-    /// move in (`LpthNew`). Returns where that is, or nothing if the owner has
-    /// as many as there can be.
+    /// move in (`LpthNew`). Returns where that is, or nothing if there is no
+    /// room for it.
     pub(crate) fn add_packet(&mut self, packet: Packet) -> Option<usize> {
-        let taken = |id: u16| {
+        let id = self.free_number(|id| {
             let mut packets = self.packets.iter();
             packets.any(|p| (p.owner, p.id) == (packet.owner, id))
-        };
-        let id = (0..MOST_PACKETS).find(|id| !taken(*id))?;
+        })?;
         let index = self
             .packets
             .partition_point(|p| (p.owner, p.id) < (packet.owner, id));

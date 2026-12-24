@@ -433,7 +433,7 @@ fn apply(
             };
             match state.players.get_mut(player) {
                 Some(record) => {
-                    record.default_queue = queue;
+                    record.default_queue = queue.over(&record.default_queue);
                     report.default_queues += 1;
                 }
                 None => report.rejected += 1,
@@ -868,6 +868,11 @@ fn set_waypoint(state: &mut GameState, player: usize, order: &WaypointOrder, ins
         return false;
     }
 
+    // A record leaves off the zeros the task's settings end with.
+    let mut task_data = order.task_data.clone();
+    if order.task != stars_formats::task::NONE {
+        task_data.resize(10, 0);
+    }
     let waypoint = Waypoint {
         position: Point::new(order.x, order.y),
         target: Some(order.target_id as u16),
@@ -877,8 +882,8 @@ fn set_waypoint(state: &mut GameState, player: usize, order: &WaypointOrder, ins
         warp: order.warp,
         task: order.task,
         transport: (order.task == stars_formats::task::TRANSPORT)
-            .then(|| stars_formats::TransportTask::decode(&order.task_data)),
-        task_data: order.task_data.clone(),
+            .then(|| stars_formats::TransportTask::decode(&task_data)),
+        task_data,
     };
 
     if insert || at == fleet.waypoints.len() {
@@ -1193,6 +1198,34 @@ mod tests {
         assert_eq!(state.fleets[0].warp, None);
     }
 
+    /// A record leaves off the zeros a task's settings end with. Those of a patrol at warp 8 are one
+    /// byte long there.
+    #[test]
+    fn a_task_gets_the_zeros_its_record_leaves_off() {
+        let mut state = a_game();
+        let order = WaypointOrder {
+            fleet_id: fleet_word(0, 3),
+            waypoint_index: 0,
+            x: 1100,
+            y: 1200,
+            target_id: 7,
+            task: stars_formats::task::PATROL,
+            warp: 0,
+            grobj: 1,
+            valid_task: true,
+            flags_high: 0,
+            task_data: vec![8, 0, 0, 0],
+        };
+        let mut log = OrderLog::new(0, [0; 11]);
+        log.records.push(LogRecord::waypoint(&order, false));
+        assert_eq!(log.records[0].data.len(), 13);
+        replay(&mut state, 0, &log, &mut TurnOrders::default());
+        assert_eq!(
+            state.fleets[0].waypoints[0].task_data,
+            [8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
     /// The flag of a delete takes out the waypoint after it as well, and no more than that.
     #[test]
     fn a_delete_can_take_the_next_waypoint_too() {
@@ -1414,6 +1447,7 @@ mod tests {
                     count: 1,
                 },
             ],
+            ..DefaultQueue::default()
         };
         log.records
             .push(LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode()));
@@ -1421,6 +1455,15 @@ mod tests {
         let report = replay(&mut state, 0, &log, &mut orders);
         assert_eq!(report.default_queues, 1);
         assert_eq!(state.players[0].default_queue, queue);
+
+        // A shorter one takes the place of its own length, and the block keeps the rest.
+        let mut shorter = state.clone();
+        let none = LogRecord::raw(LogRecordType::PlayerZpq1, vec![0, 0]);
+        log.records = vec![none];
+        replay(&mut shorter, 0, &log, &mut orders);
+        let left = &shorter.players[0].default_queue;
+        assert!(left.items.is_empty());
+        assert_eq!(left.encode_fixed()[2..], queue.encode_fixed()[2..]);
 
         // A planet that becomes theirs gets it.
         let mut planet = Planet::unowned(11);
@@ -1465,6 +1508,7 @@ mod tests {
                 count: 1,
             })
             .collect(),
+            ..DefaultQueue::default()
         };
 
         // Alternate Reality builds no planetary installation at all.

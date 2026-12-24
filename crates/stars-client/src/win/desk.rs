@@ -13,6 +13,8 @@ pub enum Frame {
     /// A bar with its title along the top of the screen, which the window fills.
     Main,
     Dialog,
+    /// That of a dialog without the box for its menu: the player cannot close it.
+    Fixed,
     /// A frame to change the size with, and buttons to make it as large as it gets.
     Sizable,
 }
@@ -37,6 +39,8 @@ pub enum Answer {
     Close(Reply),
     /// Closes the window and opens another in its place.
     Replace(Box<dyn Window>),
+    /// Brings the one window of this name ([`Window::only_one`]) to the front, to be used.
+    Front(&'static str),
     /// Has the window that opened this one look at once at what was left for it in the world, as it
     /// does when time goes by.
     Wake,
@@ -106,6 +110,10 @@ pub trait Window {
         false
     }
 
+    /// Another window is in use from now on. When this one is again, the keyboard is with the
+    /// window itself, unless it is a dialog, which gives it back to the control that had it.
+    fn left(&mut self) {}
+
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports. A dialog that keeps the player from what is below it
     /// never passes any on.
@@ -147,7 +155,7 @@ impl Frame {
     pub const fn margins(self) -> (i32, i32, i32) {
         match self {
             Self::Bare | Self::Main => (0, 0, 0),
-            Self::Dialog => (5, TITLE + 6, 5),
+            Self::Dialog | Self::Fixed => (5, TITLE + 6, 5),
             Self::Sizable => (4, TITLE + 5, 4),
         }
     }
@@ -242,7 +250,7 @@ impl Open {
         let title = self.title();
         let (left, right) = (title.left, title.right);
         match (button, self.window.frame()) {
-            (_, Frame::Bare | Frame::Main) => None,
+            (_, Frame::Bare | Frame::Main | Frame::Fixed) => None,
             (FrameButton::System, Frame::Dialog) => {
                 Some(Rect::at(left + 1, title.top, TITLE, TITLE))
             }
@@ -263,7 +271,7 @@ impl Open {
         match self.window.frame() {
             Frame::Bare => return,
             Frame::Main => return main_title(canvas, &self.window.title(world), active),
-            Frame::Dialog => {
+            Frame::Dialog | Frame::Fixed => {
                 canvas.fill(area, bar);
                 canvas.frame(area, TEXT);
                 canvas.fill(
@@ -335,7 +343,7 @@ impl Open {
         // The last pixel before a dialog's frame is its light line, which Windows leaves out when
         // it centers the title.
         let mut middle = writing;
-        if self.window.frame() == Frame::Dialog {
+        if matches!(self.window.frame(), Frame::Dialog | Frame::Fixed) {
             middle.right -= 1;
         }
         let text = self.window.title(world);
@@ -381,6 +389,7 @@ impl Desk {
     /// Opens a window for the one at `from`, which it stays on top with if that one does, in place of
     /// one that may not be open beside it.
     fn open_from(&mut self, window: Box<dyn Window>, world: &World, mut from: Option<usize>) {
+        let before = self.windows.get(self.used).map(|open| open.number);
         self.opened += 1;
         let opener = from.map(|at| self.windows[at].number);
         if let Some(name) = window.only_one() {
@@ -419,7 +428,18 @@ impl Desk {
             self.windows[at].came_from = Some(self.windows[self.used].number);
         }
         if activates {
-            self.used = at;
+            self.turn_to(at, before);
+        }
+    }
+
+    /// Has a window in use, and tells the one of number `before` that was until now.
+    fn turn_to(&mut self, at: usize, before: Option<u32>) {
+        self.used = at;
+        if before != Some(self.windows[at].number) {
+            let mut windows = self.windows.iter_mut();
+            if let Some(open) = windows.find(|open| Some(open.number) == before) {
+                open.window.left();
+            }
         }
     }
 
@@ -611,12 +631,13 @@ impl Desk {
         // What fills the screen stays below the windows that lie on it.
         let frame = self.windows[at].window.frame();
         let sits_below = matches!(frame, Frame::Bare | Frame::Main);
+        let before = self.windows.get(self.used).map(|open| open.number);
         if pressed && !sits_below {
             let raised = self.take(at);
             at = self.put(raised);
         }
         if pressed && self.windows[at].window.activates() {
-            self.used = at;
+            self.turn_to(at, before);
         }
         let open = &self.windows[at];
         let inside = open.inside();
@@ -828,6 +849,14 @@ impl Desk {
                 let from = self.opener(&replaced, at);
                 self.open_from(window, world, from);
             }
+            Answer::Front(name) => {
+                let named = |open: &Open| open.window.only_one() == Some(name);
+                if let Some(at) = self.windows.iter().position(named) {
+                    let open = self.take(at);
+                    self.used = self.put(open);
+                    self.held = None;
+                }
+            }
             Answer::Close(reply) => {
                 let closed = self.take(at);
                 self.held = None;
@@ -977,6 +1006,11 @@ mod tests {
 
         fn passes_keys(&self, _input: &Input) -> bool {
             matches!(self.name, "browser" | "list")
+        }
+
+        fn left(&mut self) {
+            self.heard.borrow_mut().push("left");
+            self.heard.borrow_mut().push(self.name);
         }
 
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
@@ -1214,7 +1248,11 @@ mod tests {
         );
         let (press, release) = (Event::Press(Button::Left), Event::Release(Button::Left));
         let key = Event::Key(Key::F(4));
-        tell(&mut desk, Event::Double(Button::Left), main);
+        assert_eq!(
+            tell(&mut desk, Event::Double(Button::Left), main),
+            "left browser main left main",
+            "each is told as another is used instead"
+        );
         tell(&mut desk, release, main);
         assert_eq!(tell(&mut desk, key, main), "panic");
         assert_eq!(
@@ -1223,11 +1261,11 @@ mod tests {
             "the dialog's owner hears nothing"
         );
         tell(&mut desk, release, main);
-        assert_eq!(tell(&mut desk, press, browser), "browser");
+        assert_eq!(tell(&mut desk, press, browser), "left panic browser");
         tell(&mut desk, release, browser);
         assert_eq!(desk.active(), 2, "it lies above the dialog now");
         assert_eq!(tell(&mut desk, key, main), "browser", "and no key goes on");
-        assert_eq!(tell(&mut desk, press, dialog), "panic");
+        assert_eq!(tell(&mut desk, press, dialog), "left browser panic");
         tell(&mut desk, release, dialog);
         let escape = Event::Key(Key::Escape);
         assert_eq!(tell(&mut desk, escape, main), "panic reply main");
@@ -1255,6 +1293,7 @@ mod tests {
             desk.open(Box::new(note), &world);
         }
         assert_eq!(desk.active(), 0);
+        assert!(heard.borrow().is_empty(), "the window was not left for it");
         for (event, hears) in [
             (Event::Release(Button::Right), "menu"),
             (Event::Key(Key::Down), "menu"),
@@ -1422,7 +1461,8 @@ mod tests {
         tell(&mut desk, &mut world, Event::Release(Button::Left), corner);
         assert_eq!(desk.len(), 3, "the main window has a dialog open");
         let right = Event::Press(Button::Right);
-        assert_eq!(tell(&mut desk, &mut world, right, in_sheet), "sheet main");
+        let heard = tell(&mut desk, &mut world, right, in_sheet);
+        assert_eq!(heard, "left panic sheet main");
     }
 
     #[test]

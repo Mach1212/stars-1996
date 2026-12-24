@@ -9,8 +9,8 @@ use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
     battle_records_in_with, order_log, ActionLayout, BattleRecord, DefaultQueue, DesignRecord,
-    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
-    Result, StarsFile, Universe,
+    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlanetRecord,
+    PlayerMessage, Result, StarsFile, Universe,
 };
 
 /// The kinds of things, as the highest bits of their numbers tell.
@@ -60,6 +60,8 @@ pub struct Game {
     /// Whether there are orders that are not in a file yet.
     pub changed: bool,
     pub submitted: bool,
+    /// How many years the turn's file told of: more than one when the player sent no orders for some.
+    pub years: usize,
     history: StarsFile,
 }
 
@@ -70,7 +72,8 @@ impl Game {
         let universe = Universe::decode(files.universe)?;
         let info = universe.game()?;
         let turn = StarsFile::decode(files.turn)?;
-        let header = turn.latest_segment().header.clone();
+        let years = history::years(&turn);
+        let header = years[years.len() - 1].header.clone();
         let other = |what: &str| FormatError::Malformed(what.to_string());
         if header.file_type != FileType::Turn {
             return Err(other("this is not a player's turn"));
@@ -78,15 +81,40 @@ impl Game {
         if header.game_id != info.id {
             return Err(other("this turn is of another game than the universe"));
         }
-        let (mut state, report) = GameState::from_file(&turn);
-        let now = header.turn;
-        let layout = ActionLayout::for_version(header.version_major, header.version_minor);
-        let battles = battle_records_in_with(turn.segment_blocks(turn.latest_segment()), layout);
-        let planets = state.planets.iter().chain(&state.known_planets);
         // One left over from another game is as good as none.
         let old = files.history.and_then(|old| StarsFile::decode(old).ok());
-        let old = old.filter(|old| history::belongs(old, &turn));
-        let history = history::build(&universe, &turn, old.as_ref(), None)?;
+        let mut old = old.filter(|old| history::belongs(old, &turn));
+        let mut before = None;
+        for year in years {
+            let mut game = Self::of_year(&universe, &year, old.as_ref())?;
+            if let Some(before) = before {
+                game.follow(before);
+            }
+            old = Some(game.history.clone());
+            before = Some(game);
+        }
+        let mut game = before.ok_or_else(|| other("this turn is empty"))?;
+        game.add_notes();
+        if let Some(orders) = files.orders {
+            let orders = StarsFile::decode(orders)?;
+            let of = &orders.latest_segment().header;
+            // Orders of another year, or of a year generated anew, are left alone.
+            if of.turn == header.turn && of.generation == header.generation {
+                game.resume(&orders);
+            }
+        }
+        Ok(game)
+    }
+
+    /// One year of a turn file. `old` is what the player knew before it.
+    fn of_year(universe: &Universe, turn: &StarsFile, old: Option<&StarsFile>) -> Result<Self> {
+        let header = &turn.header;
+        let (mut state, report) = GameState::from_file(turn);
+        let now = header.turn;
+        let layout = ActionLayout::for_version(header.version_major, header.version_minor);
+        let battles = battle_records_in_with(&turn.blocks, layout);
+        let planets = state.planets.iter().chain(&state.known_planets);
+        let history = history::build(universe, turn, old, None)?;
         let mut game = Self {
             history: StarsFile::decode(&history)?,
             me: usize::from(header.player),
@@ -94,8 +122,8 @@ impl Game {
             designs_seen: BTreeMap::new(),
             masses: report.masses_seen.into_iter().collect(),
             state: GameState::new(0),
-            info,
-            universe,
+            info: universe.game()?,
+            universe: universe.clone(),
             battles,
             log: Vec::new(),
             resumed: 0,
@@ -103,27 +131,34 @@ impl Game {
             default_queue: None,
             changed: false,
             submitted: false,
+            years: 1,
         };
         game.recall(&mut state);
         name_players(
             &mut state,
             usize::try_from(game.info.players).unwrap_or(0),
-            &[&game.history, &turn],
+            &[&game.history, turn],
         );
-        state.read_scores(&turn);
+        state.read_scores(turn);
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
-        game.add_own_messages(&turn, old.as_ref());
-        if let Some(orders) = files.orders {
-            let orders = StarsFile::decode(orders)?;
-            let of = &orders.latest_segment().header;
-            // Orders of another year, or of a year generated anew, are left alone.
-            if of.turn == now && of.generation == header.generation {
-                game.resume(&orders);
-            }
-        }
+        let found = game.found_planets(turn, old);
+        game.state.messages.extend(found);
         Ok(game)
+    }
+
+    /// Takes over the messages, letters and recordings of the year before.
+    fn follow(&mut self, before: Self) {
+        fn prepend<T>(now: &mut Vec<T>, mut before: Vec<T>) {
+            before.append(now);
+            *now = before;
+        }
+        self.years += before.years;
+        prepend(&mut self.battles, before.battles);
+        let (now, old) = (&mut self.state, before.state);
+        prepend(&mut now.messages, old.messages);
+        prepend(&mut now.player_messages, old.player_messages);
     }
 
     /// Adds what the player knew before this turn.
@@ -199,8 +234,20 @@ impl Game {
             .cloned()
             .collect();
         for block in &mut body {
-            if block.type_id == stars_formats::MESSAGE_FILTER_BLOCK {
-                block.data = self.player().message_filter.history_bytes();
+            match block.type_id {
+                stars_formats::MESSAGE_FILTER_BLOCK => {
+                    block.data = self.player().message_filter.history_bytes();
+                }
+                // A planet has the mark of a route as the orders so far have it.
+                14 => {
+                    if let Some(mut world) = PlanetRecord::decode(&block.data, 14) {
+                        let mut mine = self.own_planets();
+                        let planet = mine.find(|p| p.id.unsigned_abs() == world.id);
+                        world.routing = planet.is_some_and(|p| p.route_dest.is_some());
+                        block.data = world.encode();
+                    }
+                }
+                _ => {}
             }
         }
         StarsFile::build(&segment.header, &body, Vec::new())
@@ -231,8 +278,10 @@ impl Game {
     }
 
     fn carry_out(&mut self, order: &LogRecord) -> bool {
-        // The turn stays under its password. Only the host changes that, for the next one.
-        if order.record_type == LogRecordType::ChangePassword {
+        // The turn stays under its password, with what the host has new planets build. Only the host
+        // changes those, for the next one.
+        use LogRecordType::{ChangePassword, PlayerZpq1};
+        if matches!(order.record_type, ChangePassword | PlayerZpq1) {
             return true;
         }
         let mut single = OrderLog::new(0, [0; 11]);
@@ -274,8 +323,10 @@ impl Game {
         // The original leaves the computer's players what they build.
         let human = self.player().control == stars_core::ai::Control::Human;
         let wanted = self.default_queue.as_ref().filter(|_| human);
-        if let Some(queue) = wanted.filter(|queue| **queue != self.player().default_queue) {
-            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+        let wanted = wanted.map(DefaultQueue::encode);
+        let has = self.player().default_queue.encode();
+        if let Some(queue) = wanted.filter(|queue| *queue != has) {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue);
             self.log.push(record);
         }
         let file = self.orders_file(submitted)?;
@@ -384,7 +435,7 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stars_formats::{PasswordChange, Relations, ResearchOrder};
+    use stars_formats::{PasswordChange, PlanetRoutingOrder, Relations, ResearchOrder};
 
     fn folder() -> Option<std::path::PathBuf> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
@@ -430,6 +481,47 @@ mod tests {
         assert_eq!(known(Some(b"rubbish")), known(None));
     }
 
+    /// The file of a player who sent no orders for a year is read as if the year had been played.
+    #[test]
+    fn a_file_of_several_years_tells_of_all_of_them() {
+        use stars_core::host::{new_game, next_year, Resources};
+        use stars_core::newgame::{stock_race, NewGame, NewPlayer};
+        let new = NewGame {
+            id: 3,
+            players: vec![NewPlayer::human(stock_race(stars_core::Prt::Joat)); 2],
+            ..NewGame::default()
+        };
+        let resources = Resources::default();
+        let first = new_game(&new, &[], 3, &resources).unwrap();
+        let after = next_year(&first, &[], &[], 3, &resources, false).unwrap().0;
+        let open = |turn: &[u8], history: Option<&[u8]>| {
+            let game = Game::open(&TurnFiles {
+                universe: &first.universe,
+                turn,
+                history,
+                orders: None,
+            });
+            game.unwrap()
+        };
+        let both = open(&after.turns[0], None);
+        let played = open(&first.turns[0], None);
+        let last = StarsFile::decode(&after.turns[0]).unwrap().split().pop();
+        let last = last.unwrap().encode().unwrap();
+        let next = open(&last, Some(&played.history_file().unwrap()));
+        assert_eq!((both.years, next.years), (2, 1));
+        let told = [&played, &next].map(|game| &game.state.messages[..]);
+        assert!(!told[0].is_empty());
+        assert_eq!(both.state.messages, told.concat());
+        assert_eq!(both.state.planets, next.state.planets);
+        // Its orders are of the last year, and of the generation of the first.
+        let orders = StarsFile::decode(&both.orders_file(true).unwrap()).unwrap();
+        let of = &StarsFile::decode(&first.turns[0]).unwrap().header;
+        assert_eq!(
+            (orders.header.turn, orders.header.generation),
+            (1, of.generation)
+        );
+    }
+
     #[test]
     fn history_recalls_the_filter_without_a_player_record_for_me() {
         let Some(folder) = folder() else { return };
@@ -447,6 +539,28 @@ mod tests {
         assert!(again.player().message_filter.hidden(380));
         assert_eq!(again.seen, game.seen);
         assert_eq!(again.state.timeline, game.state.timeline);
+    }
+
+    #[test]
+    fn history_knows_of_a_route_as_soon_as_it_is_set() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let home = game.own_planets().next().unwrap().id;
+        for (to, routed) in [(1, true), (0, false)] {
+            let route = PlanetRoutingOrder {
+                planet_id: home.unsigned_abs(),
+                no_research: false,
+                fling_target: 0,
+                fling_warp: 0,
+                route_target: to,
+                reserved: 0,
+            };
+            assert!(game.give(LogRecord::planet_routing(route)));
+            let history = StarsFile::decode(&game.history_file().unwrap()).unwrap();
+            let worlds = stars_formats::planet_records(&history);
+            let world = worlds.iter().find(|w| w.id == home.unsigned_abs());
+            assert_eq!(world.unwrap().routing, routed);
+        }
     }
 
     #[test]
@@ -507,11 +621,12 @@ mod tests {
         let kinds: Vec<_> = game.log.iter().map(|record| record.record_type).collect();
         assert_eq!(kinds, [LogRecordType::PlayerZpq1; 2]);
 
+        // Only the host takes it up, so that a turn opened anew says it once more.
         let mut again = open(&folder, Some(&orders));
-        assert_eq!(again.player().default_queue, queue);
+        assert_eq!(again.player().default_queue, game.player().default_queue);
         again.default_queue = Some(queue);
         again.save_orders(false).unwrap();
-        assert_eq!(again.log, game.log, "the host has it now");
+        assert_eq!(again.log.len(), 3);
     }
 
     #[test]

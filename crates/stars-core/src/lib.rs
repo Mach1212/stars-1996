@@ -541,9 +541,25 @@ pub struct GameState {
     pub caught_in_minefields: std::collections::BTreeSet<(usize, i16, u16)>,
     /// Patrol candidates marked in each observer's partial fleet records.
     pub(crate) patrol_marks: std::collections::BTreeSet<(usize, u16)>,
+    /// The fleets somebody's orders were aimed at this year (`FLEET.fTargeted`),
+    /// marked in the partial records of every observer.
+    pub(crate) targeted: std::collections::BTreeSet<(i16, u16)>,
 }
 
 impl GameState {
+    /// The number a new object in space gets (`LpthNew`, `33:0000` in 2.60i):
+    /// the first its owner has free among those of its kind. There is none with
+    /// 511 of them, nor with 4,050 objects in space altogether.
+    pub(crate) fn free_number(&self, taken: impl Fn(u16) -> bool) -> Option<u16> {
+        const MOST: usize = 4050;
+        const MOST_OF_A_KIND: u16 = 511;
+        let mines_and_packets = self.minefields.len() + self.packets.len();
+        if mines_and_packets + self.wormholes.len() + self.traders.len() >= MOST {
+            return None;
+        }
+        (0..MOST_OF_A_KIND).find(|id| !taken(*id))
+    }
+
     /// Fill in planet coordinates and names from the universe file.
     ///
     /// A game's planet positions live only in the `.xy`, so a `GameState` built
@@ -635,6 +651,7 @@ impl GameState {
             wormholes_found: std::collections::BTreeMap::new(),
             caught_in_minefields: std::collections::BTreeSet::new(),
             patrol_marks: std::collections::BTreeSet::new(),
+            targeted: std::collections::BTreeSet::new(),
         }
     }
 

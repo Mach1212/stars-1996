@@ -18,13 +18,16 @@ use self::layout::{Look, Source};
 use self::window::GuideWindow;
 use crate::art::{convert, Art};
 use crate::gfx::{Image, Point};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::Answer;
 use crate::world::World;
 
 /// What WinHelp says of a number the file does not know.
-const NO_SUCH_TOPIC: &str =
-    "Help topic does not exist. Contact your application vendor for an updated Help file. (129)";
+const NO_SUCH_TOPIC: &str = "Help topic does not exist.";
+/// What WinHelp calls its boxes.
+const BOX_TITLE: &str = "Windows Help";
+/// How many topics the History window goes back.
+const HISTORY: usize = 41;
 const NO_FILE: &str = "Cannot find the STARS!.HLP file.";
 
 /// The help file, read, with its fonts and pictures ready to draw.
@@ -115,10 +118,12 @@ pub struct Guide {
     scrolled: i32,
     /// The topics shown before this one, the last to go back to on top.
     back: Vec<Visit>,
-    /// Every topic shown, the latest first, each once.
+    /// The topics shown, the latest first.
     history: Vec<i32>,
     /// Whether a window shows it.
     shown: bool,
+    /// The topic asked for is not there, which the window has yet to say.
+    missing: bool,
     /// The last Find+ search, while its matches are marked.
     find: Option<Find>,
 }
@@ -167,17 +172,20 @@ impl Guide {
         }
         self.topic = Some(topic);
         self.scrolled = 0;
-        self.history.retain(|t| *t != topic);
-        self.history.insert(0, topic);
+        self.visit(topic);
     }
 
     pub fn go_back(&mut self) {
         if let Some(visit) = self.back.pop() {
             self.topic = Some(visit.topic);
             self.scrolled = visit.scrolled;
-            self.history.retain(|t| *t != visit.topic);
-            self.history.insert(0, visit.topic);
+            self.visit(visit.topic);
         }
+    }
+
+    fn visit(&mut self, topic: i32) {
+        self.history.insert(0, topic);
+        self.history.truncate(HISTORY);
     }
 
     fn closed(&mut self) {
@@ -208,18 +216,18 @@ fn kept_corner(world: &World, name: &str) -> Option<Point> {
 #[must_use]
 pub fn open(world: &mut World, context: Option<u32>) -> Answer {
     let Some(loaded) = world.guide.load(&world.art) else {
-        return MessageBox::answer(NO_FILE, Buttons::Ok);
+        return MessageBox::stop(NO_FILE);
     };
-    let topic = match context {
-        None => Some(loaded.file.contents()),
-        Some(context) => loaded.file.topic_for_context(context),
-    };
-    let Some(topic) = topic.filter(|topic| loaded.file.topic(*topic).is_ok()) else {
-        return MessageBox::answer(NO_SUCH_TOPIC, Buttons::Ok);
-    };
-    world.guide.show(topic);
+    let contents = loaded.file.contents();
+    let topic = context.map_or(Some(contents), |number| {
+        loaded.file.topic_for_context(number)
+    });
+    let topic = topic.filter(|topic| loaded.file.topic(*topic).is_ok());
+    // WinHelp shows the contents then, with a box over them.
+    world.guide.missing = topic.is_none();
+    world.guide.show(topic.unwrap_or(contents));
     if world.guide.shown {
-        return Answer::Nothing;
+        return Answer::Front(window::NAME);
     }
     world.guide.shown = true;
     Answer::Open(Box::new(GuideWindow::new(world, loaded)))

@@ -51,7 +51,7 @@ use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
 
-pub(crate) use self::messages::first as first_message;
+pub(crate) use self::messages::{first as first_message, unfiltered_after as message_after};
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
@@ -541,6 +541,13 @@ impl Window for MainWindow {
             }
             Event::Key(_) | Event::Text(_) => self.everyone(input, world),
             _ => self.mouse(input, world),
+        }
+    }
+
+    /// What had the keyboard does not get it back: the keys are for the window itself then.
+    fn left(&mut self) {
+        for part in Part::ALL {
+            self.pane(part).blur();
         }
     }
 

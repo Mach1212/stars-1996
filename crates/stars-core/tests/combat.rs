@@ -118,6 +118,43 @@ fn an_armed_fleet_attacks_what_it_meets() {
     }
 }
 
+/// A starbase stands on the board of a battle over its planet even when its
+/// owner is a friend of both sides, unless they have a fleet there: then they
+/// are asked, and keep out of it with everything.
+#[test]
+fn a_starbase_stands_by_when_others_fight_over_it() {
+    let mut state = tutorial_world();
+    state.players.push(state.players[1].clone());
+    state.designs.push(state.designs[0].clone());
+    state.players[2].relations = vec![1, 1, 0];
+    let armed = armed_fleet(&state, 0);
+    let scouts = state.fleets.iter().enumerate();
+    let mut scouts = scouts.filter(|(_, f)| f.owner == 1).map(|(index, _)| index);
+    let (theirs, guest) = (scouts.next().unwrap(), scouts.next().unwrap());
+    state.fleets[guest].owner = 2;
+    let planet = state
+        .planets
+        .iter()
+        .position(|p| p.owner.is_none())
+        .unwrap();
+    let home = &mut state.planets[planet];
+    (home.owner, home.starbase, home.starbase_design) = (Some(2), true, Some(0));
+    for plan in &mut state.players[0].battle_plans {
+        plan.attack_who = combat::attack_who::PLAYER_BASE + 1;
+    }
+
+    let fight = combat::who_fights(&state, &[armed, theirs], Some(planet)).unwrap();
+    assert_eq!(
+        (fight.present, fight.players, fight.spectators),
+        (0b111, 2, 0)
+    );
+    let fight = combat::who_fights(&state, &[armed, theirs, guest], Some(planet)).unwrap();
+    assert_eq!(
+        (fight.present, fight.players, fight.spectators),
+        (0b11, 2, 0b100)
+    );
+}
+
 /// The same fight through the turn: the battle report reaches the turn
 /// report and the recording the state.
 #[test]

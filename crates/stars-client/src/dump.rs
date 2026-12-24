@@ -8,7 +8,7 @@ use stars_core::Planet;
 use crate::art::Art;
 use crate::game::Game;
 use crate::reports::{coverage_text, destination, eta, queue_top, ships_of, task_name};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::Answer;
 use crate::world::{Wish, World};
 
@@ -44,7 +44,7 @@ fn offer(world: &mut World, name: String, bytes: Vec<u8>, said: u16) -> Answer {
         kind: "text/plain",
         bytes,
     });
-    MessageBox::answer(text, Buttons::Ok)
+    MessageBox::inform(text)
 }
 
 /// Universe Definition: the planets' numbers, places and names.
@@ -65,7 +65,7 @@ pub fn universe(world: &mut World) -> Answer {
         kind: "text/plain",
         bytes: out,
     });
-    MessageBox::answer(said, Buttons::Ok)
+    MessageBox::inform(said)
 }
 
 fn header(art: &Art, ids: [u16; 3], per_player: bool) -> Vec<u8> {

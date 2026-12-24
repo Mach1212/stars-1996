@@ -810,10 +810,15 @@ plan has a primary target, attacks somebody and the fleet has teeth
 plan. Only a fleet's plan opens a battle (`bVar5`); the starbase's mask
 then counts. The players attacked by anyone present are *fighting*;
 anyone attacking a fighter joins; a fighter fights back against all its
-attackers; a present player attacked by nobody joins on a friend's side,
-with the friend's targets, unless one of those is itself a friend. The
-rest present are spectators, and so is the owner of a planet without a
-starbase (`grfSeen`).
+attackers. The others with a fleet there are gone through in the order of the
+fleets: each joins on a friend's side, with the friend's targets, unless one of
+those is itself a friend, and is a spectator otherwise. The owner of a planet
+without a starbase is one too (`grfSeen`).
+
+A starbase whose owner fights nobody and has no fleet there is never asked. It
+stands on the board all the same, though it does not count as a player
+(`30:1e56`–`1f2d` in 2.60i). Its square is the one after those of the players who
+come before its owner, which can be the first of the next layout.
 
 The board holds **255 tokens**, the starbase's among them. If the fleets of the
 players in the battle bring more, each player gets an equal share of the 255,

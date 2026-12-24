@@ -304,12 +304,14 @@ pub fn next_year(
     state.apply_universe(&universe);
     let mut run = ai::orders::OrderRun::with_host(seed, &state);
     let mut logs = Vec::new();
+    let mut silent = Vec::new();
     let mut histories = vec![None; state.players.len()];
     for (player, control) in state.players.iter_mut().zip(controls) {
         player.control = control.unwrap_or(player.control);
     }
     for (i, player) in state.players.iter().enumerate() {
         let bytes = before.turns.get(i).ok_or(HostError::OtherTurn)?;
+        let sent = orders.get(i).and_then(Option::as_deref);
         if player.control.is_computer() {
             let turn = StarsFile::decode(bytes)?;
             let header = &turn.latest_segment().header;
@@ -319,12 +321,19 @@ pub fn next_year(
             // The original plays the file of another year as well, and then leaves its orders out,
             // as it does with a person's. The tutorial comes to its end that way.
             let current = header.turn == state.turn.unsigned_abs();
-            let history = before
+            let mut history = before
                 .histories
                 .get(i)
                 .and_then(Option::as_deref)
                 .map(StarsFile::decode)
                 .transpose()?;
+            // The years a person did not play are in the file of who takes their place.
+            let mut years = crate::history::years(&turn);
+            let turn = years.pop().ok_or(HostError::OtherTurn)?;
+            for year in &years {
+                let known = crate::history::build(&universe, year, history.as_ref(), None)?;
+                history = Some(StarsFile::decode(&known)?);
+            }
             let files = ai::orders::PlayerFiles {
                 universe: &universe,
                 turn: &turn,
@@ -342,12 +351,10 @@ pub fn next_year(
             if current {
                 logs.push((i, log));
             }
-        } else if let Some(log) = orders
-            .get(i)
-            .and_then(Option::as_deref)
-            .and_then(|x| check_orders(bytes, x).ok())
-        {
-            logs.push((i, log));
+        } else if let Some(sent) = sent {
+            logs.extend(check_orders(bytes, sent).ok().map(|log| (i, log)));
+        } else {
+            silent.push(i);
         }
     }
     // The host opens the game again for generation, with its own seed.
@@ -368,6 +375,23 @@ pub fn next_year(
         winners,
     };
     let mut next = files(&state, before.universe.clone())?;
+    for i in silent {
+        let year = std::mem::take(&mut next.turns[i]);
+        next.turns[i] = add_year(&before.turns[i], year)?;
+    }
     next.histories = histories;
     Ok((next, standing))
+}
+
+/// The turn file of a player who sent no orders, with the new year behind those it has. The first of
+/// them is marked (`FAppendFile`, `14:441e` in 2.60i). A file that cannot be read is made anew.
+fn add_year(before: &[u8], year: Vec<u8>) -> Result<Vec<u8>> {
+    let Ok(mut file) = StarsFile::decode(before) else {
+        return Ok(year);
+    };
+    file.header.flag_multi = true;
+    file.blocks[0].data = file.header.to_payload().to_vec();
+    let mut years = file.encode()?;
+    years.extend(year);
+    Ok(years)
 }

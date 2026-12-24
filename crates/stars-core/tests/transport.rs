@@ -336,19 +336,179 @@ fn set_amount_tops_up_or_empties_down() {
     assert!(state.messages.iter().any(|m| m.id == id::SET_AMOUNT_SHORT));
 }
 
-/// Dunnage: what is left over after the rest has loaded fills the hold.
+/// Dunnage: what is left over after the rest has loaded fills the hold, as far
+/// as there is any.
 #[test]
 fn dunnage_fills_what_room_is_left() {
+    for (boranium, aboard) in [(400, 160), (100, 100), (0, 0)] {
+        let mut state = a_game();
+        state.planets[0].surface_min = [500, boranium, 0];
+        let fleet = &mut state.fleets[0];
+        fleet.waypoints[0].task = task::TRANSPORT;
+        fleet.waypoints[0].transport = orders([
+            item(XferAction::LoadExact, 50),
+            item(XferAction::LoadDunnage, 0),
+            item(XferAction::LoadDunnage, 0),
+            nothing(),
+            nothing(),
+        ]);
+        generate_turn(&mut state, &mut Rng::randomize(1));
+        assert_eq!(state.fleets[0].cargo.minerals, [50, aboard, 0]);
+    }
+}
+
+/// A fleet in space short of fuel for its next leg is told by how much, or that
+/// its tank is too small, each amount in two words.
+#[test]
+fn a_fleet_short_of_fuel_is_told_how_much_it_takes() {
+    const SPACE: Point = Point { x: 1000, y: 1100 };
+    for distance in [30, 390] {
+        let mut state = a_game();
+        let fleet = &mut state.fleets[0];
+        (fleet.position, fleet.orbiting) = (SPACE, None);
+        fleet.cargo.fuel = 10;
+        let mut leg = leg_to_away(9, task::NONE, None);
+        (leg.position, leg.target_class) = (SPACE, 4);
+        leg.position.x += distance;
+        let need = fleet.fuel_use(&[freighter()], 9, distance.into(), false);
+        fleet.waypoints = vec![leg.clone(), leg];
+        let here = &mut fleet.waypoints[0];
+        (here.position, here.task) = (SPACE, task::TRANSPORT);
+        here.transport = orders([
+            nothing(),
+            nothing(),
+            nothing(),
+            nothing(),
+            item(XferAction::LoadDunnage, 0),
+        ]);
+        generate_turn(&mut state, &mut Rng::randomize(1));
+
+        let need = i16::try_from(need).unwrap();
+        let (told, params) = if need > 450 {
+            (id::FUEL_NEVER_ENOUGH, vec![1, 450, 0, need, 0])
+        } else {
+            let short = need - 10;
+            (id::FUEL_NOT_AVAILABLE, vec![SPACE.x, SPACE.y, 1, short, 0])
+        };
+        let message = state.messages.iter().find(|m| m.id == told);
+        assert_eq!(message.map(|m| &m.params), Some(&params));
+    }
+}
+
+/// To set what a place in space holds is to load there, even if that is nothing:
+/// the fleet waits for it all year and then gives it up.
+#[test]
+fn a_waypoint_set_to_nothing_in_space_holds_the_fleet() {
+    const SPACE: Point = Point { x: 1000, y: 1100 };
     let mut state = a_game();
     let fleet = &mut state.fleets[0];
-    fleet.waypoints[0].task = task::TRANSPORT;
-    fleet.waypoints[0].transport = orders([
-        item(XferAction::LoadExact, 50),
-        item(XferAction::LoadDunnage, 0),
+    (fleet.position, fleet.orbiting) = (SPACE, None);
+    let mut here = leg_to_away(0, task::TRANSPORT, None);
+    (here.position, here.target_class) = (SPACE, 4);
+    here.transport = orders([
+        nothing(),
+        item(XferAction::SetWaypoint, 0),
         nothing(),
         nothing(),
         nothing(),
     ]);
+    fleet.waypoints = vec![here, leg_to_away(9, task::NONE, None)];
     generate_turn(&mut state, &mut Rng::randomize(1));
-    assert_eq!(state.fleets[0].cargo.minerals, [50, 160, 0]);
+
+    let fleet = &state.fleets[0];
+    assert_eq!(fleet.position, SPACE);
+    assert_eq!(fleet.waypoints[0].task, task::NONE);
+    let told = state.messages.iter().find(|m| m.id == id::LOAD_FROM_SPACE);
+    assert_eq!(told.map(|m| &m.params[..]), Some(&[1, 1][..]));
+}
+
+/// What an order has done is gone from its settings, and does not come back
+/// behind those of the patrol the fleet takes up next.
+#[test]
+fn an_order_done_leaves_nothing_to_the_next() {
+    let mut state = a_game();
+    let fleet = &mut state.fleets[0];
+    fleet.cargo.minerals = [0, 0, 10];
+    let unload = item(XferAction::UnloadAll, 0);
+    let task = orders([nothing(), nothing(), unload, nothing(), nothing()]);
+    let mut there = leg_to_away(6, task::TRANSPORT, task);
+    there.task_data = there.transport.unwrap().encode();
+    let mut on = leg_to_away(6, task::PATROL, None);
+    on.position.x += 200;
+    (on.target, on.target_class) = (None, 4);
+    on.task_data = vec![9, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    fleet.waypoints.extend([there, on]);
+    generate_turn(&mut state, &mut Rng::randomize(1));
+
+    let here = &state.fleets[0].waypoints[0];
+    assert_eq!((here.position, here.task), (AWAY, task::PATROL));
+    assert_eq!(here.task_data, [9, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+/// Minerals unloaded in space are gone, and the player is told so.
+#[test]
+fn space_takes_what_is_unloaded_there() {
+    const SPACE: Point = Point { x: 1000, y: 1100 };
+    let mut state = a_game();
+    let fleet = &mut state.fleets[0];
+    (fleet.position, fleet.orbiting) = (SPACE, None);
+    fleet.cargo.minerals = [0, 17, 0];
+    let mut here = leg_to_away(0, task::TRANSPORT, None);
+    (here.position, here.target_class) = (SPACE, 4);
+    let unload = item(XferAction::UnloadAll, 0);
+    here.transport = orders([unload, unload, unload, nothing(), unload]);
+    fleet.waypoints = vec![here];
+    generate_turn(&mut state, &mut Rng::randomize(1));
+
+    let left = state.fleets[0].cargo;
+    assert_eq!((left.minerals, left.fuel), ([0; 3], 450));
+    assert!(state.packets.is_empty());
+    let told = state.messages.iter().find(|m| m.id == id::HAS_UNLOADED);
+    let told = told.map(|m| &m.params[..]);
+    assert_eq!(told, Some(&[1, 17, 0, 1, SPACE.x, SPACE.y][..]));
+}
+
+/// A fleet given away, or scrapped, is gone, but until the year ends an order
+/// aimed at it finds what it was: here a tank with room for the fuel the next
+/// leg can do without, and no minerals to stop waiting for.
+#[test]
+fn an_order_still_finds_the_fleet_that_was_given_away() {
+    const SPACE: Point = Point { x: 1000, y: 1100 };
+    let mut state = a_game();
+    state.players.push(Player::new(Race::humanoid()));
+    state.designs.push(Vec::new());
+    let at_space = |job, class, target| {
+        let mut stop = leg_to_away(5, job, None);
+        (stop.position, stop.target_class, stop.target) = (SPACE, class, target);
+        stop
+    };
+    let mut gift = state.fleets[0].clone();
+    (gift.position, gift.orbiting, gift.cargo.fuel) = (SPACE, None, 100);
+    gift.waypoints = vec![at_space(task::TRANSFER, 4, None)];
+    let mut comes = state.fleets[0].clone();
+    comes.id = 2;
+    let mut there = at_space(task::TRANSPORT, 2, Some(1));
+    there.transport = orders([
+        item(XferAction::WaitPercent, 100),
+        nothing(),
+        nothing(),
+        nothing(),
+        item(XferAction::LoadDunnage, 0),
+    ]);
+    comes.position = Point { x: 1010, y: 1100 };
+    comes.orbiting = None;
+    comes.waypoints[0].position = comes.position;
+    comes
+        .waypoints
+        .extend([there, leg_to_away(5, task::NONE, None)]);
+    state.fleets = vec![gift, comes];
+    generate_turn(&mut state, &mut Rng::randomize(1));
+
+    let gift = state.fleets.iter().find(|f| f.owner == 1).unwrap();
+    assert_eq!((gift.position, gift.cargo.fuel), (SPACE, 100));
+    let comes = state.fleets.iter().find(|f| f.id == 2).unwrap();
+    let here = &comes.waypoints[0];
+    assert_eq!((here.position, here.task), (SPACE, task::TRANSPORT));
+    let aboard = comes.cargo.fuel;
+    assert!((1..300).contains(&aboard), "{aboard}");
 }

@@ -178,6 +178,7 @@ pub fn host_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
         min_level: record.min_level,
         pop_guess: record.pop_guess,
         defense_guess: record.defense_guess,
+        sighted_turn: None,
         surface_min: [
             i32::try_from(surface.ironium).unwrap_or(0),
             i32::try_from(surface.boranium).unwrap_or(0),
@@ -304,8 +305,8 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
             bombed: record.flags_high & 1 != 0,
             here_all_turn: record.flags_high & 2 != 0,
             no_heal: record.flags_high & 4 != 0,
-            skipped: false,
             byte_counts: record.byte_counts,
+            ..Default::default()
         },
         // Only a fleet described in part carries one.
         heading: record.direction().map(|(dx, dy)| crate::fleet::Heading {
@@ -638,7 +639,12 @@ impl GameState {
                     // Not a planet this file describes fully. Keep it, apart
                     // from the simulated ones: it is part of what this player
                     // knows about the galaxy.
-                    if let Some(planet) = partial_planet_from_record(&record) {
+                    if let Some(mut planet) = partial_planet_from_record(&record) {
+                        if segment.header.file_type == stars_formats::FileType::History {
+                            if let [lo, hi] = record.trailing.as_slice() {
+                                planet.sighted_turn = Some(u16::from_le_bytes([*lo, *hi]));
+                            }
+                        }
                         state.known_planets.push(planet);
                     }
                     report.planets_partial += 1;

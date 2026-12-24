@@ -444,6 +444,9 @@ fn strain(state: &mut GameState, index: usize, rng: &mut Rng) {
             return;
         }
         if state.fleets[index].is_empty() {
+            let fleet = &mut state.fleets[index];
+            fleet.stacks = before;
+            fleet.marks.gone = true;
             tell(state, id::WARP_TEN_LOST_FLEET, vec![fleet_param]);
             return;
         }
@@ -596,12 +599,11 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
     } else {
         find_planet(state, &|p| p.position == Some(leg.position))
     };
-    let src_param = source.as_ref().map_or(-1, |p| p.id);
     let Some(dst) = destination else {
         tell(
             state,
-            id::STARGATE_NONE_THERE,
-            vec![fleet_param, src_param, leg.position.x, leg.position.y],
+            id::STARGATE_TO_NOWHERE,
+            vec![fleet_param, leg.position.x, leg.position.y],
         );
         return None;
     };
@@ -609,7 +611,7 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
         tell(
             state,
             id::STARGATE_NONE_THERE,
-            vec![fleet_param, src_param, -1, dst.id],
+            vec![fleet_param, dst.id, -1, dst.id],
         );
         return None;
     };
@@ -618,11 +620,12 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
             tell(
                 state,
                 id::STARGATE_BLOCKED_THERE,
-                vec![fleet_param, src_param, dst.id, dst.id],
+                vec![fleet_param, dst.id, dst.id, dst.id],
             );
             return None;
         }
     }
+    let src_param = source.as_ref().map_or(-1, |p| p.id);
     let src_gate = source_gate.unwrap_or(dst_gate);
 
     // Cargo does not go through, except an Interstellar Traveler's.
@@ -722,10 +725,7 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
                 id::STARGATE_ANNIHILATED,
                 vec![fleet_param, src_param, dst.id],
             );
-            // Nothing is left to arrive: the fleet is gone with its cargo.
-            let f = &mut state.fleets[index];
-            f.stacks.clear();
-            f.cargo = crate::fleet::Cargo::default();
+            state.fleets[index].marks.gone = true;
             None
         }
         Ok(jump) => {

@@ -6,7 +6,7 @@ use crate::guide;
 use crate::input::{Event, Input};
 use crate::win::form::{Act, CANCEL, HELP};
 use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Form, Frame, Reply, Window};
 use crate::world::World;
 
@@ -221,6 +221,7 @@ impl Window for TutorWindow {
                     run.told_how_to_return = true;
                     self.told = true;
                     return Answer::Replace(Box::new(MessageBox::new(
+                        Icon::Information,
                         world.text(super::HOW_TO_RETURN),
                         Buttons::Ok,
                     )));
@@ -238,7 +239,7 @@ impl Window for TutorWindow {
             Reply::Number(chosen) => {
                 match super::redo_turn(world, chosen == i32::from(COMPLETE_TURN)) {
                     Ok(()) => Answer::Nothing,
-                    Err(why) => MessageBox::answer(why, Buttons::Ok),
+                    Err(why) => MessageBox::stop(why),
                 }
             }
             _ => Answer::Nothing,

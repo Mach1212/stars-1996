@@ -653,12 +653,14 @@ impl HelpFile {
         };
         let mut pos = header.next;
         let mut seen = 0;
+        // A text goes on in the font of the one before it until the file names another.
+        let mut font = 0;
         while pos > 0 {
             let link = stream.link(pos)?;
             if link.record == RECORD_HEADER {
                 break;
             }
-            let block = self.read_record(&link)?;
+            let block = self.read_record(&link, &mut font)?;
             if let Some(block) = block {
                 if non_scroll >= 0 && pos < scroll {
                     topic.band.push(block);
@@ -676,26 +678,26 @@ impl HelpFile {
     }
 
     /// One text or table record as a block of the topic.
-    fn read_record(&self, link: &Link) -> Result<Option<Block>> {
+    fn read_record(&self, link: &Link, font: &mut u16) -> Result<Option<Block>> {
         match link.record {
-            RECORD_TEXT => Ok(Some(Block::Text(self.read_text(link)?))),
-            RECORD_TABLE => Ok(Some(Block::Table(self.read_table(link)?))),
+            RECORD_TEXT => Ok(Some(Block::Text(self.read_text(link, font)?))),
+            RECORD_TABLE => Ok(Some(Block::Table(self.read_table(link, font)?))),
             _ => Ok(None),
         }
     }
 
     /// A text record: one paragraph style, any number of paragraphs.
-    fn read_text(&self, link: &Link) -> Result<Vec<Paragraph>> {
+    fn read_text(&self, link: &Link, font: &mut u16) -> Result<Vec<Paragraph>> {
         let mut c = Cursor::new(&link.data1, 0);
         let _size = c.csl()?;
         let _length = c.cus()?;
         let mut text = Strings::new(&link.data2);
         let style = read_style(&mut c)?;
-        read_paragraphs(self, &mut c, &mut text, &style)
+        read_paragraphs(self, &mut c, &mut text, &style, font)
     }
 
     /// A table record: columns, then paragraphs each tagged with its column.
-    fn read_table(&self, link: &Link) -> Result<Table> {
+    fn read_table(&self, link: &Link, font: &mut u16) -> Result<Table> {
         let mut c = Cursor::new(&link.data1, 0);
         let _size = c.csl()?;
         let _length = c.cus()?;
@@ -722,7 +724,7 @@ impl HelpFile {
             let _unknown = c.i16()?;
             let _always = c.u8()?;
             let style = read_style(&mut c)?;
-            let paragraphs = read_paragraphs(self, &mut c, &mut text, &style)?;
+            let paragraphs = read_paragraphs(self, &mut c, &mut text, &style, font)?;
             // A column no higher than the last starts a new row; a new
             // column starts a new cell; the same column adds to it.
             let new_row = rows.is_empty() || last_column.is_some_and(|last| column < last);
@@ -1114,6 +1116,8 @@ pub enum Run {
 pub struct Paragraph {
     /// Its layout.
     pub style: Style,
+    /// The font at its end, which says how high one with nothing in it is.
+    pub font: u16,
     /// Its pieces, in order.
     pub runs: Vec<Run>,
 }
@@ -1226,10 +1230,10 @@ fn read_paragraphs(
     c: &mut Cursor,
     text: &mut Strings,
     style: &Style,
+    font: &mut u16,
 ) -> Result<Vec<Paragraph>> {
     let mut paragraphs = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
-    let mut font = 0u16;
     let mut jump: Option<Jump> = None;
     let mut marked = true;
     let push_text = |runs: &mut Vec<Run>, s: String, font: u16, jump: &Option<Jump>, marked| {
@@ -1257,7 +1261,7 @@ fn read_paragraphs(
     };
     loop {
         let s = text.next();
-        push_text(&mut runs, s, font, &jump, marked);
+        push_text(&mut runs, s, *font, &jump, marked);
         let command = c.u8()?;
         match command {
             0xff => break,
@@ -1267,11 +1271,12 @@ fn read_paragraphs(
             0x21 => {
                 let _dtype = c.i16()?;
             }
-            0x80 => font = c.u16()?,
+            0x80 => *font = c.u16()?,
             0x81 => runs.push(Run::Break),
             0x82 => {
                 paragraphs.push(Paragraph {
                     style: style.clone(),
+                    font: *font,
                     runs: std::mem::take(&mut runs),
                 });
             }
@@ -1300,7 +1305,7 @@ fn read_paragraphs(
                 c.at = start + size;
             }
             0x89 => (jump, marked) = (None, true),
-            0x8b => push_text(&mut runs, "\u{a0}".to_string(), font, &jump, marked),
+            0x8b => push_text(&mut runs, "\u{a0}".to_string(), *font, &jump, marked),
             0x8c => {}
             0xc8 | 0xcc => {
                 let len = usize::try_from(c.i16()?).map_err(|_| bad("macro length"))?;
@@ -1347,6 +1352,7 @@ fn read_paragraphs(
     if !runs.is_empty() {
         paragraphs.push(Paragraph {
             style: style.clone(),
+            font: *font,
             runs,
         });
     }

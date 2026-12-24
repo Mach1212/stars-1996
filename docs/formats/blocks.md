@@ -169,9 +169,12 @@ distinct turn value.
 ## A file can contain several files
 
 A `.mN` may hold more than one complete Stars! file, one after another: header,
-blocks, footer, then another header. It happens when a player receives a new
-turn before opening the previous one — the new turn is **appended** rather than
-replacing what is already there.
+blocks, footer, then another header. It happens when the host finds no `.xN` of a
+player as it writes the year (`22:0d91` in 2.60i): the new turn is **appended**
+rather than replacing what is already there, and the first header gets `multi`
+(`FAppendFile`, `14:441e`). A `.xN` that was not submitted counts as one, and a
+computer player always has one, even when it is dead. `next_year` in
+`crates/stars-core/src/host.rs` does the same.
 
 `fixtures/games/exodus/2416/exodus.m6` is one: 297 blocks, with a file header at
 index 0 (turn 15, player 5) and another at index 147 (turn 16, player 5).
@@ -189,3 +192,20 @@ the decoded content says.
 `StarsFile::segments` exposes the boundaries; `StarsFile::latest_segment` is
 the current turn. `planet_records_in` and `player_records_in` take a block
 slice so callers can decode one segment rather than mixing turns together.
+
+The original reads the years one after the other (`FLoadGame`, the loop at
+`14:087d` in 2.60i), and says `Note: %d years of data read.` at the end:
+
+* Messages, letters and battle recordings add up, the oldest first.
+* What was seen in one year is history for the next, as if it had been played.
+  Minefields, packets, wormholes and traders are forgotten between the years
+  (`14:1669`).
+* A file marked `multi` is taken for the year in its last footer while the first
+  of its years is read (`14:2db2`). So a planet told of in the first alone counts
+  as seen in the last year, and the scores of the first go under the last.
+* Only the turn is read from the headers after the first (`14:18fe`): `wGen` stays
+  that of the first, also in the `.xN` and `.hN` the player saves then. The host
+  takes the orders all the same.
+
+`stars_core::history::years` and `Game::open` in the client do this. Five files of
+four years each were opened and saved in both: the `.hN` are the same records.

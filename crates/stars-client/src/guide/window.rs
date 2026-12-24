@@ -7,19 +7,22 @@ use stars_formats::help::{Jump, Topic};
 use super::find::{marks, Find, FindDialog};
 use super::history::HistoryWindow;
 use super::index::IndexWindow;
-use super::layout::{Ink, Layout, Page, Symbol, Underline, MARGIN};
+use super::layout::{Ink, Layout, Page, Spot, Symbol, Underline, MARGIN};
 use super::popup::PopupWindow;
 use super::search::SearchDialog;
-use super::{kept_corner, Guide, Loaded};
+use super::{kept_corner, Guide, Loaded, BOX_TITLE, NO_SUCH_TOPIC};
 use crate::art::pointer;
 use crate::gfx::{Canvas, Color, Font, Path, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::win::look::{mark, push_button, State, ACTIVE, BAR, HILITE, SHADOW, TEXT};
 use crate::win::menu::{Item, MenuBar, Outcome};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::{Wish, World};
 
+/// What the desk knows the window by.
+pub(super) const NAME: &str = "guide";
 /// WinHelp measures its window in 1024ths of the screen.
 const SCREEN_UNITS: i32 = 1024;
 const BUTTON: Size = Size::new(59, 21);
@@ -82,6 +85,8 @@ pub struct GuideWindow {
     scroll: Scroll,
     /// The button of the bar the mouse went down on, and whether it is still over it.
     held: Option<(usize, bool)>,
+    /// The hotspot the Tab key came to, among [`Self::spots`].
+    marked: Option<usize>,
 }
 
 fn command(id: u16, text: &str, enabled: bool) -> Item {
@@ -140,6 +145,7 @@ impl GuideWindow {
             shown: None,
             scroll: Scroll::default(),
             held: None,
+            marked: None,
         }
     }
 
@@ -254,7 +260,7 @@ impl GuideWindow {
         let Ok(read) = self.loaded.file.topic(topic) else {
             return;
         };
-        let text_width = width - 2 * MARGIN;
+        let text_width = width - MARGIN - 1;
         let band = Layout::new(&*self.loaded).lay(&read.band, text_width);
         let band_height = if band.height > 0 { band.height + 1 } else { 0 };
         let room = self.size.height - self.bar().bottom - band_height;
@@ -266,6 +272,7 @@ impl GuideWindow {
         self.scroll.total = (body.height + LINE - 1) / LINE;
         self.scroll.shown = (room / LINE).max(1);
         self.scroll.go(guide.scrolled());
+        self.marked = None;
         self.shown = Some(Shown {
             topic,
             width,
@@ -290,7 +297,7 @@ impl GuideWindow {
                 disabled: !self.enabled(*kind, guide),
                 default: false,
             };
-            push_button(canvas, self.button(i), label, Font::Dialog, state, HILITE);
+            push_button(canvas, self.button(i), label, Font::Dialog, state, SHADOW);
         }
     }
 
@@ -354,33 +361,28 @@ impl GuideWindow {
         Answer::Nothing
     }
 
-    /// Where the pointer is in the text, and what is there.
-    fn hot_at(&self, at: Point) -> Option<Jump> {
-        let shown = self.shown.as_ref()?;
-        let (band, body) = self.regions();
-        if band.contains(at) {
-            let spot = Point::new(at.x - MARGIN, at.y - band.top);
-            return shown
-                .band
-                .hot
-                .iter()
-                .find(|h| h.area.contains(spot))
-                .map(|h| h.jump.clone());
-        }
-        if !self.text_area().contains(at) {
-            return None;
-        }
-        let spot = Point::new(at.x - MARGIN, at.y - body.top + self.scroll.at * LINE);
-        shown
-            .body
-            .hot
-            .iter()
-            .find(|h| h.area.contains(spot))
-            .map(|h| h.jump.clone())
+    /// The hotspots of the topic, first those of the region that does not scroll.
+    fn spots(&self) -> Vec<Spot> {
+        let Some(shown) = &self.shown else {
+            return Vec::new();
+        };
+        let (band, _) = self.regions();
+        let text = self.text_area();
+        let corner = Point::new(MARGIN, text.top - self.scroll.at * LINE);
+        let mut spots = shown.band.spots(Point::new(MARGIN, band.top), band);
+        spots.extend(shown.body.spots(corner, text));
+        spots
     }
 
-    fn follow(&mut self, jump: Jump, input: &Input, world: &mut World) -> Answer {
-        match jump {
+    /// The hotspot under a place, with the piece of it that is there.
+    fn spot_at(&self, at: Point) -> Option<(Spot, Rect)> {
+        let mut spots = self.spots().into_iter();
+        spots.find_map(|spot| spot.piece_at(at).map(|piece| (spot, piece)))
+    }
+
+    /// Does what a hotspot is for. A pop-up hangs from the `line` of it.
+    fn follow(&self, jump: &Jump, line: Rect, input: &Input, world: &mut World) -> Answer {
+        match *jump {
             Jump::Topic(topic) => {
                 if self.loaded.file.topic(topic).is_ok() {
                     world.guide.show(topic);
@@ -388,33 +390,35 @@ impl GuideWindow {
                 Answer::Nothing
             }
             Jump::Popup(topic) => {
-                let below = self.line_of(input.at) + input.screen.y - input.at.y;
-                PopupWindow::answer(&self.loaded, topic, input.screen, below, self.size.width)
+                let (x, y) = (input.screen.x - input.at.x, input.screen.y - input.at.y);
+                let popup =
+                    PopupWindow::new(&self.loaded, topic, line.shift(x, y), self.size.width);
+                popup.map_or(Answer::Nothing, |popup| Answer::Open(Box::new(popup)))
             }
             Jump::Macro(_) | Jump::Missing => Answer::Nothing,
         }
     }
 
-    /// The bottom of the hotspot under a place, on the screen, for a pop-up to hang from.
-    fn line_of(&self, at: Point) -> i32 {
-        let Some(shown) = &self.shown else {
-            return at.y;
-        };
-        let (band, body) = self.regions();
-        if band.contains(at) {
-            let spot = Point::new(at.x - MARGIN, at.y - band.top);
-            let hot = shown.band.hot.iter().find(|h| h.area.contains(spot));
-            return hot.map_or(at.y, |h| h.area.bottom + band.top);
+    /// Marks the next or the previous hotspot that shows, for Enter to follow.
+    fn mark_next(&mut self, back: bool) {
+        let spots = self.spots();
+        let visible = (0..spots.len()).filter(|at| spots[*at].is_visible());
+        let mut visible: Vec<usize> = visible.collect();
+        if back {
+            visible.reverse();
         }
-        let spot = Point::new(at.x - MARGIN, at.y - body.top + self.scroll.at * LINE);
-        let hot = shown.body.hot.iter().find(|h| h.area.contains(spot));
-        hot.map_or(at.y, |h| h.area.bottom + body.top - self.scroll.at * LINE)
+        let beyond = |at: &&usize| {
+            self.marked
+                .is_some_and(|now| if back { **at < now } else { **at > now })
+        };
+        let next = visible.iter().find(beyond).or(visible.first());
+        self.marked = next.copied();
     }
 
     fn key(&mut self, key: Key, input: &Input, world: &mut World) -> Answer {
         let page = (self.scroll.shown - 1).max(1);
         match key {
-            Key::Char(letter) if input.mods.alt => {
+            Key::Char(letter) if !input.mods.ctrl => {
                 let hit = BUTTONS
                     .iter()
                     .position(|(_, label)| mark(label) == Some(letter));
@@ -422,14 +426,19 @@ impl GuideWindow {
                     return self.press_button(BUTTONS[i].0, world);
                 }
             }
-            Key::Escape => return self.close(world),
+            Key::Tab => self.mark_next(input.mods.shift),
+            Key::Enter => {
+                let marked = self.marked.and_then(|at| self.spots().into_iter().nth(at));
+                if let Some(Spot { pieces, jump, .. }) = marked {
+                    return self.follow(&jump, pieces[0], input, world);
+                }
+            }
             Key::Up => self.scroll.go(self.scroll.at - 1),
             Key::Down => self.scroll.go(self.scroll.at + 1),
             Key::PageUp => self.scroll.go(self.scroll.at - page),
             Key::PageDown => self.scroll.go(self.scroll.at + page),
             Key::Home => self.scroll.go(0),
             Key::End => self.scroll.go(self.scroll.furthest()),
-            Key::Backspace => return self.press_button(ButtonKind::Back, world),
             _ => {}
         }
         world.guide.scroll(self.scroll.at);
@@ -456,6 +465,10 @@ impl Window for GuideWindow {
 
     fn is_modal(&self) -> bool {
         false
+    }
+
+    fn only_one(&self) -> Option<&'static str> {
+        Some(NAME)
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
@@ -495,6 +508,9 @@ impl Window for GuideWindow {
                     });
                 });
             });
+            if let Some(marked) = self.marked.and_then(|at| self.spots().into_iter().nth(at)) {
+                marked.invert(canvas);
+            }
             if let Some(bar) = self.scrollbar() {
                 self.scroll.draw(canvas, bar);
             }
@@ -529,8 +545,8 @@ impl Window for GuideWindow {
                     return Answer::Nothing;
                 }
                 if input.pressed() {
-                    if let Some(jump) = self.hot_at(input.at) {
-                        return self.follow(jump, input, world);
+                    if let Some((spot, line)) = self.spot_at(input.at) {
+                        return self.follow(&spot.jump, line, input, world);
                     }
                 }
             }
@@ -551,6 +567,10 @@ impl Window for GuideWindow {
                 world.guide.scroll(self.scroll.at);
             }
             Event::Key(key) => return self.key(key, input, world),
+            Event::Tick if std::mem::take(&mut world.guide.missing) => {
+                let text = MessageBox::new(Icon::Information, NO_SUCH_TOPIC, Buttons::Ok);
+                return text.titled(BOX_TITLE).open();
+            }
             Event::Text(_) | Event::Tick => {}
         }
         Answer::Nothing
@@ -564,7 +584,7 @@ impl Window for GuideWindow {
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        self.hot_at(at).map(|_| pointer::HAND)
+        self.spot_at(at).map(|_| pointer::HAND)
     }
 
     fn resize(&mut self, size: Size) {

@@ -648,7 +648,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
         has_installations,
         artifact: planet.artifact,
         has_surface_minerals: has_minerals,
-        routing: owned && planet.route_dest.is_some(),
+        routing: planet.route_dest.is_some(),
         first_year: false,
         concentration: Some(Concentration {
             ironium: planet.min_conc[0],
@@ -724,10 +724,8 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
     }
     partial.terraformed &= partial.detail >= 3;
     partial.has_installations = false;
-    partial.routing = false;
     partial.population = None;
     partial.installations = None;
-    partial.route_dest = None;
     partial.artifact = false;
     partial.has_surface_minerals = partial.detail >= 4 && planet.surface_min.iter().any(|m| *m > 0);
     if !partial.has_surface_minerals {
@@ -939,7 +937,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             continue;
         }
         out.players.insert(owner);
-        for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
+        for stack in fleet.stacks.iter().filter(|s| s.count != 0) {
             out.design(owner, usize::from(stack.design), war_monger);
         }
     }
@@ -1082,7 +1080,8 @@ fn push_fleet_seen(
     record.delta_x = Some(heading.map_or(0, |h| biased(h.dx)));
     record.delta_y = Some(heading.map_or(0, |h| biased(h.dy)));
     record.warp = Some(heading.map_or(0, |h| h.warp & 0xf));
-    record.warp_high = u8::from(scanned);
+    let pursued = state.targeted.contains(&(fleet.owner, fleet.id));
+    record.warp_high = u8::from(scanned) | u8::from(pursued) << 2;
     record.mass = Some(if state.writing_initial_files {
         0
     } else {

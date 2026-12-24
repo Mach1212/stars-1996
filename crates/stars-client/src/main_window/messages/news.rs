@@ -32,21 +32,19 @@ const PACKET: u16 = 1 << 13;
 const FULL: u8 = 13;
 
 impl Game {
-    /// Adds the messages that are not the host's to the year's: what is new on the map after the
-    /// host's, and what the player should look at after those. A computer player gets the first.
-    /// `history` is what the player knew before this turn.
-    pub(crate) fn add_own_messages(&mut self, turn: &StarsFile, history: Option<&StarsFile>) {
-        let mut own = self.found_planets(turn, history);
-        let person = matches!(self.player().control, Control::Human);
-        if person {
-            own.extend(self.packets_coming());
-            if self.info.flags & game_flag::TUTORIAL == 0 {
-                own.extend(self.queues_finishing());
-            }
+    /// Adds what a person should look at to the messages: after the others, and that there are
+    /// recordings of battles before them.
+    pub(crate) fn add_notes(&mut self) {
+        if !matches!(self.player().control, Control::Human) {
+            return;
+        }
+        let mut own = self.packets_coming();
+        if self.info.flags & game_flag::TUTORIAL == 0 {
+            own.extend(self.queues_finishing());
         }
         self.state.messages.extend(own);
         let recordings = i16::try_from(self.battles.len()).unwrap_or(i16::MAX);
-        if person && recordings > 0 && self.info.flags & game_flag::TUTORIAL == 0 {
+        if recordings > 0 && self.info.flags & game_flag::TUTORIAL == 0 {
             let kind = RECORDING + u16::from(recordings > 1);
             let first = self.message(kind, BATTLES, &[recordings, 0]);
             self.state.messages.insert(0, first);
@@ -77,8 +75,13 @@ impl Game {
     }
 
     /// A message for each planet of somebody else or nobody that the turn tells of and the history
-    /// does not, in the turn's order. A history written this same year has them, marked as new.
-    fn found_planets(&self, turn: &StarsFile, history: Option<&StarsFile>) -> Vec<Message> {
+    /// does not, in the turn's order: what is new on the map comes after the host's messages. A
+    /// history written this same year has them, marked as new.
+    pub(crate) fn found_planets(
+        &self,
+        turn: &StarsFile,
+        history: Option<&StarsFile>,
+    ) -> Vec<Message> {
         let records =
             |file: &StarsFile| planet_records_in(file.segment_blocks(file.latest_segment()));
         let now = self.state.turn.unsigned_abs();

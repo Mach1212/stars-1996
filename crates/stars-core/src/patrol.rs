@@ -107,11 +107,10 @@ pub fn matches_target(state: &GameState, fleet: &Fleet, class: TargetClass, exac
 /// [`look_over_fleets`] for every player in turn.
 pub fn patrol(state: &mut GameState) -> Vec<(u16, u16)> {
     state.patrol_marks.clear();
-    let mut marked = BTreeSet::new();
     let mut ordered = Vec::new();
     for player in 0..state.players.len() {
         let view = crate::visibility::view(state, player);
-        ordered.extend(look_over_fleets(state, player, &view, &mut marked));
+        ordered.extend(look_over_fleets(state, player, &view));
     }
     ordered
 }
@@ -128,17 +127,16 @@ pub fn patrol(state: &mut GameState) -> Vec<(u16, u16)> {
 ///   a thing out of sight becomes a point in space where that was last seen, or
 ///   the planet a fleet has ducked behind, and the player is told why.
 ///
-/// `marked` are the fleets that somebody patrols after already, whoever that is,
-/// and those that only follow another: the original keeps both in one bit
-/// (`FLEET.fMark`). Returns the interceptions ordered, as `(patrolling fleet,
-/// target fleet)`.
+/// Returns the interceptions ordered, as `(patrolling fleet, target fleet)`.
 pub(crate) fn look_over_fleets(
     state: &mut GameState,
     player: usize,
     view: &View,
-    marked: &mut BTreeSet<(i16, u16)>,
 ) -> Vec<(u16, u16)> {
     let mut ordered = Vec::new();
+    // The fleets the player's patrols are after (`FLEET.fMark`). The original
+    // forgets them all as it begins a file (`14:5b1b` in 2.60i).
+    let mut marked = BTreeSet::new();
     let planets: Vec<(u16, Point)> = state
         .planets
         .iter()
@@ -167,7 +165,7 @@ pub(crate) fn look_over_fleets(
         }
         let chases = rest.first().is_some_and(|w| w.target_class == grobj::FLEET);
         if here.task == task::PATROL && !chases {
-            if let Some(target) = find_target(state, index, view, marked) {
+            if let Some(target) = find_target(state, index, view, &mut marked) {
                 let quarry = &state.fleets[target];
                 let (word, at) = (quarry.word(), quarry.position);
                 let patrol = &state.fleets[index];
@@ -210,8 +208,9 @@ fn setting(waypoint: &Waypoint, which: usize) -> u16 {
 
 /// The fleet a patrol goes after: of those its player sees, that its battle plan
 /// has it attack and whose class that names first, the nearest one within the
-/// patrol's range. One that nobody else is after goes before a nearer one that
-/// is `marked`, and is marked itself, even if it turns out to be too far away.
+/// patrol's range. One that no other patrol of the player's is after goes before
+/// a nearer one that is `marked`, and is marked itself, even if it turns out to
+/// be too far away.
 fn find_target(
     state: &mut GameState,
     patrol: usize,
