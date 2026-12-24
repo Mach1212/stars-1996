@@ -6,8 +6,10 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms`, `shot:file.png`, or
-//! `lobby:file.json`, which opens the Multiplayer window as if the server had sent that.
+//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
+//! `shot:file.png`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
+//! the server had sent that.
 
 use std::path::Path;
 
@@ -39,11 +41,12 @@ fn main() -> Result<(), Failure> {
         |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
     let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
     let history = read(&format!("H{player}")).ok();
+    let orders = read(&format!("X{player}")).ok();
     let game = Game::open(&TurnFiles {
         universe: &universe,
         turn: &turn,
         history: history.as_deref(),
-        orders: None,
+        orders: orders.as_deref(),
     })?;
     world.start(format!("{base}.M{player}").to_lowercase(), game);
     let mut player = Player {
@@ -81,6 +84,21 @@ impl Player {
                 let window = Box::new(MultiplayerWindow::new(&self.world));
                 self.desk.open(window, &self.world);
             }
+            "orders" => {
+                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                std::fs::write(how, session.game.orders_file(false)?)?;
+            }
+            "set" => {
+                let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
+                self.world.settings.set(name, value);
+            }
+            "settings" => {
+                let lines = self.world.settings.0.iter();
+                let lines: Vec<String> = lines
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                std::fs::write(how, lines.join("\n"))?;
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {
@@ -105,6 +123,8 @@ impl Player {
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
+                    "rpress" => &[Event::Press(Button::Right)],
+                    "rrelease" => &[Event::Release(Button::Right)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],
