@@ -14,6 +14,7 @@ use self::draw::Sight;
 use self::find::{nearest, ANYTHING, HERE, WAYPOINT};
 use self::geometry::{Frame, EDGE};
 use self::marks::Marks;
+use self::mouse::{Asked, Hold};
 use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Event, Input, Mods};
@@ -21,7 +22,7 @@ use crate::main_window::pane::Pane;
 use crate::view::{Command, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
 use crate::win::scroll::Scroll;
-use crate::win::Answer;
+use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
 
 /// What the map was last laid out for. When one of these changes it goes where the original puts it.
@@ -50,6 +51,8 @@ pub struct MapPane {
     across: Scroll,
     down: Scroll,
     marks: Option<Marks>,
+    hold: Option<Hold>,
+    asked: Option<Asked>,
     /// The keys that were held when the mouse was last heard of.
     mods: Mods,
     /// The commanded fleet's chosen stop and how many it has, as the map last left them.
@@ -68,6 +71,8 @@ impl Default for MapPane {
             across: Scroll::default(),
             down: Scroll::default(),
             marks: None,
+            hold: None,
+            asked: None,
             mods: Mods::default(),
             stop: None,
         }
@@ -226,6 +231,22 @@ impl MapPane {
         }
         self.set_bars(map);
     }
+
+    /// What the lines below the map tell: of what the mouse holds something over, or of what is
+    /// selected.
+    fn told(&self, session: &Session, world: &World) -> Told {
+        let (game, view, art) = (&session.game, &session.view, &world.art);
+        let selection = Told::of_selection(game, view, art);
+        match self.hold {
+            Some(Hold::Stop {
+                over: Some(target), ..
+            }) => match selection.distance {
+                Some(from) => Told::of_target(game, view, art, (&target.scan, target.at), from),
+                None => selection,
+            },
+            _ => selection,
+        }
+    }
 }
 
 impl Pane for MapPane {
@@ -244,10 +265,10 @@ impl Pane for MapPane {
             marks,
             frame: self.frame,
             size: Size::new(parts.map.width(), parts.map.height()),
+            hold: self.hold,
         };
         canvas.within(parts.map, |canvas| draw::draw(canvas, &sight));
-        let told = Told::of_selection(&session.game, &session.view, &world.art);
-        status::draw(canvas, parts.status, &told);
+        status::draw(canvas, parts.status, &self.told(session, world));
         if let Some(area) = parts.across {
             self.across.draw(canvas, area);
         }
@@ -272,11 +293,16 @@ impl Pane for MapPane {
         let parts = self.settle(session, size);
         self.follow(session, Size::new(parts.map.width(), parts.map.height()));
         self.mods = input.mods;
-        if self.scroll(input, &parts, world) {
+        if self.hold.is_none() && self.scroll(input, &parts, world) {
             return Answer::Nothing;
         }
         let answer = match input.event {
             Event::Press(button) | Event::Double(button) => self.press(button, input, world),
+            Event::Release(button) => self.release(button, world),
+            Event::Move => {
+                self.drag(input, world);
+                Answer::Nothing
+            }
             Event::Text(sign) => {
                 self.typed(sign, world);
                 Answer::Nothing
@@ -285,6 +311,12 @@ impl Pane for MapPane {
         };
         self.stop = world.session.as_ref().map(Self::chosen_stop);
         answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        self.answered(&reply, world);
+        self.stop = world.session.as_ref().map(Self::chosen_stop);
+        Answer::Nothing
     }
 
     fn pointer(&self, at: Point, _size: Size, world: &World) -> Option<&'static str> {

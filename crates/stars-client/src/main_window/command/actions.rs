@@ -576,8 +576,7 @@ impl CommandPane {
         });
     }
 
-    /// Takes the chosen waypoint out of the fleet's orders, and the one after it if the fleet
-    /// would fly to the same place twice in a row.
+    /// Takes the chosen waypoint out of the fleet's orders, and goes to the one before it.
     fn delete_waypoint(world: &mut World) {
         let Some(session) = &mut world.session else {
             return;
@@ -586,19 +585,8 @@ impl CommandPane {
         let (Command::Fleet(word), chosen) = (view.command, view.waypoint) else {
             return;
         };
-        if chosen == 0 || !orders::delete_waypoint(game, word, chosen) {
-            return;
-        }
-        view.waypoint = chosen - 1;
-        let twice = game.fleet(word).is_some_and(|fleet| {
-            let stops = fleet
-                .waypoints
-                .get(chosen - 1)
-                .zip(fleet.waypoints.get(chosen));
-            stops.is_some_and(|(before, after)| before.position == after.position)
-        });
-        if twice {
-            orders::delete_waypoint(game, word, chosen);
+        if orders::delete_waypoint(game, word, chosen) {
+            view.waypoint = chosen - 1;
         }
     }
 

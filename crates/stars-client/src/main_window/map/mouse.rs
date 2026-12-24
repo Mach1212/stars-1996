@@ -1,31 +1,81 @@
-//! What the mouse does on the map: selecting what is under it, taking command of what is the player's
-//! own, going through everything of theirs at a place, and giving the commanded fleet waypoints.
+//! What the mouse does on the map: selecting, taking command, and giving and dragging waypoints.
 
 use stars_core::fleet::Fleet;
 use stars_core::movement::Point as Place;
 use stars_formats::task;
 
-use super::find::{self, nearest, Scan, ANYTHING, FLEET, PLANET, WAYPOINT};
+use super::find::{self, nearest, Scan, ANYTHING, FLEET, HERE, NEAR, PLANET, WAYPOINT};
 use super::geometry::to_light_years;
 use super::MapPane;
 use crate::game::Game;
 use crate::gfx::{Point, Size};
-use crate::input::{Button, Input};
+use crate::input::{Button, Input, Mods};
 use crate::main_window::command::orders;
 use crate::main_window::command::waypoints::known_empty;
 use crate::view::{Command, View};
 use crate::win::message::{Buttons, MessageBox};
-use crate::win::Answer;
+use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
 
 /// The most stops a fleet's orders hold, with the place it is at.
 const MOST_STOPS: usize = 87;
 const TOO_MANY: u16 = 0x507;
+const DELETE_STOP: u16 = 0x61;
 /// The task's own number for laying mines until other orders come.
 const WITHOUT_END: [u8; 2] = [5, 0];
 /// The pointers of the map, by their names in the original.
 const POINTER: &str = "ScannerCur";
 const ADDING: &str = "ScannerAdd";
+const OPEN_HAND: &str = "OpenGrabCur";
+const CLOSED_HAND: &str = "CloseGrabCur";
+
+/// Where the mouse would put what it holds: on what was found, or at a place in space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Target {
+    pub scan: Scan,
+    pub at: Place,
+}
+
+/// What the mouse holds on the map until its button is let go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hold {
+    /// A stop of the commanded fleet. It stays where it is until the pointer has left the stops.
+    Stop {
+        at: Point,
+        over: Option<Target>,
+        /// What was pressed on, and whether that was selected before: a stop that is let go where it
+        /// was is a click.
+        pressed: (Scan, bool),
+    },
+}
+
+/// What a window that the map opened is to tell.
+pub(super) enum Asked {
+    /// Whether the stop that was dropped on a neighbor is to go, and whether the one before it is
+    /// chosen then.
+    Delete { back: bool },
+}
+
+/// Whether the nearest thing within reach of a place is a stop of the commanded fleet that can be
+/// taken: not where the fleet is, unless it comes back there.
+fn near_stop(game: &Game, view: &View, at: Place) -> bool {
+    let Some(fleet) = find::commanded(game, view) else {
+        return false;
+    };
+    let scan = nearest(game, view, at, ANYTHING | NEAR);
+    let back = || fleet.waypoints.iter().skip(1);
+    scan.all & WAYPOINT != 0
+        && (scan.at != fleet.position || back().any(|stop| stop.position == scan.at))
+}
+
+/// What a waypoint is dropped on: the nearest thing within reach, with Shift only what is at the
+/// very place, and otherwise the place in space.
+fn target(game: &Game, view: &View, at: Place, mods: Mods) -> Target {
+    let how = if mods.shift { HERE } else { NEAR };
+    let scan = nearest(game, view, at, ANYTHING | how);
+    let at = if scan.class == 0 { at } else { scan.at };
+    Target { scan, at }
+}
 
 /// The next of the player's own where the commanded one is: the fleets after it, then the planet,
 /// then the first fleet again.
@@ -193,37 +243,202 @@ impl MapPane {
         Answer::Nothing
     }
 
+    /// Takes the chosen stop out of the commanded fleet's orders, and goes to the one before it, or
+    /// to the one that took its place.
+    fn delete_stop(&mut self, session: &mut Session, back: bool, map: Size) {
+        let (game, view) = (&mut session.game, &mut session.view);
+        let (Command::Fleet(word), stop) = (view.command, view.waypoint) else {
+            return;
+        };
+        if !orders::delete_waypoint(game, word, stop) {
+            return;
+        }
+        let Some(fleet) = game.fleet(word) else {
+            return;
+        };
+        let last = fleet.waypoints.len() - 1;
+        view.waypoint = if back { stop - 1 } else { stop.min(last) };
+        let at = fleet.waypoints[view.waypoint].position;
+        let scan = nearest(game, view, at, ANYTHING | HERE);
+        self.select(session, scan, false, map);
+        self.reveal(at, map, &mut session.view);
+    }
+
+    /// Puts the stop the mouse held where it was let go, or asks whether it is to go if that is
+    /// where the fleet comes from or goes next. Whether it was moved at all.
+    fn drop_stop(&mut self, world: &mut World, over: Option<Target>, map: Size) -> Option<Answer> {
+        let session = world.session.as_mut()?;
+        let (game, view) = (&mut session.game, &mut session.view);
+        let (Command::Fleet(word), stop) = (view.command, view.waypoint) else {
+            return None;
+        };
+        let fleet = game.fleet(word)?;
+        let held = fleet.waypoints.get(stop)?;
+        let before = fleet.waypoints.get(stop.checked_sub(1)?)?.position;
+        let target = over?;
+        // What is still on the pixel it was on has not moved.
+        if self.frame.in_pane(target.at) == self.frame.in_pane(held.position) {
+            return None;
+        }
+        let mut scan = target.scan;
+        if scan.class == 0 {
+            scan = Scan {
+                at: target.at,
+                class: WAYPOINT,
+                all: WAYPOINT,
+                waypoint: Some(stop),
+                ..Scan::NOTHING
+            };
+        }
+        let after = fleet.waypoints.get(stop + 1).map(|next| next.position);
+        if scan.at == before || Some(scan.at) == after {
+            self.asked = Some(Asked::Delete {
+                back: scan.at == before,
+            });
+            let text = world.art.string(DELETE_STOP).to_string();
+            return Some(MessageBox::answer(text, Buttons::YesNo));
+        }
+        let mut flown = fleet.clone();
+        let moved = &mut flown.waypoints[stop];
+        moved.position = scan.at;
+        (moved.target_class, moved.target) = (scan.class, scan.target(game));
+        flown.waypoints[stop].warp = game.state.best_warp(&flown, stop, &known_empty(game));
+        orders::set_waypoints(game, word, &flown.waypoints);
+        scan.waypoint = Some(stop);
+        scan.all |= WAYPOINT;
+        self.select(session, scan, false, map);
+        self.reveal(scan.at, map, &mut session.view);
+        Some(Answer::Nothing)
+    }
+
     pub(super) fn press(&mut self, button: Button, input: &Input, world: &mut World) -> Answer {
         let Some(parts) = self.parts() else {
             return Answer::Nothing;
         };
         let map = Size::new(parts.map.width(), parts.map.height());
-        let meant = button == Button::Left && parts.map.contains(input.at);
-        let Some(session) = world.session.as_mut().filter(|_| meant) else {
+        let Some(session) = world
+            .session
+            .as_mut()
+            .filter(|_| parts.map.contains(input.at))
+        else {
             return Answer::Nothing;
         };
         let at = self.frame.in_universe(input.at);
         let (game, view) = (&session.game, &session.view);
         let scan = nearest(game, view, at, ANYTHING);
-        let fleet = matches!(view.command, Command::Fleet(_));
-        if fleet && (input.mods.shift || view.add_waypoints) {
-            return self.add_stop(world, at, scan, map);
+        match button {
+            Button::Right => Answer::Nothing,
+            Button::Left => {
+                let fleet = matches!(view.command, Command::Fleet(_));
+                if fleet && (input.mods.shift || view.add_waypoints) {
+                    return self.add_stop(world, at, scan, map);
+                }
+                let again = Some(scan.at) == view.position(game, view.selected);
+                self.select(session, scan, false, map);
+                if near_stop(&session.game, &session.view, at) {
+                    self.grab(session, map);
+                    self.hold = Some(Hold::Stop {
+                        at: input.at,
+                        over: None,
+                        pressed: (scan, again),
+                    });
+                } else if again {
+                    self.again(session, scan, map);
+                }
+                Answer::Nothing
+            }
         }
-        let again = Some(scan.at) == view.position(game, view.selected);
+    }
+
+    /// A press where the fleet is takes the stop that brings it back there, not the place it is at.
+    fn grab(&mut self, session: &mut Session, map: Size) {
+        let (game, view) = (&session.game, &session.view);
+        let Some(fleet) = find::commanded(game, view).filter(|_| view.waypoint == 0) else {
+            return;
+        };
+        let mut later = fleet.waypoints.iter().skip(1);
+        let Some(back) = later.position(|stop| stop.position == fleet.position) else {
+            return;
+        };
+        let mut scan = nearest(game, view, fleet.position, WAYPOINT);
+        scan.waypoint = Some(back + 1);
         self.select(session, scan, false, map);
-        if again {
+    }
+
+    pub(super) fn drag(&mut self, input: &Input, world: &World) {
+        let (Some(parts), Some(session)) = (self.parts(), &world.session) else {
+            return;
+        };
+        let frame = self.frame;
+        match &mut self.hold {
+            Some(Hold::Stop { at, over, .. }) => {
+                let now = Point::new(
+                    input.at.x.clamp(0, parts.map.right),
+                    input.at.y.clamp(0, parts.map.bottom),
+                );
+                if now == *at {
+                    return;
+                }
+                *at = now;
+                let (game, view) = (&session.game, &session.view);
+                let place = frame.in_universe(now);
+                if over.is_some() || !near_stop(game, view, place) {
+                    *over = Some(target(game, view, place, input.mods));
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn release(&mut self, button: Button, world: &mut World) -> Answer {
+        let Some(parts) = self.parts() else {
+            return Answer::Nothing;
+        };
+        let map = Size::new(parts.map.width(), parts.map.height());
+        let (Button::Left, Some(Hold::Stop { over, pressed, .. })) = (button, self.hold) else {
+            return Answer::Nothing;
+        };
+        let answer = self.drop_stop(world, over, map);
+        // While the player is asked about the stop, it stays where it was dropped.
+        if self.asked.is_none() {
+            self.hold = None;
+        }
+        if let Some(answer) = answer {
+            return answer;
+        }
+        if let (Some(session), (scan, true)) = (&mut world.session, pressed) {
             self.again(session, scan, map);
         }
         Answer::Nothing
     }
 
+    pub(super) fn answered(&mut self, reply: &Reply, world: &mut World) {
+        let (Some(parts), Some(session)) = (self.parts(), &mut world.session) else {
+            return;
+        };
+        let map = Size::new(parts.map.width(), parts.map.height());
+        self.hold = None;
+        if let (Some(Asked::Delete { back }), Reply::Yes) = (self.asked.take(), reply) {
+            self.delete_stop(session, back, map);
+        }
+    }
+
     pub(super) fn pointer_at(&self, at: Point, session: &Session) -> Option<&'static str> {
+        if matches!(self.hold, Some(Hold::Stop { .. })) {
+            return Some(CLOSED_HAND);
+        }
         self.parts().filter(|parts| parts.map.contains(at))?;
-        let view = &session.view;
+        let (game, view, mods) = (&session.game, &session.view, self.mods);
         let adding = match view.command {
-            Command::Fleet(_) => self.mods.shift || view.add_waypoints,
+            Command::Fleet(_) => mods.shift || view.add_waypoints,
             Command::Planet(_) => false,
         };
-        Some(if adding { ADDING } else { POINTER })
+        if adding {
+            return Some(ADDING);
+        }
+        if near_stop(game, view, self.frame.in_universe(at)) {
+            return Some(OPEN_HAND);
+        }
+        Some(POINTER)
     }
 }

@@ -15,6 +15,7 @@ use stars_formats::task;
 use super::find::{self, Scan, FLEET, THING};
 use super::geometry::{to_light_years, to_pixels, Frame, EDGE};
 use super::marks::{Marks, Whose};
+use super::mouse::Hold;
 use super::status;
 use crate::game::thing::{MINEFIELD, WORMHOLE};
 use crate::game::Game;
@@ -71,6 +72,7 @@ pub struct Sight<'a> {
     pub frame: Frame,
     /// How large the map is in the pane, without the bars and the status lines.
     pub size: Size,
+    pub hold: Option<Hold>,
 }
 
 struct Painter<'a, 'c> {
