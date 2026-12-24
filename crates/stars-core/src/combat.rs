@@ -149,7 +149,7 @@ fn fleet_has_teeth(state: &GameState, fleet: &Fleet) -> bool {
         return false;
     };
     fleet.stacks.iter().any(|s| {
-        s.count > 0
+        s.count != 0
             && has_teeth(
                 state
                     .designs
@@ -590,8 +590,6 @@ struct Origin {
     fleet: Option<usize>,
     /// The design slot.
     design: u8,
-    /// Ships at the start.
-    ships: i32,
     /// The design's shields per ship, for regeneration.
     shields_max: i32,
     /// Whether it carries a Tachyon Detector.
@@ -748,7 +746,6 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                     origins.push(Origin {
                         fleet: None,
                         design: 16 + slot,
-                        ships: 1,
                         shields_max: design.shields(regen),
                         detector: fit.detector,
                         regenerates: regen && design.shields(regen) != 0,
@@ -840,7 +837,9 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                 weapons,
                 value: worth_shooting(state, owner, design),
                 state: TokenState {
-                    ships: stack.count,
+                    // The fleet can have -1 ships after gating. The token
+                    // takes the same word unsigned (30:2f3e, 30:3372).
+                    ships: i32::from(stack.count as u16),
                     shields: design.shields(regen),
                     armor: design.armor(regen).unwrap_or(0),
                     damage: Damage {
@@ -868,7 +867,6 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
             origins.push(Origin {
                 fleet: Some(index),
                 design: stack.design,
-                ships: stack.count,
                 shields_max: design.shields(regen),
                 detector: fit.detector,
                 regenerates: regen && design.shields(regen) != 0,
@@ -942,7 +940,7 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
         pct_beam_defence: u8::try_from(token.beam_deflection_pct).unwrap_or(100),
         mass: u16::try_from(token.mass.clamp(0, 65_535)).unwrap_or(u16::MAX),
         shields: u16::try_from(token.state.shields.clamp(0, 65_535)).unwrap_or(u16::MAX),
-        ships: u16::try_from(origin.ships.clamp(0, 65_535)).unwrap_or(u16::MAX),
+        ships: token.state.ships as u16,
         damage: token.state.damage.to_raw(),
         tactics: u16::from(token.primary_target as u8)
             | (u16::from(token.secondary_target as u8) << 4)

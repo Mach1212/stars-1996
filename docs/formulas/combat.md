@@ -869,7 +869,11 @@ forward `Random` shuffle). The fields:
   is drawn per token for the movement jitter (`dwt`); a starbase draws none
   and has 0.
 * Shields `DpShieldOfShdef`, armour `dp`, ships and the stack's damage
-  word from the fleet.
+  word from the fleet. The fleet's ship count is copied as a word
+  (`30:2f3e` in 2.60i) and used **unsigned** on the board (`30:3370`,
+  `30:3395`, `30:4407`). A [gate](stargates.md) can leave a stack of
+  −1 ships. It can start a battle (`30:1525` skips only zero), fights
+  and is recorded as 65,535, not zero.
 
 `FDumpCargo` (`10f0:234a`), first: a fleet whose plan says to **dump
 cargo** puts its minerals on the planet it orbits — whosever it is — or
