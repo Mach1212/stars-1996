@@ -21,7 +21,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 use crate::view::Object;
-use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{push_button, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
 use crate::win::slant;
 use crate::win::text::lines;
@@ -533,7 +533,7 @@ impl MessagesPane {
                 disabled: !self.is_enabled(choice, session),
                 default: false,
             };
-            push_button_with(canvas, area, label, BUTTON_FONT, state, HILITE);
+            push_button(canvas, area, label, BUTTON_FONT, state, HILITE);
         }
     }
 }

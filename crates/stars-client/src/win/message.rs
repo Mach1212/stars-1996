@@ -2,7 +2,7 @@
 //! system font, with an icon at the left when there is one.
 
 use super::desk::{Answer, Frame, Reply, Window};
-use super::look::{mark, push_button_with, State, HILITE, TEXT};
+use super::look::{mark, push_button, State, HILITE, TEXT};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
@@ -230,7 +230,7 @@ impl Window for MessageBox {
                 down: self.held == Some((i, true)),
                 disabled: false,
             };
-            push_button_with(canvas, self.button(i), label, FONT, state, HILITE);
+            push_button(canvas, self.button(i), label, FONT, state, HILITE);
         }
     }
 

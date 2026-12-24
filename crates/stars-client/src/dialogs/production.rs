@@ -386,8 +386,6 @@ impl ProductionDialog {
         game.planet(planet).filter(|p| game.is_mine(p))?;
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         form.size = SIZE;
-        // The original leaves it to Windows what the buttons stand on.
-        form.paper = HILITE;
         arrange(&mut form);
         let several = game.own_planets().nth(1).is_some();
         form.enable(PREV, several);

@@ -2,7 +2,7 @@
 
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Event, Input};
-use crate::win::look::{game_arrow, thin_frame, widest_amount, Arrow, Repeat, State, HILITE, TEXT};
+use crate::win::look::{game_arrow, thin_frame, widest_amount, Arrow, Repeat, State, TEXT};
 use crate::win::Form;
 use crate::world::World;
 
@@ -16,12 +16,10 @@ const ARROW: i32 = FONT.height() + 3;
 /// Under which name the place of the cargo and the ship transfer is kept.
 pub const PLACE: &str = "TransferDlg";
 
-/// The buttons of the template. The original leaves it to Windows what they stand on.
+/// The buttons of the template.
 #[must_use]
 pub fn form(world: &World) -> Option<Form> {
-    let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
-    form.paper = HILITE;
-    Some(form)
+    Some(Form::new(&world.art.pack().dialog(TEMPLATE).ok()?))
 }
 
 /// The frame of the left or the right side in a dialog of a size.

@@ -65,26 +65,10 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
     canvas.fill(Rect::new(right - thick, top + 1, right, bottom - 1), TEXT);
 }
 
-/// A push button of a dialog.
-pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
-    push_button_with(canvas, area, label, Font::Dialog, state, FACE);
-}
-
-/// A push button with its label in another font, as a message box has the system's.
-pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, font: Font, state: State) {
-    push_button_with(canvas, area, label, font, state, FACE);
-}
-
-/// A push button of a dialog that gives its controls `paper` to stand on: [`FACE`], or
-/// [`HILITE`] when it leaves that to Windows. The corners of the button have that color, and the
-/// dots around its label go by it.
-pub fn push_button_on(canvas: &mut Canvas, area: Rect, label: &str, state: State, paper: Color) {
-    push_button_with(canvas, area, label, Font::Dialog, state, paper);
-}
-
-/// A push button with its label in a font of its window's choice, on the `paper` that window gives
-/// its controls.
-pub fn push_button_with(
+/// A push button on the `paper` its window gives it to stand on: [`HILITE`] when that is left to
+/// Windows, or [`FACE`]. The corners of the button have that color, and the dots around its label go
+/// by it.
+pub fn push_button(
     canvas: &mut Canvas,
     area: Rect,
     label: &str,
@@ -129,9 +113,10 @@ pub fn push_button_with(
         marked_text(canvas, at, label, font, TEXT);
     }
     if state.focused {
-        // The dots end where the face of the button does.
+        // The dots stay inside the edges of the button, but for a pixel of the light ones.
+        let top = (y - 1).max(area.top + 3);
         let bottom = (y + font.height() + 2).min(area.bottom - 4);
-        let around = Rect::new(x - 2, y - 1, x + width + 2, bottom);
+        let around = Rect::new(x - 2, top, x + width + 2, bottom);
         let corner = Point::new(area.left, area.top);
         let (on_face, on_light) = if paper == FACE {
             (TEXT, SHADOW)

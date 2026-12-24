@@ -169,6 +169,8 @@ struct Run {
     told_how_to_return: bool,
     /// The window has to be opened, anew or again.
     wants_window: bool,
+    /// The button of the window that has the keyboard, which it keeps while it is away.
+    button: Option<u16>,
     /// The last complaint, and what the player did since it was made.
     complained: Option<(u16, u8)>,
     /// A complaint not yet shown.
@@ -192,6 +194,7 @@ impl Run {
             hidden: false,
             told_how_to_return: false,
             wants_window: true,
+            button: None,
             complained: None,
             complaint: None,
             finished: false,
