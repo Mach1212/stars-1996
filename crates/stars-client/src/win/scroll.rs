@@ -47,10 +47,11 @@ impl Scroll {
 
     fn thumb(&self, area: Rect) -> Rect {
         let (start, length) = along(area);
-        let room = (length - 3 * BAR + 1).max(0);
+        let room = room(length);
+        // Windows rounds to the nearest pixel.
         let at = match self.furthest() {
             0 => 0,
-            furthest => room * self.at / furthest,
+            furthest => (room * self.at + furthest / 2) / furthest,
         };
         let start = start + BAR - 1 + at;
         if is_upright(area) {
@@ -94,7 +95,7 @@ impl Scroll {
             self.held = None;
         } else if let (Some(Held::Thumb(offset)), Event::Move) = (self.held, input.event) {
             let (start, length) = along(area);
-            let room = (length - 3 * BAR + 1).max(1);
+            let room = room(length).max(1);
             let at = position(area, input.at) - offset - start - BAR + 1;
             self.go((at * self.furthest() + room / 2) / room);
         } else if input.event == Event::Tick && self.held.is_some() && input.now >= self.again {
@@ -139,6 +140,12 @@ impl Scroll {
 
 fn is_upright(area: Rect) -> bool {
     area.height() > area.width()
+}
+
+/// How far the thumb of a bar of some length can go: at either end its edge lies on the edge of the
+/// arrow there.
+fn room(length: i32) -> i32 {
+    (length - 3 * BAR + 2).max(0)
 }
 
 fn along(area: Rect) -> (i32, i32) {

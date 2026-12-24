@@ -175,6 +175,7 @@ impl Menu {
                 }
                 return Outcome::Open;
             }
+            let on_frame = self.area().contains(input.at);
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
                 let back = Event::Key(Key::Left);
@@ -185,6 +186,9 @@ impl Menu {
                 match child.handle(input) {
                     Outcome::Closed if input.event == Event::Key(Key::Escape) => {
                         self.child = None;
+                        return Outcome::Open;
+                    }
+                    Outcome::Closed if on_frame && matches!(input.event, Event::Release(_)) => {
                         return Outcome::Open;
                     }
                     outcome => return outcome,
@@ -205,7 +209,12 @@ impl Menu {
             }
             Event::Release(_) => {
                 let hit = self.places().find(|(_, place)| place.contains(input.at));
-                hit.map_or(Outcome::Open, |(i, _)| self.choose(i))
+                match hit {
+                    Some((i, _)) => self.choose(i),
+                    None if self.area().contains(input.at) => Outcome::Open,
+                    // Away from the menu the button lets go of it.
+                    None => Outcome::Closed,
+                }
             }
             Event::Key(key) => self.key(key),
             _ => Outcome::Open,
