@@ -17,7 +17,7 @@ use crate::dialogs::zip_orders;
 use crate::main_window::read_all;
 use crate::reports;
 use crate::view::{Command, MapMode, Object, View, ZOOMS};
-use crate::win::message::{Buttons, Icon, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::Answer;
 use crate::world::{Session, Settings, World};
 
@@ -765,11 +765,7 @@ pub fn tick(world: &mut World) -> Answer {
     let Some(run) = &mut world.tutorial.run else {
         return Answer::Nothing;
     };
-    let objection = |world: &World, text| {
-        MessageBox::new(world.text(text), Buttons::Ok)
-            .with_icon(Icon::Hand)
-            .open()
-    };
+    let objection = |world: &World, text| MessageBox::stop(world.text(text));
     if run.finished {
         // The game goes on as the tutorial had it, its template now the player's own.
         let kept: Option<String> = world.settings.get(&ProductionTemplate::ini_key(TEMPLATE));

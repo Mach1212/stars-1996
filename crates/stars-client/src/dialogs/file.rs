@@ -273,8 +273,8 @@ impl FileDialog {
     }
 
     fn warn(&self, text: &str, buttons: Buttons) -> Answer {
-        let warning = MessageBox::new(text, buttons).titled(&self.title);
-        warning.with_icon(Icon::Exclamation).open()
+        let warning = MessageBox::new(Icon::Exclamation, text, buttons);
+        warning.titled(&self.title).open()
     }
 
     fn item(&self, canvas: &mut Canvas, item: &Item) {

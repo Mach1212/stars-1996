@@ -12,7 +12,7 @@ use crate::input::{Event, Input};
 use crate::win::form::{plain_item, Item, CANCEL};
 use crate::win::look::SHADOW;
 use crate::win::menu;
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::plan::Plan;
 use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Form, Reply, Window};
@@ -230,7 +230,7 @@ impl Window for RoomDialog {
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         if input.event == Event::Tick {
             if let Some(Err(why)) = self.waiting.check(world) {
-                return MessageBox::answer(why, Buttons::Ok);
+                return MessageBox::stop(why);
             }
             if !self.waiting.is_on() && !self.refresh(world) {
                 return self.close(world);
@@ -278,7 +278,7 @@ impl Window for RoomDialog {
                     1 => "One seat is still free and will be left out. Start the game?".to_string(),
                     n => format!("{n} seats are still free and will be left out. Start the game?"),
                 };
-                return MessageBox::answer(text, Buttons::YesNo);
+                return MessageBox::question(text);
             }
             CANCEL => return self.close(world),
             _ => {}

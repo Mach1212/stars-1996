@@ -13,7 +13,7 @@ use crate::input::{Event, Input};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{diamond, FACE, TEXT};
 use crate::win::menu::{Item, Menu};
-use crate::win::message::MessageBox;
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -427,7 +427,7 @@ impl Window for HostDialog {
                     let text = world
                         .text(FORCE_GENERATE)
                         .replacen("%d", &years.to_string(), 1);
-                    return MessageBox::question(text);
+                    return MessageBox::new(Icon::Exclamation, text, Buttons::YesNo).open();
                 }
                 if self.outstanding() > 0 {
                     self.asked = Some(Asked::Generate(1));

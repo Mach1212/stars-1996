@@ -10,12 +10,13 @@ use super::index::IndexWindow;
 use super::layout::{Ink, Layout, Page, Symbol, Underline, MARGIN};
 use super::popup::PopupWindow;
 use super::search::SearchDialog;
-use super::{kept_corner, Guide, Loaded};
+use super::{kept_corner, Guide, Loaded, BOX_TITLE, NO_SUCH_TOPIC};
 use crate::art::pointer;
 use crate::gfx::{Canvas, Color, Font, Path, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::win::look::{mark, push_button, State, ACTIVE, BAR, HILITE, SHADOW, TEXT};
 use crate::win::menu::{Item, MenuBar, Outcome};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::{Wish, World};
@@ -551,6 +552,10 @@ impl Window for GuideWindow {
                 world.guide.scroll(self.scroll.at);
             }
             Event::Key(key) => return self.key(key, input, world),
+            Event::Tick if std::mem::take(&mut world.guide.missing) => {
+                let text = MessageBox::new(Icon::Information, NO_SUCH_TOPIC, Buttons::Ok);
+                return text.titled(BOX_TITLE).open();
+            }
             Event::Text(_) | Event::Tick => {}
         }
         Answer::Nothing

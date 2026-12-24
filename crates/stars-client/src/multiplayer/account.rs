@@ -6,7 +6,7 @@ use super::waiting::Waiting;
 use crate::gfx::{Canvas, Size};
 use crate::input::Input;
 use crate::win::form::{CANCEL, OK};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::plan::Plan;
 use crate::win::{Answer, Form, Reply, What, Window};
 use crate::world::{Wish, World};
@@ -62,7 +62,7 @@ impl Window for NameDialog {
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         match self.waiting.check(world) {
             Some(Ok(_)) => return Answer::Close(Reply::Ok),
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         self.form.enable(
@@ -151,14 +151,13 @@ impl Window for AccountDialog {
         match self.waiting.check(world) {
             Some(Ok(Told::Key(key))) => {
                 world.wishes.push(Wish::Copy(key));
-                return MessageBox::answer(
+                return MessageBox::inform(
                     "Your new key is on the clipboard. Programs that play for you sign in with it. \
                      It is not shown again, and the one before does not work any more.",
-                    Buttons::Ok,
                 );
             }
             Some(Ok(_)) => return Answer::Close(Reply::Ok),
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         let Some(act) = self.form.handle(input) else {
@@ -172,9 +171,8 @@ impl Window for AccountDialog {
             }
             (CANCEL, _) => return Answer::Close(Reply::Cancel),
             (KEY, _) => {
-                return MessageBox::answer(
+                return MessageBox::question(
                     "Make a new key for programs that play for you? The one you have now stops working.",
-                    Buttons::YesNo,
                 )
             }
             (MANAGE, _) => world.wishes.push(Wish::ManageAccount),

@@ -6,7 +6,7 @@ use super::waiting::Waiting;
 use crate::gfx::{Canvas, Size};
 use crate::input::Input;
 use crate::win::form::{CANCEL, OK};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::plan::Plan;
 use crate::win::{Answer, Form, Reply, What, Window};
 use crate::world::{Wish, World};
@@ -68,14 +68,14 @@ impl Window for FriendDialog {
                 self.form.fill(FOUND, names, first);
                 self.form.enable(OK, first.is_some());
                 if first.is_none() {
-                    return MessageBox::answer("Nobody has a name like that.", Buttons::Ok);
+                    return MessageBox::stop("Nobody has a name like that.");
                 }
             }
             Some(Ok(_)) => {
                 let text = "They are asked. You are friends once they say yes.";
-                return MessageBox::answer(text, Buttons::Ok);
+                return MessageBox::inform(text);
             }
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         let Some(act) = self.form.handle(input) else {
@@ -173,7 +173,7 @@ impl Window for InviteDialog {
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         match self.waiting.check(world) {
             Some(Ok(_)) => return Answer::Close(Reply::Ok),
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         let Some(act) = self.form.handle(input) else {
@@ -196,7 +196,7 @@ impl Window for InviteDialog {
             (COPY, _) => {
                 let code = self.game.code.clone().unwrap_or_default();
                 world.wishes.push(Wish::CopyLink(format!("/join/{code}")));
-                return MessageBox::answer("The link is on the clipboard.", Buttons::Ok);
+                return MessageBox::inform("The link is on the clipboard.");
             }
             (CANCEL, _) => return Answer::Close(Reply::Cancel),
             _ => {}
@@ -259,7 +259,7 @@ impl Window for CodeDialog {
                 return Answer::Replace(Box::new(super::room::RoomDialog::new(world, *game)))
             }
             Some(Ok(_)) => return Answer::Close(Reply::Ok),
-            Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+            Some(Err(why)) => return MessageBox::stop(why),
             None => {}
         }
         match self.form.handle(input).map(|act| act.id) {

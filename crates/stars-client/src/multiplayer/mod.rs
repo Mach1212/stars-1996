@@ -21,7 +21,7 @@ use crate::input::{Event, Input};
 use crate::online::{Line, Link};
 use crate::win::form::{Item, CANCEL};
 use crate::win::look::{HILITE, SHADOW, TEXT};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::MessageBox;
 use crate::win::plan::Plan;
 use crate::win::{Answer, Form, Reply, What, Window};
 use crate::world::{Wish, World};
@@ -270,7 +270,7 @@ impl MultiplayerWindow {
         } else {
             Question::Decline(id)
         });
-        MessageBox::answer(text, Buttons::YesNo)
+        MessageBox::question(text)
     }
 
     /// Whether the button to leave says that it deletes.
@@ -289,7 +289,7 @@ impl MultiplayerWindow {
             Bond::Asked => format!("Take back what you asked {name}?"),
         };
         self.question = Some(Question::Unfriend(id));
-        MessageBox::answer(text, Buttons::YesNo)
+        MessageBox::question(text)
     }
 
     fn draw_game(&self, canvas: &mut Canvas, item: &Item) {
@@ -423,10 +423,10 @@ impl Window for MultiplayerWindow {
                 Some(Ok(Told::Turn(turn))) => {
                     return match play::open(world, &turn) {
                         Ok(()) => Answer::Close(Reply::Ok),
-                        Err(why) => MessageBox::answer(why, Buttons::Ok),
+                        Err(why) => MessageBox::stop(why),
                     }
                 }
-                Some(Err(why)) => return MessageBox::answer(why, Buttons::Ok),
+                Some(Err(why)) => return MessageBox::stop(why),
                 _ => {}
             }
             let lobby = world.online.lobby.as_ref();
@@ -474,9 +474,8 @@ impl Window for MultiplayerWindow {
                     world.wishes.push(Wish::Visit(url.clone()));
                     Answer::Nothing
                 }
-                None => MessageBox::answer(
+                None => MessageBox::inform(
                     "There is no Discord server yet. It will be here once there is one.",
-                    Buttons::Ok,
                 ),
             },
             (SIGN_IN, _) => {
