@@ -320,7 +320,7 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
     let kt = world.text(KT);
     let (bold, plain) = (Font::Arial8Bold, Font::Arial8);
     let (width_kt, width_mineral) = (plain.width(kt), bold.width(MINERALS[2]) + 6);
-    let width_amount = plain.width("88888888kT");
+    let width_amount = plain.width("888888kT");
     let starbase = design.is_starbase();
     let mut top = area.top;
     let heading = if in_popup && starbase {
@@ -368,14 +368,14 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
         Whose::Theirs { known_inside: true } => 0,
         _ => design.mass().unwrap_or(0),
     };
+    top += line;
     if !starbase {
-        top += line;
         let text = fill(world.text(MASS), &[&mass]);
         canvas.text(area.left, top, &text, bold, TEXT);
     }
     top -= line * 4;
     let column = Column {
-        left: area.left + width_mineral + width_amount - width_kt + 24,
+        left: area.left + width_mineral + width_amount + 24,
         right: right - 8,
         top,
         line,

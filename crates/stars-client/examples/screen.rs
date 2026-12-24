@@ -7,10 +7,10 @@
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
 //! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
-//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
-//! the server had sent that. A mouse step takes the keys held with it first, as in
-//! `shift+ctrl+press:x,y`.
+//! `shot:file.png`, `orders:file.x` for the orders given so far, `fleet:3` to take command of the
+//! player's fleet of that number, `set:Name=value` for a setting `settings:file.txt` for all of
+//! them, and `lobby:file.json` to open the Multiplayer window as if the server had sent that. A
+//! mouse step takes the keys held with it first, as in `shift+ctrl+press:x,y`.
 //!
 //! A player of `0` starts at the title screen instead, with the folder's files in the game's folder,
 //! and `save:folder` writes the game's folder out as it stands.
@@ -25,6 +25,7 @@ use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
+use stars_client::view::Command;
 use stars_client::win::{Desk, Window};
 use stars_client::world::World;
 use stars_formats::resources::pack::Pack;
@@ -110,6 +111,13 @@ impl Player {
             "orders" => {
                 let session = self.world.session.as_ref().ok_or("no game is open")?;
                 std::fs::write(how, session.game.orders_file(false)?)?;
+            }
+            "fleet" => {
+                let session = self.world.session.as_mut().ok_or("no game is open")?;
+                let number: u16 = how.parse()?;
+                let mut fleets = session.game.own_fleets();
+                let fleet = fleets.find(|f| f.id + 1 == number).ok_or("no such fleet")?;
+                session.view.take_command(Command::Fleet(fleet.word()));
             }
             "set" => {
                 let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
