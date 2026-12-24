@@ -1,5 +1,7 @@
 //! The bar with the buttons that say what the map shows.
 
+use stars_core::startup::FIRST_STARBASE_SLOT;
+use stars_core::ShipDesign;
 use stars_formats::resources::Name;
 
 use super::pane::Pane;
@@ -540,9 +542,9 @@ fn menu_lines(tool: Tool, art: &Art, game: &Game, view: &View) -> Vec<Item> {
             items.extend(texts.map(|(id, text)| line(id, art.string(text), false)));
             items.push(Item::Separator);
             if tool == Tool::DesignsMenu {
-                let designs = ship_designs(game).into_iter();
                 let chosen = |slot: usize| view.designs >> slot & 1 != 0;
-                items.extend(designs.map(|(slot, name)| line(3 + slot, &name, chosen(slot))));
+                let designs = ship_designs(game);
+                items.extend(designs.map(|(slot, d)| line(3 + slot, &d.name, chosen(slot))));
             } else {
                 items.extend((0..8u8).map(|class| {
                     let name = art.string(CLASSES + u16::from(class));
@@ -576,14 +578,11 @@ fn chosen(mask: u16, line: usize, on: bool) -> (u16, bool) {
     (mask, on || some)
 }
 
-/// The player's ship designs by their places, for the menu that chooses among them.
-fn ship_designs(game: &Game) -> Vec<(usize, String)> {
+/// The player's ship designs with their places.
+pub fn ship_designs(game: &Game) -> impl Iterator<Item = (usize, &ShipDesign)> {
     let designs = game.designs().iter().enumerate();
-    let ships = designs.take(usize::from(stars_core::startup::FIRST_STARBASE_SLOT));
-    ships
-        .filter(|(_, design)| design.hull_id >= 0)
-        .map(|(slot, design)| (slot, design.name.clone()))
-        .collect()
+    let ships = designs.take(usize::from(FIRST_STARBASE_SLOT));
+    ships.filter(|(_, design)| design.hull_id >= 0)
 }
 
 impl Pane for Toolbar {
