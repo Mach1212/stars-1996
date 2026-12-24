@@ -48,9 +48,11 @@ fights*) performs no task for the rest of the year.
 far side is the waypoint's object: the planet the fleet orbits, a fleet, a
 mineral packet (minerals only, and no fuel), or deep space (fuel and nothing
 else — and nothing at all can be *loaded* there). What may be **taken** is
-`iSteal`: 3 at the player's own planet, 1 for their own fleet, else the
-scanners' allowance — a Pick Pocket (scanner 5) lets a fleet be robbed, a
-Robber Baron (14) a planet too. A load from a side that may not be taken from
+`iSteal`: 3 at the player's own planet, 1 for their own fleet, else zero.
+In 2.60i `SatisfyOrders` passes that zero to `GetFleetScannerRange`
+(`22:3ff4`, `22:4120`), which adds scanner permissions only to a **nonzero**
+word (`7:3327`). Pick Pocket and Robber Baron expose cargo, and a direct
+cargo order can take it, but a Transport waypoint cannot. A load from a side that may not be taken from
 waits, even when there is nothing to load, and on pass 4 is given up with
 `0x11f`/`0x120`/`0x123`.
 
