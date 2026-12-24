@@ -959,7 +959,13 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: if repeated {
+                            // Replacing an occupied TurinDrone slot uses
+                            // the same frame for deletion (18:0725) and
+                            // creation (18:0745), unlike direct retirement.
+                            header_high: if repeated
+                                || (kind == super::AiPersonality::TurinDrone
+                                    && (3..16).contains(&slot))
+                            {
                                 station_header
                             } else if slot == 0
                                 && kind == super::AiPersonality::Robotoid
@@ -974,9 +980,7 @@ impl PlayerFiles<'_> {
                                 )
                             {
                                 STACK_POINTER_HIGH
-                            } else if slot < 16
-                                && !(kind == super::AiPersonality::TurinDrone && slot > 2)
-                            {
+                            } else if slot < 16 {
                                 retirement
                             } else {
                                 inherited

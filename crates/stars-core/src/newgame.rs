@@ -1032,10 +1032,9 @@ fn scatter_planets(config: &NewGame, rng: &mut Rng) -> Vec<(i16, i16)> {
 
     // Cull the rest at random until the target count is left.
     let kill_max = over - target;
-    let over_usize = points.len();
     while killed < kill_max {
         let i = usize::try_from(rng.random(over)).unwrap_or(0);
-        if i >= over_usize || points[i].1 < 0 {
+        if points[i].1 < 0 {
             continue;
         }
         points[i].1 = -100;
@@ -1098,9 +1097,6 @@ fn clump(points: &mut [(i16, i16)], rng: &mut Rng) {
     let count = i16::try_from(points.len()).unwrap_or(i16::MAX);
     for _ in 0..points.len() {
         let j = usize::try_from(rng.random(count)).unwrap_or(0);
-        if j >= points.len() {
-            continue;
-        }
         let (x, y) = points[j];
 
         let mut best = 10_000_000i32;

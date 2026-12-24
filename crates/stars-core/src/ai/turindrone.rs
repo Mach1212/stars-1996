@@ -2528,13 +2528,10 @@ pub(crate) fn merge_all(state: &mut GameState, me: i16, mask: u16, report: &mut 
                 .get(usize::try_from(me).unwrap_or(usize::MAX))
                 .cloned()
                 .unwrap_or_default();
-            let (low, high) = (into.min(index), into.max(index));
-            let (head, tail) = state.fleets.split_at_mut(high);
-            let (a, b) = if into < index {
-                (&mut head[low], &mut tail[0])
-            } else {
-                (&mut tail[0], &mut head[low])
-            };
+            // Survivors come from earlier in this forward pass. A
+            // restart clears the list before revisiting any index.
+            let (head, tail) = state.fleets.split_at_mut(index);
+            let (a, b) = (&mut head[into], &mut tail[0]);
             crate::fleet::balance_cargo([a, b], [&before_into, &before_gone], &designs);
             crate::fleet::balance_damage([a, b], [&before_into, &before_gone]);
             report
