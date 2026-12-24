@@ -43,7 +43,8 @@ seat list; the simple one includes dealing the seats.
 The original only writes the low five bits of the initial waypoint's last
 byte (`7:20fb`). The other three come from reused storage. In the fresh
 reference runtime this is bitmap 449, after the planet and player tables.
-The engine reads those bits from the supplied pack. A different heap history
+The engine reads those bits from the supplied pack. The tutorial skips the
+wizard and its fresh waypoint lists have zero high bits. A different heap history
 in an interactive Windows session need not produce the same unused bits.
 
 ## The reference game
@@ -492,7 +493,9 @@ before its partner exists.
 The wizard writes the host before the players discover wormholes. A player's
 file includes its own discoveries and those of earlier players. Foreign
 designs and fleets have zero cached mass, and a starbase's cached visibility
-multiplier is zero. Loading the file computes those values. The loader also
+multiplier is zero. The fleet cloak calculation weights even Super Stealth by
+design mass (`16:1e7f`, `16:1f56`). With zero mass it returns zero (`16:1fa0`).
+Loading the file computes those values. The loader also
 puts each design picture into its hull's group of four, preserving the low
 two bits (`14:00c7`); the starting bases use relative pictures on disk.
 

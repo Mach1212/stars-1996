@@ -14,6 +14,65 @@ use stars_formats::{
 const SEED: u32 = 1996;
 
 #[test]
+fn the_opening_scan_precedes_super_stealth_cloaking() {
+    let random = &stars_core::presets::ALL[6];
+    let setup = NewGame {
+        size: stars_core::Size::Tiny,
+        start_distance: stars_core::StartDistance::Close,
+        random_events: false,
+        public_scores: true,
+        players: vec![
+            NewPlayer {
+                name: random.name.into(),
+                plural_name: random.plural.into(),
+                ..NewPlayer::human(random.race.clone())
+            };
+            6
+        ],
+        random_names: (0..24).map(|i| format!("Name{i}")).collect(),
+        ..NewGame::default()
+    };
+    let files = new_game(
+        &setup,
+        &[Some(random.emblem); 6],
+        184_047_046,
+        &Resources::default(),
+    )
+    .unwrap();
+    let opening = StarsFile::decode(&files.turns[2]).unwrap();
+    let (mut state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+    state.apply_universe(&stars_formats::Universe::decode(&files.universe).unwrap());
+    assert_eq!(state.players[0].race.prt(), Some(Prt::Ss));
+    assert_eq!(state.players[2].race.prt(), Some(Prt::Joat));
+    let index = state.fleets.iter().position(|f| f.owner == 0).unwrap();
+    let target = &state.fleets[index];
+    assert!(stars_formats::fleet_records(&opening)
+        .iter()
+        .any(|f| f.owner == 0 && f.id == target.id && f.mass == Some(0)));
+    assert_eq!(stars_core::visibility::view(&state, 2).fleet(index), None);
+}
+
+#[test]
+fn tutorial_keeps_the_template_emblem_and_skips_wizard_storage() {
+    let Some(path) = std::env::var_os("STARS_EXE") else {
+        return;
+    };
+    let pack = stars_formats::resources::pack::Pack::from_original(
+        &std::fs::read(path).unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let (setup, seed) = stars_core::newgame::tutorial();
+    let files = new_game(&setup, &[], seed, &Resources::from_pack(&pack).unwrap()).unwrap();
+    let host = StarsFile::decode(&files.host).unwrap();
+    let (state, _) = GameState::from_file(&host);
+    assert_eq!(state.players[0].logo, stars_core::presets::ALL[0].emblem);
+    let orders = stars_formats::waypoint_records(&host);
+    assert_eq!(orders.len(), 10);
+    assert!(orders.iter().all(|order| order.flags() == 0x10));
+}
+
+#[test]
 fn equal_x_planets_are_thinned_in_the_original_order() {
     use stars_core::{Density, Size, StartDistance};
     let setup = NewGame {

@@ -199,6 +199,11 @@ fn squares_within(at: Point, p: Point, range: i32) -> Option<(i64, i64)> {
 /// `tachyon` percent of it: [`Fleet::cloak_pct`] scaled, as
 /// `SetVisPFFleets` does at `1070:a1d0`.
 fn fleet_cloak(state: &GameState, fleet: &Fleet, tachyon: i32) -> i32 {
+    // 16:1e7f weights every cloak (even Super Stealth) by cached design
+    // mass. Before the first load every mass is zero, so 16:1fa0 returns 0.
+    if state.writing_initial_files {
+        return 0;
+    }
     let Some(owner) = usize::try_from(fleet.owner).ok() else {
         return 0;
     };
