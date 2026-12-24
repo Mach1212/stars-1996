@@ -31,8 +31,10 @@ try {
     online.send();
     storage.save(app);
   });
-  const link = location.pathname.match(/^\/(join|play)\/([a-z0-9]+)$/);
+  const path = Online.keptLink() ?? location.pathname;
+  const link = path.match(/^\/(join|play)\/([a-z0-9]+)$/);
   if (link) {
+    online.link = path;
     history.replaceState(null, "", "/");
     app.follow(link[1], link[2]);
   }
