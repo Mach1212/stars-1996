@@ -309,6 +309,10 @@ impl Pane for MapPane {
         };
         let parts = self.settle(session, size);
         let map = Size::new(parts.map.width(), parts.map.height());
+        // The view hears where the map has settled, so that it can be asked to go there again.
+        if session.view.center != self.frame.middle(map) {
+            self.scrolled(map, &mut session.view);
+        }
         self.follow(session, map);
         if let Some(at) = session.view.reveal.take() {
             self.reveal(at, map, &mut session.view);
