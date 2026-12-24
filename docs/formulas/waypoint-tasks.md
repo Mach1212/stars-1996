@@ -242,9 +242,8 @@ union. The first word is the patrol's warp. The rules are in `save.c`:
   class** (`FMatchTarget`, `1038:6612`).
 - **One patroller per target.** A target that is not marked (`FLEET.fMark`)
   beats a nearer one that is, and the chosen target is marked, even if it turns
-  out to be too far away. The marks last from one player's file to the next, so
-  a target of one player's patrol counts as taken for everybody's. A fleet that
-  only follows another has the same bit set, and counts as marked too.
+  out to be too far away. Every mark is forgotten as a player's file is begun
+  (`SetVisPFInit`, `14:5b1b` in 2.60i), so only the player's own patrols count.
 - **The range** is `iDist × 50 + 50` light years, except that the tenth
   setting, which would be 550, means *as far as it takes*. Every patrol in the
   fixtures is set to `0`, so fifty light years.

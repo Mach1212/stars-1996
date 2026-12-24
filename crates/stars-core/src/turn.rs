@@ -272,7 +272,9 @@ pub fn generate_turn_with_orders(
         validate_waypoints(state, &mut chases, &nobody, rng);
     }
 
-    // --- MoveFleets, which happens before Produce.
+    // --- MoveFleets, which happens before Produce. It zeroes every fleet's
+    // heading, and the mark that it is chased with it (`22:1f92`).
+    chases.targeted.clear();
     crate::flight::move_fleets(state, &chases.following, &mut report, rng);
 
     // --- ThingDecay: an armed field goes off under everyone inside it, and
@@ -913,10 +915,10 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
     state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
     state.caught_in_minefields.clear();
     state.patrol_marks.clear();
+    state.targeted = chases.targeted;
     state.minefields_found.clear();
     state.minefields_scanned.clear();
     state.wormholes_found.clear();
-    let mut marked = chases.following;
     let mut patrols = Vec::new();
     for player in 0..state.players.len() {
         let mut caught = Vec::new();
@@ -950,7 +952,7 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
                 hole.detected_by |= bit;
             }
         }
-        let ordered = crate::patrol::look_over_fleets(state, player, &view, &mut marked);
+        let ordered = crate::patrol::look_over_fleets(state, player, &view);
         patrols.extend(ordered);
         rng.random(SALTS);
     }

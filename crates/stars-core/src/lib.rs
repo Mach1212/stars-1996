@@ -527,6 +527,9 @@ pub struct GameState {
     pub caught_in_minefields: std::collections::BTreeSet<(usize, i16, u16)>,
     /// Patrol candidates marked in each observer's partial fleet records.
     pub(crate) patrol_marks: std::collections::BTreeSet<(usize, u16)>,
+    /// The fleets somebody's orders were aimed at this year (`FLEET.fTargeted`),
+    /// marked in the partial records of every observer.
+    pub(crate) targeted: std::collections::BTreeSet<(i16, u16)>,
 }
 
 impl GameState {
@@ -621,6 +624,7 @@ impl GameState {
             wormholes_found: std::collections::BTreeMap::new(),
             caught_in_minefields: std::collections::BTreeSet::new(),
             patrol_marks: std::collections::BTreeSet::new(),
+            targeted: std::collections::BTreeSet::new(),
         }
     }
 
