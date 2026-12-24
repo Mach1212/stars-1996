@@ -740,7 +740,9 @@ impl PlayerFiles<'_> {
                     if slot < 16
                         && matches!(
                             kind,
-                            super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                            super::AiPersonality::TurinDrone
+                                | super::AiPersonality::Automitron
+                                | super::AiPersonality::Macinti
                         )
                     {
                         // The design copy at 18:0647 overlaps the next
