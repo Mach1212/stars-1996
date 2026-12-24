@@ -126,6 +126,7 @@ impl Player {
         let input = Input {
             event,
             at: self.at,
+            screen: self.at,
             mods,
             now: self.world.now,
         };

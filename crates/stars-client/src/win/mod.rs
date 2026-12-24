@@ -5,6 +5,7 @@ pub mod form;
 pub mod look;
 pub mod menu;
 pub mod message;
+pub mod popup;
 pub mod scroll;
 pub mod text;
 

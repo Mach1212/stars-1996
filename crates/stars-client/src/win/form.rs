@@ -19,6 +19,8 @@ const TAB_STOP: u32 = 0x0001_0000;
 /// `IDOK` and `IDCANCEL`.
 pub const OK: u16 = 1;
 pub const CANCEL: u16 = 2;
+/// The Help button of every dialog.
+pub const HELP: u16 = 118;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -1086,6 +1088,7 @@ mod tests {
         Input {
             event,
             at: Point::new(x, y),
+            screen: Point::new(x, y),
             mods: Mods::default(),
             now: 0.0,
         }

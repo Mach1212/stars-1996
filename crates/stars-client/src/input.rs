@@ -57,6 +57,8 @@ pub struct Input {
     pub event: Event,
     /// Where the pointer is.
     pub at: Point,
+    /// The same on the screen, whatever [`Self::at`] is relative to.
+    pub screen: Point,
     pub mods: Mods,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,

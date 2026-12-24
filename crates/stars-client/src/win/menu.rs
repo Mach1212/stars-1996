@@ -395,6 +395,7 @@ mod tests {
         Input {
             event,
             at: Point::new(x, y),
+            screen: Point::new(x, y),
             mods: Mods::default(),
             now: 0.0,
         }

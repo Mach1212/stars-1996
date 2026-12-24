@@ -4,13 +4,15 @@ use stars_core::relations::{others, regard, Relation};
 use stars_formats::{LogRecord, Relations};
 
 use crate::gfx::{Canvas, Font, Rect, Size};
+use crate::guide;
 use crate::input::Input;
-use crate::win::form::CANCEL;
+use crate::win::form::{CANCEL, HELP};
 use crate::win::look::group_frame;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
 const TEMPLATE: u16 = 2008;
+const TOPIC: u32 = 1083;
 const PLAYERS: u16 = 2003;
 const FRIEND: u16 = 2005;
 const NEUTRAL: u16 = 2004;
@@ -81,6 +83,7 @@ impl Window for RelationsDialog {
         };
         match act.id {
             CANCEL => return Answer::Close(Reply::Ok),
+            HELP => return guide::open(world, Some(TOPIC)),
             PLAYERS => self.show_choice(world),
             id => {
                 let choice = CHOICES.iter().find(|(choice, _)| *choice == id);

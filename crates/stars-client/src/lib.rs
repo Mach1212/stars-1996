@@ -4,6 +4,7 @@ pub mod art;
 pub mod dialogs;
 pub mod game;
 pub mod gfx;
+pub mod guide;
 pub mod input;
 pub mod main_window;
 pub mod names;
