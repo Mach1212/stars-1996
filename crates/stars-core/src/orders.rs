@@ -684,19 +684,17 @@ pub fn execute_tasks_pass(
                 }
                 cancel_task(state, index);
             }
-            task::ROUTE => {
+            task::ROUTE if fleet.waypoints.len() == 1 && fleet.orbiting.is_some() => {
                 // A fleet with nothing beyond this waypoint, at a planet
                 // of its own with a route, is sent on (any pass); one
                 // with nowhere to go is given work on the last pass.
                 if route_fleet(state, index) {
                     report.tasks_done.push((number, job));
-                    state.fleets[index].waypoints[0].task = task::NONE;
                     continue;
                 }
                 if pass != 4 {
                     continue;
                 }
-                state.fleets[index].waypoints[0].task = task::NONE;
                 if let Some(given) = auto_fleet_order(state, index) {
                     report.tasks_done.push((number, job));
                     if given == task::MERGE {
@@ -1805,7 +1803,16 @@ mod tests {
         // setting, and the leg carries the Route on so the chain goes on.
         assert!(leg.warp > 0);
         assert_eq!(leg.task, task::ROUTE);
-        assert_eq!(state.fleets[0].waypoints[0].task, task::NONE, "order spent");
+        assert_eq!(
+            state.fleets[0].waypoints[0].task,
+            task::ROUTE,
+            "2.60i keeps the route at both ends"
+        );
+        assert_eq!(
+            state.fleets[0].waypoints.len(),
+            2,
+            "one new leg across all four passes"
+        );
         assert!(state
             .messages
             .iter()

@@ -168,13 +168,17 @@ stretch. The new leg carries the Route task on, so the chain continues, and
 the player is told (`0x127`, or `0x128` when the warp came out 0 for want of
 fuel). `crate::turn::auto_route_fleet`.
 
-The Route arm of `SatisfyOrders` (`10b0:908f`) runs this on **any** pass for
+The Route arm of `SatisfyOrders` (`22:4eb0` in 2.60i) runs this on **any** pass for
 a fleet with nothing beyond its waypoint at an owned planet with a route; on
 the last pass a fleet that cannot be routed on is given work instead
 (`AutoFleetOrder`, `ship2.c`): at a planet nobody owns — or the owner's own,
 for an Alternate Reality race — a fleet with mining robots merges into
 another of the owner's fleets on the spot that mines under 4,000 kT a year,
 or, failing one, is set to Remote Mining where it is.
+
+The current waypoint keeps Route even when the next leg is added, or there
+is no work to replace it. Only a lone waypoint in orbit can add a leg. The
+host and owner planet records carry the route flag and one-based destination.
 
 ## Lay Minefield (6)
 
@@ -242,6 +246,8 @@ union. The first word is the patrol's warp. The rules are in `save.c`:
 - **The range** is `iDist × 50 + 50` light years, except that the tenth
   setting, which would be 550, means *as far as it takes*. Every patrol in the
   fixtures is set to `0`, so fifty light years.
+- The patroller's file marks the chosen candidate in bit 7 of byte 5 of its
+  partial fleet record, even when out of range (`14:38db` in 2.60i).
 - If the best target is inside the range, and not where the patroller already
   is, a waypoint naming that **fleet** is inserted after the first, and the
   player is told (`0xff`, with both fleets).
