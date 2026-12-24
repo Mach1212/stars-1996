@@ -400,7 +400,7 @@ Seen in 2.60i:
   one of the Fleet Waypoints tile it opens the menu of what is at the
   waypoint — the planet or `Deep Space`, the other fleets, then minefields,
   packets, wormholes and traders, the one the waypoint is aimed at checked
-  (2.60i was seen with a planet alone; the rest is as `scan.c` builds it).
+  (wormholes and traders are as `scan.c` has them, not seen in 2.60i).
   On the one of the Transport task it opens the zip orders: `QuikLoad`,
   `QuikDrop`, `WaitLoad`, `Clear`, the player's own up to four, and
   `<Customize>`. The left button on a diamond shows a note that says so. A

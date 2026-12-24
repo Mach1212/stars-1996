@@ -11,7 +11,7 @@ const DAY: Time = 24 * 60 * 60 * 1000;
 pub struct Stats {
     pub people: People,
     pub games: Games,
-    /// Years generated within a day, as far back as this server runs.
+    /// Years generated within a day, of the games there still are.
     pub years_today: usize,
     /// The games that are played, those with the newest year first.
     pub playing: Vec<Played>,
@@ -80,15 +80,12 @@ impl Hall {
                 playing: count(|stage| matches!(stage, Stage::Playing { .. })),
                 over: count(|stage| matches!(stage, Stage::Over { .. })),
             },
-            years_today: self.years.iter().filter(|at| **at + DAY > now).count(),
+            years_today: {
+                let years = self.games.values().flat_map(|game| &game.years);
+                years.filter(|at| **at + DAY > now).count()
+            },
             playing,
         }
-    }
-
-    /// Remembers that a year was generated.
-    pub(super) fn count_year(&mut self, now: Time) {
-        self.years.retain(|at| at + DAY > now);
-        self.years.push(now);
     }
 }
 
