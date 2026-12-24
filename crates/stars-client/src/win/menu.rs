@@ -161,6 +161,14 @@ impl Menu {
     }
 
     pub fn handle(&mut self, input: &Input) -> Outcome {
+        // Letting a button go beside the menu and what hangs from it puts it away.
+        if matches!(input.event, Event::Release(_)) && !self.contains(input.at) {
+            return Outcome::Closed;
+        }
+        self.hear(input)
+    }
+
+    fn hear(&mut self, input: &Input) -> Outcome {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
@@ -191,7 +199,7 @@ impl Menu {
                     self.child = None;
                     return Outcome::Open;
                 }
-                match child.handle(input) {
+                match child.hear(input) {
                     Outcome::Closed if input.event == Event::Key(Key::Escape) => {
                         self.child = None;
                         return Outcome::Open;
@@ -486,6 +494,19 @@ mod tests {
         assert_eq!(
             bar.handle(&input(release, 20, 25), 0),
             Some(Outcome::Chosen(1))
+        );
+        assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn letting_go_beside_an_open_menu_closes_it() {
+        let mut bar = bar();
+        bar.handle(&input(Event::Press(Button::Left), 5, 5), 0);
+        let release = Event::Release(Button::Left);
+        assert_eq!(bar.handle(&input(release, 5, 5), 0), Some(Outcome::Open));
+        assert_eq!(
+            bar.handle(&input(release, 500, 400), 0),
+            Some(Outcome::Closed)
         );
         assert!(!bar.is_open());
     }
