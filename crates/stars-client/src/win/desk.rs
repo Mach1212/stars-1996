@@ -394,14 +394,15 @@ impl Desk {
         at
     }
 
-    /// Takes a window out, leaving in use the one it came from, or the one below it.
+    /// Takes a window out, leaving in use the one it came from, or the one that opened it, as
+    /// Windows gives the use to a window's owner.
     fn take(&mut self, at: usize) -> Open {
         let open = self.windows.remove(at);
         self.used = match open.came_from {
             Some(from) if from > at => from - 1,
             Some(from) if from < at => from,
             _ if self.used > at => self.used - 1,
-            _ if self.used == at => at.saturating_sub(1),
+            _ if self.used == at => self.opener(&open, at).unwrap_or(0),
             _ => self.used,
         };
         open

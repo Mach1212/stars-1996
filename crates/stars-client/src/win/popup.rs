@@ -5,12 +5,12 @@ use super::look::TEXT;
 use super::menu::{Item, Menu, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
-use crate::input::{Event, Input};
+use crate::input::{Event, Input, Key};
 use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
 
-/// A note above and to the left of the pointer, gone when the button is let go.
+/// A note above and to the left of the pointer, gone when the button is let go, or with Escape.
 pub struct Popup {
     pointer: Point,
     size: Size,
@@ -79,7 +79,7 @@ impl Window for Popup {
 
     fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
         match input.event {
-            Event::Release(_) => Answer::Close(Reply::Ok),
+            Event::Release(_) | Event::Key(Key::Escape) => Answer::Close(Reply::Ok),
             _ => Answer::Nothing,
         }
     }
