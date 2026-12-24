@@ -1877,6 +1877,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_route_back_to_the_same_planet_still_gets_a_leg() {
+        let mut state = game();
+        let mut home = Planet::unowned(1);
+        home.owner = Some(0);
+        home.position = Some(Point::new(0, 0));
+        home.route_dest = Some(1);
+        state.planets.push(home);
+        let mut ship = scout();
+        ship.slots.push(DesignSlot {
+            category: crate::components::slot::ENGINE,
+            item: 3,
+            count: 1,
+        });
+        state.designs[0] = vec![ship];
+        let mut ours = fleet(0, 3, Cargo::default());
+        ours.waypoints[0].task = stars_formats::task::ROUTE;
+        state.fleets.push(ours);
+
+        execute_arrival_tasks(&mut state);
+        let legs = &state.fleets[0].waypoints;
+        assert_eq!(legs.len(), 2);
+        assert_eq!((legs[1].target, legs[1].warp), (Some(1), 2));
+        assert_eq!(state.messages[0].id, id::REROUTED);
+    }
+
     /// A routed fleet that arrives with mining robots at a planet nobody
     /// owns and no route on is put to work (`AutoFleetOrder`): merged into
     /// another of the owner's miners there, else set to remote mining.

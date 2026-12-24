@@ -199,6 +199,8 @@ default battle plan from then on (`16:1934` in 2.60i).
 The current waypoint keeps Route even when the next leg is added, or there
 is no work to replace it. Only a lone waypoint in orbit can add a leg. The
 host and owner planet records carry the route flag and one-based destination.
+Even a route back to this same planet gets a second waypoint (`16:1404`),
+normally at warp 2 for the zero distance.
 
 ## Lay Minefield (6)
 
