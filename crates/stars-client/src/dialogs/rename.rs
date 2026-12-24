@@ -108,6 +108,12 @@ impl Window for RenameDialog {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;
         };
+        // Where it closes is where the next dialog for a name opens.
+        if let (OK | CANCEL, Some(place)) = (act.id, self.place) {
+            world
+                .settings
+                .set(PLACE, format!("{},{}", place.x, place.y));
+        }
         match (act.id, act.what) {
             (OK, _) => Answer::Close(Reply::Text(self.form.text(NAME))),
             (CANCEL, _) => Answer::Close(Reply::Cancel),
@@ -120,10 +126,8 @@ impl Window for RenameDialog {
         }
     }
 
-    fn moved(&mut self, corner: Point, world: &mut World) {
-        world
-            .settings
-            .set(PLACE, format!("{},{}", corner.x, corner.y));
+    fn moved(&mut self, corner: Point, _world: &mut World) {
+        self.place = Some(corner);
     }
 }
 

@@ -96,7 +96,12 @@ impl Game {
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
         if let Some(orders) = files.orders {
-            game.resume(&StarsFile::decode(orders)?);
+            let orders = StarsFile::decode(orders)?;
+            let of = &orders.latest_segment().header;
+            // Orders of another year, or of a year generated anew, are left alone.
+            if of.turn == now && of.generation == header.generation {
+                game.resume(&orders);
+            }
         }
         Ok(game)
     }
@@ -149,6 +154,7 @@ impl Game {
                     newer.env = planet.env;
                     newer.env_orig = planet.env_orig;
                     newer.min_conc = planet.min_conc;
+                    newer.surface_min = planet.surface_min;
                 }
             } else if state.planets.iter().all(|p| p.id != planet.id) {
                 let last = record.trailing.first_chunk::<2>();

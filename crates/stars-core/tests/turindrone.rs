@@ -961,7 +961,8 @@ fn a_hauler_collects_salvage() {
         .expect("the hauler");
     assert_eq!(hauler.waypoints.len(), 2);
     assert_eq!(hauler.waypoints[1].target_class, grobj::THING);
-    assert_eq!(hauler.waypoints[1].target, Some(3));
+    // 18:264c copies the THING word, including kind and owner.
+    assert_eq!(hauler.waypoints[1].target, Some(0x2003));
     assert_eq!(hauler.waypoints[1].position, nearby);
     assert_eq!(hauler.waypoints[1].task, stars_formats::task::NONE);
 

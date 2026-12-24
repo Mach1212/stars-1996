@@ -1,5 +1,7 @@
 // Accounts and the connection to the multiplayer server.
 
+// Where the link is kept while someone signs in.
+const LINK = "link";
 const PATIENCE = 20_000;
 const LONGEST_PAUSE = 30_000;
 // The client numbers what it asks from 1, extensions from here.
@@ -20,6 +22,25 @@ function loadScript(src, key) {
   });
 }
 
+// Clerk's windows in the gray and square of the game's own, under its own name.
+const LOOK = {
+  appearance: {
+    variables: {
+      fontFamily: "Arial, Helvetica, sans-serif",
+      borderRadius: "0",
+      colorBackground: "#c0c0c0",
+      colorForeground: "#000",
+      colorMutedForeground: "#303030",
+      colorInput: "#fff",
+      colorPrimary: "#000080",
+    },
+  },
+  localization: {
+    signIn: { start: { title: "Sign in to Stars!", titleCombined: "Sign in to Stars!" } },
+    signUp: { start: { title: "Create your account", titleCombined: "Create your account" } },
+  },
+};
+
 /** @param {{ key: string, host: string }} config */
 async function loadClerk({ key, host }) {
   const scripts = Promise.all([
@@ -30,7 +51,7 @@ async function loadClerk({ key, host }) {
     setTimeout(() => reject(new Error("Clerk took too long to load")), PATIENCE),
   );
   await Promise.race([scripts, late]);
-  await Promise.race([window.Clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } }), late]);
+  await Promise.race([window.Clerk.load({ ...LOOK, ui: { ClerkUI: window.__internal_ClerkUICtor } }), late]);
   return window.Clerk;
 }
 
@@ -47,6 +68,8 @@ export class Online {
     this.socket = null;
     this.failures = 0;
     this.person = null;
+    /** The path of the link the player came by, until they are signed in. @type {string | null} */
+    this.link = null;
     /** @type {((news: object) => void)[]} */
     this.listeners = [];
     this.last = FIRST_OF_EXTENSIONS;
@@ -73,7 +96,15 @@ export class Online {
     });
   }
 
+  /** Signing in with Google or another service loads the page anew, without the link. */
+  static keptLink() {
+    const link = sessionStorage.getItem(LINK);
+    sessionStorage.removeItem(LINK);
+    return link;
+  }
+
   signIn() {
+    if (this.link) sessionStorage.setItem(LINK, this.link);
     this.clerk?.openSignIn();
   }
 
@@ -107,6 +138,8 @@ export class Online {
       const message = JSON.parse(data);
       if (message.answer?.id === 0) {
         this.failures = 0;
+        this.link = null;
+        sessionStorage.removeItem(LINK);
         this.app.set_line("open");
       } else if (message.refused?.id === 0) {
         console.warn(message.refused.why);

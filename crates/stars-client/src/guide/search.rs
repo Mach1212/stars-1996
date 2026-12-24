@@ -134,17 +134,9 @@ impl SearchDialog {
         dialog
     }
 
-    /// The keyword the field names, when it names one exactly.
-    fn word(&self) -> Option<usize> {
-        let typed = self.form.text(WORD);
-        let keywords = self.loaded.file.keywords();
-        keywords
-            .iter()
-            .position(|k| k.word.eq_ignore_ascii_case(&typed))
-    }
-
     fn allow(&mut self) {
-        self.form.enable(SHOW_TOPICS, self.word().is_some());
+        let any = !self.form.text(WORD).is_empty();
+        self.form.enable(SHOW_TOPICS, any);
         self.form
             .enable(GO_TO, self.form.selected(TOPICS).is_some());
     }
@@ -174,12 +166,16 @@ impl SearchDialog {
     }
 
     fn show_topics(&mut self) {
-        let Some(at) = self.word() else {
+        let Some(at) = self.form.selected(WORDS) else {
             return;
         };
+        self.take_word();
         self.topics = self.loaded.file.keywords()[at].topics.clone();
         let titles = self.topics.iter().map(|t| self.loaded.title(*t)).collect();
         self.form.fill(TOPICS, titles, Some(0));
+        self.form.set_text(CANCEL, "Close");
+        self.form.set_default(GO_TO);
+        self.form.focus(TOPICS);
     }
 
     fn go_to(&self) -> Answer {
@@ -220,12 +216,12 @@ impl Window for SearchDialog {
         };
         match (id, what) {
             (CANCEL, _) => return Answer::Close(Reply::Cancel),
-            (WORD, What::Changed) => self.follow_typing(),
-            (WORDS, What::Changed) => self.take_word(),
-            (WORDS, What::Double) | (SHOW_TOPICS, _) => {
-                self.take_word();
-                self.show_topics();
+            (WORD, What::Changed) => {
+                self.form.set_default(SHOW_TOPICS);
+                self.follow_typing();
             }
+            (WORDS, What::Changed) => self.take_word(),
+            (WORDS, What::Double) | (SHOW_TOPICS, _) => self.show_topics(),
             (TOPICS, What::Double) | (GO_TO, _) => return self.go_to(),
             _ => {}
         }

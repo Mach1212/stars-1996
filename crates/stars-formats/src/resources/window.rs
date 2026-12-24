@@ -5,7 +5,7 @@ use crate::{FormatError, Result};
 
 /// A dialog: how big it is and what is on it. Sizes and places are in dialog units, a quarter of the
 /// average letter's width and an eighth of a line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Dialog {
     pub style: u32,
     pub place: Place,
@@ -13,7 +13,7 @@ pub struct Dialog {
     pub controls: Vec<Control>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Place {
     pub x: i16,
     pub y: i16,

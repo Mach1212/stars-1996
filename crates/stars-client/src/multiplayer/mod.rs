@@ -165,6 +165,13 @@ impl MultiplayerWindow {
         }
         self.line = world.online.line;
         self.show_buttons(lobby);
+        if let (Line::SignedOut, Some(link)) = (self.line, &world.online.link) {
+            let status = match link {
+                Link::Join(_) => "Sign in to join the game you were invited to.",
+                Link::Play(_) => "Sign in to play your turn.",
+            };
+            self.form.set_text(STATUS, status);
+        }
     }
 
     /// Lists other games, with one of them or the first selected.

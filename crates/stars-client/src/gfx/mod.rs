@@ -7,7 +7,9 @@
 mod changes;
 mod font;
 mod image;
+mod mix;
 mod path;
+mod quick;
 mod widths;
 
 use std::hash::Hash;
@@ -17,7 +19,9 @@ use ab_glyph_rasterizer::Rasterizer;
 use self::changes::Marks;
 pub use font::Font;
 pub use image::Image;
+pub use mix::Mix;
 pub use path::Path;
+pub use quick::{Disc, Stamp};
 
 /// Colors that tell one way to recolor pictures from another.
 const PROBES: [Color; 4] = [
@@ -156,6 +160,17 @@ impl Rect {
         )
     }
 
+    /// The smallest rectangle around both.
+    #[must_use]
+    pub fn around(self, other: Self) -> Self {
+        Self::new(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right.max(other.right),
+            self.bottom.max(other.bottom),
+        )
+    }
+
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.right <= self.left || self.bottom <= self.top
@@ -198,6 +213,7 @@ pub struct Canvas {
     origin: Point,
     /// In real pixels, as is everything a [`Path`] is turned into.
     clip: Rect,
+    mix: Mix,
     fonts: font::Fonts,
     rasterizer: Rasterizer,
     /// What the screen shows.
@@ -216,6 +232,7 @@ impl Canvas {
             scale: 1.0,
             origin: Point::default(),
             clip: Rect::default(),
+            mix: Mix::default(),
             fonts: font::Fonts::default(),
             rasterizer: Rasterizer::new(0, 0),
             shown: Marks::default(),
@@ -255,7 +272,7 @@ impl Canvas {
         };
         let area = area.intersect(self.clip);
         if !area.is_empty() {
-            listed.add(what, area);
+            listed.add((what, self.mix), area);
         }
         true
     }
@@ -291,6 +308,14 @@ impl Canvas {
         result
     }
 
+    /// Draws so that every color goes together with the one under it as `mix` says.
+    pub fn mixing<T>(&mut self, mix: Mix, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.mix, mix);
+        let result = draw(self);
+        self.mix = before;
+        result
+    }
+
     pub fn fill(&mut self, area: Rect, paint: impl Into<Paint>) {
         let real = self.real(area).intersect(self.clip);
         let paint = paint.into();
@@ -298,6 +323,13 @@ impl Canvas {
             return;
         }
         match paint {
+            Paint::Solid(color) if self.mix != Mix::Over => {
+                for y in real.top..real.bottom {
+                    for x in real.left..real.right {
+                        self.blend(x, y, color, 1.0);
+                    }
+                }
+            }
             Paint::Solid(Color(r, g, b)) => {
                 for y in real.top..real.bottom {
                     let row = self.index(real.left, y)..self.index(real.right, y);
@@ -344,6 +376,28 @@ impl Canvas {
         on: Color::BLACK,
         off: None,
     };
+
+    /// The dotted rectangle around what has the keyboard as Windows draws it: every other pixel of
+    /// its edge, counted from the `corner` of its control, and none at its own corners.
+    pub fn dotted_frame(&mut self, area: Rect, corner: Point, color: Color) {
+        let even = (self.origin.x + corner.x + self.origin.y + corner.y) % 2 == 0;
+        let (first, second) = if even { (0x55, 0xAA) } else { (0xAA, 0x55) };
+        let dots = Pattern {
+            rows: [first, second, first, second, first, second, first, second],
+            on: color,
+            off: None,
+        };
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = area;
+        self.fill(Rect::new(left + 1, top, right - 1, top + 1), dots);
+        self.fill(Rect::new(left + 1, bottom - 1, right - 1, bottom), dots);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+    }
 
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
     #[allow(clippy::cast_precision_loss)]
@@ -452,6 +506,40 @@ impl Canvas {
         }
     }
 
+    /// Writes a font's letters `scale` times as large, from the top left corner of the line, and
+    /// says how wide it came.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn text_scaled(
+        &mut self,
+        at: Point,
+        text: &str,
+        font: Font,
+        scale: f32,
+        color: Color,
+    ) -> i32 {
+        let mut along = 0;
+        for letter in text.chars() {
+            let outline = self.fonts.outline(font, letter);
+            let start = (at.x + along) as f32;
+            let grown = outline.map(|(x, y)| (start + x * scale, at.y as f32 + y * scale));
+            self.fill_path(&grown, color);
+            along += Self::scaled_letter(letter, font, scale);
+        }
+        along
+    }
+
+    /// How wide a text comes out of [`Self::text_scaled`]: each letter's width grown and rounded.
+    pub fn scaled_width(&self, text: &str, font: Font, scale: f32) -> i32 {
+        text.chars()
+            .map(|letter| Self::scaled_letter(letter, font, scale))
+            .sum()
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn scaled_letter(letter: char, font: Font, scale: f32) -> i32 {
+        (font.letter_width(letter) as f32 * scale).round() as i32
+    }
+
     /// Draws the `from` part of an image into `to`, smoothed.
     pub fn image(&mut self, image: &Image, from: Rect, to: Rect) {
         self.image_with(image, from, to, |color| color);
@@ -523,8 +611,15 @@ impl Canvas {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn blend(&mut self, x: i32, y: i32, Color(r, g, b): Color, share: f32) {
+    fn blend(&mut self, x: i32, y: i32, color: Color, share: f32) {
         let at = self.index(x, y);
+        let Color(r, g, b) = match self.mix {
+            Mix::Over => color,
+            mix => {
+                let under = &self.pixels[at..at + 3];
+                mix.of(color, Color(under[0], under[1], under[2]))
+            }
+        };
         let share = (share.clamp(0.0, 1.0) * 256.0) as i32;
         for (under, over) in self.pixels[at..at + 3].iter_mut().zip([r, g, b]) {
             let there = i32::from(*under);

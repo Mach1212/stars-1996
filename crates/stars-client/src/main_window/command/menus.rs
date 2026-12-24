@@ -59,8 +59,12 @@ pub fn targets(ctx: &Ctx) -> Option<(Vec<Item>, Vec<Target>)> {
     let fleet = ctx.fleet()?;
     let waypoint = fleet.waypoints.get(ctx.view.waypoint)?;
     let (game, at) = (ctx.game, waypoint.position);
-    let planet = game.planets().find(|planet| planet.position == Some(at));
-    let planet = planet.and_then(|planet| u16::try_from(planet.id).ok());
+    // Every planet has its place in the universe, whether the player knows more of it or not.
+    let planets = game.universe.planets_resolved();
+    let there = |planet: &&stars_formats::Planet| {
+        i16::try_from(planet.x) == Ok(at.x) && i16::try_from(planet.y) == Ok(at.y)
+    };
+    let planet = planets.iter().find(there).map(|planet| planet.id);
     let place = planet.map_or(Target::Space, Target::Planet);
     let fleets = game.state.fleets.iter();
     let fleets = fleets.filter(|other| other.position == at && other.word() != fleet.word());

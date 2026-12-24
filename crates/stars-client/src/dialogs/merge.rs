@@ -80,25 +80,29 @@ impl MergeDialog {
         })
     }
 
+    /// Selects all fleets, which leaves the keys on the last of them, or none.
     fn mark_all(&mut self, marked: bool) {
         let list = self.form.list_mut(LIST);
         list.marked = Some(vec![marked; list.items.len()]);
-        list.selected = list.items.len().checked_sub(1);
+        if marked {
+            list.selected = list.items.len().checked_sub(1);
+            list.reveal();
+        }
     }
 
     /// Merges the marked fleets into the one in command, or into the first of them when that is
-    /// not among them, which the player then commands.
-    fn order(&self, world: &mut World) {
+    /// not among them, which the player then commands. Says whether there was anything to merge.
+    fn order(&self, world: &mut World) -> bool {
         let marks = self.form.list(LIST).marked.clone().unwrap_or_default();
         let marked = self.fleets.iter().zip(marks).filter(|(_, on)| *on);
         let marked: Vec<u16> = marked.map(|(fleet, _)| *fleet).collect();
         let first = marked.iter().find(|f| **f == self.fleet).or(marked.first());
         let (Some(into), Some(session)) = (first.copied(), &mut world.session) else {
-            return;
+            return false;
         };
         let others: Vec<u16> = marked.into_iter().filter(|f| *f != into).collect();
         if others.is_empty() {
-            return;
+            return false;
         }
         if session.view.command != Command::Fleet(into) {
             session.view.take_command(Command::Fleet(into));
@@ -109,6 +113,7 @@ impl MergeDialog {
                 .game
                 .give(LogRecord::merge_fleets(&FleetMerge { fleets }));
         }
+        true
     }
 }
 
@@ -143,8 +148,8 @@ impl MergeDialog {
                 if let Some(refused) = self.refused(world) {
                     return refused;
                 }
-                self.order(world);
-                return Answer::Close(Reply::Ok);
+                let merged = self.order(world);
+                return Answer::Close(if merged { Reply::Ok } else { Reply::Cancel });
             }
             CANCEL => return Answer::Close(Reply::Cancel),
             HELP => return guide::open(world, Some(TOPIC)),

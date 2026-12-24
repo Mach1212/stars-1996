@@ -3,6 +3,30 @@
 use stars_core::movement::Point;
 
 use crate::game::Game;
+use crate::world::Settings;
+
+/// The names under which `STARS.INI` keeps what the map shows: the mode with a bit for everything
+/// that is on, the designs and classes of ships that are let through, whose minefields show, how well
+/// scanners are taken to work, the zoom as a digit from 1, and whether the toolbar shows.
+const MODE: &str = "ScanModeV25";
+const DESIGNS: &str = "ScanFilterV25";
+const CLASSES: &str = "ScanEFilterV25";
+const MINEFIELDS: &str = "ScanMines";
+const COVERAGE: &str = "ScanRadar";
+const ZOOM: &str = "ScanZoom";
+const TOOLBAR: &str = "Toolbar";
+const LAYOUT: &str = "Layout";
+/// The bits of the mode above its lowest four, which are the mode itself.
+const ADD_WAYPOINTS: u16 = 0x10;
+const SHOW_COVERAGE: u16 = 0x20;
+const SHOW_MINEFIELDS: u16 = 0x40;
+const FLEET_PATHS: u16 = 0x80;
+const IDLE_FLEETS: u16 = 0x100;
+const FILTER_DESIGNS: u16 = 0x200;
+const PLANET_NAMES: u16 = 0x400;
+const FILTER_CLASSES: u16 = 0x800;
+const SHIP_COUNTS: u16 = 0x1000;
+const PLAYER_COLORS: u16 = 0x2000;
 
 /// Whose orders the panes at the left show: one of the player's own planets or fleets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +195,77 @@ impl View {
             Object::Space(at) => Some(at),
             Object::Thing(_) => None,
         }
+    }
+
+    /// Takes up what the player had the map show the last time.
+    pub fn recall(&mut self, settings: &Settings) {
+        let number = |name: &str, otherwise: u16| settings.get(name).unwrap_or(otherwise);
+        let mut mode = number(MODE, SHOW_COVERAGE | SHOW_MINEFIELDS | FLEET_PATHS);
+        self.designs = number(DESIGNS, 0);
+        // A mode there is none of puts everything back, the chosen designs too.
+        if usize::from(mode & 0xc00f) >= MapMode::ALL.len() {
+            (mode, self.designs) = (0, 0);
+        }
+        self.mode = MapMode::ALL[usize::from(mode & 0xf)];
+        let on = |bit: u16| mode & bit != 0;
+        self.add_waypoints = on(ADD_WAYPOINTS);
+        self.coverage = on(SHOW_COVERAGE);
+        self.fleet_paths = on(FLEET_PATHS);
+        self.idle_fleets = on(IDLE_FLEETS);
+        self.filter_designs = on(FILTER_DESIGNS);
+        self.planet_names = on(PLANET_NAMES);
+        self.filter_classes = on(FILTER_CLASSES);
+        self.ship_counts = on(SHIP_COUNTS);
+        self.player_colors = on(PLAYER_COLORS);
+        self.classes = number(CLASSES, 0).to_le_bytes()[0];
+        let fields = number(MINEFIELDS, 0xf).to_le_bytes()[0] & 0xf;
+        self.minefields = if on(SHOW_MINEFIELDS) { fields } else { 0 };
+        let coverage: i32 = settings.get(COVERAGE).unwrap_or(100);
+        self.coverage_percent = if (0..=100).contains(&coverage) {
+            coverage
+        } else {
+            100
+        };
+        self.zoom = match number(ZOOM, 4) {
+            zoom @ 1..=9 => usize::from(zoom) - 1,
+            _ => 4,
+        };
+        self.toolbar = number(TOOLBAR, 1) != 0;
+        self.layout = match settings.get::<i32>(LAYOUT).unwrap_or(1) {
+            ..=0 => Layout::Large,
+            1 => Layout::Medium,
+            _ => Layout::Small,
+        };
+    }
+
+    /// Keeps what the map shows for the next time.
+    pub fn remember(&self, settings: &mut Settings) {
+        let mode = MapMode::ALL.iter().position(|mode| *mode == self.mode);
+        let bits = [
+            (self.add_waypoints, ADD_WAYPOINTS),
+            (self.coverage, SHOW_COVERAGE),
+            (self.minefields != 0, SHOW_MINEFIELDS),
+            (self.fleet_paths, FLEET_PATHS),
+            (self.idle_fleets, IDLE_FLEETS),
+            (self.filter_designs, FILTER_DESIGNS),
+            (self.planet_names, PLANET_NAMES),
+            (self.filter_classes, FILTER_CLASSES),
+            (self.ship_counts, SHIP_COUNTS),
+            (self.player_colors, PLAYER_COLORS),
+        ];
+        let on = bits.iter().filter(|(on, _)| *on);
+        let mode = on.fold(
+            u16::try_from(mode.unwrap_or(0)).unwrap_or(0),
+            |mode, bit| mode | bit.1,
+        );
+        settings.set(MODE, mode);
+        settings.set(DESIGNS, self.designs);
+        settings.set(CLASSES, self.classes);
+        settings.set(MINEFIELDS, self.minefields);
+        settings.set(COVERAGE, self.coverage_percent);
+        settings.set(ZOOM, self.zoom + 1);
+        settings.set(TOOLBAR, u8::from(self.toolbar));
+        settings.set(LAYOUT, self.layout as u8);
     }
 
     /// Takes command of one of the player's planets or fleets, and selects it on the map.
