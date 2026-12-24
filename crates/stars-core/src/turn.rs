@@ -622,10 +622,15 @@ pub fn generate_turn_with_orders(
 
     crate::score::update_standings(state, &report.scores, &report.victory, &report.winners);
 
-    // A design its owner could not build counts as a gift.
+    // Only ship plans can become gifts. 22:0be0 advances by 0x8d bytes
+    // until 0x8d0, stopping before the first starbase slot.
     for (player, designs) in state.players.iter().zip(&mut state.designs) {
         let who = crate::parts::Builder::player(player).in_tutorial(state.tutorial);
-        for design in designs.iter_mut().filter(|d| d.hull_id >= 0) {
+        for design in designs
+            .iter_mut()
+            .take(usize::from(crate::startup::FIRST_STARBASE_SLOT))
+            .filter(|d| d.hull_id >= 0)
+        {
             design.gift |= !design.can_be_built(&who);
         }
     }
