@@ -806,14 +806,13 @@ tutorial's Berserkers have. `ai::parts` holds the tables, `pick_part` and
 | 123 | Miner | engine, mechanical, mining ×4 |
 
 `PickANameAndBmp` names the design from one of nine lists of the game's
-(strings `0x03d4`–`0x0431`: Easter Bunny, Lying Bastard, Pidgeon, Ground
+(strings `0x03c3`–`0x0420`: Easter Bunny, Lying Bastard, Pidgeon, Ground
 Hog, Egg, Glovebox, Prickly Pear, Zombie, Scrapper), choosing a name no
-live design carries and, after twenty misses, a name with a number; which
-list a hull takes is read from a word of the hull's not yet pinned down,
-so `ai::parts::name_group` goes by the hull's role — which agrees with the
-tutorial, whose Berserker mine layers are *Saguaros*, a Prickly Pear
-name. The picture is the hull's, the first of its four variants not in
-use.
+live design carries and, after twenty misses, a name with a number.
+The hull ID selects the list (`18:0104`). Destroyers use Scrapper,
+hulls 7–10 use Lying Bastard, and hulls 11–13 use Prickly Pear.
+Hulls 25–31 use Zombie regardless of fitting. The first unused picture
+wins; when all four are taken the computer rolls for one.
 
 A design slot is **free** when its retired bit (`det` bit 9) is set,
 which is also how an empty slot reads; `ShipDesign::obsolete` is that bit,
