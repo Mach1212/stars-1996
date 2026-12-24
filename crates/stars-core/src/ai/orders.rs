@@ -18,6 +18,7 @@ pub struct OrderRun {
     macinti_priced_alchemy: bool,
     priced_base_weapons: bool,
     design_years: [i16; 16],
+    slot_zero_hull: Option<i16>,
     colony_count: u32,
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
@@ -71,6 +72,7 @@ impl OrderRun {
             macinti_priced_alchemy: false,
             priced_base_weapons: false,
             design_years: [0; 16],
+            slot_zero_hull: None,
             colony_count: 0,
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
@@ -452,6 +454,7 @@ impl PlayerFiles<'_> {
                         &profile,
                         &mut run.cyber_yearly,
                         sightings.last().copied(),
+                        run.slot_zero_hull,
                     )
                 } else if kind == super::AiPersonality::TurinDrone {
                     super::turindrone::turn_with_colony_count(
@@ -562,6 +565,10 @@ impl PlayerFiles<'_> {
                 planet_work = report.planet_work;
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
+                }
+                // 14:113c marks the slot free without clearing its hull.
+                if let Some(slot) = state.designs[player].first().filter(|d| d.hull_id >= 0) {
+                    run.slot_zero_hull = Some(slot.hull_id);
                 }
                 let me = &state.players[player];
                 let research = (report.research != super::turindrone::PLAN_DONE
@@ -766,6 +773,7 @@ impl PlayerFiles<'_> {
                     });
                 }
                 let mut early = 0;
+                let mut turin_ship_header = inherited;
                 let mut retirement = if matches!(
                     kind,
                     super::AiPersonality::TurinDrone
@@ -835,6 +843,8 @@ impl PlayerFiles<'_> {
                         } else {
                             0
                         }
+                    } else if kind == super::AiPersonality::TurinDrone && slot < 16 {
+                        turin_ship_header
                     } else if kind == super::AiPersonality::Robotoid
                         && (11..=13).contains(&slot)
                         && design.hull_id == 11
@@ -862,6 +872,19 @@ impl PlayerFiles<'_> {
                         // 14:351b leaves its far return offset here.
                         // Shallower passes do not overwrite this word.
                         run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
+                    } else if kind == super::AiPersonality::TurinDrone
+                        && design.hull_id == 34
+                        && !merged
+                    {
+                        // 14:351b packs a station's name at a17e. Its
+                        // fourth byte overlaps the ship header at a181
+                        // (9:5815). Fort names start 28 bytes lower.
+                        // A fleet merge overwrites it at 7:1676.
+                        if let Some(byte) =
+                            stars_formats::strings::encode_packed(&design.name).get(3)
+                        {
+                            turin_ship_header = byte >> 5;
+                        }
                     } else if kind == super::AiPersonality::Macinti && slot >= 16 {
                         run.fitting_header = 0;
                     }

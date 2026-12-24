@@ -779,7 +779,7 @@ pub(super) fn turn_with_colony_count(
                         .filter(|p| {
                             valued.planets.contains(&p.id)
                                 && !p.starbase
-                                && !drop_targets.contains(&p.id)
+                                && !drop_targets.contains(&p.id.unsigned_abs())
                         })
                         .filter(|p| {
                             !p.owner
@@ -795,7 +795,9 @@ pub(super) fn turn_with_colony_count(
                         })
                         .min_by_key(|v| v.0);
                     if let Some((_, id, at)) = closest {
-                        drop_targets.insert(id);
+                        // 17:36da marks the armada score too. A scout
+                        // falling back to that search tests this claim.
+                        drop_targets.insert(id.unsigned_abs());
                         let f = &mut state.fleets[index];
                         lay_leg(f, at, id, stars_formats::task::TRANSPORT, 6);
                         let mut items = [stars_formats::ItemAction {
@@ -898,9 +900,15 @@ pub(super) fn turn_with_colony_count(
             report.scrapped.push(fleet_id);
             continue;
         }
-        if let Some(id) =
-            super::automitron::target_scout(state, player, me, index, &attackers, &mut marks, rng)
-        {
+        if let Some(id) = super::automitron::target_scout(
+            state,
+            player,
+            index,
+            &attackers,
+            &mut marks,
+            &drop_targets,
+            rng,
+        ) {
             report.scouted.push((fleet_id, id));
         }
     }
@@ -2219,7 +2227,12 @@ pub(crate) fn target_freighter(
     // selects its fleet normally (18:2672), but a failed search leaves
     // the previous selection ID pointing at this idle freighter.
     if took && best.is_none() {
-        report.stale_selection = report.hauling.last().map(|&(id, _)| id);
+        report.stale_selection = report
+            .hauling
+            .iter()
+            .chain(&report.scouted)
+            .map(|&(id, _)| id)
+            .max();
     }
     let (_, target, at) = best?;
     report.stale_selection = None;
@@ -2861,6 +2874,9 @@ pub(crate) fn basic_tasks(
                 });
             }
         }
+        if state.planets[index].queue != planet.queue {
+            validate_ship_entries(&mut state.planets[index], &designs);
+        }
     }
 
     // `1090:9776`: not in a tutorial game, and only from the turn the
@@ -3311,6 +3327,25 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
     }
 }
 
+/// Reopening production matches entries against the inventory. Submit
+/// the corrected copy only when this pass writes the queue (26:0734).
+pub(super) fn validate_ship_entries(
+    planet: &mut crate::Planet,
+    designs: &[crate::design::ShipDesign],
+) {
+    for entry in &mut planet.queue {
+        if entry.ship
+            && designs
+                .get(usize::from(entry.item))
+                .is_none_or(|d| d.hull_id < 0 || d.obsolete)
+        {
+            entry.ship = false;
+            entry.item = crate::production::item::ALCHEMY;
+            entry.count = 0;
+        }
+    }
+}
+
 /// `FillProductionQueue` (`1090:9c1c`): `FFillProdMinesAndFactories` at
 /// every own planet, mines at the front of the queue and factories at
 /// the back.
@@ -3368,19 +3403,7 @@ pub(crate) fn fill_production_queues(
         if let Some(selected) = selected {
             state.planets[index].queue = selected;
         }
-        // Reopening production matches queue entries against the inventory.
-        // A missing design becomes an empty alchemy entry (26:0734).
-        for entry in &mut state.planets[index].queue {
-            if entry.ship
-                && state.designs[player]
-                    .get(usize::from(entry.item))
-                    .is_none_or(|design| design.hull_id < 0 || design.obsolete)
-            {
-                entry.ship = false;
-                entry.item = crate::production::item::ALCHEMY;
-                entry.count = 0;
-            }
-        }
+        validate_ship_entries(&mut state.planets[index], &state.designs[player]);
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY
