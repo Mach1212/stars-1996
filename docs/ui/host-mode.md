@@ -1,30 +1,11 @@
 # The Host Mode dialog
 
-Status: **built**. What is missing is missing from the game as well — see
-*Auto Generate* below.
-
 `HostModeDialog`, `IDD_HOST_MODE` (115). In the original this is not a dialog
 over the game — it **is** host mode. `FOpenGame` (`1020:58f4`) finds a host
 file has no player of its own (`idPlayer == -1`) and calls `BringUpHostDlg`
 (`1020:5ffc`), which marks the host file in use, hides the frame and runs this
 dialog in a loop, so a host sees nothing else — no map, panes or reports —
 and the dialog's Close is `DestroyCurGame` and the title window.
-
-This project does the same: opening a `.hst` is a **host session**
-(`App::host_session`), which opens straight into this dialog with nothing of
-the game drawn behind it — the panes, the map, every game dialog and every
-game menu item and key are gated on `App::playing`, which a host session is
-not — and closing the dialog puts the game away (`App::close_game`). From a
-**player's** file the dialog is still reachable from the Turn menu, as
-`Wait for New` (`0x6a`), where it is a window over the game.
-
-One case is deliberately not a host session: a game this project has just
-**generated** (the New Game wizard, `App::save_new_game`) stays open on its
-host file and is played as its first human player. A player's file holds only
-that player's view, and generating a turn needs the whole state, which is
-what the host file carries; so the generated game is played from it. Only a
-host file the player *opens* is hosting.
-`tests/host_mode.rs::a_host_file_opens_into_host_mode_and_nothing_else`.
 
 ## The template
 
@@ -67,8 +48,7 @@ the sentence   four pixels past that
 — and the number column is measured from the **literal** `#16:` (`idsN16`), not
 from the widest row, so it does not move as the list changes.
 
-The two pieces of text are worth transcribing exactly, because they are easy to
-approximate wrongly:
+The two pieces of text, exactly:
 
 * the number is `"#%d:"` (`idsD2`), so it reads `#1:` and not `1.`;
 * the rest is a **sentence** — `"%s are %s."` (`idsSS`, whose stored form
@@ -93,9 +73,8 @@ in `rgOut`, which indexes seven consecutive strings from `idsTurned` (`0x02cc`)
 | 5 | not in the right game | yes |
 
 The first two are drawn in dark green (`RGB(0, 127, 0)`) and the rest in dark
-red; a player marked `fHacker` gets ` - HACKER` after the status — nine characters,
-which the original counts by hand. This engine does not carry that flag, so
-nothing is appended here.
+red; a player marked `fHacker` gets ` - HACKER` after the status, nine characters
+that the original counts by hand.
 
 How the status is reached, from `CFindTurnsOutstanding`:
 
@@ -113,13 +92,13 @@ The count of outstanding turns is what `Generate Now` asks about.
 The original reads the modifier keys as the button goes down and turns one
 generation into a run of them — `iPassCnt` is 9 with Shift, 99 with Ctrl and
 999 with both — then asks before doing any of it: one question for forcing a
-run (string `0x0562`) and another for generating with turns still out. Both
-are asked here, in this project's own words.
+run (string `0x0562`) and another for generating with turns still out. The
+client asks both in the original's words.
 
 Generating writes the new files for everybody, because that is what a host
 generation is: the submitted orders are replayed, the year runs, and every
-player gets a turn file. That is `save_new_game`, the same writer a new game
-uses.
+player gets a turn file. In the client that is `files::next_year`, which calls
+`stars_core::host::next_year`.
 
 ## Auto Generate
 
@@ -128,8 +107,7 @@ out, and the moment none are it generates the year and writes everybody's
 files. That is `HostTimerProc`, on the `SetTimer(NULL, 0x0D, 10000, ...)` beat
 `BringUpHostDlg` starts when the dialog returns `-1`. While it waits, the
 original writes what it is waiting for into the frame's title — `Host Mode %d
-Player(s) Out`, strings `0x031b`, `0x0421` and `0x031c` — which this shows in
-the dialog, since the dialog is still on screen here.
+Player(s) Out`, strings `0x031b`, `0x0421` and `0x031c`.
 
 One thing stops it: `gd.fAllAis`, every player being a computer player. Then
 there is nobody to wait for and the host would generate for ever, so the button
@@ -163,35 +141,46 @@ with `minForce:12, cPlr:4`.
 * The host dialog's template has no `Options` button either: `IDC_HOST_OPTIONS`
   (`0x405`) is handled in `HostModeDialog` but no control carries that id.
 
-So the feature was taken out of the interface and left in the code. Auto
-generate has exactly one setting, hard-wired on: *when all players are in*.
-That is what is built here, and there is nothing to configure.
-
-> This corrects what this file said when host mode was first built — that Auto
-> Generate was disabled "where the original leaves it with none set". The
-> original's own `fAutoGenWhenIn = 1` means the button is live in every game
-> with a person in it; the button here now is too.
+So the feature was taken out of the interface and left in the code. Auto generate
+has exactly one setting, hard-wired on: *when all players are in*. The original's
+own `fAutoGenWhenIn = 1` makes the button live in every game with a person in it.
 
 ## Time since last change
 
 `ctickLast` is reset whenever a player's status changes, and the dialog redraws
 on a **ten-second timer** — the original's `SetTimer(hwnd, 0, 10000, NULL)` —
-which is also when it re-scans for order files. The elapsed time is written in
-one of four formats, and those are reproduced: `%d seconds` under a minute,
+which is also when it scans again for order files. The elapsed time is written in
+one of four formats: `%d seconds` under a minute,
 then `m:ss`, then `h:mm:ss`, then `d days h:mm:ss`.
 
-## What is not
+## Who plays a seat
 
-* The **Auto Generate Options** dialog, because there is nothing behind it —
-  see above. A dialog that reads nothing and writes nothing is not worth
-  reproducing.
-* Nothing else of the dialog. `Password...` sets the **host's** password —
-  which is not the local player's — and it is written into the host file on the
-  next save rather than the instant it is chosen, where the original writes the
-  file on the spot. See `change-password.md` and
-  `../formats/hst.md#the-hosts-password-changepassword-type-36`.
-* **Right-clicking a player** to switch them between a person and a computer
-  player, which flips their password salt and re-marks the files.
+A press on a player's diamond opens a menu that says who gives the player's orders:
+a person, the computer the seat was made for, or a computer that stands in for a
+person who is away. The original flips the player's
+password salt and marks the files again when this changes.
 
-The **Help** button is `WINHELP(HELP_CONTEXT, 0x440)` (`1020:753f`), the
-Host Mode page of the guide (`help.md`).
+The **Password...** button sets the **host's** password, which is not the local
+player's, and writes the host file at once. See `change-password.md` and
+[the host's password](../formats/hst.md#the-hosts-password-changepassword-type-36).
+
+The **Help** button is `WINHELP(HELP_CONTEXT, 0x440)` (`1020:753f`), the Host Mode
+page of the guide (`help.md`).
+
+## In the client
+
+`crates/stars-client/src/dialogs/host.rs` is the dialog, with every control and text
+of the original's. Opening a `.hst` shows it over the empty desktop, with none of
+the game behind it. A new game with several people in it opens there too; one with
+a single person opens that person's turn.
+
+What differs:
+
+* **Auto Generate** can be pressed only when every turn is in, and then generates one
+  year. It does not wait for turns that are out.
+* **Wait for New** hands the turn in and does not open this dialog (`menus.md`).
+* The `fHacker` and `fNoHostNames` flags change nothing in the list.
+* The **Auto Generate Options** dialog is not there, because it does nothing in the
+  original either.
+
+Games on a server need no host mode. The server generates them itself.

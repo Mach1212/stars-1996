@@ -110,8 +110,7 @@ after the last token, and otherwise between two tokens or two actions, with as
 many to a block as fit. Only an action too long for a block is cut itself.
 `battle_records_in` stitches them back together, so a caller always sees
 whole recordings. None of the 47 Exodus battles is
-large enough to split, so that path is implemented from the writer in `save.c`
-but not yet exercised by a fixture.
+large enough to split.
 
 ## Verification
 
@@ -134,14 +133,11 @@ but not yet exercised by a fixture.
 
 - `grfWeapon`: `AnimateAttack` (`10e8:3ac2`) reads bits 0 and 1 as a beam
   (bit 1 choosing the blue pen), bit 2 as a torpedo and bit 6 as the
-  torpedoes deflected; the fixtures carry 1, 4, 12, 196 and 204, so bit 3
-  and bit 7 (always beside bit 6) are still unnamed.
-- The tactics and movement words are decoded as packed values but their
-  sub-fields are not yet mapped to the battle-plan UI.
+  torpedoes deflected; the fixtures carry 1, 4, 12, 196 and 204. The names of the
+  bits are in `../formulas/combat.md`.
 - The version difference matters: `BTLREC26` is a 2.6-era variant with the same
   size but a different field split, converted on load by `UpdateBattleRecords`
-  when the file's minor version is below 80. Our fixtures are 2.81, so only the
-  modern layout is exercised.
+  when the file's minor version is below 80. See *Two action layouts* below.
 
 
 ## Where the recordings live
@@ -153,8 +149,7 @@ records — 45 distinct battles, each appearing in both participants' files.
 Almost all are two-token skirmishes; two have four tokens.
 
 That doubles the fixture corpus from Exodus's 47 records. `battle_replay.rs`
-now draws its battles from both games, de-duplicating by battle id and
-position.
+draws its battles from both games, each once by battle id and position.
 
 ## Two action layouts, chosen by file version
 
@@ -177,40 +172,30 @@ Which applies is decided by the **file version header**, not by anything in the
 record. `ActionLayout::for_version` makes the choice, and `battle_records`
 reads the version itself; `battle_records_in_with` takes the layout explicitly.
 
-### How this was found
+### The evidence
 
-Adding the sixteen-AI game's recordings broke two invariants that hold across
-all 47 Exodus battles: a speed-1 token appearing to move five squares in one
-round, and a shot at range 5.
-
-Byte-for-byte comparison ruled out the obvious causes — the 14-byte header, the
-29-byte token records and the action framing are identical, and both records'
-declared lengths match their blocks exactly. The divergence was in what the
-fields *meant*: Exodus action 1 packs as `0x0170` (round 0, range 7, target 1)
+The 14-byte header, the 29-byte token records and the action framing are identical in
+both. Exodus action 1 packs as `0x0170` (round 0, range 7, target 1)
 while the other game's action 0 packs as `0x8100`, giving target 129 in a
 two-token battle.
 
-The versions settle it. `fixtures/games/exodus` is **2.81**;
+`fixtures/games/exodus` is **2.81**;
 `fixtures/games/all-computer-players` is **2.66** — and the older symbol is
-named `BTLREC26`. Read with the right layout, the record that appeared to have
-a token crossing five squares resolves to token 0 moving (1,4) to (2,4) to
+named `BTLREC26`. Read with that layout, the record resolves to token 0 moving (1,4) to (2,4) to
 (3,4) and token 1 moving (8,5) to (7,5), over rounds 0, 0, 1, 1, with the final
 action carrying its two kills.
 
-### A second, unrelated correction
+### How far a shot goes
 
-The firing-range test asserted `range <= 4`, on the reasoning that beams reach
-3 and torpedoes 4. That is wrong: the Jihad Missile and its three larger
-cousins have `range_max: 5` in the component table. Exodus never fires beyond 4
-only because it never researches missiles. The bound is now 5.
+Beams reach 3, torpedoes 4, and the Jihad Missile and its three larger cousins 5.
+Exodus never fires beyond 4 because it never researches missiles.
 
 ## The starting-square table
 
 `rgbrcStart` at `10f0:0000` is a flat concatenation of the layouts for 1 to 12
 players; the row for `n` begins at `n(n-1)/2`. It is transcribed in
 `stars-core::battle::START_SQUARES` and verified byte for byte against the
-binary — all 78 bytes. An earlier revision stopped at eight players; the rows
-for 9 to 12 are now included.
+binary, all 78 bytes.
 
 ### It does not fit the 2.66 game's three-player battles
 
@@ -223,12 +208,9 @@ The other two squares do appear in the table, but in rows for larger player
 counts — (8,6) in the seven-player row, (3,1) in the six- and eight-player
 rows — and no single row of the 2.7j table contains all three.
 
-Since the binary this project reads **is** 2.7j, its table cannot be wrong for
-2.7j; and the same version split that governs the action record layout above
-plausibly reaches this table too. Confirming that needs a 2.6 binary, which
-the project does not have. The starting-square test therefore runs on the
-Exodus corpus, which is 2.81, with a comment saying why.
+The table is 2.7j's, and the version split that governs the action record above plausibly
+reaches it too. The starting-square test therefore runs on the Exodus corpus, which is
+2.81.
 
-This is worth remembering more generally: two format details have now turned
-out to be version-dependent, and every format in `docs/formats` was recovered
-from Exodus or from the 2.7j binary alone.
+Two format details depend on the version, then, and most formats in `docs/formats` were
+read from Exodus or from the 2.7j binary.

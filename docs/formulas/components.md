@@ -1,6 +1,6 @@
 # Data: Component Tables
 
-- **Status:** verified (engines, armour, shields, scanners, planetary, beams, torpedoes, hulls); stock designs not yet transcribed
+- **Status:** verified (engines, armour, shields, scanners, planetary, beams, torpedoes, hulls)
 - **Ghidra addresses:** see the table below
 - **Manual reference:** the Technology Browser chapters describe every component
 - **Uses RNG:** no
@@ -70,30 +70,24 @@ add `dRangeMax`, `dp`, `init`, `dHitChance`.
   speed", which is how ramscoops and the low warps of ordinary engines are
   expressed. See `movement.md`.
 
-## Regenerating
+## Where the tables come from
 
-The tables are transcribed from the reconstructed NB09 source (`parts.c` in a
-`sirgwain/stars-decompile` checkout under `tmp/`) by a generator script, then
-checked against our own binary. The generator parses the C designated
-initializers and emits `crates/stars-core/src/components.rs`; it lives in the
-session scratchpad rather than the repo because it is a one-shot import, but
-the parsing rule is simple enough to rewrite: find `<TYPE> <name>[N] = {`,
-split the top-level `{...}` entries, and read `.field = value` pairs.
+The tables are transcribed from the reconstructed NB09 source (`parts.c` of
+`sirgwain/stars-decompile`) and checked against the binary. To read them again, find
+`<TYPE> <name>[N] = {`, split the top-level `{...}` entries, and take the
+`.field = value` pairs.
 
 ## The terraforming names carry a "±"
 
 The twenty terraforming modules are named `Total Terraform ±3` and so on: the
 sign is part of the name in the executable and says the module moves a value
-**either way** rather than only up. An earlier import of these tables dropped
-the character — it is `0xB1` in the executable's own encoding — and all twenty
-were wrong until the pictures were imported and every name was held against
-the binary again.
+**either way** rather than only up. It is `0xB1` in the executable's own encoding.
 
 ## Verification
 
 `crates/stars-core/tests/component_tables.rs` decodes raw bytes read out of
-`stars.2.7j.exe` — recorded with their addresses in
-`../vectors/components.json` — using the layout above, and asserts our
+`stars.2.7j.exe` (recorded with their addresses in
+`../vectors/components.json`) using the layout above, and asserts that the
 transcription agrees. Four entries are covered, one per structure shape
 (engine, armour, beam, planetary), together with the table lengths and the
 negative-range convention.
@@ -103,11 +97,9 @@ on a cell that really exists, which is what says these values and the sheet
 geometry in `stars_formats::resources::art` agree; and the terraforming names
 must keep their sign.
 
-The picture import itself was checked a stronger way, and it is the way to
-check any future one: the values were read out of the binary at `+0x32` for all
+The pictures were checked in a stronger way: the values were read out of the binary at `+0x32` for all
 239 entries of all sixteen tables, and each was matched to its row **by the
-name beside it** before being written in. That is what caught the missing
-`±` — 219 names agreed exactly and 20 differed by one character.
+name beside it**.
 
 ## Hulls
 
@@ -139,7 +131,5 @@ read as a colony ship, so a starbase is refused a class rather than misfiled.
 
 ## Open questions
 
-- The stock ship and starbase designs (`rgshdefT`, `rgshdefSBT`) are not
-  transcribed.
 - `grfAbilities` bit meanings are only partly known: bit 0 marks a ramscoop on
-  an engine. The rest await the ship-design work.
+  an engine, and `battle::Weapon` reads those of the weapons.

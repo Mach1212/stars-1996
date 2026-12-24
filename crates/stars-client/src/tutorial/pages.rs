@@ -309,7 +309,7 @@ pub mod topic {
     pub const MERGE_DIALOG: u16 = 0x453;
     /// The designer wanted and shut (`10f8:47ed`, `10f8:5104`) — a number
     /// the help file has **no topic for**, so the original's Hint puts up
-    /// WinHelp's *topic does not exist*; so does this project's.
+    /// WinHelp's *topic does not exist*, and so does the client.
     pub const DESIGNER_SHUT: u16 = 0x3e9;
 }
 

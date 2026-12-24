@@ -1278,12 +1278,6 @@ fn run(
             .iter()
             .any(|s| (2..11).contains(&s.design) && s.count > 0);
         if warship {
-            let Some(home) = orbiting.and_then(|id| state.planets.iter().position(|p| p.id == id))
-            else {
-                continue;
-            };
-            let here = &state.planets[home];
-            let origin = here.id;
             if let Some(w) = fleet.waypoints.get(1) {
                 if w.target_class == grobj::FLEET && d2(w.position, fleet.position) <= 62500 {
                     continue;
@@ -1292,11 +1286,23 @@ fn run(
                     && !state.planets.iter().any(|p| {
                         Some(p.id.unsigned_abs()) == w.target
                             && (p.owner.is_none() || (p.owner == Some(me) && !p.starbase))
+                            && explored.contains(&p.id)
                     })
                 {
                     continue;
                 }
             }
+            let Some(home) = orbiting.and_then(|id| state.planets.iter().position(|p| p.id == id))
+            else {
+                if let Some(to) =
+                    super::cyber::move_to_nearest_planet_or_enemy(state, me, index, 150)
+                {
+                    report.attacking.push((fleet_id, to));
+                }
+                continue;
+            };
+            let here = &state.planets[home];
+            let origin = here.id;
             let base = here.owner == Some(me) && here.starbase;
             let weight = war_weight(&fleet);
             let bombers: i32 = fleet
@@ -1352,6 +1358,10 @@ fn run(
                 );
                 // 17:20da reuses the capacity check's return frame (18:2dfb)
                 // and its pointer into the 141-byte design table.
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    // 17:206c changes the class, not the top three bits.
+                    leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
+                }
                 if let Some(slot) = last_capacity {
                     state.fleets[index].waypoints[1].task_data =
                         [0u16, 0xa400, 0x2dfb, 0x90, 0x417a + 141 * slot]
@@ -1384,13 +1394,15 @@ fn run(
                     .any(|s| s.design == latest && s.count > 19)
             });
             if !(big && rng.random(20) != 0)
-                && find_buddy_and_join_up(state, me, index, 14, 15, 36, 72, rng)
+                && find_buddy_and_join_up(state, me, index, 14, 15, 36, 72, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
         }
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
+        if let Some(AttackMove::Target(to)) =
+            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
+        {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1408,6 +1420,11 @@ fn run(
     report
 }
 
+pub(crate) struct BuddySearch {
+    pub joined: bool,
+    pub distance_squared: i64,
+}
+
 /// `FFindBuddyAndJoinUp(fleet, ishLo, ishHi, dist1, dist2)` (`1090:9d18`):
 /// the nearest other fleet of ours with ships in the slots named; joined
 /// — a leg to where it stands at warp 6, the merge being `MergeAllShdefs`'
@@ -1423,7 +1440,7 @@ pub(crate) fn find_buddy_and_join_up(
     dist1: i64,
     dist2: i64,
     rng: &mut Rng,
-) -> bool {
+) -> BuddySearch {
     let from = state.fleets[index].position;
     let mut best: Option<(i64, usize)> = None;
     // 18:5ed4 ends the scan at this fleet, so two ships cannot
@@ -1442,15 +1459,21 @@ pub(crate) fn find_buddy_and_join_up(
         let dx = i64::from(other.position.x) - i64::from(from.x);
         let dy = i64::from(other.position.y) - i64::from(from.y);
         let d2 = dx * dx + dy * dy;
-        if best.is_none_or(|(b, _)| d2 < b) {
+        if d2 < best.map_or(9_999_999, |(b, _)| b) {
             best = Some((d2, i));
         }
     }
     let Some((d2, buddy)) = best else {
-        return false;
+        return BuddySearch {
+            joined: false,
+            distance_squared: 9_999_999,
+        };
     };
     if d2 > dist1 * dist1 && (d2 > dist2 * dist2 || rng.random(2) == 0) {
-        return false;
+        return BuddySearch {
+            joined: false,
+            distance_squared: d2,
+        };
     }
     let (at, word) = {
         let b = &state.fleets[buddy];
@@ -1477,7 +1500,10 @@ pub(crate) fn find_buddy_and_join_up(
         fleet.waypoints.push(rendezvous);
         fleet.warp = Some(6);
     }
-    true
+    BuddySearch {
+        joined: true,
+        distance_squared: d2,
+    }
 }
 
 fn d2(a: Point, b: Point) -> i64 {
@@ -1506,7 +1532,7 @@ pub(crate) fn target_attack(
     attack_fleets: &[u16],
     rng: &mut Rng,
     return_flags: &mut u8,
-) -> Option<i16> {
+) -> Option<AttackMove> {
     let fleet = state.fleets[index].clone();
     let ships: i32 = fleet.stacks.iter().map(|s| s.count).sum();
     let from = fleet.position;
@@ -1554,7 +1580,7 @@ pub(crate) fn target_attack(
                 continue;
             }
             let d = d2(other.position, from);
-            if best.is_none_or(|(b, _, _)| d < b) {
+            if d < best.map_or(1_000_000, |(b, _, _)| b) {
                 best = Some((d, word, other.position));
             }
         }
@@ -1572,7 +1598,7 @@ pub(crate) fn target_attack(
                 if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
                     leg.flags |= *return_flags;
                 }
-                return None;
+                return Some(AttackMove::Refuel);
             }
             let claimed: BTreeSet<u16> = state
                 .fleets
@@ -1584,11 +1610,15 @@ pub(crate) fn target_attack(
             let mut nearest: Option<(i64, i16, Point)> = None;
             for planet in &state.planets {
                 let Some(p) = planet.position else { continue };
+                // 18:1682 enumerates recorded worlds, as the scouts do.
+                if !state.players[player].has_planet_record(planet) {
+                    continue;
+                }
                 if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
                     continue;
                 }
                 let d = d2(p, at);
-                if nearest.is_none_or(|(b, _, _)| d < b) {
+                if d < nearest.map_or(1_000_000, |(b, _, _)| b) {
                     nearest = Some((d, planet.id, p));
                 }
             }
@@ -1623,6 +1653,12 @@ pub(crate) fn target_attack(
     });
     f.warp = Some(4);
     word.and_then(|w| i16::try_from(w).ok())
+        .map(AttackMove::Target)
+}
+
+pub(crate) enum AttackMove {
+    Target(i16),
+    Refuel,
 }
 
 /// The nearest planet somebody else holds, else the nearest nobody holds,

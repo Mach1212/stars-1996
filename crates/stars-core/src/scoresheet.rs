@@ -239,7 +239,7 @@ pub struct Condition {
 ///
 /// `DrawVCReport` writes one sentence per line out of a lead string, a value,
 /// and a trailing string — the tech line has two of each. The wording here is
-/// this project's own; the **structure and the numbers** are the original's,
+/// not the original's; the **structure and the numbers** are the original's,
 /// including the two quirks worth knowing about:
 ///
 /// * the planet condition is set as a percentage and shown as a **count** —

@@ -1,9 +1,5 @@
 # The Score sheet
 
-Status: **all three faces recovered and reimplemented**, geometry and rotated
-headers included; the wording of the victory sentences is written afresh rather
-than copied.
-
 `ScoreXDlg` (`1108:0f66`), reached with **F10** or Reports (Score), and
 described in `MANUAL.PDF` p. 2-3:
 
@@ -87,8 +83,7 @@ rows of sentences down the left with a tick where a player has met one.
 
 The nine lines are the game's ten victory settings less one: the tech condition
 takes **two** of them — a level and a number of fields — so `TECH_FIELDS` has
-no line of its own and the numbering slips by one after it. That off-by-one is
-in the original too: the checkbox loop indexes the settings with
+no line of its own and the numbering slips by one after it. The checkbox loop indexes the settings with
 `i + (i > 1)`.
 
 Two details are worth keeping:
@@ -104,14 +99,8 @@ Two details are worth keeping:
 The last two lines — how many conditions win, and how many years must pass —
 are settings rather than something a player can meet, and take no tick.
 
-### The sentences are written, not copied
-
-The original assembles each line from a lead string, a value and a trailing
-string (ids 938–964: `Owns `, ` planets.`, `Attains Tech `, `in `, `fields.`,
-…). This project does not copy the game's prose — the same rule that governs
-its message text and the Technology Browser's component notes — so the wording
-here is our own. The **structure and the numbers** are the original's, and both
-are checked by test.
+Each line is assembled from a lead string, a value and a trailing string (ids 938 to
+964: `Owns `, ` planets.`, `Attains Tech `, `in `, `fields.`, …).
 
 ## Face 3 — Progress Timeline
 
@@ -152,7 +141,8 @@ sixteen `COLORREF`s, which are `0x00bbggrr`, so player 0 is `#f0f03f` and
 player 3 is pure blue. The player looking at the graph is drawn **white**
 instead, which is the same rule the scanner follows: `MANUAL.PDF` p. 5-16 says
 "your planets remain white", and sends a player here to find out which colour
-is theirs. This project's invented palette has been replaced by that table.
+is theirs. On a screen of 256 colours each comes out as the nearest of the twenty
+static ones; see [the player colours](scanner.md#player-colours).
 
 A player with a single year gets a dot rather than a line — the original calls
 `SetPixel`.
@@ -186,21 +176,10 @@ turn with a 90-degree Arial (`rghfontArial8[4]`) and reads them up the page.
 The narrow column is not a consequence of rotating the names — the names are
 rotated because the column is narrow.
 
-## What is reproduced
+## In the client
 
-The modeless window and its cycling button with the three titles; the
-scoreboard's rows, its packing, and all three of its highlights including a
-dead player's empty column; the victory report's nine lines, their settings,
-the planet condition's percentage-to-count conversion and the grey of a
-condition the game is not playing for; the timeline's window, both axes and
-their ladders, the year labels, the player colours and the white line for
-oneself. And the window's **own geometry** — the label column measured from the
-widest string the face uses, the per-player column width, the four-column
-minimum and the computed height — with the player names **rotated** a quarter
-turn above their columns, as the narrow columns require.
-
-## What is not
-
-* The original's **prose** for the victory sentences, as above.
-* The **tutorial hooks**: opening, closing and cycling the sheet all call
-  `AdvanceTutor`.
+`crates/stars-client/src/dialogs/score/`: `mod.rs` is the window and its Switch
+button, `tables.rs` the scoreboard and the victory conditions, `timeline.rs` the
+graph. The texts are the original's. The sheet shown last is kept while the program
+runs, and which figure the graph follows is kept in the settings
+(`ReportDefGraph`).

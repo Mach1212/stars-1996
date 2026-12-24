@@ -1,15 +1,9 @@
 //! The TurinDrone's turn — `DoTurinDroneAiTurn` (`1088:3670`), the
 //! personality the tutorial's Berserkers use.
 //!
-//! The routine's shape is written up in `docs/formulas/ai.md`, *The
-//! TurinDrone turn*. This is the transcription, **begun** with the parts the
-//! tutorial's first years turn on and marked where it stops: the year-0
-//! scouts, scouting to planets the player has not seen, and colony ships to
-//! the nearest planet worth settling. The designs used are whatever the
-//! player holds in the slots the personality keeps for the roles — the
-//! fittings `EnsureTurinDroneShdefs` would build are not read out yet — and
-//! the war fleets, the haulers, the mine layers and the rest of the queue
-//! pass are not here. Nothing in it is verified against a corpus turn.
+//! The turn fits ships, fills queues and dispatches scouts, colony ships,
+//! miners, haulers, mine layers and war fleets. Other opponents share the
+//! research, history and production helpers. See `docs/formulas/ai.md`.
 
 use std::collections::BTreeSet;
 
@@ -73,6 +67,10 @@ pub struct Report {
     pub speed_changes: Vec<(u16, u8)>,
     /// Salvage can replace the selected fleet without changing its cached ID.
     pub(crate) stale_selection: Option<u16>,
+    /// Best planet score from the most recent hauler search.
+    pub(crate) hauler_score: u16,
+    /// Per-planet work bytes that can overlap a later player's history.
+    pub(super) planet_work: Vec<[u8; 16]>,
     /// Type 41 retains the ID in a slot after its hauler moves away.
     pub(crate) vacated: Vec<(usize, usize, u16)>,
     /// Transfers whose order or direction cannot be recovered from net cargo.
@@ -84,6 +82,7 @@ pub struct Report {
     /// Cyber rendezvous after a planet lookup: fleet, planet, scratch word.
     pub(crate) buddy_frames: Vec<(u16, u16, u16)>,
     pub(super) cyber_returns: Vec<(u16, super::cyber::ReturnFrame)>,
+    pub(super) cyber_refuels: Vec<u16>,
     pub(super) cyber_armadas: Vec<(u16, super::cyber::ReturnFrame)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
@@ -99,6 +98,8 @@ pub struct Report {
     pub(crate) new_bases: Vec<(i16, Vec<QueueItem>)>,
     /// The queue submitted before the blocked-item ETA is recalculated.
     pub(crate) blocked: Vec<(i16, Vec<QueueItem>)>,
+    /// Unsubmitted ETA edit on the last selected production queue.
+    pub(super) selected_queue: Option<(i16, Vec<QueueItem>)>,
     /// Stations before Cyber's separate packet pass.
     pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
@@ -985,8 +986,8 @@ pub(crate) fn marks(
 /// player studies whichever field is lowest (the first, on a tie), and the
 /// routine answers [`PLAN_DONE`].
 ///
-/// The starbase-design upkeep the routine also does (`EnsureAiStarbase-
-/// Designs`, `IshdefAiSBLatest`, `ValidateStarbaseHistory`) is not here.
+/// The caller handles starbase design refresh and history validation
+/// separately from the research plan.
 pub(crate) fn ensure_research(state: &mut GameState, player: usize, plan: &[u8], pct: u8) -> usize {
     use crate::research::NextField;
 
@@ -2094,8 +2095,7 @@ pub(crate) fn target_freighter(
             && planet.owner != Some(me)
             // 18:1cb0 walks the recorded planets, including a minimal
             // sighting with no known owner or measured environment.
-            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id)
-                || state.players[player].minimal_sightings.contains(&planet.id))
+            && state.players[player].has_planet_record(planet)
             && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
         {
             6500 / distance(at)
@@ -2149,6 +2149,9 @@ pub(crate) fn target_freighter(
         }
     }
 
+    // 18:1fb6 leaves this score in the following Robotoid armada's
+    // order frame, even if the subsequent salvage search changes the target.
+    report.hauler_score = best.map_or(0, |(score, _, _)| score as u16);
     // Salvage: a stationary packet.
     let mut salvage: Option<(u16, Point)> = None;
     let mut took = false;
@@ -3050,14 +3053,14 @@ fn queue_ai_defenses(planet: &crate::planet::Planet, race: &crate::race::Race) -
 /// one-in-four roll.
 ///
 /// The target is drawn, one-in-*n* reservoir fashion, from the other
-/// players' planets seen within the last two years within 84 light years
+/// players' planets within 84 light years
 /// (a pair of drivers, 225; the squares at `1090:7dce`, tripled when a
-/// surface mineral tops 12,500 kT) whose defences guess is under 14 or
-/// whose population guess is under 750 — `uPopGuess` is a quarter of the
-/// population, so under 300,000 people; the guess nibble is not kept here
-/// — and whose owner is not Alternate Reality, nor Packet Physics if the
-/// planet has a starbase. The driver is set to warp 13 (stored as 9) and
-/// the packets follow: eighty germanium ones when 649 resources are to
+/// surface mineral tops 12,500 kT). A sighting lasts two turns beyond
+/// the observation. Defence below 14 or population below 300,000 suffices.
+/// The pass excludes
+/// Alternate Reality and, at a starbase, Packet Physics.
+/// The driver is set to warp 13 (stored as 9) and
+/// the packets follow: eighty germanium ones when over 20,000 kT are to
 /// hand and a two-in-three roll comes up; then thirty mixed at 3,001 /
 /// 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen at 1,501 /
 /// 2,251 / 1,501, or otherwise, per mineral over 1,250 kT (boranium
@@ -3131,7 +3134,16 @@ fn ai_fling(
         else {
             continue;
         };
-        if other.pop / 4 >= 750 {
+        // 18:4e6e adds two to the unsigned observation turn. 18:4e7d
+        // tests the high nibble and low twelve bits of the same word.
+        if other
+            .sighted_turn
+            .is_some_and(|turn| turn.wrapping_add(2) < state.turn.cast_unsigned())
+        {
+            continue;
+        }
+        let (population, defence) = super::cyber::guesses(other);
+        if defence >= 14 && population >= 750 {
             continue;
         }
         if their_race.prt() == Some(Prt::Ar) {
@@ -3164,7 +3176,8 @@ fn ai_fling(
             completion: 0,
         });
     };
-    if available[3] >= 649 && rng.random(3) != 0 {
+    // 18:4f8b reads the third mineral, not the resource budget.
+    if available[2] > 20_000 && rng.random(3) != 0 {
         queue(item::PACKET_GERMANIUM, 80);
     }
     let [ir, bo, ge, _] = *available;
@@ -3225,9 +3238,11 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         {
             continue;
         }
-        let mines: Vec<_> =
+        // 18:0fac selects this planet before estimating its queue.
+        report.selected_queue = None;
+        let orbital: Vec<_> =
             crate::mining::orbital_mines(&planet, &race, &designs, &state.fleets).collect();
-        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &mines).first;
+        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &orbital).first;
         if due == 1 {
             continue;
         }
@@ -3268,6 +3283,29 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
                 completion: 0,
             },
         );
+        if mines > 0 && report.planet_order.first() == Some(&id) {
+            // 18:1125 compares the original item (now row one) with
+            // mines in front, then with a single auto-alchemy in front.
+            let mut selected = state.planets[index].clone();
+            let next = |p: &crate::Planet| {
+                let eta = eta_with_orbit(p, &who, research_pct, &designs, 1, &orbital).first;
+                if eta == -1 {
+                    700
+                } else {
+                    i64::from(eta)
+                }
+            };
+            let with_mines = next(&selected);
+            selected.queue[0].item = item::AUTO_ALCHEMY;
+            selected.queue[0].count = 1;
+            let with_alchemy = next(&selected);
+            if with_alchemy < due && with_alchemy < with_mines {
+                report.selected_queue = Some((id, selected.queue));
+            } else if due < with_mines {
+                selected.queue.remove(0);
+                report.selected_queue = Some((id, selected.queue));
+            }
+        }
         report.blocked.push((planet.id, planet.queue));
         report.unblocked.push((planet.id, mines));
     }
@@ -3309,11 +3347,27 @@ pub(crate) fn fill_production_queues(
             terraform_steps: crate::terraform::terraform_steps(planet, &race, ctx.tech) - queued,
             ..ctx
         };
-        let decision = crate::ai::production::fill_queue(planet, &race, &ctx, left);
+        let selected = report
+            .selected_queue
+            .take()
+            .filter(|(p, _)| *p == id)
+            .map(|(_, queue)| queue);
+        // Counts use the selected queue (21:1ef9); the alchemy guard
+        // reads the queue on the planet (21:228c), before that edit.
+        let decision = crate::ai::production::fill_queue(
+            planet,
+            &race,
+            &ctx,
+            left,
+            selected.as_deref().unwrap_or(&planet.queue),
+        );
         if !decision.changed() {
             continue;
         }
         report.before_fill.push((id, planet.queue.clone()));
+        if let Some(selected) = selected {
+            state.planets[index].queue = selected;
+        }
         // Reopening production matches queue entries against the inventory.
         // A missing design becomes an empty alchemy entry (26:0734).
         for entry in &mut state.planets[index].queue {

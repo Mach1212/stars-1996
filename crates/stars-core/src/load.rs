@@ -178,6 +178,7 @@ pub fn host_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
         min_level: record.min_level,
         pop_guess: record.pop_guess,
         defense_guess: record.defense_guess,
+        sighted_turn: None,
         surface_min: [
             i32::try_from(surface.ironium).unwrap_or(0),
             i32::try_from(surface.boranium).unwrap_or(0),
@@ -520,9 +521,8 @@ impl GameState {
             }
         }
 
-        // Minefields, out of the object section. The other kinds of THING —
-        // packets, wormholes, the Mystery Trader — are not modelled, so they
-        // are left where they are rather than half-loaded.
+        // Minefields, packets, wormholes and the Mystery Traders, out of the
+        // object section.
         for thing in stars_formats::thing_section(file).things {
             match thing.kind {
                 stars_formats::ThingKind::MineralPacket(packet) => {
@@ -639,7 +639,12 @@ impl GameState {
                     // Not a planet this file describes fully. Keep it, apart
                     // from the simulated ones: it is part of what this player
                     // knows about the galaxy.
-                    if let Some(planet) = partial_planet_from_record(&record) {
+                    if let Some(mut planet) = partial_planet_from_record(&record) {
+                        if segment.header.file_type == stars_formats::FileType::History {
+                            if let [lo, hi] = record.trailing.as_slice() {
+                                planet.sighted_turn = Some(u16::from_le_bytes([*lo, *hi]));
+                            }
+                        }
                         state.known_planets.push(planet);
                     }
                     report.planets_partial += 1;

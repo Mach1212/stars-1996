@@ -9,7 +9,7 @@ there too.
 
 ## Nothing is extracted into this repository
 
-This project transcribes *data* (tables, offsets, formulas, component names) and does not copy the
+This repository has *data* (tables, offsets, formulas, component names) and does not copy the
 game's authored content. Whoever runs a server gives it a copy of the original, and it takes from it
 what the client needs into one file, the **pack** (`stars_formats::resources::pack`): the bitmaps, icons,
 pointers, dialogs, menus, the three tables of texts, the files the tutorial starts from and the help file.
@@ -126,8 +126,7 @@ used, so this does not guess: the crop fails and the caller draws nothing.
   transcribed as `picture` in `stars_core::components`. All 239 of them are in
   `0..=209`. Ten land on the last, narrow sheet and **every one of those is in
   its left half**, which confirms from the other side that the sheet really is
-  four cells wide and that the cells this refuses to name are cells the game
-  never asks for.
+  four cells wide.
 * **The toolbar** — the button's own index. See `../ui/toolbar.md`: the row's
   order comes from a 29-entry table, not from the indices.
 * **Ships** — a **design's** own picture, which is its hull's base plus the
@@ -151,7 +150,7 @@ used, so this does not guess: the crop fails and the caller draws nothing.
   `COLOR_BTNFACE` into colour-table entry 253 of the toolbar's DIB (the
   magenta its background is keyed with) and entry 249 of the plaque's, so a
   plain `SRCCOPY` blit lands the button face there. `art::SYSTEM_COLOURED`
-  names the two and `read_bitmap_recoloured` does the writing.
+  names the two and `Pack::bitmap_recoloured` does the writing.
 
 * **The empty design slots** — `hbmpBackBld`, bitmap **119**, loaded as
   `LoadBitmap(hInst, 0x77)` in `FCreateStuff` (`1000:07b2`): 576x192,
@@ -196,9 +195,9 @@ used, so this does not guess: the crop fails and the caller draws nothing.
 
   The wormhole is the one that needs its **mask**: `DrawScanner` blits the mask
   with `SRCAND` and then the glyph with `SRCPAINT`, which is how a shaped
-  sprite goes on a background. `Art::sprite_masked_at` folds the pair into one
-  texture — a Windows AND-mask is white where the background shows through, so
-  that is where the alpha goes to zero. See `../ui/scanner.md`.
+  sprite goes on a background. A Windows AND-mask is white where the background shows
+  through. The client's `main_window/map/marks.rs` cuts its marks out this way. See
+  `../ui/scanner.md`.
 
 ## The texts
 

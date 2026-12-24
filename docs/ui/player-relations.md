@@ -1,8 +1,5 @@
 # The Player Relations dialog
 
-Status: **recovered and reimplemented**, including the dialog resource, which
-is where several of the facts live.
-
 `RelationsDlg` (`10f0:0088`), reached from **Commands (Player Relations)** or
 **F7** — the menu resource spells it `&Player Relations...\tF7`, id `0x7de`.
 Dialog `IDD_RELATIONS` (2008).
@@ -55,8 +52,7 @@ line `WS_BORDER` draws round it. Not a sunken 3-D well: that is what the
 
 Close ends the dialog with `EndDialog(hwnd, selected + 3)` — the selected
 player's index, mapped back and offset by three. Nothing reads it: the caller
-in `mdi.c` discards `DialogBox`'s result. It is reproduced by not reproducing
-it.
+in `mdi.c` discards `DialogBox`'s result.
 
 ## The frame round the radios
 
@@ -97,9 +93,7 @@ the 0xc0-byte player block at `DS:0x59a2`) and nothing else: no leading "the",
 no plural, no player number.
 
 A player with no name at all falls back to string 1374, `"Player %d"`, and the
-original then appends `"'s"` (`1038:13df`) — which the *named* branch never
-does. It reads like a possessive form leaking out of the wrong branch, but it
-is what the binary shows, so it is what this shows.
+original then appends `"'s"` (`1038:13df`), which the *named* branch never does.
 
 ## Where it opens
 
@@ -143,11 +137,11 @@ single-player, and both would open the dialog. The tutorial is, and would not.
 
 That is not the same as the table being unused. The tutorial is the one game in
 this repository's fixtures whose table is actually filled in — `[0, 2]`, so the
-tutorial player regards player 1 as an enemy — and it is the one game whose
+tutorial player regards player 1 as an enemy. And it is the one game whose
 dialog would refuse to open. The table is read whatever the dialog does:
 
 * **remote terraforming** helps a friend's planet and harms anyone else's
-  (`crate::terraform::remote_intent`);
+  (`stars_core::terraform::remote_intent`);
 * the **scanner's minefield filters** sort fields into your own, friends' and
   neutrals'-and-enemies' — the strings are ids 1281 and 1282, "Mine Fields of
   Friends" and "Mine Fields of Neutrals" — which is why closing the dialog
@@ -161,10 +155,7 @@ looks at the previous log record and, if that is already a relations record,
 rewinds over it — so however many relations a player changes in a session, the
 log carries **one** record, holding the final state.
 
-The original writes it on `WM_DESTROY`, gated by a dirty flag. This
-reimplementation writes it on each change and replaces the previous record,
-which leaves exactly the same single record in the log; the difference is not
-observable in the file. Both are tested.
+It is written on `WM_DESTROY`, gated by a dirty flag.
 
 `WM_DESTROY` (`10f0:045a`) does one other thing first, and it is a dead store:
 it computes `grbitScan & 0xf` into a stack slot nothing reads. Presumably it
@@ -173,28 +164,16 @@ are re-derived against the new table — and the assignment lost its target. Wha
 does happen is the `InvalidateRect` on `hwndScanner` right after it, which
 repaints the scanner and is enough on its own.
 
-## What is reproduced
+The **Help** button goes to help context `0x43b` (`10f0:0434`), the Player Relations
+page of the guide (`help.md`). `LogChangeRelations` advances the tutorial when
+player 0 changes a relation.
 
-The dialog laid out from its own template, its listbox bordered and white
-against a button-face dialog, its rows black on white with a navy selection
-bar, holding the singular race names in index order, the
-hand-drawn `Relation` groove with its caption over the top edge, the three
-radios in the original's stacking order with the original's values, the seeding
-on the first other player, the mapping that skips the local player, the
-single-player refusal, and the one-record log with the whole table in it.
+## In the client
 
-The **Help** button goes to help context `0x43b` (`10f0:0434`), the
-Player Relations page of the guide (`help.md`).
+`crates/stars-client/src/dialogs/relations.rs` lays the dialog out from its
+template, with the frame drawn around the radios as above, and gives one order with
+the whole table when it closes and something was changed. It opens where it was left
+since the program started. The rules on who is a friend are in
+`stars_core::relations`.
 
-## What is not
-
-* The **sticky position**: the dialog is a window the shell places, so it does
-  not remember where it was last dragged to.
-* The frame's caption is drawn in the same face as the rest of the dialog. The
-  original selects `rghfontArial8[1]`, Arial 8 **bold**; egui's default font
-  set has no bold proportional face, which is the same gap the status bar
-  works around.
-* The **tutorial hook**: `LogChangeRelations` advances the tutorial when player
-  0 changes a relation.
-* The dialog is drawn as a window rather than a true modal; nothing else on
-  screen is blocked while it is open.
+In a single-player game the line of the menu is gray (`menus.md`).

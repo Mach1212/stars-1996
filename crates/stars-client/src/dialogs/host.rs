@@ -11,7 +11,7 @@ use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Event, Input};
 use crate::win::form::{CANCEL, HELP};
-use crate::win::look::{diamond, TEXT};
+use crate::win::look::{diamond, FACE, TEXT};
 use crate::win::menu::{Item, Menu};
 use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
@@ -141,6 +141,7 @@ impl HostDialog {
             .collect();
         let dialog = world.art.pack().dialog(TEMPLATE).unwrap_or_default();
         let mut form = Form::new(&dialog);
+        form.paper = FACE;
         form.set_text(GAME_NAME, &info.name);
         form.set_text(FILE_NAME, &format!("S:\\{}", base.to_ascii_uppercase()));
         let mut dialog = Self {

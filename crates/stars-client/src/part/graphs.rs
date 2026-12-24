@@ -31,7 +31,10 @@ const SCOOPS: std::ops::RangeInclusive<usize> = 11..=14;
 /// An engine burns this much or less, in percent of what a ship's mass asks, at the warps it is
 /// good for.
 const THRIFTY: i16 = 120;
-/// What marks the column of warp 10 for an engine that it harms, laid from the screen's corner.
+
+/// What marks the column of warp 10 for an engine that it harms: the dots of the map's standard
+/// minefields, as they lie from the screen's corner when the map has painted itself whole at full
+/// size. The original takes the map's own brush, wherever that lay last.
 const HARMFUL: Pattern = Pattern {
     rows: [0x88, 0x00, 0x02, 0x00, 0x88, 0x00, 0x20, 0x00],
     on: Color::YELLOW,

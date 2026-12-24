@@ -1,20 +1,15 @@
 # RNG notes
 
-Reconstruction of the original Stars! PRNG, created from
-`../templates/rng-notes-template.md`:
+- [`prng.md`](prng.md): the generator, its algorithm, how it is seeded and where it is
+  used, read from `STARS!.EXE` (`FUN_1038_8a58`, `FUN_1038_89e4`).
 
-- `prng.md` — the core generator (algorithm, seeding, consumption points),
-  **confirmed from the binary** (`FUN_1038_8a58` / `FUN_1038_89e4` in
-  `STARS!.EXE`).
+Stars! has **one** algorithm, L'Ecuyer's combined LCG: two Park–Miller sub-generators
+(Schrage's method) combined by subtraction. It runs twice, on states of their own:
 
-The **encryption** PRNG has been recovered (Step 2) and, as of the Ghidra pass,
-confirmed against the shipped binary. It is documented in `prng.md` and
-`../formats/blocks.md`, and implemented as `stars_formats::StarsRng`
-(`crates/stars-formats/src/crypt.rs`): **L'Ecuyer's combined LCG** — two
-Park–Miller sub-generators (Schrage's method) combined by subtraction, seeded
-from a table indexed by header fields. It reproduces real files byte-for-byte.
+* for the **file cipher**, seeded from the header of a file:
+  `stars_formats::StarsRng` (`crates/stars-formats/src/crypt.rs`), which reproduces
+  real files byte for byte; see also `../formats/blocks.md`;
+* for the **game**, seeded by `Randomize`: `stars_core::rng::Rng`
+  (`crates/stars-core/src/rng.rs`), which turns the state into a result differently.
 
-The gameplay RNG used in Step 3 is the **same generator** (`FUN_1038_8a58`,
-possibly seeded differently at the call sites); `crates/stars-core`'s `Rng`
-should reuse or mirror `StarsRng`, and a reference-sequence vector goes under
-`../vectors/`.
+New notes start from `../templates/rng-notes-template.md`.

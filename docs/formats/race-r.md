@@ -3,8 +3,7 @@
 - **Status:** **verified** — container and race record both. Every shipped race
   file is decoded (habitability, growth, economy, research %, per-field research
   cost, PRT, LRTs, checkbox flags, **singular + plural names**) and **written
-  back byte for byte**, which is what closed the last unidentified flag bit.
-  Read and written through `stars-formats::race::RaceRecord` and
+  back byte for byte**. Read and written through `stars-formats::race::RaceRecord` and
   `stars_core::save::race_file`
 - **Reference used:** TotalHost `StarsRace.pl` (Rick Steeves), which lays out the
   full type-6 player/race record field-by-field; its offsets were cross-checked
@@ -22,16 +21,15 @@
   verified fields are exposed as a typed read-only view via
   `stars-formats::race::RaceRecord` (`from_file` / `from_payload`)
 
-> **Two corrections from writing the format back out** (see `writing.md`):
+> **Two details of the layout** (see `writing.md`):
 >
 > * The **plural name** field is bounded by its own length byte, not by the end
->   of the record. Reading to the end decoded any padding after it as trailing
->   spaces in the name — which affected 54,185 player blocks in the fixtures.
+>   of the record. 54,185 player blocks in the fixtures have padding after it.
 > * The checkbox byte at offset 81 holds the two racial traits that do not fit
 >   the sixteen-bit lesser-trait field: bit 5 is *expensive tech starts at level
 >   3* and bit 7 is *factories cost one less germanium*, at the positions
 >   `ibitRaceTech3` (29) and `ibitRaceCheapFact` (31) occupy in the engine's own
->   `grbitAttr`. `stars_core::Race` now folds them into its trait bits, so a
+>   `grbitAttr`. `stars_core::Race` folds them into its trait bits, so a
 >   race loaded from a file carries the same traits the engine's own table gives
 >   it.
 
@@ -100,16 +98,12 @@ unless noted; multi-byte integers are little-endian.
 | 112    | var  | player relations     | `len = d[112]`, then one byte per player; `0`-length in a race file; the names follow |
 | var    | var  | race names           | two length-prefixed, nibble-packed strings (singular + plural); see below |
 
-> **Corrected in delivery Step 4.** Two fields were previously documented the
-> wrong way round. The per-field research cost at offset 70 was recorded as
-> `0/1/2 = costs-less/normal/costs-more`; `GetTechLevelCost` (`10d8:1dba`)
-> shows the opposite — a stored `0` multiplies the cost by 1.75 and a stored
-> `2` halves it, so `0` is *costs 75% extra*. Offset 57 was recorded as
-> "current (`>>4`) / next"; `UpdateResearchStatus` (`10b8:80fe`) reads the
-> **current** field from the low nibble. Both are confirmed by the Exodus
-> fixture, whose War Monger player stores `2` for Weapons and `0` for every
-> other field, and whose research points accumulate in the field named by the
-> low nibble.
+The per-field research cost at offset 70 reads the opposite way to what one expects:
+`GetTechLevelCost` (`10d8:1dba`) multiplies the cost by 1.75 for a stored `0`, *costs 75%
+extra*, and halves it for a stored `2`. At offset 57 `UpdateResearchStatus`
+(`10b8:80fe`) reads the **current** field from the low nibble. The Exodus fixture agrees:
+its War Monger player stores `2` for Weapons and `0` for every other field, and its
+research points accumulate in the field named by the low nibble.
 
 > The habitability layout was confirmed by the perfectly-centred **Humanoid**
 > race (center 50 / low 15 / high 85 on all three axes) and cross-checked
@@ -141,9 +135,7 @@ and the "checkbox" byte at 81 holds its top eight bits:
 | 31  | `ibitRaceCheapFact` | wizard page 3, *factories cost 1kT less germ* |
 
 `ibitRaceAIPlayer` is set on exactly one shipped race file, `random.r1` — the
-template the New Game dialog's random players are built from. It was `TBD` here
-until the writer was checked against the shipped files: dropping it was the one
-thing that stopped `random.r1` re-encoding byte for byte.
+template the New Game dialog's random players are built from.
 
 Bit positions for the fourteen **settled from the race wizard's own code**:
 
@@ -157,17 +149,10 @@ Bit positions for the fourteen **settled from the race wizard's own code**:
 | 5   | UR   | Ultimate Recycling          | 12  | BET  | Bleeding Edge Technology    |
 | 6   | MA   | Mineral Alchemy             | 13  | RS   | Regenerating Shields        |
 
-> **This table was wrong from bit 6 down until the race viewer was built.** It
-> had been "confirmed" by observing that the shipped AI races decoded to
-> sensible, overlapping trait sets — but *both* orderings do that, so the
-> argument never discriminated. `RaceWizardDlg5`'s `WM_INITDIALOG` settles it
-> outright: it loops `i` from 0 to 13 giving checkbox `0x123 + i` the caption
-> from string `0x132 + i` and its state from **bit `i`**, so the string order,
-> the checkbox order and the bit order are one and the same. The fourteen names
-> sit at consecutive ids `0x0132`–`0x013f` in the order above.
->
-> `stars_core::race::lrt` always had it right; only this table was wrong, so no
-> behaviour changed when it was corrected.
+`RaceWizardDlg5`'s `WM_INITDIALOG` settles the order: it loops `i` from 0 to 13 giving
+checkbox `0x123 + i` the caption from string `0x132 + i` and its state from **bit `i`**, so
+the string order, the checkbox order and the bit order are one and the same. The
+fourteen names sit at consecutive ids `0x0132` to `0x013f` in the order above.
 
 The seven AI races decode to sensible, overlapping trait sets — all share the
 base IFE|OBRM|LSP — and no bit outside this 14-bit range is ever set, which is
@@ -229,20 +214,17 @@ exposes `singular_name` / `plural_name`.
 
 ## Open questions
 
-- The remaining checkbox bits at offset 81 (bit 6 is set on the Random race;
-  meaning unknown) and the unknown byte at offset 77.
-- The exact numeric scaling of the economy bytes (62–68) — the field *positions*
-  and their in-game meaning are now taken from `StarsRace.pl`, but the raw byte →
-  displayed-rate conversions (e.g. how `resource/colonist` maps to "1 per 1000")
-  still want an in-game cross-check.
-- ~~The `spend leftover points` selector (offset 69)~~ — mapped: `0` surface
-  minerals, `1` mineral concentrations, `2` mines, `3` factories, `4` defences
-  (strings `0x0106`–`0x010a`, the combo on wizard page 1). What each buys is in
-  `docs/formulas/new-game.md`.
-- The player-block-only fields (homeworld, rank, password, tech levels/points,
-  resource priority, MT items) are documented from `StarsRace.pl` but not yet
-  decoded here — they are all `0` in a `.rN` file and belong to the `.mN`/`.hst`
-  player-block work.
+- The unknown byte at offset 77.
+
+## Elsewhere
+
+- What the economy bytes (62 to 68) mean in the game is in `../formulas/resources.md` and
+  `../ui/race-wizard.md`.
+- The `spend leftover points` selector (offset 69) is `0` surface minerals, `1` mineral
+  concentrations, `2` mines, `3` factories, `4` defences (strings `0x0106` to `0x010a`).
+  What each buys is in `../formulas/new-game.md`.
+- The fields that only a player block has (homeworld, rank, password, tech levels and
+  points, Mystery Trader items) are all `0` in a `.rN` file; see `player.md`.
 
 ## Writing one
 

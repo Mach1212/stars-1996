@@ -1,8 +1,5 @@
 # Dump to Text File — File ▸ Dump to Text File ▸ …
 
-Status: **the three dumps recovered**; a few columns are approximated
-where this engine keeps less than the original (noted below).
-
 The File menu's submenu has three items, each one `CommandHandler` arm
 and one routine in segment `1108`:
 
@@ -20,11 +17,11 @@ formats `%s.map` at `1120:1633`, `%s.pla`/`%s.p%d` at `165c`/`1655`,
 WrittenSMap` (`0x4d6`) and its five siblings — saying where it went or
 that it could not. Rows are tab-separated and end in `szCRLF`.
 
-`gd.fPerPlayerDumps` — bit 5 of the settings word at `gd + 4` — is a
-switch this project has not found a dialog for. Set, the planet and
+`gd.fPerPlayerDumps` is bit 5 of the settings word at `gd + 4`. No dialog is
+known to set it. Set, the planet and
 fleet dumps take a **third header string** and a third block of columns,
-and are named by player (`.p1`, `.f1` for player one). `App::
-per_player_dumps` carries it, off by default.
+and are named by player (`.p1`, `.f1` for player one). The client reads it from the setting `NewReports`,
+off by default.
 
 ## The headers
 
@@ -101,34 +98,19 @@ owner's race leads every name, the player's own included.
 | Mining, Sweep, Laying, Terra | per-player | `CMineFromLpfl`, `CMineSweepFromLpfl`, `CLayMinesFromLpfl(−1, −1)`, `PctTerraFromLpfl` |
 | Unarmed, Scout, Warship, Utility, Bomber | per-player | ships by hull class (`huldef.init >> 10 & 0xf`): everything outside 2..5, then 2, 3, 4, 5 |
 
-## What this project does
+## In the client
 
-`App::dump_universe`, `dump_planets` and `dump_fleets` (`stars-ui/src/
-dump.rs`) build the same text — the game's own header strings when a
-copy of the executable is at hand (`resources::text`), this project's
-column names otherwise — and the desktop's submenu writes it beside the
-game and reports the file (or the failure) in its notice bar. The rows
-draw on the same figures the summary pane shows: `pct_planet_
-desirability`, `pct_survive`, `minerals_mined`, `resources_at_planet`,
-`env_text`, `pct_planet_opt_value`, `planet_scanner_range_for_tech`,
-`fleet.mass`, `cloak_pct`, `fleet_scan`, `remote_mines`, `fleet_sweep`,
-`mines_laid`, `orbital_adjusters`, `ship_class`.
+`crates/stars-client/src/dump.rs` writes the same three files (`universe`, `planets`,
+`fleets`) with the original's own headers, and the browser offers each as a download.
+The original's message says that it was written.
 
-Approximated, because this engine keeps less than the original:
+Where a figure is come by differently:
 
-* **Report Age** is `0` for the player's own planets and blank for the
-  rest — there is no `PLANET.turn` stamp here.
-* **Population** of somebody else's planet is the estimate as the
-  summary pane holds it, in hundreds.
-* **Def %** of somebody else's planet: the appended estimate uses the
-  scanned defence count.
-* **Cap** is the population over `calc_planet_max_pop`, in percent.
-* **Destination** of another player's fleet is left blank.
-* **ETA** is the leg's distance over `warp²`, rounded up.
-* **GateRange/GateMass** are read off the part's name, `any` as `−1`.
-
-`tests/dump.rs` checks the three on the tutorial's world: the universe
-lists every planet from the `.xy`, the planet and fleet tables have as
-many fields in every row as in their header (20 and 12, or 36 and 29
-per-player), the files are named for the width, and the headers are
-the game's own with the executable.
+* **Def %** of somebody else's planet, in the per-player form, is `6 × guess + 3`
+  percent of the scanned estimate.
+* **Destination** of another player's fleet, per-player, is its seen heading as
+  `dx.dy`.
+* **Cap** is the population over `calc_planet_max_pop_with_starbase`, in percent, at
+  most 999.
+* **S Iron**, **S Bora**, **S Germ** and the three **MR** columns are filled for the
+  player's own planets only.

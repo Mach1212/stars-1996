@@ -1,8 +1,5 @@
 # The fleet pane
 
-Status: **layout, geometry and text recovered**; the tiles are reimplemented
-in the client and compared with 2.60i on its own screen.
-
 The addresses and string numbers in this document are release 2.7j's. Where
 2.60i was seen to differ, the text says so; the client's constants carry
 2.60i's string numbers.
@@ -57,9 +54,6 @@ do share. Everything else has to be carried per record.
 
 ## Other Fleets Here
 
-`DrawPlanetShipList` does not decompile — the decompiler dies on it — so this
-was read out of the binary instruction by instruction.
-
 It titles itself by which pane it is in: **`Fleets in Orbit`** (string `0x0338`)
 when a planet is selected and **`Other Fleets Here`** (`0x0339`) when a fleet
 is, the "other" being that fleet, which it leaves out — the caller passes it as
@@ -71,7 +65,7 @@ the tile and placed over it, and under that a **`Fuel `** gauge and a
 their labels aligned on the wider of the two. Below them the routine positions
 three buttons across the tile's foot.
 
-Two states turn the gauges off, and both are reproduced:
+Two states turn the gauges off:
 
 * **nothing selected** — the combo returns `CB_ERR`, and the tile draws no
   gauges and disables its buttons;
@@ -81,7 +75,7 @@ Two states turn the gauges off, and both are reproduced:
 The cargo gauge is drawn by a different routine from the fuel gauge
 (`1110:044e` against `1050:44b6`) because it is **segmented**: a bar each for
 ironium, boranium and germanium, and one for colonists, in the colours the game
-gives them elsewhere. That is reproduced too.
+gives them elsewhere.
 
 ### The three buttons: Goto, Merge, Cargo
 
@@ -115,8 +109,7 @@ fleets (`FLookupOrbitingXfer` walks the things of kind 1 at `sel.pt`),
 named by `PszGetThingName`; for one of those the tile draws a single
 gauge, its minerals against its shell (`DrawThingGauge` from
 `1048:3cb3`), Goto is dead, and Cargo raises the dialog over the fleet in
-hand and the packet. Reproduced: `PaneFleet::packet`, `pane_packet_choice`
-and `pane_packet_gauge`.
+hand and the packet.
 
 ### The Fuel gauge is a control
 
@@ -129,8 +122,8 @@ fleet in hand's free room, and the smaller of its tank and the two fleets'
 fuel together (`local_e8`, `local_f0`). With a planet in hand the gauge
 can only come down. On release the other fleet is stored first and then
 the one in hand (`FLookupFleet(-1, …)` twice), so the log's transfer
-record names the other fleet first with its gain as the quantity. This is
-`App::drag_fleet_fuel`, which page 56 of the tutorial needs.
+record names the other fleet first with its gain as the quantity. Page 56 of the
+tutorial asks for it.
 
 ## Where it is
 
@@ -219,23 +212,20 @@ The unit beside the box follows the cargo — `kT` for the three minerals, `00`
 for colonists, who are counted in hundreds, `mg` for fuel — except that
 `Fill Up to %` and `Wait for %` override all three with `%`.
 
-**The note**, under everything, red when it is a warning. Which note appears
-when is the original's; the wording in this project is its own, since the
-original's notices are authored prose.
+**The note**, under everything, red when it is a warning:
 
 | task | note |
 |------|------|
 | `Scrap Fleet` | the fleet is broken up, some minerals recovered |
 | `Merge with Fleet` | **warning** unless the waypoint's class is a fleet |
 | `Colonize` | **warning** when no design aboard has a Colonization Module or an Orbital Colonization Module (a `SPECIAL_M` slot holding item 0 or 1); else a **warning** with no colonists aboard; otherwise the dismantling note |
-| `Remote Mining` | **warning** when no ship carries a mining robot (`CMineFromLpfl` is 0); a plain note that only uninhabited planets can be mined when the waypoint is not a planet, or the planet is somebody's — the owner's own counts, unless they are Alternate Reality; a **warning** that nothing can be estimated when the planet's `det` is 1 or less; otherwise the `Mining Rate per Year:` row, `EstMineralsMined` with the fleet's robots, the three figures in the mineral colours (`App::waypoint_mining_rate`) |
+| `Remote Mining` | **warning** when no ship carries a mining robot (`CMineFromLpfl` is 0); a plain note that only uninhabited planets can be mined when the waypoint is not a planet, or the planet is somebody's — the owner's own counts, unless they are Alternate Reality; a **warning** that nothing can be estimated when the planet's `det` is 1 or less; otherwise the `Mining Rate per Year:` row, `EstMineralsMined` with the fleet's robots, the three figures in the mineral colours |
 | `Lay Mine Field` | how many mines a year, or a **warning** with no layer aboard |
 
 Patrol has no note but a second control: under the Intercept dropdown,
 `Warp Factor` and a gauge (`rgrcRef[18]`, `DrawFleetGauge` with no fleet)
 of the warp the fleet patrols at, task word 0, 0 to 10, set by a press or
-drag along the bar (`ClickInShipOrders`, its `0x12` case). Recorded as
-`Patrol warp gauge`.
+drag along the bar (`ClickInShipOrders`, its `0x12` case).
 
 ### The warp gauge
 
@@ -246,10 +236,9 @@ elevenths, written into the leg in hand; on the first leg it
 is the fleet's own speed. In 2.60i the steps are warp 0 to 10 and, one
 further, the stargate (`Use Stargate`), and the bar is yellow instead of red
 at that step and at warp 10 when the fleet's engines do not hold warp 10.
-The keys `,` and `.` take the leg in hand a step down and up. Page 71 has Teamster #4's leg home lowered to
-warp 5 on it. A fleet with no leg has only where it stands, and the tile's
-task is set there — Scrap Fleet, Lay Mine Field — so `task_waypoint` falls
-back to waypoint zero.
+The keys `,` and `.` take the leg in hand a step down and up. Page 71 of the tutorial has a leg
+lowered to warp 5 on it. A fleet with no leg has only where it stands, and the tile's
+task is set there, on waypoint zero: Scrap Fleet, Lay Mine Field.
 
 ### Merge, and the Merge Fleets dialog
 
@@ -288,7 +277,7 @@ The binary's own list has **twelve** entries: eleven ` within %d l.y.` from 50
 to 550 in fifties, then ` any enemy`. The engine's
 `stars_core::patrol::patrol_range` — written from `save.c` — treats the
 setting that would be 550 as "as far as it takes" instead, giving eleven. The
-two cannot both be right, and this has not been settled against our own
+two cannot both be right, and this has not been settled against the
 binary: the multiply-by-fifty the range would need does not appear in it, so
 the reader has yet to be found.
 
@@ -396,6 +385,8 @@ Seen in 2.60i:
   the arrows, Home, End, Page Up, Page Down and a letter, open or closed; an
   open one stays open, and neither Escape nor Enter closes it. A press beside
   an open list closes it and does what it would have done without the list.
+  The keys of the menu work over an open list, and so do the window's own over
+  that of the battle plans.
 * The right button does nothing in the pane but on the two diamonds. On the
   one of the Fleet Waypoints tile it opens the menu of what is at the
   waypoint — the planet or `Deep Space`, the other fleets, then minefields,
@@ -408,7 +399,7 @@ Seen in 2.60i:
   chooses it, at the corner leaves the menu open, beside it closes it; a
   press beside it closes it and does nothing else.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/command/`, the planet pane's files with
 those of the fleet's tiles beside them: `picture.rs`, `location.rs`,
@@ -429,8 +420,7 @@ original writes are the same byte for byte for every task and its settings,
 for a leg's warp, a deleted waypoint, Repeat Orders, the battle plan, a new
 name and fuel moved between two fleets.
 
-What waits for a window that is not this pane's: `Battle Plans...` in the list
-of plans (`open_battle_plans`). The dialogs behind Xfer, Cargo, Split, Split
+`Battle Plans...` in the list of plans opens that dialog (`battle-plans.md`). The dialogs behind Xfer, Cargo, Split, Split
 All and Merge are in `cargo-transfer.md`.
 
 The fleet's picture is drawn from the game's own ship sheets — see
@@ -454,7 +444,5 @@ holds the picture. In 2.60i a fleet of more than one design has a white cross
 in a corner of the picture for each further design, up to three — top left,
 top right, bottom right — and a `+` after the design's name in its own.
 
-One thing this project has to say that the original does not: a fleet id is the
-**player's own numbering**, so two players each have a fleet 1. The dropdown
-remembers what is chosen by owner *and* id, which is what the original's own
-combo item data amounts to.
+A fleet's id is the **player's own numbering**, so two players each have a fleet 1.
+What the dropdown has chosen is therefore known by owner *and* id.

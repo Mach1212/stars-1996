@@ -5,7 +5,7 @@
 //!
 //! **Against the original engine.** The turn-0 fixture is loaded and written
 //! out again, and the result is compared block by block with what Stars! itself
-//! wrote. Everything this project models has to come back byte for byte; the
+//! wrote. Everything a `GameState` carries has to come back byte for byte; the
 //! only differences allowed are the file header (whose version word and cipher
 //! salt are ours to choose) and the two sections a `GameState` does not carry —
 //! space objects and messages.

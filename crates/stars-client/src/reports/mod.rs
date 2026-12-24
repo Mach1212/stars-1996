@@ -18,6 +18,7 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
+use crate::main_window::object_at;
 use crate::part;
 use crate::tutorial::{self, Deed, Dialog};
 use crate::view::{Object, View};
@@ -589,9 +590,8 @@ impl ReportWindow {
                 let (game, view) = (&session.game, &mut session.view);
                 let word = u16::try_from(id).unwrap_or(0);
                 view.selected = Object::Fleet(word);
-                if let Some(fleet) = game.fleet(word) {
-                    view.center = fleet.position;
-                }
+                view.reveal = game.fleet(word).map(|fleet| fleet.position);
+                world.others_row = Some(row);
             }
             Kind::Battles => {
                 let (game, view) = (&session.game, &mut session.view);
@@ -603,8 +603,8 @@ impl ReportWindow {
                     return BattleWindow::new(world, index)
                         .map_or(Answer::Nothing, |w| Answer::Open(Box::new(w)));
                 }
-                let (planet, at) = battles::place(battle);
-                view.selected = planet.map_or(Object::Space(at), Object::Planet);
+                let (_, at) = battles::place(battle);
+                view.selected = object_at(game, view, at);
                 view.center = at;
             }
         }
@@ -661,6 +661,32 @@ impl ReportWindow {
         world.report = None;
         Answer::Close(Reply::Cancel)
     }
+}
+
+/// Selects the fleet below or above the one chosen last in the report of others' fleets, while that
+/// report is open.
+pub fn next_of_others(world: &mut World, below: bool) {
+    if world.report != Some(Kind::Others) {
+        return;
+    }
+    let Some(mut report) = ReportWindow::new(world, Kind::Others) else {
+        return;
+    };
+    if let Some(row) = next_row(world.others_row, below, report.rows.len()) {
+        report.click(row, 0, Point::default(), world);
+    }
+}
+
+/// The row below or above another, and past either end the one at the other.
+fn next_row(chosen: Option<usize>, below: bool, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let row = match (chosen, below) {
+        (None, true) => 0,
+        (None | Some(0), false) => last,
+        (Some(row), true) => row + 1,
+        (Some(row), false) => row - 1,
+    };
+    Some(if row > last { 0 } else { row })
 }
 
 /// What a waypoint points at, for the map's selection.
@@ -831,6 +857,21 @@ impl ReportWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stepping_goes_round_the_rows() {
+        assert_eq!(next_row(None, true, 3), Some(0));
+        assert_eq!(next_row(None, false, 3), Some(2));
+        assert_eq!(next_row(Some(0), true, 3), Some(1));
+        assert_eq!(next_row(Some(2), true, 3), Some(0));
+        assert_eq!(next_row(Some(0), false, 3), Some(2));
+        assert_eq!(
+            next_row(Some(7), false, 3),
+            Some(0),
+            "fewer rows than before"
+        );
+        assert_eq!(next_row(None, true, 0), None);
+    }
 
     #[test]
     fn the_sort_before_is_kept_as_three_numbers() {

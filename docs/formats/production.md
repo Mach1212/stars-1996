@@ -71,11 +71,10 @@ The names are `PszNameProdItem`'s, read from the string table at
 and the plain items the singular — `Mines` against `Mine`, `Factories` against
 `Factory`.
 
-#### How that was settled
+#### The evidence
 
-This spec previously had the two families the other way round, following the
-`mdIdle*` names in the community reconstruction's `enums.h`. Three independent
-things say otherwise, and they agree:
+The `mdIdle*` names in the community reconstruction's `enums.h` suggest the two families
+the other way round. Three independent things say otherwise, and they agree:
 
 * `FillProdSrcLB` (`10d0:3b00`) appends ` (Auto Build)` to an inventory row and
   draws it italic exactly when the id is **below 7**. The comparison is not
@@ -99,12 +98,6 @@ counts the queue's existing 7s and 8s against `CMaxOperableFactories` and
 `CMaxOperableMines`, then queues with `AddItemToQueue(7, …)` and
 `AddItemToQueue(8, …)`.
 
-The cost of having it backwards was in the simulation, not the file: the turn
-generator capped the AI's plain factories by what the planet could operate
-(harmless, since the AI had already capped them) and did **not** cap a player's
-genuine `Mines up to 100`, which would build a hundred mines in one year if the
-planet could afford them.
-
 ## Evidence
 
 Decoding all 2162 queue entries across the 40-turn Exodus game and the
@@ -118,24 +111,12 @@ design 0 plus (for one player) one of design 18 — the first with 81% of its co
 already paid, the rest untouched, which is how Stars! applies resources to the
 front of the queue.
 
-## A correction worth recording
+## The item is seven bits, not ten
 
-This project previously read `item` as a **10-bit** field spanning bits 10–19,
-which silently folds `class` into the top of the item id: `class = 1` appeared
-as `item + 128` and `class = 2` as `item + 256`. The `+ 256` range was then read
-as "auto build", which is wrong twice over — those entries build *ships*, and
-the real auto-build items are ids 0 to 6.
-
-The cost of the error was invisible in a round-trip test, because re-encoding
-the misread fields reproduces the same bytes. It showed up only in simulation:
-`planetary_item_cost` returned `None` for every id in the 128–140 range, so the
-turn generator silently skipped every genuine planetary build in the Exodus
-save. Correcting the layout moved the whole-turn replay from 53% to 71% on
-factories, 65% to 67% on mines and 19% to 27% on surface minerals.
-
-The lesson is the same one `blocks.md` records about the multi-segment cipher: a
-format bug that round-trips cleanly can only be caught by checking the decoded
-values against what the game does with them.
+Read as a **10-bit** field spanning bits 10 to 19, `item` folds `class` into the top of
+the item id: `class = 1` appears as `item + 128` and `class = 2` as `item + 256`. A
+round-trip test does not see it, because re-encoding the misread fields gives the same
+bytes. The `class = 2` entries build *ships*, and the auto-build items are ids 0 to 6.
 
 ## Source
 
@@ -143,7 +124,7 @@ values against what the game does with them.
   masks above.
 - `ProdItemType` and `GrobjClass` enums, from the NB09 debug symbols.
 - stars-4x `decompiled`: `Structures/Structure28.xml` and `Structure29.xml`
-  (block framing only; its field split is the 10-bit one corrected above).
+  (block framing only; its field split reads `item` as 10 bits).
 
 ## Open questions
 

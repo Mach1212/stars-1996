@@ -29,10 +29,10 @@ Use a fresh folder, an uppercase base, and the same decimal seed in both runs:
 
 ```
 oracle "$STARS_EXE" folder TEST new:011000:0105 12345 original.trace
-PORT_TRACE=port.trace cargo run -p stars-core --features trace --example compare_new -- folder TEST 12345 0105
+PORT_TRACE=engine.trace cargo run -p stars-core --features trace --example compare_new -- folder TEST 12345 0105
 ```
 
-Export `STARS_EXE` so the port uses the same local pack. `new:` takes size,
+Export `STARS_EXE` so that the engine uses the same local pack. `new:` takes size,
 density, position, three hex digits of flags, then `:` and the seat bytes
 described in `oracle.c`. `VICTORY` optionally gives 12 bytes in hex to both
 commands. For `simple:SD` (size, difficulty), pass the `slots:` bytes printed
@@ -43,7 +43,7 @@ seat list; the simple one includes dealing the seats.
 The original only writes the low five bits of the initial waypoint's last
 byte (`7:20fb`). The other three come from reused storage. In the fresh
 reference runtime this is bitmap 449, after the planet and player tables.
-The port reads those bits from the supplied pack. A different heap history
+The engine reads those bits from the supplied pack. A different heap history
 in an interactive Windows session need not produce the same unused bits.
 
 ## The reference game
@@ -284,9 +284,7 @@ and the same shape at `1078:2290`, where the jump into the concentration branch
 is taken when `fAi` and `lvlAi >= 2`. The difficulty is a **three**-bit field
 (`(word >> 10) & 7`), not two.
 
-This is what the earlier "`CAdvantagePoints` is wrong" note in this spec was
-really about: the function is not consulted for a computer player at all, so its
-value for the built-in races was never the thing being observed.
+So `CAdvantagePoints` is not consulted for a computer player at all.
 
 #### A note on `uPopGuess`
 

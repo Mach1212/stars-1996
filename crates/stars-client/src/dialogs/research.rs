@@ -18,7 +18,7 @@ use crate::input::Input;
 use crate::part;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP};
-use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, HILITE, TEXT};
+use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, TEXT};
 use crate::win::popup::Popup;
 use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, Window};
@@ -99,7 +99,6 @@ impl ResearchDialog {
         let game = &world.session.as_ref()?.game;
         let player = game.player();
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
-        form.paper = HILITE;
         let width = |id: u16| FONT.width(world.text(id));
         let fields = (FIELD_NAMES..).take(TECH_FIELDS);
         let radio = fields.clone().map(width).max().unwrap_or(0) + 64;

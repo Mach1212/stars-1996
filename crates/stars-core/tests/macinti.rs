@@ -97,12 +97,11 @@ fn the_macinti_is_deterministic() {
 #[test]
 fn planet_capacity_is_a_percentage() {
     let state = tutorial_world(1);
-    let race = state.players[1].race.clone();
     let planet = state
         .planets
         .iter()
         .find(|p| p.owner == Some(1))
         .expect("a homeworld");
-    let pct = stars_core::ai::macinti::pct_planet_capacity(planet, &race);
+    let pct = stars_core::ai::macinti::capacity(planet, &state.players[1].race, &state.designs[1]);
     assert!((1..=999).contains(&pct), "{pct}");
 }

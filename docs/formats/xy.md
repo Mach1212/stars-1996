@@ -3,9 +3,8 @@
 - **Status:** header + game-info (type 7) **decoded & verified**; planet array
   **fully decoded** — absolute coordinates + planet **names** recovered, and the
   whole file **round-trips byte-for-byte** across six different universes
-  (24–540 planets) from two independent games. A `.xy` can also now be
-  **written from scratch** (`Universe::create`), which is what the new-game flow
-  does.
+  (24–540 planets) from two independent games. A `.xy` is
+  **written from scratch** by `Universe::create`, for a new game.
 - **Original files analysed:**
   - `fixtures/incoming/turn0/Game.xy` and `turn1/Game.xy` (598 bytes, 3-player,
     small universe "A Barefoot JayWalk") — an **in-game** `.xy`;
@@ -57,7 +56,7 @@ byte-for-byte on all 210 `.xy` fixtures.
 | 8      | 2    | `cPlayer`       | player count; `3` here (2 tutorial; 4/5/5/11 in the standalone files). The low five bits are what the player number in a file header uses |
 | 10     | 2    | `cPlanMax`      | number of planets in the region; **verified** `24/128/160/160/360/540` |
 | 12     | 2    | `mdStartDist`   | distance between players' homeworlds (1=close … 3=distant) |
-| 14     | 2    | `fDirty`        | not modelled                                  |
+| 14     | 2    | `fDirty`        | read as it is; no rule here uses it           |
 | 16     | 2    | `wCrap`         | bit-flags (see below)                         |
 | 18     | 2    | `turn`          | year = `2400 + turn`, but **never updated** — see below |
 | 20     | 12   | `rgvc[0..12]`   | victory conditions (per-condition byte)       |
@@ -142,10 +141,8 @@ name uniqueness or the position uniqueness. The whole `.xy` file then
 
 ## The x base, confirmed against fleets
 
-The absolute-x origin was previously recorded here as an open question — taken
-as `0` before the first `xoffset`, with a note that an implicit base "is not
-confirmed". It is **1000**, and the round-trip tests could never have shown it,
-because they re-emit the same packed deltas whatever base is assumed.
+The absolute-x origin is **1000**. The round-trip tests cannot show it, because they
+re-emit the same packed deltas whatever base is assumed.
 
 Fleets settle it from outside the file. The engine records a fleet's own
 coordinates in the `.hst`, and a fleet it also records as *orbiting* a planet
@@ -154,11 +151,11 @@ sixteen-player games:
 
 | | readings | `fleet - planet` |
 |---|---:|---|
-| base 0 (as decoded before) | 43,769 | `(1000, 0)` on **every** one |
+| base 0 | 43,769 | `(1000, 0)` on **every** one |
 | base 1000 | 43,769 | `(0, 0)` on every one |
 
 Never any other value, and never any offset in y — so the base applies to x
-alone. `Universe::planets_resolved` now starts the chain at
+alone. `Universe::planets_resolved` starts the chain at
 `stars_formats::xy::X_BASE`, and
 `load_real_games::xy_planet_positions_match_the_fleets_recorded_in_orbit`
 asserts the agreement.
@@ -174,10 +171,10 @@ exposed through `stars-formats::names::planet_name`. Every planet in all six
 sample universes resolves to a **unique** entry, e.g. tutorial planet 0 →
 `"Lever"`, planet 23 → `"Bloop"`.
 
-**Caveats (still open):**
+**Notes:**
 
 - The **axis assignment** (which coordinate is x vs y) follows the community
-  `struct position` convention and is now confirmed by the fleet check below:
+  `struct position` convention and is confirmed by the fleet check:
   had x and y been swapped, the offset would not have fallen on one axis alone.
 - The standalone trailer is a **framed block**, not a constant. `GenerateWorld`
   ends the file with `WriteRt(0, 2, &cPlayer)`, and a block header word is
@@ -195,16 +192,9 @@ sample universes resolves to a **unique** entry, e.g. tutorial planet 0 →
 above. It is what the new-game flow writes; see `../formulas/new-game.md`.
 
 `FileHeader::to_payload` is asserted to be an exact inverse of `FileHeader::parse`
-on all **6,972** file headers in the fixtures. That test found one field the
-parser had been dropping: bits 13-15 of the `dts` word at offset 14, which are
-set on some `.x` order files (`EXODUS.X6` carries `0xC101`). They are preserved
-verbatim and their meaning is unknown.
-
-### Next steps
-
-- Confirm the x/y axis order and any absolute-coordinate origin against an
-  in-game screen or the `STARS!.EXE` layout in Ghidra.
-- Identify the high `dts` bits on `.x` files.
+on all **6,972** file headers in the fixtures. Bits 13-15 of the `dts` word at offset
+14, which are set on some `.x` order files (`EXODUS.X6` carries `0xC101`), are
+preserved verbatim and their meaning is unknown.
 
 ## Derived test vectors
 

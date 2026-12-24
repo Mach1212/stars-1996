@@ -1,8 +1,5 @@
 # The password dialogs
 
-Status: **built** — the dialog that sets a password, the prompt that asks for
-one, and both faces of the first: a player's password and the host's.
-
 Two dialogs, and they are not the same one. `IDD_NEW_PASSWORD` (141) sets the
 password; `IDD_PASSWORD` (140) asks for it.
 
@@ -13,8 +10,7 @@ accelerator). `NewPasswordDlg`, `IDD_NEW_PASSWORD` (141).
 
 ### The template
 
-199x70 dialog units, eight controls — the two labels are controls of their own,
-which the earlier version of this table left out:
+199x70 dialog units, eight controls, of which two are the labels:
 
 | id      | control  | x, y | w x h | what it is                    |
 |---------|----------|------|-------|-------------------------------|
@@ -31,8 +27,7 @@ The three buttons run down the right at `x = 155`, each 40 by 14 and eighteen
 apart — the same column, at the same pitch, as the prompt's. The note is the
 widest thing on the dialog and sits under everything else.
 
-**There is no box for the old password**, and that is not an oversight to fix:
-the game stores a salt of the password rather than the password (see
+**There is no box for the old password**: the game stores a salt of the password rather than the password (see
 `docs/formats/orders-x.md` and `stars_formats::password`), and anyone who can
 open the file can change it. The dialog only asks for the new one, twice.
 
@@ -51,11 +46,9 @@ lSalt2 = LSaltFromSz(retype);
 if (lSalt2 != lSalt) { alert; focus and select the first box; stay open; }
 ```
 
-Two strings that fold together therefore count as the same password, which is
-of no consequence — a salt is all the game ever compares — but it is what the
-code does and what this reproduces. On a mismatch the original puts up a
-message box (string `0x00eb`) and selects the first box; this shows the reason
-in the dialog and clears both boxes.
+Two strings that fold together therefore count as the same password. That is of no
+consequence, as a salt is all the game ever compares. On a mismatch a message box
+(string `0x00eb`) says so, and the first box gets the keyboard.
 
 When they match:
 
@@ -65,8 +58,6 @@ When they match:
   and then, rolling back if the write fails. The salt goes into the `.hst` as a
   type-36 block after the player blocks — see
   [`../formats/hst.md`](../formats/hst.md#the-hosts-password-changepassword-type-36).
-  Here it is written on the next save rather than immediately, which is what
-  the note says.
 
 That difference is what the note at the bottom of the dialog says: string
 `0x035c` for a player, because the new password travels in the turn they submit
@@ -75,8 +66,7 @@ host password is effective immediately. In host mode the **caption** also
 changes, to string `0x035e`, `Change Host Password`.
 
 An empty password is how a password is removed: `LSaltFromSz("")` is `0`, and
-`0` means none. The dialog here adds a `Clear` button that does exactly that,
-which is a shortcut for leaving both boxes empty and nothing more.
+`0` means none.
 
 ## The prompt
 
@@ -85,8 +75,7 @@ which is a shortcut for leaving both boxes empty and nothing more.
 `0x035f`, *Enter the password:*) at 6, 6; one `ES_PASSWORD` edit (`0x10c`) at
 6, 22; and OK, Cancel and Help down the right at `x = 96`, each 40 by 14 and
 eighteen apart. Its caption is just `Stars!`. The edit is limited to **fifteen** characters — one fewer than the
-Change Password dialog allows, which is the original's own inconsistency and is
-reproduced rather than tidied.
+Change Password dialog allows.
 
 ### When it appears
 
@@ -107,7 +96,7 @@ Which salt is being asked for comes from the file being loaded: a player's file
 names its player in the header and that player's salt is the one
 (`lSaltCur = rgplr[iPlayer].lSalt`), while a host file names none and is guarded
 by the host's own salt, which it carries in a type-36 block after the player
-blocks. Both are asked for here.
+blocks.
 
 ### Getting it wrong
 
@@ -121,40 +110,36 @@ and costs a **wait** before the next attempt, from a three-step ladder:
 | under 100       | 5 seconds |
 | 100 or more     | 10 seconds |
 
-The original calls `Delay` with those three constants, which freezes the
-program; this counts the same wait down and refuses OK until it has passed.
-That ladder is the only thing standing between a stored salt and a dictionary,
-so it is worth having even though a salt is not a password hash.
+The original calls `Delay` with those three constants, which freezes the program.
+That ladder is the only thing standing between a stored salt and a dictionary.
 
 A right answer is remembered (`lSaltLast = lSaltCur`), and the loader carries
 on. **Cancelling fails the load** — the original goes `goto LError` — so the
-file is dropped and whatever was already open stays open. That is what this
-does: a guarded save is read but held back, and only installed once the prompt
-is answered.
+file is dropped and whatever was already open stays open.
 
 ### Who gets asked
 
-Only a frontend with somebody at the keyboard: `App::prompt_for_password` is
-what turns the prompt on, and the desktop sets it. Everything else — a test, a
-tool reading a save — leaves it clear and opens the file straight through.
+Only somebody at the keyboard. With `ini.fValidate`, the batch mode,
+`FCheckPassword` refuses instead of asking, because there is nobody to answer.
 
-The original draws the same line in the same place, with `ini.fValidate`: in
-batch mode `FCheckPassword` refuses rather than asking, because there is nobody
-to answer. The difference is that this reads the file where the original would
-refuse it, and that is the honest choice: the salt gates the interface and has
-never encrypted anything, so a tool re-encoding a save is not getting past a
-protection. Every real save in `fixtures/` carries a salt, and the differential
-test that re-encodes them all is exactly this case.
+The salt gates the interface and has never encrypted anything, so `stars-formats`
+and `stars-core` read a file under a password without asking. Every real save in
+`fixtures/` carries a salt, and the test that encodes them all again is this case.
 
-## What is not
+## In the client
 
-* Nothing of the two dialogs themselves. The host's password reaches the file
-  on the next save rather than the instant OK is pressed, which is the one
-  difference from the original's host branch.
-* **Validate mode**, which fails rather than asking.
+`crates/stars-client/src/dialogs/password.rs` has both dialogs
+(`NewPasswordDialog`, `PasswordDialog`). `files::open_file` says which salt a file is
+under: the player's, the race's or the host's. The password typed last opens
+everything under the same one without asking again (`World::is_locked`), and the
+host's new password is written into the `.hst` at once
+(`files::set_host_password`).
 
-The **Help** buttons work: Change Password asks for `0x43c`
-(`NewPasswordDlg`, `1040:5f65`) and gets its page; the prompt asks for
-`0x441` (`PasswordDlg`, `1040:5c5f`), which the file has no page for, so it
-gets the *no such topic* notice, as WinHelp gives the original. See
+What differs from the original:
+
+* there is no wait after a wrong password;
+* `DefaultPassword` is not read, and there is no batch mode.
+
+The **Help** buttons ask for `0x43c` (`NewPasswordDlg`, `1040:5f65`) and `0x441`
+(`PasswordDlg`, `1040:5c5f`). The guide has no page for the second, and says so. See
 `help.md`.

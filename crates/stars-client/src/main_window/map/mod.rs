@@ -17,11 +17,12 @@ use self::geometry::{Frame, EDGE};
 use self::marks::Marks;
 use self::mouse::{Asked, Hold};
 use self::status::Told;
+use crate::game::Game;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::pane::Pane;
 use crate::main_window::toolbar::ship_designs;
-use crate::view::{Command, View, ZOOMS};
+use crate::view::{Command, Object, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Reply};
@@ -116,6 +117,12 @@ fn parts(frame: &Frame, pane: Size) -> Parts {
             Rect::new(right - BAR, 0, right, bottom)
         }),
     }
+}
+
+/// What a search of the map finds at a place: a planet, else a fleet, a waypoint or a thing.
+#[must_use]
+pub fn object_at(game: &Game, view: &View, at: Place) -> Object {
+    nearest(game, view, at, ANYTHING | HERE).object(game)
 }
 
 impl MapPane {

@@ -1,8 +1,5 @@
 # The message pane
 
-Status: **recovered and reimplemented** — behaviour, hit-testing, Goto, the
-watermark, and the title bar's own bitmaps.
-
 The pane along the bottom-left of the main window is where a player reads the
 year's news. It shows **one message at a time** — not a list — and that shapes
 everything about it: the title bar says which message of how many, three buttons
@@ -64,7 +61,7 @@ else                                  { ...reveal square... }
 
 so while a message is being written the whole right side goes down the *mode*
 branch, and the square's own rectangle answers as `htMsgMode` rather than as
-nothing. Reproduced as written.
+nothing.
 
 ## The buttons
 
@@ -180,13 +177,13 @@ it in a read-only field of its own (`hwndMsgScroll`) that fills the frame,
 with a scroll bar at its right. The field scrolls until the last line is the
 top one, and a press beside the thumb moves by as many lines as fit.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/messages/`: `mod.rs` is the pane,
 `wording.rs` words a message, `news.rs` makes the messages the client adds to
 the host's as it reads a turn, `steps.rs` steps over what is filtered,
-`target.rs` is Goto, `letters.rs` the writing to other players, `marks.rs` and
-`watermark.rs` the pictures of the title bar and the word across a filtered
+`target.rs` is Goto, `letters.rs` the writing to other players, and `marks.rs`
+the pictures of the title bar. `win/slant.rs` writes the word across a filtered
 message.
 
 Reproduced: one message at a time; the title bar and its two filter controls,
@@ -199,8 +196,7 @@ at `lfWeight = 900` — the heaviest there is — points its `lfEscapement` down
 the message rectangle's own diagonal, and then shrinks the size until the text
 fits with **eight pixels** to spare in both directions, starting from the
 longer of the two sides and giving up entirely on a rectangle under ten pixels
-either way. This solves the same fit in one step rather than looping, since the
-extent scales with the size, and turns the galley by the same angle.
+either way. The client writes the word along the same diagonal.
 
 Goto goes where the original sends it: a planet or a fleet becomes the
 selection on the map, a space object is found by the **id** its message
@@ -233,10 +229,9 @@ as well as row when the kind is already silenced — 15 × 14 becomes
 17 × 11 rectangle with `PATBLT` and `SRCCOPY`s the glyph into the middle of
 it, so it is a picture on a black ground rather than a shape.
 
-This project draws the two controls from those bitmaps, read at run time
-out of the player's own copy of the game. The third — the envelope on the
-mode strip — is drawn straight over a black rectangle, as the original blits
-it, whenever the game is not single-player.
+The client draws the two controls from those bitmaps, and the envelope of the mode
+strip over a black rectangle, as the original blits it, whenever the game is not
+single-player.
 
 ## Writing to other players
 
@@ -283,5 +278,5 @@ reproduced: the `det` bits `MarkPlayersThatSentMsgs` sets in the recipients'
 files, which nothing reads.
 
 The window Gotos above are `MessageWndProc`'s Goto arm (`1030:6d8d`, a
-`switch` on `mdMsgObj`); the serial-number box is one this project has no use
-for, so that button alone stays dead.
+`switch` on `mdMsgObj`); the serial-number box is not there
+in the client, so that button alone stays dead.

@@ -1,8 +1,8 @@
 # Mineral packets
 
-Status: **flight and decay verified against real games**; throwing, catching,
-arrival damage and Packet Physics terraforming transcribed from the binary
-and unit-tested, not differentially checked.
+Flight and decay are checked against real games. Catching, arrival damage and Packet
+Physics terraforming matched 2.60i in constructed turns
+([rule audit](rule-audit.md)).
 
 A mineral packet is a `THING` ([`thing.md`](../formats/thing.md), `ith = 1`)
 thrown from one planet's mass driver at another, carrying minerals across the
@@ -203,7 +203,7 @@ between the two years — the same number given to a different packet, sometimes
 with more minerals in it than the one before — which no matching by id can tell
 apart.
 
-## Also modelled
+## Also in the engine
 
 - **Taking from a packet.** A fleet at a packet's position may load from it
   (`MANUAL.PDF` p. 6-12): the Transport task's packet target,

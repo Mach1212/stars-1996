@@ -6,9 +6,8 @@
 //! parameters — queued for one player and written into their turn file. The
 //! record is decoded in [`stars_formats::message`].
 //!
-//! The text lives in the executable's resources, which this project does not
-//! read and would not copy; the wording in [`Message::summary`] is this
-//! project's own. The **ids** are the game's, and only ids read out of
+//! The text lives in the executable's resources, and the client reads it from
+//! there; the wording in [`Message::summary`] is another, for tests and tools. The **ids** are the game's, and only ids read out of
 //! `stars.2.7j.exe` itself are used, each cited where it is defined.
 
 use stars_formats::{MessageFilter, MessageRecord};
@@ -1007,7 +1006,7 @@ pub const RESEARCH_OBJECT: i16 = -2;
 pub const THING_OBJECT: i16 = -6;
 
 /// How a summary names the things it mentions. The engine has only ids;
-/// a frontend that knows the universe's planet names and its fleets'
+/// a caller that knows the universe's planet names and its fleets'
 /// designs supplies the rest.
 pub trait Names {
     /// A planet, by id.
@@ -1211,18 +1210,17 @@ impl Message {
         [value as i16, (value >> 16) as i16]
     }
 
-    /// This project's own wording for the messages it sends.
+    /// The message in a sentence, for tests and tools.
     ///
     /// Deliberately not the original's text, which belongs to the game; the
-    /// id is what matters for a file, and a frontend is free to say it however
-    /// it likes.
+    /// id is what matters for a file.
     #[must_use]
     pub fn summary(&self) -> String {
         self.summary_with(&PlainNames)
     }
 
-    /// The summary, with planets and fleets named by `names` — the
-    /// frontend's names for them, where it has them.
+    /// The summary, with planets and fleets named by `names`,
+    /// where it has names for them.
     #[must_use]
     pub fn summary_with(&self, names: &dyn Names) -> String {
         let param = |at: usize| self.params.get(at).copied().unwrap_or(0);
@@ -2014,7 +2012,7 @@ impl Message {
                 planet(param(0))
             ),
             // The four playing tips and the home-planet greeting every new
-            // game opens with. This wording is this project's, not the game's.
+            // game opens with. This wording is not the game's.
             id::TIP_FILTERING => {
                 "Tip: a kind of message you would rather not see again can be switched \
                  off. Click the check mark at the top left of the Messages pane while \

@@ -7,8 +7,8 @@ use stars_core::Planet;
 use stars_formats::{task as tasks, TransportTask, XferAction};
 
 use super::controls::{
-    drop_rows, key_choice, list_bar, list_item_at, list_item_level, moved_by, Chose, Item,
-    ListLook, Style,
+    drop_rows, key_choice, list_bar, list_item_at, list_item_level, moved_by, window_takes, Chose,
+    Item, ListLook, Style,
 };
 use super::orbit::Other;
 use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
@@ -628,19 +628,12 @@ impl CommandPane {
     pub(super) fn key(&mut self, key: Key, mods: Mods, world: &mut World) -> Answer {
         // The window takes these keys before a control sees them, except from the controls
         // that it leaves all keys to. The waypoint list keeps the keys that move its choice.
-        let early = matches!(
-            key,
-            Key::Backspace
-                | Key::Delete
-                | Key::Up
-                | Key::Down
-                | Key::Home
-                | Key::End
-                | Key::Char('0'..='9' | ',' | '.' | '<' | '>' | '[' | ']')
-        );
+        let early = window_takes(key);
         let moves = matches!(key, Key::Up | Key::Down | Key::Home | Key::End);
         let for_window = match self.focus {
             None => true,
+            // This one is the map's wherever the keyboard is.
+            _ if key == Key::Char('v') => true,
             Some(Focus::Drop(Drop::Plan)) => early,
             Some(Focus::List(List::Waypoints)) => early && !moves,
             Some(_) => false,
@@ -657,6 +650,8 @@ impl CommandPane {
             (Key::Delete | Key::Backspace, Some(Command::Fleet(_))) => Self::delete_waypoint(world),
             (Key::Char(',' | '<'), _) => Self::nudge_warp(world, -1),
             (Key::Char('.' | '>'), _) => Self::nudge_warp(world, 1),
+            (Key::Char('[' | '{'), _) => reports::next_of_others(world, false),
+            (Key::Char(']' | '}'), _) => reports::next_of_others(world, true),
             // Letters reach the window only while it has the keyboard itself.
             _ if self.focus.is_some() || mods.ctrl => {}
             (Key::Char('f'), _) => self.first(world),

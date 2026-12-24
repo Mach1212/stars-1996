@@ -142,9 +142,7 @@ impl Kind {
             (Self::Planets, 9) => title.max(14 * digit),
             (Self::Planets, 10 | 11) => title.max(11 * digit),
             (Self::Planets, 12) => title.max(widest(WIDEST_RESOURCES)),
-            (Self::Fleets | Self::Others | Self::Battles, 2) | (Self::Battles, 0) => {
-                title * 2 + title / 2
-            }
+            (Self::Fleets | Self::Others, 2) | (Self::Battles, 0) => title * 2 + title / 2,
             (Self::Fleets, 0 | 1 | 3 | 8 | 10 | 11) | (Self::Others, 1 | 5) => title * 2,
             (Self::Fleets, 4) => title * 2 - digit,
             (Self::Fleets, 5) => title * 4 + title / 2,

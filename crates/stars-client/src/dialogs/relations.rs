@@ -7,7 +7,7 @@ use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::win::form::{CANCEL, HELP};
-use crate::win::look::group_frame;
+use crate::win::look::{group_frame, FACE};
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -42,6 +42,7 @@ impl RelationsDialog {
         let game = &world.session.as_ref()?.game;
         let players = others(&game.state, game.me);
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
+        form.paper = FACE;
         let names = players.iter().map(|p| game.race_name(*p, false)).collect();
         form.fill(PLAYERS, names, Some(0));
         let mut toward = game.player().relations.clone();

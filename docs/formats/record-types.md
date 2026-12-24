@@ -12,10 +12,10 @@ decompiled Stars! source
 `enums.h` `RecordType`), which is a reconstruction of the real game's C source
 and therefore supersedes the earlier community/tool-derived names
 (TotalHost, starsapi, stars-4x). The `rt*` identifiers are the original code's
-names; the "our name" column is the [`BlockType`](../../crates/stars-formats/src/block.rs)
+names; the `BlockType` column is the [`BlockType`](../../crates/stars-formats/src/block.rs)
 variant.
 
-| id | `rt*` name | our `BlockType` | notes |
+| id | `rt*` name | `BlockType` | notes |
 |----|------------|-----------------|-------|
 | 0  | `rtEOF` | `FileFooter` | footer / terminator, `cb=2`, data = year; **plaintext** |
 | 1  | `rtLogCargoXfer8` | `Other(1)` | host log: cargo transfer, int8 quantities |
@@ -69,15 +69,14 @@ Notes:
 - Ids without a dedicated `BlockType` variant are preserved as `Other(id)` so the
   container always round-trips regardless of registry completeness.
 - Many of the `rtLog*` types are **order / host-log** records that only appear in
-  `.xN` order files and in host processing; the structural records we currently
-  decode (`Player`, `Planet`, `Fleet`, `Design`, `Waypoint`, `BattlePlan`,
+  `.xN` order files and in host processing; the structural records (`Player`, `Planet`, `Fleet`, `Design`, `Waypoint`, `BattlePlan`,
   `ProductionQueue`, `PlayerScores`, `Object`) are the ones present in `.hst`/`.mN`.
 - `rt=0` (`rtEOF`) doubles as the in-stream terminator: the original reader stops
   when it sees a record type of 0.
 
 ## Header record (`rtBOF` = 8) — `RTBOF`
 
-The decompiled `RTBOF` struct (16 bytes, plaintext) confirms our header layout:
+The decompiled `RTBOF` struct (16 bytes, plaintext) confirms the header layout:
 
 ```c
 typedef struct _rtbof {
@@ -95,7 +94,7 @@ The stream cipher is seeded from `lidGame`, `lSaltTime`, `turn`, `iPlayer` and
 
 ### Document type (`dt`, high byte of +0x0e)
 
-| dt | file | our `FileType` |
+| dt | file | `FileType` |
 |----|------|----------------|
 | 0  | `.xy` universe | `Universe` |
 | 1  | `.xN` orders (submitted) | `Orders` |
@@ -105,4 +104,4 @@ The stream cipher is seeded from `lidGame`, `lSaltTime`, `turn`, `iPlayer` and
 | 5  | `.rN` race | `Race` |
 
 **Source:** `sirgwain/stars-decompile` `enums.h` (`RecordType`, `dt*`),
-`save.c` (`WriteRt`, `WriteBOF`), `notes/data-structures.md`.
+`save.c` (`WriteRt`, `WriteBOF`).

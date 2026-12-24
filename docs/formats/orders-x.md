@@ -78,16 +78,15 @@ The host reads both back out of each submitted `.xN` (`log.c` stores them into
 `vrgts[idPlayer]`) and uses the pair to catch two players submitting from one
 registration: `turn.c` rejects an invalid serial and flags two players that
 share one. That is why the same eleven config bytes appear in two unrelated
-games in the fixtures — the same person's machine wrote both — and why an
-earlier revision of this note read them as per-game identity.
+games in the fixtures: the same person's machine wrote both.
 
-**We write zero.** A file this project produces carries no registration,
-because it has none; inventing a serial would be forging a licence key. Our own
-host does not look at the pair. The original's does (`22:0226` in 2.60i), and
-holds back the fleets of a player whose file has no good one: each stays where
-it is one year in four (`22:1fd5`, message `0x102`), and after ten years there
-are more penalties. To have the original generate a year from our files, a test
-copies the header of a file the reference copy wrote into its own copy of them.
+**The client writes zeros.** A file it writes carries no registration, because there is
+none (`Game::orders_file`). The engine's host does not look at the pair. The original's
+does (`22:0226` in 2.60i), and holds back the fleets of a player whose file has no good
+one: each stays where it is one year in four (`22:1fd5`, message `0x102`), and after ten
+years there are more penalties. To have the original generate a year from the client's
+files, a test copies the header of a file the reference copy wrote into its own copy of
+them.
 
 Decoded by [`LogHeader`](../../crates/stars-formats/src/orders.rs) and written by
 `LogHeader::encode`; `cbLog` is recomputed by
@@ -292,8 +291,7 @@ holds ships of, checked against the same turn's state file:
 | a 16-player game's 6#10 | design 12 × 6 | `0x1000` |
 
 Every quantity is a small count (−1, +3) rather than the hundreds a cargo
-transfer moves, and bit 12 is not a cargo kind at all. An earlier revision of
-this spec listed all four as cargo transfers.
+transfer moves, and bit 12 is not a cargo kind at all.
 
 ### Ship-design change (`RTCHGSHDEF`, id 27)
 
@@ -409,7 +407,7 @@ why [`FleetOrderTask`] keeps the raw `value` word and offers `task()` and
 `value_in_range()` over it, rather than storing a masked nibble that could not
 reproduce the bytes it came from. And `cord <= ifl` is a signed comparison with
 no lower bound, so the original accepts a negative index and writes in front of
-the order array; this project cannot express that and refuses it.
+the order array; the engine refuses it.
 
 Replayed by `set_order_task`. Because the corpus cannot supply a case, the
 worked examples live in [`docs/vectors/order-attr-nib.json`](../vectors/order-attr-nib.json)
@@ -463,9 +461,7 @@ password*. The dialog reads at most seventeen characters
 
 This is a checksum, not a password hash, and it was never more than a way to
 stop the other players in a play-by-mail game opening each other's turns by
-accident. This project stores exactly what the game stores — the salt, never the
-text — and offers no way to go back the other way, because the game itself only
-ever compares salts.
+accident. What is stored is the salt, never the text.
 
 The corpus pins the field but not the fold: 6,969 of the 7,040 full player
 blocks in the fixtures carry one and the same non-zero salt (the exodus games
@@ -614,9 +610,9 @@ thirteen types.
 
 ### What the client records
 
-`Game::give` in `stars-client` keeps the log as the player acts, because an order
-file records what the client **already did**, not what it intends. Each of these
-was given in 2.60i and in ours, and the records are the same bytes:
+`Game` (`crates/stars-client/src/game.rs`) keeps the log as the player acts, because an
+order file records what the client **already did**, not what it intends. Each of these
+was given in 2.60i and in the client, and the records are the same bytes:
 
 | The player… | …is logged as |
 |-------------|---------------|
@@ -641,9 +637,9 @@ same planet unless the new record clears it. Everything else is added at the
 end, and so is an order after a turn was opened anew: what came from the file is
 never replaced.
 
-The client applies these orders by **replaying them** — the same function the
-host runs on the submitted log — so what a session does to its own copy of the
-game and what the host does to its copy cannot drift apart. The password and the
+The client applies these orders by **replaying them** (`Game::give`), with the same
+function the host runs on the submitted log, so what a session does to its own copy of
+the game and what the host does to its copy cannot drift apart. The password and the
 default queue wait for the host, as they do in the original.
 
 ## Replaying an order log
@@ -700,12 +696,10 @@ Everything refused is counted in `ReplayReport::rejected`.
 
 ### Using it
 
-`stars <file.hst> --turn` replays every `.xN` beside the host file that names
-that game and that year, reports what each carried, and then generates the
-year. The graphical shell does the same when it generates a turn, skipping its
-**own** player's log: this session applied those orders as they were made,
-which is exactly what the log it wrote records, so replaying it would apply
-every transfer twice.
+`stars_core::host::next_year` checks and replays every player's `.xN` (`check_orders`)
+and generates the year. The client calls it for games in its own folder
+(`files::next_year`) and the server for the games it hosts.
+`crates/stars-core/examples/compare_turn.rs` does the same with files on disk.
 
 ## Open items
 
@@ -714,16 +708,17 @@ every transfer twice.
   verbatim.
 - The flags word of a logged `ORDER` carries bits 13-15 that this decoder does
   not interpret (bit 13 is `fNoAutoTrack` in the state file's own waypoint
-  record). They are preserved, and a waypoint this project writes leaves them
+  record). They are preserved, and a waypoint the client writes leaves them
   zero.
 - `rtLogFleetOrderAttrNib` (11) has no writer in `stars.2.7j.exe` at all, so no
   fixture can contain one; its layout is read from the replay arm at
   `1048:c3f0` and pinned by `docs/vectors/order-attr-nib.json`. Whether some
-  other build of the client emits it is untested — the host would accept it, so
-  this project keeps decoding and replaying it.
+  other build of the client emits it is untested. The host would accept it, and so
+  does the engine.
 - `rtChgPassword` (36), `rtBtlPlan` (30), `RTCHGNAME` (44) and `RTLOGTHING` (43)
   appear in no fixture. They were compared with the records 2.60i writes for the
-  same password, plan, name and minefield instead.
+  same password, plan, name and minefield instead. What the `tactic` and target
+  values of a plan mean is in `battleplan.md`.
 - The type-21 fleet-name block appears in no fixture, so its layout is recovered
   from the binary rather than fixture-verified. See `fleet.md`.
 

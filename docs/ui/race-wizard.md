@@ -1,9 +1,5 @@
 # The race wizard
 
-Status: **both faces built** — the read-only viewer and the editable Custom
-Race Wizard — and both now laid out from the six dialog templates; the
-owner-drawn parts of pages 2 and 3 are not reproduced.
-
 View (Race), `IDM_RACE_EDIT1` (`0x9c`), **F8**. The original opens the race
 wizard itself on the player's own race, read-only — six dialogs,
 `IDD_RACE_WIZARD_1` (146) through `_6` (151), walked with `< Back` and
@@ -17,10 +13,8 @@ bars are painted in `WM_PAINT` rather than laid out, so the templates alone
 describe a nearly empty dialog. What each page *says* had to come from the
 race record instead.
 
-All six are **261 by 209** dialog units in MS Sans Serif 8pt, and the whole set
-is now carried in `crates/stars-ui/src/dialog.rs` — ninety-four controls with
-their classes, positions and captions — so the wizard is laid out from the
-resource rather than arranged by hand.
+All six are **261 by 209** dialog units in MS Sans Serif 8pt, with ninety-four
+controls between them.
 
 | | page | controls | what the template holds |
 |-|------|----------|-------------------------|
@@ -34,9 +28,7 @@ resource rather than arranged by hand.
 Every page carries the same five buttons at `y = 190`, each 40 by 14: Help
 (x = 10), Cancel (60), `< Back` (110), `Next >` (160), `Finish` (210). They
 **stop at the ends** rather than wrapping, and the templates say so themselves
-— page 1's `< Back` and page 6's `Next >` both carry `WS_DISABLED`. The viewer
-keeps Back and Next and drops the three that would change something; the wizard
-keeps Cancel and Finish as well.
+— page 1's `< Back` and page 6's `Next >` both carry `WS_DISABLED`. 
 
 The default button moves about: it is `Next >` on pages 1, 2, 3 and 5, and
 `Finish` on pages 4 and 6. Page 4's is the odd one — a middle page whose
@@ -45,24 +37,14 @@ default is Finish — and it looks like authoring drift rather than intent.
 The caption counts the steps: string `0x010e`, `"Custom Race Wizard - Step %d
 of 6"`.
 
-## What page 5 settled
+## The fourteen lesser traits
 
 The fourteen checkboxes have consecutive ids `0x123`…`0x130` and their captions
 are filled in at run time. `RaceWizardDlg5`'s `WM_INITDIALOG` loops `i` from 0
 to 13, giving checkbox `0x123 + i` the string `0x132 + i` and its state from
 **bit `i`** — so the string order, the checkbox order and the bit order are one
-and the same thing.
-
-That fixed two things this project had wrong:
-
-* **bit 5 had no name at all** in `stars_core::race::lrt`. It is Ultimate
-  Recycling;
-* **`docs/formats/race-r.md`'s bit table was wrong from bit 6 down**, and had
-  been marked confirmed on the strength of the shipped AI races decoding to
-  "sensible, overlapping trait sets". Both orderings do that, so the argument
-  never discriminated between them. The code does. See that file for the
-  corrected table — the engine's own constants were right all along, so no
-  behaviour changed.
+and the same thing. Bit 5, for one, is Ultimate Recycling. The whole table is in
+`../formats/race-r.md`, and the constants are in `stars_core::race::lrt`.
 
 ## What is shown
 
@@ -87,14 +69,10 @@ The counter is what the wizard is for. Every choice spends from one budget or
 refunds into it, and the figure is drawn on every page — two lines,
 `"Advantage"` over `"Points Left"` (strings `0x052f` and `0x0530`) — in red
 when it is negative (`DrawRaceAdvantagePoints`, `10e0:55c6`). It is
-[`stars_core::advantage_points`], already recovered for the New Game dialog;
-see `docs/formulas/new-game.md`.
+`stars_core::advantage::advantage_points`; see `../formulas/new-game.md`.
 
 A race that costs more than the budget **cannot be saved**, and the original
-says so in a message box naming the shortfall (string `0x0515`). Finish is
-disabled here and carries the reason as its hover text — worded by this
-project, as the game's own message text always is — rather than accepting the
-press and refusing afterwards.
+says so in a message box naming the shortfall (string `0x0515`).
 
 ### The seven predefined races
 
@@ -134,18 +112,17 @@ Every one of the seven shipped race files is written back byte for byte from
 what was read out of it, which covers the header, the cipher, the framing and
 every field of the record at once.
 
-That closes the loop with the New Game dialog, whose player rows already load a
-race from a file: a race designed here can be played in the next game.
+A seat of the New Game dialog loads a race from such a file, so a race designed here
+can be played in the next game.
 
-### What byte 81 bit 6 turned out to be
+### Byte 81, bit 6
 
-Writing the files back byte for byte is what settled it. `PLAYER.grbitAttr` is
+`PLAYER.grbitAttr` is
 a `uint32_t` at `+0x4e`, so the lesser-trait word at offset 78 and the
 "checkbox" byte at 81 are one field: the checkboxes are bits 24 to 31 of it.
 Bit 6 of that byte is bit 30, `ibitRaceAIPlayer` — set on the shipped
 `random.r1` and on nothing else, because that is the template the computer
-players are built from. It is modelled now rather than dropped, so a race file
-round-trips exactly. See `docs/formats/race-r.md`.
+players are built from. See `../formats/race-r.md`.
 
 ## The bounds
 
@@ -174,26 +151,36 @@ range narrower than twenty is opened to twenty, half the shortfall each
 side; and the centre is always `low + (high − low) / 2`. A drag in the bar
 sets the centre from the pointer's share of the bar with the half-width
 kept, the centre held between the half-width and 100 less it. Growth is
-1 to 20. Reproduced: `race::STAT_MIN`, `STAT_MAX`, `clamp_stat`,
-`adjust_hab_range`, `drag_hab_range`; the wizard's figure boxes take the
-bounds and each axis has the four buttons under its row.
+1 to 20. The two tables are `race::STAT_MIN` and `race::STAT_MAX`.
 
 The **Help** button opens the page's own step of the guide — each
 `RaceWizardDlg` asks for its own number, `0x3ff`, `0x41d`, `0x420`,
 `0x408`, `0x411`, `0x421` (`help.md`).
 
-## What is not
+## In the client
 
-* The **appearance**: the sliders, the bars and the eight race buttons are
-  drawn in the original and are plain rows here.
-* The **password**. Page 1 has the box, but what a race file stores is a salt
-  of the password rather than the password (`docs/formats/orders-x.md`), and
-  nothing is written from the box yet.
+`crates/stars-client/src/race_wizard/`: `mod.rs` is the wizard with its box of
+points and its six pages, in the order 2.60i has them (1 to 6 on the caption):
 
-## A name this project had wrong
+| page | template | file | topic |
+|------|----------|------|-------|
+| 1, the names | 146 | `names.rs` | `0x3ff` |
+| 2, the primary trait | 149 | `traits.rs` | `0x408` |
+| 3, the lesser traits | 150 | `traits.rs` | `0x411` |
+| 4, habitability | 147 | `habitability.rs` | `0x41d` |
+| 5, the economy | 148 | `economy.rs` | `0x420` |
+| 6, research | 151 | `research.rs` | `0x421` |
 
-`Prt::name` called `Prt::It` **"Inner Tech"**. Page 4's ten radio buttons carry
-the game's own captions, and that one reads `Interstellar Traveler`; "Inner
-Tech" is this project's shorthand for the trait, which had leaked into the one
-place a name is shown to a player. The captions are also where `Hyper-Expansion`
-and `Inner-Strength` get their hyphens.
+The table at the top goes by the numbers of the templates. The bars, the buttons
+beside them, the emblem and the box of points are drawn as the original draws them,
+and the texts are the original's. `RaceWizard::view` is the same wizard for looking
+at the player's own race, with everything gray but the buttons along the foot.
+
+`crates/stars-client/examples/races_check.rs` writes forty random races as files, to
+open in the original, and `race_diff.rs` compares a race file with one that the
+original wrote.
+
+### The primary traits' names
+
+Page 2's ten radio buttons carry the game's own captions: `Interstellar Traveler`,
+and `Hyper-Expansion` and `Inner-Strength` with their hyphens.

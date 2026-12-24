@@ -1,7 +1,7 @@
 # The scanner
 
-Status: **reproduced**, and compared with release 2.60i picture by picture: the
-six views at the nine zooms, the overlays and filters, and what the mouse does.
+What follows is compared with release 2.60i picture by picture: the six views at the
+nine zooms, the overlays and filters, and what the mouse does.
 
 The largest window, and the one the game is actually played on: the galaxy, the
 things in it, and the toolbar that decides how much of that you are looking at.
@@ -105,29 +105,23 @@ same picture as one heading south-west: the index is set to zero before the
 angle is looked at, and the original never tells the two apart.
 
 The arrow is blitted **through a mask**, so its colour comes from the pen
-rather than the bitmap; this project uploads the one-bit sheet as a stencil and
-tints it, which is the same idea. Without the game's own sheet a fleet is the
-small square this project drew before.
+rather than the bitmap.
 
 ### The direction is stored biased, not signed
 
 The two bytes a partial fleet record carries are **biased by `0x7f`** — the
-value meant is `byte - 0x7f`. This project had them typed as two's-complement
-`i8`, which is a different number for every byte from `0x80` up.
+value meant is `byte - 0x7f`, not a two's-complement number.
 
 `io.c` copies them into `FLEET.dirFltX`/`dirFltY` untouched and
-`GetScanFleetOrientation` reads them back as `(dirLong & 0xff) - 0x7f`, so the
-code settles it on its own. The fixtures look at first as though they disagree —
-`0x00` is far and away the commonest byte, 21% of all of them, which under a
-bias would be a strong westward heading. It is not a heading at all: filter to
-the fleets whose direction is actually valid and `0x00` drops out of the top
-ten entirely. The spike is the **unset** field.
+`GetScanFleetOrientation` reads them back as `(dirLong & 0xff) - 0x7f`. In the
+fixtures `0x00` is the commonest byte by far, 21% of all of them, but it is not a
+heading: among the fleets whose direction is actually valid it is not in the top
+ten. The spike is the **unset** field.
 
 ### The fleets themselves
 
-`DrawScanner`'s fleet loop makes one of **three** decisions per fleet, and the
-first of them is the one this project had wrong: a fleet **in orbit** — its
-`idPlanet` is not `-1` — is **not drawn at all**. It contributes to
+`DrawScanner`'s fleet loop makes one of **three** decisions per fleet. A fleet **in
+orbit** (its `idPlanet` is not `-1`) is **not drawn at all**. It contributes to
 `rgWhatsHere[planet]` instead, and the planet's ring is its mark. Only a fleet
 in **deep space** gets an arrow of its own, centred on its point (`pt - ptD/2`,
 so the sprite is centred rather than hung off the corner).
@@ -313,9 +307,8 @@ toggled by `fOrdersVis` rather than by `grbitScan`. It is what comes next.
 thing as the fleet paths: it draws for whatever is **selected** rather than for
 every fleet, and it draws with `SetROP2(hdc, 7)` — XOR — so that calling it
 again rubs the same lines out. `fOrdersVis` remembers which way round it is,
-and a drag hides the overlay and puts it back. A window redrawn from scratch
-every frame has no use for either, so this project keeps the shapes and drops
-the toggling.
+and a drag hides the overlay and puts it back. The client draws the map anew every
+time, so it has the shapes and not the toggling.
 
 It has three arms.
 
@@ -352,11 +345,9 @@ fleet's path really has on the map while the overlay is on.
 
 ### The waypoint markers
 
-There are none — and that is the finding rather than an omission. Nothing in
-the program draws a glyph, a box or a dot at a waypoint: the whole of
-`DrawScanner`, `DrawShipScanPath` and `DrawScanXorLines` were read for it, and
-the only thing any of them does at a waypoint is **take a hole out of the
-line**.
+There are none. Nothing in the program draws a glyph, a box or a dot at a waypoint.
+The only thing that `DrawScanner`, `DrawShipScanPath` and `DrawScanXorLines` do at one
+is **take a hole out of the line**.
 
 `DrawShipScanPath` calls `ExcludeClipRect(pt.x - 5, pt.y - 5, pt.x + 6,
 pt.y + 6)` at every waypoint before drawing the selected fleet's path, and
@@ -512,8 +503,8 @@ the yellow pair, because its planets are at their optimum every year. A planet
 whose environment is not known has no value to show and gets nothing.
 
 `PctPlanetOptValue` is the environment moved as far toward the race's ideal as
-terraforming reaches, then measured — `stars_core::terraform::optimal_env` fed
-to `ai::colonise::pct_planet_opt_value`, both of which this project already had.
+terraforming reaches, then measured: `stars_core::terraform::optimal_env` fed
+to `ai::colonise::pct_planet_opt_value`.
 
 Over an inhabited planet the view plants a **flag**: a pole 21 pixels tall with
 a 7x6 banner, over a patch of background cleared with the black stock brush.
@@ -521,7 +512,7 @@ a 7x6 banner, over a patch of background cleared with the black stock brush.
 friends' planets and red flags mark planets of neutrals and enemies. Planets
 without flags are uninhabited." The code is finer than the manual: a **neutral**
 gets the radar brush and an **enemy** the red one, so the two are told apart on
-the map. This follows the code.
+the map, and in the client too.
 
 ### The mineral views
 
@@ -579,7 +570,7 @@ round things.
 Each is a **filled ellipse**, brush and pen the same colour: `hbrRadar`, the
 constant `0x0000007f` — a flat **dark red**. The overlapping discs are opaque,
 so two coverages look exactly like one. (On the byte order, see
-[the colours](#the-colours) below; this project had it as dark blue at first.)
+[the colours](#the-colours) below.)
 
 It goes round twice. The **first pass** takes the normal range of
 
@@ -606,8 +597,7 @@ yellow either way — and draws the penetrating ranges over the top:
   their own that penetrates half as far as it sees (`GetShdefScannerRange`,
   `../formulas/scanning.md`), so the tutorial's Armed Probe draws a
   twenty-light-year disc inside its fifty-four. The map takes both ranges
-  from `visibility::fleet_scan`, the same routine as the fog of war; read
-  from the design alone the probe drew no penetrating disc at all;
+  from `visibility::fleet_scan`, the same routine as the fog of war;
 * and for a **Packet Physics** race, each of this player's **mineral packets**
   under way adds a disc of its own, radius `(stored warp + 4)²`. The stored
   nibble is the warp less four, so that is the square of the real warp — which
@@ -669,7 +659,7 @@ the dots land in the same places either way.
 ### Packets, wormholes and the Trader on the map
 
 `DrawScanner`'s own loop over `lpThings` draws the three of them, each a
-different way, and none of it is a sprite chosen by this project:
+different way:
 
 **A mineral packet** is an outline the game draws itself, sized by the zoom —
 `iScanZoom < 1` gives a half-width of 2, under 3 gives 3, and 5 above that. Its
@@ -697,14 +687,12 @@ Planets and fleets outrank all three under the pointer, which is the order
 
 Every colour in this file is a Windows **COLORREF**, `0x00bbggrr`: the low byte
 is red and the high one blue. The constants are created in `FCreateStuff`
-(`1000:0014`), and reading them the other way round is an easy mistake — this
-project made it twice and had to come back and fix the scanner coverage and the
-fleet paths.
+(`1000:0014`).
 
-Two checks settle the order without any guessing. `hbrTooltip` is `0x9fffff`,
+Two checks settle the order. `hbrTooltip` is `0x9fffff`,
 which under this reading is the pale yellow Windows paints tooltips with, and
 under the other would be a pale blue nobody uses for one. And `rgcrScanMine` —
-verified in our own binary at `1058:0026` — is `{0x00ff0000, 0x0000ffff,
+read from the binary at `1058:0026` — is `{0x00ff0000, 0x0000ffff,
 0x000000ff}`, which the manual says is **yours blue, a friend's yellow, anybody
 else's red**, in that order.
 
@@ -965,9 +953,8 @@ from Prune to Hiho with 44 mg aboard, is bound there at **warp 5**: warp 7
 would cost 22 mg, exactly half the tank and so allowed for an unowned
 planet, but Hiho is unexplored in 2402, so the probe cruises at 6 and settles
 to 5. Long Range Scout #2's first leg, to the unexplored 90210, is warp 6 by
-the same road. The App keeps the player's own record of the galaxy
-(`known_planets`, filled from `visibility::view` year by year) and prices a
-planet not in it as empty space, as the client does.
+the same road. `GameState::known_planets` has the planets the player has a record of,
+and one that is not in it is priced as empty space.
 
 The fuel the rule weighs is `LFuelUseToWaypoint`'s (`1050:a9f4`): **every
 leg up to and including the one being set**, the earlier ones at the warps
@@ -1147,7 +1134,7 @@ space** in the result and overwrites everything after it with `idsLy` (`ly`) or
 abbreviation with the full stops never reaches the screen, and the font-height
 branch inside `PszGetDistance` is dead.
 
-What does survive is a **quirk that is the game's, and is kept here**: the
+What does survive is a **quirk of the game's**: the
 remainder is printed with `%ld` and so has **no leading zero**. Three and five
 hundredths of a light year reads `3.5`, and twenty and two hundredths reads
 `20.2`. The reconstruction drops both the `× 100` and the `+ 0.5`; the binary
@@ -1214,8 +1201,7 @@ hull-type filter beside it live in the same union as the fleet pointer, and the
 **scanner sets neither** — only the Selection Summary's own ship tile does
 (`MineClick`, `1028:3e7b`, which sets `fRedDamage` for a fleet seen in full
 detail and the filter to `0xff`, meaning no filter). So from the status bar
-they carry whatever the last pop-up left there. This reproduces the cold-start
-reading: no damage column and no filter.
+they carry whatever the last pop-up left there.
 
 `DecorateHullName` (`10c0:…`) is what names a row. For your own designs it is
 just the design's name; for **another player's** it appends a Roman numeral in
@@ -1267,7 +1253,7 @@ spaces, then a `#`, then spaces; what is left, if it begins with a digit **1 to
 9**, is read as a number up to 512. So `Fleet #7`, `#7` and `7` all find the
 same fleet, while a leading `0` is not a number at all.
 
-Two details are easy to get wrong and both are kept here:
+Two details:
 
 * the number typed is the number **shown**, which is the stored id **plus one**
   — see below — so the original subtracts one before looking the fleet up;
@@ -1277,8 +1263,7 @@ Two details are easy to get wrong and both are kept here:
 
 ## How a fleet is named
 
-`PszGetFleetName` (`util.c`) — worth having, because this project had it wrong
-in three panes before reading it:
+`PszGetFleetName` (`util.c`):
 
 ```
 "%s%s #%d"   owner prefix, class name, (id & 0x1ff) + 1
@@ -1361,7 +1346,7 @@ are the sizes of the panes, see `view-menu.md`.
 map is next painted, a design made later is not among them, and what is written
 to `ScanFilterV25` has only bits of designs that exist.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/map/`: `mod.rs` is the pane with its bars,
 `geometry.rs` the zooms and the scrolling, `draw.rs` draws the map and `lines.rs`
@@ -1370,7 +1355,7 @@ cross of `v` — `marks.rs` cuts out the original's pictures, `find.rs` looks fo
 what is nearest to a place, `mouse.rs` is what the mouse does, `status.rs` the
 two lines below and `note.rs` what pops up from them.
 
-Reproduced: everything above. Marks, letters and circles lie where 2.60i puts
+Marks, letters and circles lie where 2.60i puts
 them at 1024 by 768, to the pixel; lines, circles and letters have smooth edges
 instead of steps.
 

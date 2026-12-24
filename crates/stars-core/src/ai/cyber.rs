@@ -466,7 +466,7 @@ fn d2(a: Point, b: Point) -> i64 {
 /// `IWarpMAFromLppl` (`1090:5d5e`): the warp of the best mass driver on
 /// a planet's starbase — an orbital slot's item 7 to 15 less 2 — and
 /// whether a second of that warp is fitted. Zero without a starbase, or
-/// for somebody else's whose design we do not know (taken as known).
+/// when neither the turn nor the history supplies a driver design.
 fn driver_warp(state: &GameState, planet: &crate::planet::Planet) -> (i32, bool) {
     if !planet.starbase {
         return (0, false);
@@ -888,6 +888,7 @@ pub(super) fn turn_with_yearly(
     let mut scratch = 0x90;
     let mut frame = ReturnFrame::default();
     let mut attack_return_flags = 0;
+    let mut armada_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -926,6 +927,10 @@ pub(super) fn turn_with_yearly(
         if all_old {
             if let Some(p) = orbit_index.filter(|&p| state.planets[p].owner == Some(me)) {
                 if state.planets[p].starbase || rng.random(5) == 0 {
+                    if fleet.waypoints[0].task != stars_formats::task::SCRAP {
+                        // 21:07a3 logs the scrap and 9:59d2 saves BP.
+                        armada_flags = 0xa0;
+                    }
                     scrap(state, &mut report);
                     continue;
                 }
@@ -972,9 +977,15 @@ pub(super) fn turn_with_yearly(
                 // An armada.
                 if has_leg {
                     scratch = 0x32ed;
+                    armada_flags = fleet.waypoints[1].flags & 0xe0;
                 }
                 if let Some(to) = target_cyber_armada(state, player, me, index, skill, &claims, rng)
                 {
+                    if orbiting.is_some() {
+                        if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                            leg.flags |= armada_flags;
+                        }
+                    }
                     if let Some(leg) = state.fleets[index]
                         .waypoints
                         .get(1)
@@ -989,7 +1000,11 @@ pub(super) fn turn_with_yearly(
                 }
                 if state.fleets[index].waypoints.len() == 1 && rng.random(100) < 75 {
                     let (lo, hi) = if first_slot < 10 { (6, 9) } else { (10, 13) };
-                    if find_buddy_and_join_up(state, me, index, lo, hi, 100, 200, rng) {
+                    let search = find_buddy_and_join_up(state, me, index, lo, hi, 100, 200, rng);
+                    // The low distance word at 18:5f43 overlaps the
+                    // header read by the next armada at 21:354d.
+                    armada_flags = search.distance_squared.to_le_bytes()[1] & 0xe0;
+                    if search.joined {
                         if let Some(id) = fleet.orbiting {
                             report.buddy_frames.push((fleet.word(), id, scratch));
                         }
@@ -1000,7 +1015,7 @@ pub(super) fn turn_with_yearly(
                 // Destroyers: after the enemy once there are enough of them
                 // for the year's attack strength, or already under way.
                 if 2 * count(4) >= attack_str || has_leg {
-                    if let Some(to) = target_attack(
+                    match target_attack(
                         state,
                         player,
                         me,
@@ -1009,14 +1024,21 @@ pub(super) fn turn_with_yearly(
                         rng,
                         &mut attack_return_flags,
                     ) {
-                        report.attacking.push((fleet_id, to));
+                        Some(super::robotoid::AttackMove::Target(to)) => {
+                            report.attacking.push((fleet_id, to))
+                        }
+                        Some(super::robotoid::AttackMove::Refuel) => {
+                            report.cyber_refuels.push(fleet.word())
+                        }
+                        None => {}
                     }
                 }
-                if state.fleets[index].waypoints.len() == 1
-                    && rng.random(100) < 75
-                    && find_buddy_and_join_up(state, me, index, 4, 5, 100, 200, rng)
-                {
-                    report.merged.push((fleet_id, fleet_id));
+                if state.fleets[index].waypoints.len() == 1 && rng.random(100) < 75 {
+                    let search = find_buddy_and_join_up(state, me, index, 4, 5, 100, 200, rng);
+                    armada_flags = search.distance_squared.to_le_bytes()[1] & 0xe0;
+                    if search.joined {
+                        report.merged.push((fleet_id, fleet_id));
+                    }
                 }
             }
             continue;
@@ -1030,6 +1052,8 @@ pub(super) fn turn_with_yearly(
             continue;
         }
         if count(COLONY_SLOT) > 0 {
+            // 18:0b21 stores the planet-mark selector here.
+            armada_flags = 0;
             frame.searched = true;
             // A colony ship: the nearest colonisable planet, else the
             // planet it stands at is marked as having nowhere to send one.
@@ -1110,7 +1134,7 @@ pub(super) fn turn_with_yearly(
         // Mine layers, from turn 41.
         if count(LAYER_SLOT) > 0 && turn > 40 {
             if (layer_fleets > 55 || (layer_fleets > 40 && rng.random(3) != 0))
-                && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng)
+                && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1326,6 +1350,16 @@ pub(super) fn turn_with_yearly(
         *saved = word;
     }
     fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
+    if !state.fleets.is_empty() {
+        report.planet_work = marks
+            .into_iter()
+            .map(|mark| {
+                let mut row = [0; 16];
+                row[15] = mark as u8;
+                row
+            })
+            .collect();
+    }
     report
 }
 
@@ -1583,6 +1617,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
     state: &mut GameState,
     me: i16,
     index: usize,
+    range: i64,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
     let from = fleet
@@ -1595,7 +1630,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
         .filter(|p| p.owner.is_some_and(|o| o != me))
         .filter_map(|p| p.position.map(|at| (d2(at, from), p.id)))
         .min()
-        .filter(|(d, _)| *d <= ENEMY_RANGE * ENEMY_RANGE)
+        .filter(|(d, _)| *d <= range * range)
         .map(|(_, id)| id);
     let target = match enemy {
         Some(id) => id,
@@ -1717,7 +1752,7 @@ pub(crate) fn target_potent_armada(
         .and_then(|p| i16::try_from(p).ok())
         .and_then(|id| state.planets.iter().find(|p| p.id == id).cloned())
     else {
-        return move_to_nearest_planet_or_enemy(state, me, index);
+        return move_to_nearest_planet_or_enemy(state, me, index, ENEMY_RANGE);
     };
     let mut retreat = false;
     if here.owner == Some(me) {
@@ -1824,8 +1859,8 @@ fn decay(paired: bool, distance: f64, speed: i32) -> f64 {
 
 /// The population guess of another player's planet, as `uPopGuess` holds
 /// it: a quarter of the population, in hundreds, twelve bits; and the
-/// defence guess nibble, taken here from the defences built.
-fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
+/// defence guess nibble. Use actual counts only without a scanner estimate.
+pub(super) fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
     let pop = planet.pop_guess.map_or((planet.pop / 4) & 0xfff, |p| {
         i32::try_from(p / 400).unwrap_or_default()
     });

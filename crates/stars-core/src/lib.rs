@@ -26,24 +26,26 @@
 //! contract; this code is one implementation of them, and the golden vectors
 //! under `docs/vectors/` are checked against both.
 //!
-//! ## What is implemented
+//! ## Where things are
 //!
-//! | Subsystem | Module | Status |
-//! |-----------|--------|--------|
-//! | PRNG | [`rng`] | complete (`Random`/`Randomize`) |
-//! | Habitability & maximum population | [`hab`] | complete except Alternate Reality |
-//! | Population growth & death | [`population`] | complete except Alternate Reality |
-//! | Mining & concentration decay | [`mining`] | complete |
-//! | Resources, mine/factory caps | [`resources`] | complete except Alternate Reality |
-//! | Scanner ranges | [`scanning`] | ranges complete; per-design scanners need ship designs |
-//! | Fleet movement & fuel | [`movement`] | geometry and fuel complete; engine tables need parts data |
-//! | Production, research, combat, AI | — | delivery Step 4 |
-//! | New game creation | [`newgame`] | universe, homeworlds and starting fleets |
-//! | Race advantage points | [`advantage`] | complete |
+//! | Subsystem | Module |
+//! |-----------|--------|
+//! | A year, from the orders to the files | [`turn`], [`host`] |
+//! | PRNG | [`rng`] |
+//! | Habitability & maximum population | [`hab`] |
+//! | Population growth & death | [`population`] |
+//! | Mining & concentration decay | [`mining`] |
+//! | Resources, mine/factory caps | [`resources`] |
+//! | Production and research | [`production`], [`research`] |
+//! | Scanner ranges, and what a player sees | [`scanning`], [`visibility`] |
+//! | Fleet movement & fuel | [`movement`], [`fleet`] |
+//! | Battles, bombing and landings | [`battle`], [`combat`], [`bombing`], [`ground`] |
+//! | Computer players | [`ai`] |
+//! | New game creation | [`newgame`] |
+//! | Race advantage points | [`advantage`] |
 //!
-//! Alternate Reality races live on their starbases, so their population,
-//! mining and scanning all depend on ship designs; those paths return `None`
-//! until the design layer lands in Step 5.
+//! Alternate Reality races live on their starbases, so some functions need the
+//! hull of one; those without it return `None` for such a race.
 
 #![forbid(unsafe_code)]
 
@@ -176,8 +178,8 @@ pub struct Player {
     /// [`stars_formats::password`] — and this is that value, at offset 12 of
     /// the player block. It travels with the player and is what a
     /// `rtChgPassword` order changes. Nothing in the engine reads it: whether
-    /// to ask for a password before opening a turn is a question for a
-    /// frontend, not for the simulation.
+    /// to ask for a password before opening a turn is a question for the
+    /// client, not for the simulation.
     pub password: u32,
     /// Which messages this player has silenced (`rtMsgFilt`, type 33).
     ///
@@ -222,6 +224,9 @@ pub struct Player {
     pub explored: std::collections::BTreeSet<i16>,
     /// Planet IDs seen in the player's files without an environment survey.
     pub(crate) minimal_sightings: std::collections::BTreeSet<i16>,
+    /// Last design nibble at a world whose current record has no base.
+    /// Read by the AI speed calculation, not evidence of a working dock.
+    pub(crate) former_base_slots: std::collections::BTreeMap<i16, u8>,
     /// The computer player's **starbase history** (`vlpbAiData`): the
     /// planets its haulers work from and which haulers each has, kept up
     /// by `ValidateStarbaseHistory` (`1090:4cf0`) — see
@@ -277,6 +282,14 @@ pub fn default_battle_plans(player: usize) -> Vec<stars_formats::BattlePlanRecor
 }
 
 impl Player {
+    /// Whether this world is represented in the player's planet records,
+    /// rather than only by a position in the universe file.
+    pub(crate) fn has_planet_record(&self, planet: &Planet) -> bool {
+        planet.owner.is_some()
+            || self.explored.contains(&planet.id)
+            || self.minimal_sightings.contains(&planet.id)
+    }
+
     /// The highest technology level the player can reach.
     #[must_use]
     pub fn tech_limit(&self) -> u8 {
@@ -324,6 +337,7 @@ impl Player {
             battle_plans: default_battle_plans(0),
             explored: std::collections::BTreeSet::new(),
             minimal_sightings: std::collections::BTreeSet::new(),
+            former_base_slots: std::collections::BTreeMap::new(),
             starbase_history: Vec::new(),
             cyber_words: Vec::new(),
             mac_starbase_recycle: [0; 10],

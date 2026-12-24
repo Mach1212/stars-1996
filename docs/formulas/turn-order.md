@@ -1,6 +1,6 @@
 # Subsystem: Turn Generation Order
 
-- **Status:** verified (the ordering); the steps themselves are at varying stages
+- **Status:** verified; [747 constructed turns](rule-audit.md) matched 2.60i
 - **Ghidra routine(s):** `10b0:0000` `FGenerateTurn`, `10b8:0000` `Produce`
 - **Manual reference:** —
 - **Uses RNG:** yes, at several points
@@ -135,9 +135,6 @@ and once more at the end, for the salts.
 order files, when none were given, and random events, when the game has
 none — rather than anything the engine cannot do.
 
-The pieces of it with no fixture to check them against are listed in the
-delivery plan under *Carried into Step 5 unverified*.
-
 ## How much of a turn is right
 
 `crates/stars-core/tests/differential_turn.rs` loads a year of the Exodus game,
@@ -156,21 +153,16 @@ The residual is the year's cargo movement the order files do not carry in
 full, and the computer players' own choices; see *The whole-turn replay's
 surface-mineral figure* below.
 
-The test asserts the top two and the per-mineral figure, and reports the rest,
-so a regression in what is modelled shows up without pretending the rest is
-finished.
+The test asserts the top two and the per-mineral figure, and reports the rest.
 
-## Open questions
-
-- The player shuffle at step 1 consumes RNG draws before anything else does, so
-  reproducing a turn bit-for-bit will require it even though it only decides
-  the order order-files are replayed in.
-
+The player shuffle at step 1 draws random numbers before anything else does, so a turn
+depends on it even though it only decides the order in which the order files are
+replayed.
 
 ## The whole-turn replay's surface-mineral figure
 
-The replay reports "surface minerals 27%", which reads much worse than the
-model is. That figure demands **all three minerals match at once**, which
+The surface-mineral figure of the replay reads much worse than the engine is. It
+demands **all three minerals match at once**, which
 compounds a per-mineral error cubically. Per reading, over 1314 readings across
 438 planet-years:
 
@@ -189,12 +181,5 @@ mined. The rolls are therefore independent of the original's, and disagree
 about a third of the time by exactly the amount one roll is worth.
 
 So the surface-mineral figure is mostly **RNG misalignment, not missing
-consumption**. Aligning the stream would take per-mineral agreement to
-something near 83% and the all-three figure to roughly 57%.
-
-The residual that is not rounding is the 8% off by six or more. That is where a
-genuinely unmodelled effect lives, and it is a much smaller target than 73%.
-
-This also ties two open items together: torpedo combat resolution is blocked on
-the same thing, "needs the RNG in the right state". Recovering the RNG's
-position through a turn would move both.
+consumption**. With the same seed and files, `compare_turn` compares a whole turn with
+the original's record by record.

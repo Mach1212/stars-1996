@@ -1,6 +1,6 @@
 # Subsystem: Fleets
 
-- **Status:** model and loading done; orders, movement and cargo transfer are not
+- **Status:** verified against the fixtures, as described below
 - **Implemented in:** `crates/stars-core/src/fleet.rs`, loaded by `crates/stars-core/src/load.rs`
 - **Records decoded by:** `stars_formats::FleetRecord`, see `../formats/fleet.md`
 
@@ -25,7 +25,7 @@ fleet's range does not shrink as it burns.
 
 This is worth stating because it is easy to imagine a check that does not
 exist. A fleet record carries a `mass` field **only when it is an enemy fleet
-seen at a distance** (record types 17 and 18) — and our designs do not describe
+seen at a distance** (record types 17 and 18), and the designs in the file do not describe
 another player's ships, so that number cannot be compared against a computed
 one. A player's *own* fleets carry no mass at all, because the game recomputes
 it from the designs.
@@ -40,7 +40,7 @@ fleets, 66 of which are built entirely from designs the file also carries:
 - no fleet carries negative cargo, or masses less than what it carries;
 - **no fleet carries more fuel than its designs' tanks hold** — which is a real
   check on the design fuel model, since the fuel figure comes from the file and
-  the capacity from our component tables.
+  the capacity from the component tables.
 
 ## Movement
 
@@ -65,9 +65,6 @@ design then burns `mass * engine figure * distance / 2000`, and the total is
 divided by ten, rounding up; Improved Fuel Efficiency cuts each engine's figure
 by 15% first. A fleet that cannot afford its whole leg travels only as far as
 its fuel allows.
-
-Adding fuel did not change the 86%, which is the reassuring outcome: it means
-the model is not cutting fleets short that the engine let through.
 
 ## Damage repair (`HealShips`, `10b8:444c`)
 
@@ -104,16 +101,9 @@ over an enemy planet heals at the 3% rate unless it also fought.
 
 Worked examples: `crates/stars-core/tests/healing.rs`.
 
-## Open questions
+## See also
 
-- ~~Orders beyond movement are decoded by the format layer but not
-  modelled.~~ Every waypoint task is simulated now — see
-  `waypoint-tasks.md`.
-- ~~Ramscoops gain fuel in flight; not modelled.~~ `LCalcFuelGainFromRamScoops`
-  is in `movement.md` under *Ramscoop fuel*.
-- ~~When a fleet cannot afford its ordered warp the original searches
-  downward.~~ Done: `movement.md`, *Running dry*.
-- ~~Ship building: the production queue cannot turn a completed ship into a
-  fleet.~~ Done: `production.md`.
-- ~~Fuel consumption is implemented but nothing calls it.~~ Movement calls it.
-- Stargate jumps are `stargates.md`; repair is *Damage repair* above.
+- What a fleet does at a waypoint: `waypoint-tasks.md`.
+- Fuel gained by ramscoops, and running dry: `movement.md`.
+- How a finished ship becomes a fleet: `production.md`.
+- Jumps through stargates: `stargates.md`.

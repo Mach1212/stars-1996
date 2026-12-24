@@ -1,20 +1,20 @@
 # Format: `STARS!.HLP` — the player's guide
 
 - **Status:** verified — every one of the file's 414 titled topics is found
-  at its offset and reads through; 129 of its 134 pictures decode (the other
-  five are metafiles)
+  at its offset and reads through; 129 of its 134 pictures are bitmaps, and
+  the other five metafiles around one
 - **Not the game's own format.** It is a Windows 3.1 help file, read by
   `WINHELP.EXE`; the game only names it (`szHelpFile`, `1120:014a`) and asks
   for a topic by number.
 - **Reference:** Manfred Winterhoff's `helpdeco` and its `helpfile.txt`,
   which is where the field names below come from. The file is in nobody's
   documentation; the structure was checked byte by byte against
-  `binary/STARS!.HLP`.
+  the original's own file.
 - **Implemented in:** `crates/stars-formats/src/help.rs`
   (`stars_formats::HelpFile`); tests in `tests/help_file.rs`; a dump in
   `examples/help_dump.rs`; an HTML export of the whole file in
   `examples/help_export.rs` — `cargo run -p stars-formats --example
-  help_export -- binary/STARS!.HLP out/` writes every topic as a page with
+  help_export -- STARS!.HLP out/` writes every topic as a page with
   the file's fonts as CSS classes, its tables, its pictures as bitmaps with
   their hotspots as image maps, every jump and popup as a link, the browse
   sequence, an index, the Search keywords and the Help-button numbers
@@ -59,7 +59,7 @@ call:
 | Save on exit | `AskSaveDialog` | `1070:43b1` | `0x442` | *not in the file* |
 
 Three numbers are asked for that the file does not map; WinHelp answers
-those with its "topic does not exist" box, and so does this project.
+those with its "topic does not exist" box, and so does the client.
 
 ## The container
 
@@ -92,7 +92,7 @@ reader refuses). Then records of `u16 type, u16 size, data`:
 - 1: the title, `Stars! Player's Guide`;
 - 3: the contents topic — offset 0;
 - 4: macros run on opening (`BrowseButtons()` and a `hyprfind.dll` search
-  the file's Find+ button needs, which this project does not have);
+  the file's Find+ button needs; the client has a Find+ of its own);
 - 6: the main window, 90 bytes: flags, `Type[10]`, `Name[9]`,
   `Caption[51]`, x, y, width, height (thousandths of the screen), maximise,
   two `COLORREF`s. Flags `0x2fb`: the size (710 × 909) and the
@@ -183,7 +183,7 @@ three id bytes (`0xe3 0 0` is a visible jump, `0xe2` a popup, `0xe7`/`0xe6`
 invisible), `u16` x, y, w, h and a `u32` hash. The contents page is one
 such picture with eight hotspots.
 
-## What this project does
+## What the reader does
 
 `HelpFile::read` keeps the bytes and indexes the tables; `topic(offset)`
 walks the block to the header and reads every record to the next header
@@ -193,4 +193,4 @@ offset; pictures by number; tabs; breaks) and tables. `picture(n)` decodes
 a `|bm` with its hotspots. `topic_for_context` is `HELP_CONTEXT`.
 
 Not read: `|Phrases` (there is none), LZ77 (not used), embedded pictures
-(none), metafiles (five, left blank), macros (run nowhere), the `|KWMAP`.
+(none), macros (run nowhere), the `|KWMAP`. Of a metafile the bitmap in it is read.

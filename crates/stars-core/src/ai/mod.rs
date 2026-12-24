@@ -7,9 +7,9 @@
 //!
 //! The identification here is read straight out of `DoAiTurn` (`1088:0000`),
 //! whose `switch` on the player's mode word names all seven routines.
-//! [`production`] implements the AI's production-queue filling. The rest of the
-//! decision-making — colonisation, war, fleet dispatch — is mapped in
-//! `docs/formulas/ai.md` but not yet written.
+//! [`orders::PlayerFiles`] runs a personality on its own turn and history,
+//! then records its research, designs, production and fleet orders.
+//! [`play_turns`] runs directly on a shared state without a starbase catalogue.
 
 pub mod automitron;
 pub mod colonise;
@@ -267,9 +267,7 @@ pub const TURN_STEPS: [TurnStep; 5] = [
 ///
 /// The shuffle is a forward Fisher-Yates using the game's own `Random`: for
 /// each position `i` below the last, swap with a position drawn from
-/// `i .. i + Random(n - i)`. It is skipped when bit 11 of the game flags word
-/// is set (the same flag `FFillProdMinesAndFactories` tests when costing
-/// factories), which makes an AI turn reproducible for debugging.
+/// `i .. n`. The tutorial skips this shuffle.
 ///
 /// `planets` is the planet ids the player owns, in id order.
 #[must_use]

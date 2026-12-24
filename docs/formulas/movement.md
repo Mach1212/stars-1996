@@ -1,6 +1,7 @@
 # Subsystem: Fleet Movement & Fuel
 
-- **Status:** in progress — geometry and the fuel expression verified; engine fuel tables need the parts data
+- **Status:** verified: the constructed flights of the [rule audit](rule-audit.md)
+  matched 2.60i with all sixteen engines
 - **Ghidra routine(s):** `10b0:32ce` `MoveFleets`, `1050:9fe4` `EstFuelUse`, `1038:3fe4` `DGetDistance`, `1050:a9f4` `LFuelUseToWaypoint`
 - **Manual reference:** `MANUAL.PDF` ch. 16 (fleet movement), p. 23-8 (battle movement is a *different* formula)
 - **Uses RNG:** no (mine-field encounters, which can stop a fleet, do)
@@ -181,7 +182,7 @@ Hiho, and page 44 finds it in the planet's menu. `KillUsedWaypoints`
 (`1080:1bfb`) then rewrites a first waypoint still aimed at a fleet, when
 it carries no Transport or Merge, to say where the fleet now is — the
 planet, or a point in space. The engine does the same in
-`settle_where_it_stands` (`turn.rs`), after the `chase` list.
+`kill_used_waypoints` (`flight.rs`).
 
 ## The year's end looks at every leg again (`ValidateWaypoints`, `1038:68c6`)
 
@@ -310,15 +311,12 @@ A fleet at warp 9 travels `9 * 9 = 81` light years a year.
 
 Captured at: `../vectors/planetary-economy.json` (`movement`).
 
-## Open questions
+## See also
 
-- ~~Engine fuel-use tables live in the components data, which is not yet
-  decoded.~~ **Resolved in Step 4:** `rgengine` is transcribed in
-  `components.md` and `movement::engine_fuel_use` reads it. `fuel_used` is
-  still parameterised by the caller, because assigning cargo to designs needs
-  the hull table.
+- The engines' fuel tables (`rgengine`) are in `components.md`, and
+  `movement::engine_fuel_use` reads them.
 - Mine-field traversal (`FTravelThroughMineFields`, `10b0:4f60`) is in
   `minefields.md`, stargate jumps in `stargates.md`, and the chase loop under
   *Chasing a fleet* above.
-- Battle movement is an entirely separate formula (`MANUAL.PDF` p. 23-8) and is
-  **not** covered by this spec.
+- Battle movement is an entirely separate formula (`MANUAL.PDF` p. 23-8); see
+  `combat.md`.

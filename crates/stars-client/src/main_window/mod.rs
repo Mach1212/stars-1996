@@ -14,9 +14,10 @@ use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
-pub use self::command::next_planet;
 use self::command::CommandPane;
+pub use self::command::{next_planet, resources};
 use self::layout::{Panes, Part};
+pub use self::map::object_at;
 use self::map::MapPane;
 use self::messages::MessagesPane;
 pub use self::messages::{all_read, pointed_at, read_all};
@@ -47,7 +48,7 @@ use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
 
-pub(crate) use self::messages::first as first_message;
+pub(crate) use self::messages::{first as first_message, unfiltered_after as message_after};
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
@@ -227,16 +228,13 @@ impl MainWindow {
                 return Answer::Nothing;
             }
         }
-        let captor = Part::ALL
-            .into_iter()
-            .find(|part| self.pane(*part).captures());
-        let part = match (self.held, captor, &world.session) {
-            (Some((part, _)), _, _) | (None, Some(part), _) => Some(part),
-            (None, None, Some(session)) => {
+        let part = match (self.held, &world.session) {
+            (Some((part, _)), _) => Some(part),
+            (None, Some(session)) => {
                 let place = Point::new(input.at.x, input.at.y - TOP);
                 self.panes.places(&session.view).at(place)
             }
-            (None, None, None) => None,
+            (None, None) => None,
         };
         if input.is_middle() && part != Some(Part::Map) {
             return Answer::Nothing;
@@ -468,7 +466,7 @@ impl Window for MainWindow {
                 }
                 self.panes.draw_drag(canvas, &session.view);
             });
-            self.toolbar.draw_over(canvas, world);
+            self.toolbar.draw_tip(canvas, world);
         }
         self.menu.draw_open(canvas);
     }

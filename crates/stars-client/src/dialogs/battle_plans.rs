@@ -9,6 +9,7 @@ use crate::guide;
 use crate::input::{Event, Input, Key};
 use crate::view::Command;
 use crate::win::form::{Kind, HELP, OK};
+use crate::win::look::FACE;
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
@@ -105,7 +106,8 @@ impl BattlePlansDialog {
         let shown = of_fleet.filter(|at| *at < plans.len()).unwrap_or(0);
         let plan = plans.get(shown)?.clone();
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
-        // This dialog tells Windows that its lists stand on its face too.
+        // This dialog tells Windows that its buttons and lists stand on its face.
+        form.paper = FACE;
         for id in [PLAN, PRIMARY, SECONDARY, TACTIC, WHO] {
             if let Kind::Combo(combo) = &mut form.get_mut(id).kind {
                 combo.on_face = true;

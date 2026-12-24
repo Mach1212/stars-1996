@@ -1,8 +1,4 @@
-# The help viewer — the Help buttons and the player's guide
-
-Status: **the file, the topics, the button bar, hotspots, popups, Search
-and History recovered**; the pictures the file stores as metafiles, and
-italic text, are not drawn as such.
+# The help viewer: the Help buttons and the Player's Guide
 
 There is no help code in `STARS!.EXE`. Every Help button is one call of
 `WINHELP(hwnd, szHelpFile, HELP_CONTEXT, id)` — the import at `14f8:029c`,
@@ -14,16 +10,16 @@ whose context number was given. The numbers, one per dialog, are tabled in
 
 ## What WinHelp 3.1 shows
 
-The viewer is Windows' own, so what this project reproduces is that
-program's main window as Windows 3.1 shipped it:
+The viewer is Windows' own, so what the client reproduces is that program's main
+window as Windows 3.1 shipped it:
 
 - the caption is the file's title, `Stars! Player's Guide` (`|SYSTEM`
   record 1);
 - a menu bar of **File, Edit, Bookmark, Help**;
 - a button bar of **Contents, Search, Back, History** and — because the
   file's `[CONFIG]` runs `BrowseButtons()` — **`<<`** and **`>>`**. (The
-  same section registers a `hyprfind.dll` Find+ button, which needs a DLL
-  nobody ships; it is left out.)
+  same section registers a Find+ button from a `hyprfind.dll`, which did not come
+  with the game.)
 - the window opens at 710 by 909 thousandths of the screen (`|SYSTEM`
   record 6), not maximised;
 - a topic's **non-scrolling region** across the top — the title and, on
@@ -37,10 +33,8 @@ program's main window as Windows 3.1 shipped it:
 
 Two numbers the game asks for — the password prompt's `0x441` and the
 save-on-exit question's `0x442` — and the menu's `0x9c1` (`0x32ca`) are not
-in the file's map. WinHelp answers those with *Help topic does not exist*;
-this project's notice says the same in its own words. With no copy of
-the file at all, every Help button puts up a notice saying where to put
-one.
+in the file's map. WinHelp answers those with *Help topic does not exist*,
+and so does the client.
 
 ## Search
 
@@ -71,14 +65,10 @@ Courier for tables of figures, Symbol for a bullet or two. Sizes are the
 file's, in half points, at ninety-six dots an inch; the colours are the
 file's, with its (1, 1, 0) — WinHelp's "the window's text colour" — drawn
 black. Paragraph spacing, indents, alignment and the tables' column widths
-(`docs/formats/help.md`) are honoured; tab stops are drawn as four spaces.
+(`docs/formats/help.md`) and tab stops are honoured.
 
-egui's bundled set has no bold or italic face, the gap the status bar and
-the relations dialog note. Bold is made here by painting the paragraph a
-second time, seven tenths of a pixel to the right, with everything but
-the bold runs transparent; italic is drawn regular. A picture stored as a
-metafile (five of the 134) is left out; the 129 bitmaps draw at their own
-size.
+Bold and italic text have faces of their own. Of the 134 pictures 129 are bitmaps;
+the other five are metafiles around a small bitmap, which is what is shown.
 
 ## Which button asks for what
 
@@ -110,38 +100,32 @@ block rather than at a topic header: the offset lands in the text of
 *Step 1: Basic Definition*, whose header is the block before's
 `LastTopicHeader`, which is how WinHelp resolves it too.
 
-## What this project does
+## In the client
 
-`stars_formats::HelpFile` reads the file (`../formats/help.md`);
-`stars_ui::help::Help` is the viewer's state — the topic on show, the
-Back stack, the visited list, the popup, the Search and History windows,
-a notice — with `App::help_context` as `HELP_CONTEXT`, `help_contents`
-as `HELP_INDEX`, `help_jump`, `help_back`, `help_browse`, `help_goto`,
-`help_search_open` / `help_keyword_matches` / `help_show_topics` /
-`help_search_go`. `views::help::windows` draws it with the other dialogs
-(`views::frame::dialogs`). The desktop shell looks for `STARS!.HLP` where
-it looks for the executable: beside the game opened, beside a
-`STARS_EXE`, the working directory and `binary/`.
+`stars_formats::HelpFile` reads the file (`../formats/help.md`), and
+`crates/stars-client/src/guide/` shows it:
 
-`tests/help_viewer.rs` covers the lot against the real file — every
-context number above finds its page, the missing three put up the
-notice, Back and the browse pair, hotspots and popups, Search, and a
-sweep of every seventh titled topic through a real egui pass.
+| file | what |
+|------|------|
+| `mod.rs` | what the window shows (`Guide`): the topic, the way back, the topics seen; `guide::open` is `HELP_CONTEXT`, and without a number `HELP_INDEX` |
+| `window.rs` | the window with its menu, button bar, title region and text |
+| `layout.rs` | the text, tables and pictures of a topic, laid out for a width |
+| `popup.rs` | the pop-ups |
+| `search.rs`, `history.rs` | WinHelp's Search and History |
+| `find.rs` | **Find+**, a search by words over every topic |
+| `index.rs` | **Index**, the keywords and the titles of the topics in one list |
 
-## What is not
+Find+ and Index have buttons of their own beside WinHelp's six. The file is read
+from the pack that is made of a copy of the original. The place and size of the
+window are kept in the settings, as WinHelp keeps them in `WIN.INI`.
 
-* Italic text, and the five metafile pictures.
-* Bookmarks, annotations, printing, and the Find+ full-text search that
-  the file's `hyprfind.dll` macros would add.
-* Popups are dismissed by a click anywhere or Escape; WinHelp dismisses
-  one on any key. A popup taller than the screen scrolls here, where
-  WinHelp cuts it off.
+**File > Print Topic** gives the topic as a text file. These lines of the menus are
+there and gray: **Open**, **Print Setup**, **Copy**, **Annotate**, **Define** (a
+bookmark) and **How to Use Help**.
 
-## Looking at it
+`guide_check`, an example of `stars-client`, lays every titled topic out and lists
+what the guide would not show as the file means it:
 
-`cargo run -p stars-ui --example render_help -- binary/STARS!.HLP 0x433
-out.ppm` lays the viewer out on a topic through a real egui pass and
-rasterises the frame to a portable pixmap in software, for a look at a
-screen from a shell with no display. `contents`, a decimal topic offset
-and `popup:<offset>` are the other subjects. The desktop shell's
-`STARS_HELP_TOPIC=0x433` opens the viewer on that number at start.
+```sh
+cargo run --release -p stars-client --example guide_check -- <folder with STARS!.HLP>
+```

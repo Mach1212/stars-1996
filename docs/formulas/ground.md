@@ -220,9 +220,7 @@ resources = Random(301) + 100
 if colonists < 10: resources = colonists * resources / 10
 ```
 
-**It pays research, not minerals.** An earlier revision of this document called
-it "a random mineral concentration bonus", written from a skim of the
-decompilation. It is not: the amount goes into `rgResSpent` for the chosen
+**It pays research, not minerals.** The amount goes into `rgResSpent` for the chosen
 technology field, at `player * 0xc0 + 0x59c2 + field * 4`, which is the same
 place [wreckage salvage](#wreckage-salvage) credits. The two mechanics pay out
 in exactly the same currency.
@@ -233,12 +231,8 @@ colonist load to grab an artifact is deliberately unrewarding.
 
 Two gates sit around it, and the caller applies them: the planet must carry the
 artifact, and bit 7 of the game options word must be clear. That bit is the
-option that switches artifacts off; this project has not identified its label
-in the binary, so it is described by what it does.
-
-`stars-core`'s `Planet` now carries `artifact`, which the format layer was
-already decoding from bit 12 of the planet flags word and the loader was
-discarding.
+option that switches artifacts off. The artifact is bit 12 of the planet's flags word,
+`Planet::artifact` in the engine.
 
 ### Not verified
 

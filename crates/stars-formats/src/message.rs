@@ -4,7 +4,7 @@
 //! fleet stopped by mines, a colony founded, an order it could not carry out —
 //! by queueing a **message**: a numeric id, an object it is about, and up to
 //! seven parameters. The text itself is a format string in the executable's
-//! resources, which this project does not read; what the file carries, and what
+//! resources ([`crate::resources::text`]); what the file carries, and what
 //! this module decodes, is the id and its arguments.
 //!
 //! ## Layout

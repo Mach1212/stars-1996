@@ -81,26 +81,20 @@ fn files(resource: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
-/// Opens the turn at the start of a year, from the program's file of it. The map goes on showing what
-/// it did.
+/// Opens the turn at the start of a year, from the program's file of it.
 ///
 /// # Errors
 /// When the file cannot be opened.
 pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
-    let before = world.session.as_ref().map(|session| session.view.clone());
     world.files.write(NAME, year.start.clone());
     if let Some(host) = &year.host {
         world.files.write(HOST, host.clone());
     }
     match open_file(world, NAME) {
-        Ok(Opened::Turn) => {}
-        Ok(_) => return Err("the tutorial's turn asks for something".to_string()),
-        Err(message) => return Err(message),
+        Ok(Opened::Turn) => Ok(()),
+        Ok(_) => Err("the tutorial's turn asks for something".to_string()),
+        Err(message) => Err(message),
     }
-    if let (Some(session), Some(before)) = (&mut world.session, before) {
-        session.view.look_like(&before);
-    }
-    Ok(())
 }
 
 /// Turn > Generate while the tutorial runs, once the turn is saved (`FWriteTutorialMFile`): the next

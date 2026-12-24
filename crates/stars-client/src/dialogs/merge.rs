@@ -10,6 +10,7 @@ use crate::input::Input;
 use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
+use crate::win::look::FACE;
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
@@ -56,6 +57,7 @@ impl MergeDialog {
         let game = &world.session.as_ref()?.game;
         let fleets = fleets_with(game, fleet);
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
+        form.paper = FACE;
         let names = fleets.iter().map(|f| {
             let name = game.fleet_name(f.word(), &world.art);
             // A star marks a fleet that has somewhere to go.
