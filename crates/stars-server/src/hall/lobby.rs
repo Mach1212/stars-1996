@@ -13,7 +13,7 @@ impl Hall {
         let (mut games, mut invitations) = (Vec::new(), Vec::new());
         let (mut public, mut of_friends) = (Vec::new(), Vec::new());
         for game in self.games.values() {
-            if game.maker == who || game.seat_of(who).is_some() {
+            if game.maker == who || game.is_played_by(who) {
                 games.push(game);
             } else if game.stage == Stage::Forming && self.is_invited(who, game) {
                 invitations.push(game);

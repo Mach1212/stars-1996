@@ -18,7 +18,7 @@ use self::marks::Marks;
 use self::mouse::{Asked, Hold};
 use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
-use crate::input::{Event, Input, Mods};
+use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::pane::Pane;
 use crate::main_window::toolbar::ship_designs;
 use crate::view::{Command, View, ZOOMS};
@@ -329,7 +329,8 @@ impl Pane for MapPane {
             return Answer::Nothing;
         }
         let answer = match input.event {
-            Event::Press(button) | Event::Double(button) => self.press(button, input, world),
+            Event::Press(button) => self.press(button, input, world),
+            Event::Double(Button::Left) => self.press(Button::Left, input, world),
             Event::Release(button) => self.release(button, world),
             Event::Move => {
                 self.drag(input, world);

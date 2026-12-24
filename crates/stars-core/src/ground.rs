@@ -604,7 +604,10 @@ pub(crate) fn learn_technology(
             continue;
         }
         let resources = tech_level_cost(field, mine + 1, &who.research, &who.race, slow_tech);
-        who.research.points[field] = who.research.points[field].saturating_add(resources);
+        // 30:623c stores slow-tech points at half their face value.
+        // The wreckage message still reports the full cost (30:626b).
+        let credit = if slow_tech { resources / 2 } else { resources };
+        who.research.points[field] = who.research.points[field].saturating_add(credit);
         who.learned_tech_this_year = true;
         return Some(WreckageFind::Tech { field, resources });
     }
@@ -1018,6 +1021,24 @@ mod tests {
         (1..100_000u32)
             .find(|s| want(&mut Rng::randomize(*s)))
             .expect("a seed")
+    }
+
+    #[test]
+    fn slow_tech_wreckage_reports_twice_the_stored_credit() {
+        let mut state = crate::GameState::new(1);
+        state.slow_tech = true;
+        state.players.push(crate::Player::new(Race::humanoid()));
+        let seed = seed_where(|rng| rng.random(100) > 49);
+        let Some(WreckageFind::Tech { field, resources }) =
+            learn_technology(&mut state, 0, [5; 6], [0; 13], &mut Rng::randomize(seed))
+        else {
+            panic!("expected wreckage technology");
+        };
+        assert_eq!(
+            resources,
+            tech_level_cost(field, 1, &Research::default(), &Race::humanoid(), true)
+        );
+        assert_eq!(state.players[0].research.points[field] * 2, resources);
     }
 
     /// Wreckage that knew more teaches a field once a year, credited at the

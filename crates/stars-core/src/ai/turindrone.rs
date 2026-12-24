@@ -693,14 +693,28 @@ pub fn turn_as(
         let fleet_id = fleet.id;
 
         if is_colony {
-            // Colonists first, at an own planet: `XferAiSupply(planet,
-            // fleet, colonists, 25)`, as much as the planet has.
-            if let Some(planet) = fleet
+            let owned = fleet
                 .orbiting
                 .and_then(|p| i16::try_from(p).ok())
                 .and_then(|p| state.planets.iter().position(|q| q.id == p))
-                .filter(|&p| state.planets[p].owner == Some(me))
-            {
+                .filter(|&p| state.planets[p].owner == Some(me));
+            // 17:35bf: an empty colonizer needs an owned world with 50
+            // population units. Otherwise wait at a base, send a ship with
+            // a better engine home, or scrap it at its current waypoint.
+            if fleet.cargo.colonists == 0 && owned.is_none_or(|i| state.planets[i].pop < 50) {
+                if !owned.is_some_and(|i| state.planets[i].starbase)
+                    && !(designs[usize::from(COLONY_SLOT)]
+                        .slots
+                        .first()
+                        .is_some_and(|s| s.item > 2)
+                        && move_to_nearest_starbase(state, me, index, false))
+                {
+                    state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+                    report.scrapped.push(fleet_id);
+                }
+                continue;
+            }
+            if let Some(planet) = owned {
                 let want = (COLONISTS_ABOARD - state.fleets[index].cargo.colonists).max(0);
                 let take = want.min(state.planets[planet].pop);
                 state.planets[planet].pop -= take;
@@ -1328,7 +1342,14 @@ pub(crate) fn check_status(
         }
         // Past the recycling period: retired when none is left, and
         // otherwise marked for `SplitOutShdefs`.
-        if state.turn - designed > recycle {
+        // 18:5da6 compares the 16-bit age unsigned, including when a
+        // starting ship was designed in year one and the game is in year zero.
+        if state
+            .turn
+            .cast_unsigned()
+            .wrapping_sub(designed.cast_unsigned())
+            > recycle.cast_unsigned()
+        {
             if existing == 0 {
                 state.designs[player][usize::from(slot)].obsolete = true;
             } else if let Some(mark) = old.get_mut(usize::from(slot)) {
