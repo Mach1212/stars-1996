@@ -338,6 +338,9 @@ impl PlayerFiles<'_> {
         }
         state.planets = worlds;
         state.apply_universe(self.universe);
+        for design in state.designs.iter_mut().flatten() {
+            design.resolve_picture();
+        }
         Ok((state, sightings))
     }
 
@@ -899,6 +902,19 @@ impl PlayerFiles<'_> {
                 let count = me.starbase_history.len().min(64);
                 let len = 4 + 20 * count;
                 frame.resize(frame.len().max(len), 0);
+                // 18:2ff7 moves all five dwords of each retained base
+                // row, including unused hauler slots, over the lost bases.
+                if let Some(old) = bytes.get(4..) {
+                    let (mut retained, mut next) = (0, me.starbase_history.iter().peekable());
+                    for row in old.as_chunks::<20>().0 {
+                        let planet = i16::from_le_bytes([row[0], row[1]]);
+                        if next.next_if(|base| base.planet == planet).is_some() {
+                            let at = 4 + 20 * retained;
+                            frame[at..at + 20].copy_from_slice(row);
+                            retained += 1;
+                        }
+                    }
+                }
                 bytes = frame[..len].to_vec();
                 for &(row, slot, id) in vacated {
                     let offset = 8 + 20 * row + 2 * slot;

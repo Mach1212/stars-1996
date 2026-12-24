@@ -536,6 +536,13 @@ fn trader_gift(category: u16, item: usize) -> Option<u16> {
     })
 }
 
+/// Whether a component is the Mystery Trader's to give and this player was not given it
+/// (`FShouldPartBeHidden`): the Technology Browser passes over it.
+#[must_use]
+pub fn hidden(who: &Builder<'_>, category: u16, item: usize) -> bool {
+    trader_gift(category, item).is_some_and(|bit| who.trader_parts & bit == 0)
+}
+
 /// How far the player is from a component's tech requirement (`TechStatus`).
 ///
 /// The interesting case is [`Availability::Nearly`]: being one level short in

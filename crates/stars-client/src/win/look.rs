@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -13,6 +13,13 @@ pub const CREAM: Color = Color(255, 251, 240);
 
 /// How wide a scroll bar is, and the button of a list that drops down.
 pub const BAR: i32 = 17;
+
+/// How wide the game takes the widest amount to be wherever it lines amounts up: six digits and
+/// their unit in Arial 8 (`dxMaxMineralQuan` of 2.60i).
+#[must_use]
+pub fn widest_amount() -> i32 {
+    Font::Arial8.width("888888kT")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct State {
@@ -116,8 +123,8 @@ pub fn push_button_with(
     let y = area.top + (area.height() - font.height()) / 2 + shift;
     let at = Point::new(x, y);
     if state.disabled {
-        let grayed = canvas.grayed(at, TEXT);
-        marked_text(canvas, at, label, font, grayed);
+        // Windows grays a text by every other pixel, counted from its corner.
+        marked_text(canvas, at, label, font, Pattern::every_other(at, TEXT));
     } else {
         marked_text(canvas, at, label, font, TEXT);
     }
@@ -143,7 +150,7 @@ pub fn push_button_with(
             }
         }
         // Where the dots lie on the letters, those have the color of the paper.
-        let on_letters = canvas.grayed(Point::new(corner.x + 1, corner.y), paper);
+        let on_letters = Pattern::every_other(Point::new(corner.x + 1, corner.y), paper);
         canvas.on_edge(around, |canvas| {
             marked_text(canvas, at, label, font, on_letters);
         });
@@ -282,16 +289,23 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
         area.left + 4 + shift,
         area.top + (area.height() - high) / 2 - 1 + shift,
     );
-    if disabled {
+    if disabled && arrow == Arrow::Drop {
+        // The arrow of a list that cannot drop down is black and white dots.
+        let dots = Pattern {
+            off: Some(HILITE),
+            ..canvas.screen_dots(TEXT)
+        };
+        draw_arrow(canvas, Point::new(x, y), arrow, dots.into());
+    } else if disabled {
         // One that cannot be used is carved in: the dark arrow stands a pixel up and left of a light one.
-        draw_arrow(canvas, Point::new(x, y), arrow, HILITE);
-        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW);
+        draw_arrow(canvas, Point::new(x, y), arrow, HILITE.into());
+        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW.into());
     } else {
-        draw_arrow(canvas, Point::new(x, y), arrow, TEXT);
+        draw_arrow(canvas, Point::new(x, y), arrow, TEXT.into());
     }
 }
 
-fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: Color) {
+fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, paint: Paint) {
     // Widths of the arrow's rows from its point on, in a square of 7 pixels.
     let rows: &[i32] = &[1, 3, 5, 7, 3, 3, 3];
     for (i, width) in rows.iter().enumerate() {
@@ -304,10 +318,10 @@ fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: C
             Arrow::Left => Rect::at(x + 1 + i, y + 1 + from, 1, *width),
             Arrow::Right => Rect::at(x + 7 - i, y + 1 + from, 1, *width),
         };
-        canvas.fill(line, color);
+        canvas.fill(line, paint);
     }
     if arrow == Arrow::Drop {
-        canvas.fill(Rect::at(x + 1, y + 9, 7, 1), color);
+        canvas.fill(Rect::at(x + 1, y + 9, 7, 1), paint);
     }
 }
 
@@ -552,8 +566,8 @@ pub fn diamond(canvas: &mut Canvas, area: Rect, color: Color) {
     }
 }
 
-/// One of the game's own buttons while it is held down (`FTrackBtn`): it acts at once, again after
-/// 240 milliseconds, and then every 80 while the pointer stays on it.
+/// One of the game's own buttons while it is held down (`FTrackBtn`): it acts at once, again after a
+/// while, and then steadily while the pointer stays on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Repeat {
     pub down: bool,
@@ -561,11 +575,16 @@ pub struct Repeat {
 }
 
 impl Repeat {
+    /// How many milliseconds the button is held before it acts again, and how many pass between its
+    /// acts then. The game asks for 80, but the clock of Windows 3.1 goes in steps of 55.
+    pub const FIRST: f64 = 240.0;
+    pub const NEXT: f64 = 110.0;
+
     #[must_use]
     pub fn start(now: f64) -> Self {
         Self {
             down: true,
-            again: now + 240.0,
+            again: now + Self::FIRST,
         }
     }
 
@@ -577,7 +596,7 @@ impl Repeat {
                 false
             }
             crate::input::Event::Tick if self.down && input.now >= self.again => {
-                self.again = input.now + 80.0;
+                self.again = input.now + Self::NEXT;
                 true
             }
             _ => false,

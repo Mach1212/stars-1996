@@ -28,7 +28,7 @@ use crate::input::{Button, Event, Input, Key};
 use crate::tutorial::{Deed, DesignerAction, DesignerList, DesignerState, DesignerView, Dialog};
 
 use crate::win::form::{plain_item, Item, CANCEL, HELP, OK};
-use crate::win::look::{group_frame, triangle_button, Arrow, FACE, HILITE, TEXT};
+use crate::win::look::{group_frame, triangle_button, Arrow, Repeat, FACE, HILITE, TEXT};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::Popup;
 use crate::win::text::{fill, lines};
@@ -91,9 +91,6 @@ const SUMMARY: Rect = Rect::new(8, INFO_TOP, 264, HEIGHT - 8);
 const PROPERTIES: Rect = Rect::new(WIDTH - 324, INFO_TOP, WIDTH - 4, HEIGHT - 32);
 /// How long a name may be on the screen, in Arial 8.
 const NAME_WIDTH: i32 = 160;
-/// The arrows under the picture step again after this long, and then at this pace.
-const FIRST_STEP: f64 = 240.0;
-const STEP: f64 = 80.0;
 /// The picture of a part in its list, and how high an item is.
 const PART_PICTURE: i32 = 64;
 const ITEM: i32 = 66;
@@ -665,7 +662,7 @@ impl Designer {
         if self.editing.is_some() {
             if let Some(i) = SPIN.iter().position(|area| area.contains(at)) {
                 self.step_picture(if i == 0 { -1 } else { 1 });
-                self.spin = Some((i, true, input.now + FIRST_STEP));
+                self.spin = Some((i, true, input.now + Repeat::FIRST));
                 return Some(Answer::Nothing);
             }
         }
@@ -1103,7 +1100,7 @@ impl Designer {
                     let mut next = again;
                     if on && input.now >= again {
                         self.step_picture(if i == 0 { -1 } else { 1 });
-                        next = input.now + STEP;
+                        next = input.now + Repeat::NEXT;
                     }
                     self.spin = Some((i, on, next));
                 }

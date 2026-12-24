@@ -15,6 +15,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::main_window::open_part_note;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, HILITE, TEXT};
@@ -195,8 +196,7 @@ impl ResearchDialog {
     }
 
     /// The part of a line of that list, as [`stars_core::parts`] names it.
-    #[must_use]
-    pub fn benefit_at(&self, at: Point) -> Option<(u16, usize)> {
+    fn benefit_at(&self, at: Point) -> Option<(u16, usize)> {
         let (frame, lines) = self.benefit_frame();
         let shown = self.benefits.len().min(lines).min(NOTED);
         let line = usize::try_from((at.y - frame.top - LINE).div_euclid(LINE)).ok()?;
@@ -490,6 +490,9 @@ impl ResearchDialog {
             return Answer::Nothing;
         }
         if let (true, Some(session)) = (input.pressed(), &world.session) {
+            if let Some((category, item)) = self.benefit_at(input.at) {
+                return open_part_note(world, category, item, input.screen);
+            }
             if let Some(note) = self.note_at(input.at, &session.game) {
                 return Popup::text(input.screen, world.text(note), self.right);
             }

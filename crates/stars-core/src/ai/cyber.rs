@@ -1653,16 +1653,7 @@ fn target_cyber_armada(
     let bombers = count(9) + count(13);
     let potency = state.ai_armada_potency;
     target_potent_armada(
-        state,
-        player,
-        me,
-        index,
-        &potency,
-        skill,
-        weight,
-        bombers,
-        Some(claims),
-        rng,
+        state, player, me, index, &potency, skill, weight, bombers, claims, rng,
     )
 }
 
@@ -1680,7 +1671,7 @@ pub(crate) fn target_potent_armada(
     skill: u8,
     weight: i32,
     bombers: i32,
-    claims: Option<&BTreeSet<u16>>,
+    claims: &BTreeSet<u16>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
@@ -1758,22 +1749,9 @@ pub(crate) fn target_potent_armada(
             .filter_map(|p| p.position.map(|at| (d2(at, from), p.id, at)))
             .min_by_key(|(d, _, _)| *d)
             .map(|(_, id, at)| (id, at))
-    } else if let Some(claimed) = claims {
-        // 21:062d keeps first-pass claims even after a fleet leaves.
-        armada_dest(state, player, me, here.id, from, claimed, rng)
     } else {
-        let claimed: BTreeSet<u16> = state
-            .fleets
-            .iter()
-            .filter(|f| f.owner == me && f.id != fleet.id && f.waypoints.len() > 1)
-            .filter(|f| {
-                f.stacks
-                    .iter()
-                    .any(|s| (6..14).contains(&s.design) && s.count > 0)
-            })
-            .filter_map(|f| f.waypoints[1].target)
-            .collect();
-        armada_dest(state, player, me, here.id, from, &claimed, rng)
+        // 21:062d and 20:15e9 keep first-pass claims even after a fleet leaves.
+        armada_dest(state, player, me, here.id, from, claims, rng)
     };
     match target {
         Some((id, at)) => {
@@ -2237,6 +2215,13 @@ fn cyber_packets(
                             } else if let Some(w) = yearly.get_mut(i - planet_count) {
                                 *w |= lasting::COOLDOWN;
                             }
+                        } else {
+                            // 21:192c: after a failed search, target −1
+                            // puts the cooldown in the byte length itself.
+                            // The enlarged record includes yearly marks.
+                            let words = &mut state.players[player].cyber_words;
+                            let bytes = ((words.len() + 1) * 2) | usize::from(lasting::COOLDOWN);
+                            words.resize(bytes / 2 - 1, 0);
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {

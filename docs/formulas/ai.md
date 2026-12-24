@@ -61,6 +61,8 @@ Cyber reads the last armada thresholds set by another personality
 scanner launches share a cooldown even before the first new target.
 After a failed search the target is −1. The next repeat reads the
 cooldown bits from the memory length word (`21:18f5`).
+If that repeat sends a packet, it sets the cooldown bits in the length
+word itself (`21:192c`). The longer history includes the first yearly flags.
 Before a search, the same index can point into the previous player's
 temporary flags. The fleet pass indexes from the last recorded planet
 (`21:050a`), not the last position on the map.
@@ -93,6 +95,9 @@ the second lowest. If ironium is lowest, even in a tie, they treat it
 as very scarce and collect only ironium (`18:1a49`).
 
 TurinDrone turns off research on habitable colonies below 20,000 people.
+For colony-ship production it counts favourable unowned planets even if
+a fleet has claimed them. Favourable foreign planets count once the
+planet pass reaches them (`17:2584`, `17:26b1`, `17:2899`).
 Robotoid, Rototill and Macinti can send a colony ship through a wormhole
 from an owned planet before turn 120. Macinti measures how full a colony
 is against the hull of its starbase. Its haulers unload all three minerals

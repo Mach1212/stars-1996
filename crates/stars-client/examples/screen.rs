@@ -27,11 +27,11 @@ use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
-use stars_client::main_window::{aim_at, MainWindow};
+use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
-use stars_client::view::{Aim, Command, Object};
+use stars_client::view::{Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -146,16 +146,6 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
-            "aim" => {
-                let (what, planet) = how
-                    .split_once(',')
-                    .ok_or("an aim is driver,id or route,id")?;
-                let aim = match what {
-                    "driver" => Aim::MassDriver,
-                    _ => Aim::Route,
-                };
-                aim_at(&mut self.world, aim, planet.parse()?);
-            }
             "select" => self.select(how)?,
             "pointer" => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
@@ -294,6 +284,7 @@ fn key(name: &str) -> Result<Key, Failure> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Alt" => Key::Alt,
         name if name.len() == 1 => Key::Char(name.chars().next().unwrap_or(' ')),
         name => match name.strip_prefix('F') {
             Some(number) => Key::F(number.parse()?),

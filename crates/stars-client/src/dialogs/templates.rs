@@ -222,7 +222,9 @@ impl Window for TemplatesDialog {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        self.form.focus_first();
+        // The original sets the focus to the dialog itself after its orders, asked or not.
+        self.form.settle();
+        self.form.refocus();
         let Reply::Text(name) = reply else {
             return Answer::Nothing;
         };
@@ -256,7 +258,7 @@ impl TemplatesDialog {
             // The first template keeps its name.
             IMPORT if self.chosen == 0 => {
                 self.import(world);
-                self.form.focus_first();
+                self.form.refocus();
             }
             IMPORT | RENAME => return self.ask_name(world, act.id == IMPORT),
             DELETE => {

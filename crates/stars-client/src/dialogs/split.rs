@@ -12,6 +12,7 @@ use crate::input::Input;
 use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
+use crate::win::look::widest_amount;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -207,7 +208,7 @@ impl SplitDialog {
     fn draw_side(&self, canvas: &mut Canvas, at: usize) {
         let area = board::side(self.form.size, at == 1);
         board::frame(canvas, self.form.size, area, &self.names[at]);
-        let figures = area.width() - 6 - board::widest();
+        let figures = area.width() - 6 - widest_amount();
         for ((row, (_, name)), ships) in (0..).zip(&self.designs).zip(&self.ships[at]) {
             board::label(canvas, area, row, figures - 8, name);
             let from = Point::new(area.left + figures, board::row(area, row));

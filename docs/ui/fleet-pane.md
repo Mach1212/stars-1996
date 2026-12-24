@@ -1,7 +1,11 @@
 # The fleet pane
 
-Status: **layout, geometry and text recovered**; the tiles this project has the
-data for are reimplemented, the rest are named below.
+Status: **layout, geometry and text recovered**; the tiles are reimplemented
+in the client and compared with 2.60i on its own screen.
+
+The addresses and string numbers in this document are release 2.7j's. Where
+2.60i was seen to differ, the text says so; the client's constants carry
+2.60i's string numbers.
 
 There is no separate fleet window. The fleet pane is the **planet pane's
 window** showing a different set of tiles: `PlanetWndProc` (`1048:0000`) draws
@@ -238,8 +242,11 @@ drag along the bar (`ClickInShipOrders`, its `0x12` case). Recorded as
 The Fleet Waypoints tile's warp is a **gauge**, not a figure
 (`rgrcRef[0]`, `ClickInShipOrders` `1050:7cda`): a bar of eleven steps
 that a click or a drag sets to the pointer's fraction of its width in
-elevenths, warp 0 to 10, written into the leg in hand; on the first leg it
-is the fleet's own speed. Page 71 has Teamster #4's leg home lowered to
+elevenths, written into the leg in hand; on the first leg it
+is the fleet's own speed. In 2.60i the steps are warp 0 to 10 and, one
+further, the stargate (`Use Stargate`), and the bar is yellow instead of red
+at that step and at warp 10 when the fleet's engines do not hold warp 10.
+The keys `,` and `.` take the leg in hand a step down and up. Page 71 has Teamster #4's leg home lowered to
 warp 5 on it. A fleet with no leg has only where it stands, and the tile's
 task is set there — Scrap Fleet, Lay Mine Field — so `task_waypoint` falls
 back to waypoint zero.
@@ -278,17 +285,16 @@ waypoint, which is the warning above.
 ### Where the patrol list parts company
 
 The binary's own list has **twelve** entries: eleven ` within %d l.y.` from 50
-to 550 in fifties, then ` any enemy`. This project's
+to 550 in fifties, then ` any enemy`. The engine's
 `stars_core::patrol::patrol_range` — written from `save.c` — treats the
 setting that would be 550 as "as far as it takes" instead, giving eleven. The
 two cannot both be right, and this has not been settled against our own
 binary: the multiply-by-fifty the range would need does not appear in it, so
 the reader has yet to be found.
 
-The tile is built from `patrol_range` rather than from the original's list, so
-that what it offers is exactly what the engine honours. It is the one place in
-this pane where the community reconstruction has been followed over the
-resource, and it is marked so it can be put right when the reader turns up.
+The client's tile offers the twelve entries, as 2.60i's tile does, and writes
+the setting as the original writes it. What the engine makes of the eleventh
+is `patrol_range`'s matter still.
 
 ## Fleet Waypoints
 
@@ -301,11 +307,20 @@ waypoint is in hand), `Travel Time` and `Est Fuel Usage` in red when it is
 more than the tank holds. Along the foot the **Repeat Orders** checkbox
 (`fRepOrders`) and a blue diamond.
 
+In 2.60i the list tells of a choice when the mouse button is let go. While it
+is held only the highlight moves — it follows the height of the pointer
+wherever that goes, the first row above the list and the last below it — and
+the rows under the list, the Waypoint Task tile and the map wait for the
+release. A press on the empty part of the list chooses nothing and only gives
+it the keyboard. With the keyboard, Up, Down, Home and End move the choice at
+once, and Delete or Backspace delete the chosen waypoint, never the first.
+
 ## Fuel & Cargo
 
 `DrawShipCargo` (`1050:1a54`): `Fuel` and a gauge, `Cargo` and a gauge, then
 ironium, boranium, germanium and colonists as figures, each name in its own
-colour. A press in either gauge is the Xfer button.
+colour. In 2.60i a press in the Cargo gauge is the Xfer button; one in the
+Fuel gauge does nothing.
 
 ## Fleet Composition
 
@@ -330,8 +345,10 @@ The ship list is a list box of Windows, and `ShipCommandProc` answers its
 `Popup(hwndFleetCompLB, 10, 10)`). On 2.60i that comes to this:
 
 * A press chooses the design under the pointer, and the choice follows
-  the pointer while the button is held. The note opens when the button is
-  let go, also after a press on the design that was chosen already.
+  the height of the pointer while the button is held, wherever it goes: the
+  first design that shows when it is above the list, the last when below.
+  The note opens when the button is let go, also after a press on the
+  design that was chosen already.
 * The note hangs from the point ten pixels into the list, wherever the
   pointer is, so in the usual arrangement of the tiles it lies in the top
   left corner of the screen. It stays until a mouse button is let go the
@@ -339,37 +356,86 @@ The ship list is a list box of Windows, and `ShipCommandProc` answers its
 * It tells the damage of the fleet's ships of the design in dark red, as
   `Damage:` and `<ships>@<percent>%`: the hurt share of the ships, and
   the stored damage over five, each at least one.
-* The list gives up the keyboard when the note opens. It keeps the
-  keyboard only after a press on its empty part while no design is
-  chosen: then dots surround the first design, and a key that chooses a
-  design opens its note as a press does.
+* The list gives up the keyboard when the note opens. It has the keyboard
+  after a press on its empty part, which chooses nothing and opens no
+  note: dots then surround the chosen design, or the first when none is
+  chosen, and a key that chooses a design opens its note as a press does.
+* No design is chosen any more once a transfer of cargo or ships, a split
+  or a merge was accepted: the list is filled anew then.
 
-Reproduced: `App::fleet_composition_figures` and the dropdown in
-`fleet.rs::battle_plan_row`, recorded as `Battle Plan` with its entries
-by name.
+The cruising warp behind `Est Range` is `IFindIdealWarp`'s (segment 10,
+`0x6800`, in 2.60i): the fastest warp that burns no more than 120, then down
+to a free warp one, two or three steps below it — for every engine but the
+Trans-Galactic Mizer Scoop and the Galaxy Scoop, engines 14 and 15 — and 9
+instead of 10 for all but the five engines that hold warp 10. A fleet of
+Fuel Scoops therefore reads `Infinite`.
+
+## Keys, the right button and the keyboard
+
+Seen in 2.60i:
+
+* `n` and `p` do what Next and Prev do: they go through the planets or the
+  fleets in the order of the Planets or the Fleets report (`ReportPlanSort`
+  and `ReportFleetSort` in `stars.ini`, the low byte the column and `0x100`
+  for rising), which without a setting is by name, falling. With Shift on a
+  planet they go to the next or the previous planet with a starbase that has
+  a dock.
+* `f` takes the player's first planet, unless that is in hand; then the first
+  fleet, unless that is in hand.
+* `q` opens the production dialog of the planet, `r` the Rename dialog of the
+  fleet, which opens at the corner of the pane.
+* Delete and Backspace delete the waypoint in hand, never the first; `,` and
+  `.` take its leg a warp down and up.
+* These keys are the window's. A list or a field that has the keyboard takes
+  them instead — the task lists, the list of the other fleets, the ship list,
+  the queue, the amount — but for the battle plan list and the waypoint list,
+  which leave them to the window (the waypoint list keeps Up, Down, Home and
+  End). A press on the pane's ground, with either button, gives the keyboard
+  back to the window.
+* A list that drops down and has the keyboard changes its choice at once with
+  the arrows, Home, End, Page Up, Page Down and a letter, open or closed; an
+  open one stays open, and neither Escape nor Enter closes it. A press beside
+  an open list closes it and does what it would have done without the list.
+* The right button does nothing in the pane but on the two diamonds. On the
+  one of the Fleet Waypoints tile it opens the menu of what is at the
+  waypoint — the planet or `Deep Space`, the other fleets, then minefields,
+  packets, wormholes and traders, the one the waypoint is aimed at checked
+  (wormholes and traders are as `scan.c` has them, not seen in 2.60i).
+  On the one of the Transport task it opens the zip orders: `QuikLoad`,
+  `QuikDrop`, `WaitLoad`, `Clear`, the player's own up to four, and
+  `<Customize>`. The left button on a diamond shows a note that says so. A
+  menu opens with its corner at the pointer; letting the button go on a line
+  chooses it, at the corner leaves the menu open, beside it closes it; a
+  press beside it closes it and does nothing else.
 
 ## What this project does
 
-`crates/stars-ui/src/views/fleet.rs`, over methods on `App`, and the desktop
-shell swaps it for the planet pane exactly as the original swaps tile tables —
-one pane, chosen by what is selected.
+`crates/stars-client/src/main_window/command/`, the planet pane's files with
+those of the fleet's tiles beside them: `picture.rs`, `location.rs`,
+`waypoints.rs`, `task.rs`, `cargo.rs`, `composition.rs` and `orbit.rs`, with
+`menus.rs` for the two diamonds and `dialogs/rename.rs` and
+`dialogs/zip_orders.rs` for the two dialogs that are the pane's own.
 
-Reproduced: the **table** itself, in `crates/stars-ui/src/tiles.rs`, with each
-tile's height as `InitTiles` computes it and its own `EnsureTileSize` resize
-carried per record rather than guessed from `grbit`; the geometry, frame and
-title bars, which are the planet pane's and shared with it; **collapsing a tile
-by clicking its title bar**, with the column reflowing under it; the tile order
-and columns; the location tile's title including `In Deep Space`; the whole waypoints table, with travel time computed as the
-distance over the square of the warp and the fuel estimate from the engine's own
-model; the **waypoint task**, editable, for the waypoint the map has in hand —
-the task list, the second choice each task needs and where each keeps it, the
-whole Transport cargo table with its packing and its greying rules, and the
-four notes; fuel and cargo; the composition; and the fleets-here
-tile shared with the planet pane.
+Reproduced, and compared with 2.60i on its own screen for the fleets of
+several games, races and years — one ship and several designs, in orbit and in
+deep space, with and without fuel, cargo, further waypoints and other fleets
+at the place — in the three window layouts: the seven tiles with their texts,
+figures, gauges and colours; every task of the Waypoint Task tile with its
+second choice, the Transport table with its amounts, and the notes; the lists
+with their keys, open and closed; the warp gauges; Repeat Orders; the battle
+plan; Prev, Next and Rename; the fuel gauge of the other fleet; the menus of
+the two diamonds, the zip orders and their Customize dialog. The records the
+original writes are the same byte for byte for every task and its settings,
+for a leg's warp, a deleted waypoint, Repeat Orders, the battle plan, a new
+name and fuel moved between two fleets.
 
-The fleet picture is drawn from the game's own ship sheets when a copy of the
-original has been found — see `../formats/resources.md` — with the owner's race
-emblem over its bottom-left corner, as `DrawFleetBitmap` overlays it.
+What waits for a window that is not this pane's: `Battle Plans...` in the list
+of plans (`open_battle_plans`). The dialogs behind Xfer, Cargo, Split, Split
+All and Merge are in `cargo-transfer.md`.
+
+The fleet's picture is drawn from the game's own ship sheets — see
+`../formats/resources.md` — with the owner's race emblem over its bottom-left
+corner, as `DrawFleetBitmap` overlays it.
 
 The first tile is laid out as `DrawPlanShipBitmap` (`1048:3336`) lays it out:
 the picture twelve pixels in and six down (two in the small layout), and the
@@ -377,32 +443,16 @@ buttons — Prev, Next and Rename for a fleet; Prev and Next for a planet — in
 **column to its right**, each `dyArial8 * 3 / 2` tall and three apart,
 starting two pixels above the picture, and as wide as the tile's inside less
 95. The tile has no words of its own in the original: the picture and the
-buttons are the whole of it. This used to flow the buttons in a row under
-three lines of text, which put them below the tile's foot where they could be
-neither seen nor pressed — the tutorial's page 4 ("press the Next button in
-the tile showing Long Range Scout #2") is what found it.
-
-The Fleets in Orbit tile's three buttons are pinned to its foot for the same
-reason, three abreast.
+buttons are the whole of it.
 
 Which ship stands for the fleet is `IshdefPrimaryFromLpfl` (`1038:3e1c`): the
 design with the most ships, compared strictly so a tie stays with the earlier
 design slot. One twist, and it is narrow — a **fuel transport**, hull 25 or 26,
 has its count docked by one once chosen, so it loses a tie it would otherwise
 have won and nothing more. A tanker that really is the most numerous ship still
-holds the picture. A fleet of more than one design is marked `+n` beside the
-picture rather than drawn as all of them.
-
-Also reproduced: the last tile as described above — its two titles, the
-dropdown, the skipped selection, and the two gauges with the cargo one
-segmented by mineral.
-
-Not reproduced: persisting the open tiles to `stars.ini`, and the
-small-window layout, since the frame has no `fSmallTiles` to set. The
-location tile's own **Xfer** is there, and opens the
-Cargo Transfer dialog (`cargo-transfer.md`), as do the last tile's
-**Cargo** and **Merge**; the location tile's **Jettison**, for a fleet in
-deep space, opens the same dialog on deep space.
+holds the picture. In 2.60i a fleet of more than one design has a white cross
+in a corner of the picture for each further design, up to three — top left,
+top right, bottom right — and a `+` after the design's name in its own.
 
 One thing this project has to say that the original does not: a fleet id is the
 **player's own numbering**, so two players each have a fleet 1. The dropdown

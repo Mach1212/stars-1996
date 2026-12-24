@@ -868,7 +868,10 @@ impl CommandPane {
         let game = &mut session.game;
         let value = u16::try_from(item).unwrap_or(0);
         match drop {
-            Drop::Plan if item == 0 => return open_battle_plans(world),
+            Drop::Plan if item == 0 => {
+                self.asked = Some(Asked::Plans);
+                return open_battle_plans(world);
+            }
             Drop::Plan => {
                 orders::battle_plan(game, word, u8::try_from(item - 1).unwrap_or(0));
             }
@@ -1015,6 +1018,11 @@ impl CommandPane {
             (Some(Asked::Ships), Reply::Ok, _) => {
                 self.state.other = 0;
                 self.state.ships.0 = None;
+            }
+            (Some(Asked::Plans), Reply::Number(_), Command::Fleet(word)) => {
+                if let Some(plan) = number.and_then(|plan| u8::try_from(plan).ok()) {
+                    orders::battle_plan(game, word, plan);
+                }
             }
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>
