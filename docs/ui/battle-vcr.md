@@ -46,6 +46,30 @@ and then, because the button under the pointer may have just been disabled, it
 **moves the focus by hand at either end**: to `0xa3` (play) at the start, and to
 `1` (Done) at the end. In between it leaves the focus where it is.
 
+### The thick edge
+
+`SetFocus` moves the dots around a label and nothing else. The thick edge of the
+button Enter presses is a style of the button (`BS_DEFPUSHBUTTON`) that only
+Windows' dialog manager moves, so at either end the edge stays behind on the button
+that was pressed, and **a disabled button does not draw it**: after `>>|` Done has
+the dots and no button the edge. The edge shows again on that button once it can be
+used. What 2.60i does under Windows 3.11, as seen on its screen:
+
+* The dialog's own default button is **play** (`0xa3`, the one with style
+  `0x50010001`), not Done. Enter presses the button with the keyboard only when
+  that has the edge, and play otherwise: at the last phase, where play is
+  disabled, Enter does nothing, and at the first it plays.
+* When the player gives the keyboard to a button with the mouse or with Tab, that
+  button takes the edge from all others. But **a button that already has the edge
+  while another has the keyboard gives it up** when the keyboard comes to it: the
+  edge goes to play, or to no button while play is disabled. And a press on the
+  button that **has the keyboard** but not the edge gives it the edge beside the
+  one that has it. So after `|<<`, a click on play and a second `|<<` at the end,
+  no button has the edge, and the replays of a battle show it by turns on play
+  alone and on play and `|<<` both.
+* While another window is in use, the note below among them, no button has the edge
+  or the dots. Afterwards the button with the keyboard has both.
+
 That `-1` is worth keeping. It is a real state, not an empty one: the board
 stands with every token where it began and nothing yet done to it, which is
 what `SetVCRBoard` rebuilds from the recording's token list whenever the player
@@ -119,9 +143,46 @@ the primary and secondary target classes.
 
 Four pixels under the selection's last line sits a `dyArial8 + 4` square push button
 captioned `?` (`DrawBtn` style 8 with the string at `DS:0x1430`, `10e8:3392`).
-`VCRDlg`'s `WM_LBUTTONDOWN` answers a press on the panel while a token is the focus
+It is only drawn. `VCRDlg` answers a press of **either button of the mouse anywhere
+right of the board, from the board's third row down**, while a token is the focus,
 with the `grPopupShdef` pop-up: the token's design drawn with the designer's own
-panel, `iPlanMin` set when the design is another player's.
+panel, for as long as the button is held, its lower right corner at the pointer.
+
+## The window's own mouse
+
+`WM_LBUTTONDOWN` and `WM_RBUTTONDOWN` share one arm, and `WM_LBUTTONDBLCLK` has
+none: of two presses in quick succession the second does nothing, on an arrow of
+the speed, on a square or beside the board. The arm asks, in this order:
+
+1. the two arrows of the speed (`rgrcBuildSpin`, which the designer and the race
+   wizard use too);
+2. the column and row, `(x - 8) / (dxyVCRSquare + 3)`, a division that rounds
+   towards nought, so that the eight pixels left of the board and above it count
+   as its first column and row;
+3. column ten or more in rows two to nine with a token in focus: the pop-up;
+4. a square: the left button goes on to the next stack on it, the right one opens
+   the menu of its stacks.
+
+### The pop-up of a token
+
+`GlobalPD.fToken` makes the designer's panel tell of the **stack** instead of the
+design (`buildui.c`, `GetVCRStats`): the mass is the token's (`wt`), there is no
+*Max Fuel* line, *Armor* is what the stack has left at this step and *Shields*
+`(dpShield - hit) * ships`, and the *Damage* line is the token's. Of a stack with
+no ship left nothing is written under the parts. The plaque with the counts shows
+for the player's own designs only. The recording **plays on** under the pop-up,
+which keeps what it showed when it opened.
+
+Two things go wrong in 2.60i:
+
+* The panel sets `rgrcBuildSpin` to nowhere when it draws a design that cannot be
+  changed, and Windows puts back what was under the pop-up itself (the class has
+  `CS_SAVEBITS`), so `DrawVCR` does not run. **After a pop-up the arrows of the
+  speed are dead** until the window draws itself anew: at a step, a button of the
+  row, or a press on a square.
+* `FTrackBtn` waits for the left button to be let go. A press of the **right**
+  button on an arrow runs the speed to its end and holds the program until the
+  next click of the left one, which is lost.
 
 The Help button (`0x76`) is `WINHELP(HELP_CONTEXT, 0x43a)` (`10e8:18b3`), the Battle
 VCR page of the guide (`help.md`).
@@ -137,6 +198,11 @@ pictures, icons and texts are the original's.
   step up; a frame of a torpedo 35 ms and 10 less. At the highest speed torpedoes
   do not fly.
 * Shift moves the step buttons by ten phases, Ctrl by a hundred.
-* The `?` button is drawn, and a press on it does nothing.
+* The keyboard and the thick edge are as told under *The thick edge*
+  (`Form::hand_keyboard` in `win/form.rs`, which has Windows' rules for the edge).
+* A press right of the board shows the pop-up of the stack (`hull::stack_popup`),
+  the recording plays on under it (`Window::plays_on`), and the arrows of the speed
+  are dead afterwards as in the original. The right button on an arrow does
+  nothing.
 * The place of the window and the speed are kept in the settings (`VCRWin`,
   `VCRSpeed`).

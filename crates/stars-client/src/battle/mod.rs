@@ -13,6 +13,7 @@ use crate::art::Art;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
+use crate::hull::{stack_popup, Damage, Stack};
 use crate::input::{Button, Event, Input, Key};
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP, OK};
@@ -133,6 +134,10 @@ pub struct BattleWindow {
     /// The spin button of the speed that is held: the left one or the right, and whether the
     /// pointer is still on it.
     spinning: Option<(bool, bool)>,
+    /// Whether the arrows of the speed do nothing. The designer's panel, which draws the note about
+    /// a stack's design, forgets in the original where they are, until the window draws itself
+    /// anew: at a step, or a press on a square.
+    arrows_lost: bool,
     menu_square: Option<u8>,
 }
 
@@ -202,13 +207,18 @@ impl BattleWindow {
             playing: None,
             flights: Vec::new(),
             spinning: None,
+            arrows_lost: false,
             menu_square: None,
         };
         window.enable();
+        // As it opens, the first button that can be used has the keyboard and looks like it.
+        window.form.focus_first();
         Some(window)
     }
 
-    /// The buttons that can be used at this phase, and the one Enter presses.
+    /// The buttons that can be used at this phase. At either end the original moves the keyboard
+    /// itself, off the button that brought the phase about and is disabled now: that one keeps the
+    /// look of the button Enter presses, which a disabled button does not show.
     fn enable(&mut self) {
         let (step, last) = (self.board.step, self.board.last);
         for id in [START, BACK] {
@@ -218,9 +228,9 @@ impl BattleWindow {
             self.form.enable(id, step < last);
         }
         if step == -1 {
-            self.form.focus(PLAY);
+            self.form.hand_keyboard(PLAY);
         } else if step == last {
-            self.form.focus(OK);
+            self.form.hand_keyboard(OK);
         }
     }
 
@@ -234,6 +244,7 @@ impl BattleWindow {
 
     /// Shows a phase, and sets the torpedoes of its hits flying when the speed allows.
     fn show(&mut self, step: i32, animate: bool, now: f64) {
+        self.arrows_lost = false;
         self.board.go(step.clamp(-1, self.board.last));
         self.flights.clear();
         if animate && self.speed < SPEEDS - 1 {
@@ -809,6 +820,28 @@ impl BattleWindow {
 }
 
 /// The two points beams leave from, and the one torpedoes do, for a shot from `from` to `to`.
+/// What a press on the window itself is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Square(u8),
+    /// Right of the board, from its third row down: where the chosen stack is told of.
+    Beside,
+    Elsewhere,
+}
+
+/// The squares are counted from eight pixels in, and what is left of the first one and above it
+/// belongs to it, as the original divides.
+fn spot(at: Point) -> Spot {
+    let squares = i32::from(SQUARES);
+    let (x, y) = ((at.x - 8) / CELL, (at.y - 8) / CELL);
+    let square = u8::try_from(y << 4 | x).ok();
+    match (x < squares, y < squares) {
+        (true, true) => square.map_or(Spot::Elsewhere, Spot::Square),
+        (false, true) if y >= 2 => Spot::Beside,
+        _ => Spot::Elsewhere,
+    }
+}
+
 fn points(from: u8, to: u8) -> (Point, Point, Point) {
     let third = SQUARE / 3;
     let middle = BattleWindow::middle(from);
@@ -896,11 +929,27 @@ impl Window for BattleWindow {
     }
 
     fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
-        if let (Some(square), Reply::Number(token)) = (self.menu_square.take(), reply) {
-            self.board.focus_square = Some(square);
-            self.board.focus = usize::try_from(token).ok();
+        match (self.menu_square.take(), reply) {
+            (Some(square), Reply::Number(token)) => {
+                self.board.focus_square = Some(square);
+                self.board.focus = usize::try_from(token).ok();
+                self.arrows_lost = false;
+            }
+            (Some(_), _) => {}
+            // A note took the window out of use. When it is in use again, the button with the
+            // keyboard is the one that looks like Enter presses it.
+            (None, _) => self.form.settle(),
         }
         Answer::Nothing
+    }
+
+    fn left(&mut self) {
+        self.form.rest();
+    }
+
+    /// The recording plays on under the note and the menu of a square.
+    fn plays_on(&self) -> bool {
+        true
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
@@ -932,34 +981,86 @@ impl BattleWindow {
         if let Some(act) = self.form.handle(input) {
             return self.press(act.id, input, world);
         }
+        match input.event {
+            Event::Key(Key::Escape) => Answer::Close(Reply::Ok),
+            // The second press of two in a row is none to the window itself, as in the original.
+            Event::Press(button @ (Button::Left | Button::Right)) => {
+                self.pressed(button == Button::Left, input, world)
+            }
+            _ => Answer::Nothing,
+        }
+    }
+
+    /// A press on the window itself: on an arrow of the speed, beside the board for the note about
+    /// the design of the stack that is chosen, or on a square.
+    fn pressed(&mut self, left: bool, input: &Input, world: &World) -> Answer {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
-        match input.event {
-            Event::Key(Key::Escape) => Answer::Close(Reply::Ok),
-            Event::Press(Button::Left) | Event::Double(Button::Left) => {
-                let spins = self.spin_areas(&world.art);
-                if let Some(i) = spins.iter().position(|a| a.contains(input.at)) {
-                    self.spinning = Some((i == 0, true));
-                    return Answer::Nothing;
-                }
-                if let Some(square) = Self::square_at(input.at) {
-                    self.board.look(square);
-                }
+        let spins = self.spin_areas(&world.art);
+        let spin = spins.iter().position(|a| a.contains(input.at));
+        if let Some(i) = spin.filter(|_| !self.arrows_lost) {
+            if left {
+                self.spinning = Some((i == 0, true));
+            }
+            return Answer::Nothing;
+        }
+        match (spot(input.at), self.board.focus, left) {
+            (Spot::Beside, Some(stack), _) => self.design_note(stack, input.screen, world),
+            (Spot::Square(square), _, true) => {
+                self.board.look(square);
+                self.arrows_lost = false;
                 Answer::Nothing
             }
-            Event::Press(Button::Right) => match Self::square_at(input.at) {
-                Some(square) => self.square_menu(square, input.screen, &session.game, &world.art),
-                None => Answer::Nothing,
-            },
+            (Spot::Square(square), _, false) => {
+                self.square_menu(square, input.screen, &session.game, &world.art)
+            }
             _ => Answer::Nothing,
         }
+    }
+
+    /// The note about the design of a stack, with what the stack has left at this phase.
+    fn design_note(&mut self, index: usize, pointer: Point, world: &World) -> Answer {
+        let token = &self.board.tokens[index];
+        let stats = self.board.stats(index);
+        let damage = (!stats.damage.is_none()).then(|| Damage {
+            ships: stats.ships * stats.damage.ships_pct / 100,
+            percent: stats.damage.armor_pct,
+        });
+        let stack = Stack {
+            ships: stats.ships,
+            armor: stats.armor,
+            shields: (token.shields - stats.shields_hit).max(0) * stats.ships,
+            mass: token.mass,
+            damage,
+        };
+        let (owner, slot) = (usize::from(token.owner), usize::from(token.design));
+        let answer = stack_popup(world, owner, slot, stack, pointer);
+        self.arrows_lost |= matches!(answer, Answer::Open(_));
+        answer
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_press_is_on_a_square_or_beside_the_board_from_its_third_row_down() {
+        let spots = [
+            ((4, 311), Spot::Square(0x40)),
+            ((300, 4), Spot::Square(0x04)),
+            ((677, 142), Spot::Square(0x29)),
+            ((678, 142), Spot::Beside),
+            ((678, 141), Spot::Elsewhere),
+            ((700, 677), Spot::Beside),
+            ((700, 678), Spot::Elsewhere),
+            ((300, 678), Spot::Elsewhere),
+        ];
+        for ((x, y), on) in spots {
+            assert_eq!(spot(Point::new(x, y)), on, "{x},{y}");
+        }
+    }
 
     #[test]
     fn squares_are_found_under_the_pointer() {

@@ -139,9 +139,11 @@ pub struct Form {
     /// which button looks like the one Enter presses is settled only as the window comes into use.
     pub beside: bool,
     focus: Option<usize>,
-    /// The button that goes on looking like the one Enter presses after the program moved the
-    /// keyboard itself, as Windows leaves it until the keyboard moves again.
-    left_default: Option<usize>,
+    /// The buttons that go on looking like the one Enter presses after the program moved the
+    /// keyboard itself, as Windows leaves them until the keyboard moves again: mostly one, none
+    /// when the look was given up to a button that is disabled, and two once the player presses
+    /// the button that has the keyboard.
+    left_default: Option<Vec<usize>>,
     /// Whether the dialog's own default button looks like it beside the button that has the
     /// keyboard: Windows has it so from when a dialog opens until the keyboard moves.
     own_default_too: bool,
@@ -410,16 +412,25 @@ impl Form {
     /// presses the dialog's own, until the keyboard moves again. After a window above the dialog
     /// closed, [`Self::settle`] comes first.
     pub fn refocus(&mut self) {
-        let looked = self.default_look();
+        let looked = self.default_looks();
         self.focus_first();
-        self.left_default = looked;
+        self.left_default = (!looked.is_empty()).then_some(looked);
+    }
+
+    /// Gives the keyboard to a control as a program does that sets the focus itself: Windows
+    /// leaves the look of the button Enter presses where it was, be that on a button that is
+    /// disabled by now and shows none, until the player moves the keyboard.
+    pub fn hand_keyboard(&mut self, id: u16) {
+        let looked = self.styled();
+        self.focus(id);
+        (self.left_default, self.own_default_too) = (Some(looked), false);
     }
 
     /// For a dialog that opens without giving the keyboard to a control itself (it answers
     /// `WM_INITDIALOG` with no): Windows gives it to the first one, and the dialog's own button goes
     /// on looking like the one Enter presses until the keyboard moves.
     pub fn keep_own_default(&mut self) {
-        self.left_default = self.own_default();
+        self.left_default = self.own_default().map(|own| vec![own]);
     }
 
     /// The dialog is in use again after a window above it closed: the button with the keyboard
@@ -434,13 +445,14 @@ impl Form {
     pub fn rest(&mut self) {
         self.close_combos();
         self.settle();
-        self.left_default = self.default_look();
+        let looked = self.default_looks();
+        self.left_default = (!looked.is_empty()).then_some(looked);
     }
 
     /// Makes a button look like the one Enter presses wherever the keyboard is, until it moves:
     /// Windows does when the button that has the keyboard is disabled.
     pub fn leave_default(&mut self, id: u16) {
-        self.left_default = Some(self.index(id));
+        self.left_default = Some(vec![self.index(id)]);
     }
 
     /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled
@@ -491,17 +503,14 @@ impl Form {
             group_box(canvas, control.area, &control.text);
         }
         let in_use = !canvas.is_idle();
-        let default = self.default_look().filter(|_| in_use);
-        let own = self
-            .own_default()
-            .filter(|_| in_use && self.own_default_too);
+        let default = if in_use { self.styled() } else { Vec::new() };
         for (at, control) in self.controls.iter().enumerate() {
             if control.visible {
                 let state = State {
                     focused: in_use && self.focus == Some(at) && control.enabled,
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
-                    default: default == Some(at) || own == Some(at),
+                    default: default.contains(&at),
                 };
                 control.draw(canvas, state, self.paper, item);
             }
@@ -539,23 +548,59 @@ impl Form {
         self.controls.iter().position(default)
     }
 
-    /// The button that looks like the one Enter presses: the one with the keyboard, or the
-    /// dialog's own.
-    fn default_look(&self) -> Option<usize> {
-        let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
-        let looked = self.left_default.or(self.focus.filter(push));
-        looked.or_else(|| self.own_default())
+    fn is_push(&self, at: usize) -> bool {
+        matches!(self.controls[at].kind, Kind::Push { .. })
+    }
+
+    /// The buttons that look like the one Enter presses: those the look was left on, or else the
+    /// one with the keyboard, or the dialog's own.
+    fn default_looks(&self) -> Vec<usize> {
+        let follows = || self.focus.filter(|at| self.is_push(*at));
+        match &self.left_default {
+            Some(left) => left.clone(),
+            None => follows()
+                .or_else(|| self.own_default())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The same with the dialog's own, while that looks so beside them.
+    fn styled(&self) -> Vec<usize> {
+        let mut looks = self.default_looks();
+        let own = self.own_default().filter(|_| self.own_default_too);
+        looks.extend(own.filter(|own| !looks.contains(own)));
+        looks
     }
 
     /// The button that Enter presses: the one with the keyboard when it looks like it, and the
     /// dialog's own otherwise.
     fn default_button(&self) -> Option<usize> {
-        let look = self.default_look();
-        if self.focus.is_some() && self.focus == look {
-            look
-        } else {
-            self.own_default()
+        let looks = self.default_looks();
+        let focus = self.focus.filter(|at| looks.contains(at));
+        focus.or_else(|| self.own_default())
+    }
+
+    /// What Windows makes of the look when the player gives the keyboard to a button: `before`
+    /// had it, and `looked` did look like the one Enter presses. The button that has the keyboard
+    /// already takes the look beside those that have it. One that had the look without the
+    /// keyboard gives it up to the dialog's own, or to none while that is disabled.
+    fn check_default(&mut self, before: Option<usize>, mut looked: Vec<usize>) {
+        let Some(at) = self.focus.filter(|at| !self.beside && self.is_push(*at)) else {
+            return;
+        };
+        match (before == Some(at), looked.contains(&at)) {
+            (true, false) => looked.push(at),
+            (false, true) => {
+                let own = self.own_default();
+                looked = own
+                    .filter(|own| self.controls[*own].enabled)
+                    .into_iter()
+                    .collect();
+            }
+            _ => return,
         }
+        (self.left_default, self.own_default_too) = (Some(looked), false);
     }
 
     pub fn handle(&mut self, input: &Input) -> Option<Act> {
@@ -603,7 +648,9 @@ impl Form {
         }
         let hit = |c: &Control| c.visible && c.enabled && c.takes(input.at);
         let at = self.controls.iter().position(hit)?;
+        let (before, looked) = (self.focus, self.styled());
         self.focus_on(at);
+        self.check_default(before, looked);
         self.held = Some((at, true));
         let id = self.controls[at].id;
         let area = self.controls[at].area;
@@ -757,7 +804,9 @@ impl Form {
         match key {
             Key::Tab | Key::Enter | Key::Escape if self.beside => return None,
             Key::Tab => {
+                let (before, looked) = (self.focus, self.styled());
                 self.focus_next(input.mods.shift);
+                self.check_default(before, looked);
                 return None;
             }
             Key::Enter => {
@@ -1710,9 +1759,16 @@ mod tests {
         form.settle();
         form.refocus();
         assert_eq!(form.focused(), Some(40));
-        assert_eq!(form.default_look(), Some(1), "the second still looks it");
+        assert_eq!(form.default_looks(), [1], "the second still looks it");
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
-        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        // The keyboard comes to the button that kept the look: it gives the look up.
+        let tab = input(Event::Key(Key::Tab), 0, 0);
+        form.handle(&tab);
+        assert_eq!((form.focused(), form.default_looks()), (Some(41), vec![2]));
+        assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
+        for _ in 0..3 {
+            form.handle(&tab);
+        }
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
     }
 
@@ -1723,12 +1779,54 @@ mod tests {
             (Class::Button, 0, 41, "Complete"),
             (Class::Button, 1, CANCEL, "Never Mind"),
         ]));
-        assert_eq!(form.default_look(), Some(0));
+        assert_eq!(form.default_looks(), [0]);
         form.keep_own_default();
         assert_eq!(form.focused(), Some(40));
-        assert_eq!(form.default_look(), Some(2));
+        assert_eq!(form.default_looks(), [2]);
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
-        assert_eq!(form.default_look(), Some(1));
+        assert_eq!(form.default_looks(), [1]);
+    }
+
+    #[test]
+    fn the_default_look_stays_where_a_program_left_it_as_windows_has_it() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "Back"),
+            (Class::Button, 1, 41, "Play"),
+            (Class::Button, 0, OK, "Done"),
+        ]));
+        let click = |form: &mut Form, at: i32| {
+            form.handle(&input(Event::Press(Button::Left), 5, 26 * at + 5));
+            form.handle(&input(Event::Release(Button::Left), 5, 26 * at + 5));
+        };
+        let enter = input(Event::Key(Key::Enter), 0, 0);
+        click(&mut form, 0);
+        form.enable(40, false);
+        form.hand_keyboard(41);
+        assert_eq!(form.default_looks(), [0, 1], "as the dialog opened");
+        click(&mut form, 2);
+        click(&mut form, 1);
+        form.enable(40, true);
+        click(&mut form, 0);
+        // The program disables the button that was pressed and moves the keyboard on.
+        form.enable(40, false);
+        form.hand_keyboard(41);
+        assert_eq!(form.default_looks(), [0], "the look stays behind");
+        assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
+        click(&mut form, 1);
+        assert_eq!(form.default_looks(), [0, 1], "pressed, it looks so too");
+        form.enable(40, true);
+        form.enable(41, false);
+        form.hand_keyboard(OK);
+        assert_eq!(form.handle(&enter), None, "the dialog's own is disabled");
+        click(&mut form, 0);
+        assert!(form.default_looks().is_empty(), "given up to no button");
+        form.enable(41, true);
+        form.hand_keyboard(OK);
+        click(&mut form, 0);
+        assert_eq!(form.default_looks(), [0]);
+        form.hand_keyboard(OK);
+        click(&mut form, 0);
+        assert_eq!(form.default_looks(), [1], "given up to the dialog's own");
     }
 
     #[test]

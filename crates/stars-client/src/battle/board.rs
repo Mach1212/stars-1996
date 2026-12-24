@@ -34,6 +34,8 @@ pub struct Token {
     /// Armor points of each ship, and shield points of each when whole.
     pub armor_each: i32,
     pub shields_full: i32,
+    /// The mass of one ship, in kT.
+    pub mass: i32,
 }
 
 /// What a kill record says of the damage left on a stack: how many ships are hit, out of a
@@ -309,6 +311,7 @@ impl Board {
             starbase: record.is_starbase(),
             armor_each,
             shields_full,
+            mass: i32::from(record.mass),
         }
     }
 }
