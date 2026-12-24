@@ -975,6 +975,7 @@ impl PlayerFiles<'_> {
                 }
                 let mut fleet_orders = Vec::new();
                 let mut previous = &before.fleets;
+                let mut cleared = report.cleaned.as_slice();
                 for pass in report.fleet_passes.iter().chain([&state.fleets]) {
                     fleet_orders.extend(changes(
                         previous,
@@ -982,8 +983,10 @@ impl PlayerFiles<'_> {
                         number,
                         &report.transfers,
                         &report.return_legs,
+                        cleared,
                     ));
                     previous = pass;
+                    cleared = &[];
                 }
                 if kind == super::AiPersonality::Cyber {
                     write_fleet_orders(&mut log, fleet_orders);
@@ -1298,6 +1301,7 @@ fn changes(
     player: u8,
     transfers: &[stars_formats::CargoTransfer],
     return_legs: &[(u16, crate::fleet::Waypoint)],
+    cleared: &[u16],
 ) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
@@ -1345,15 +1349,26 @@ fn changes(
         }
         // 18:26ea saves the shortened route before 18:2725 writes
         // the replacement order at the fleet's current position.
-        if fleet.waypoints.len() < old.waypoints.len() {
+        // 17:0e06 submits the cleared route even if this fleet gets
+        // a replacement destination before the end of the same pass.
+        let retained = if cleared.contains(&fleet.id) {
+            1
+        } else {
+            fleet.waypoints.len()
+        };
+        if retained < old.waypoints.len() {
             records.push(LogRecord::delete_waypoint(FleetOrderDelete {
                 fleet_id,
-                order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
-                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
+                order_index: u16::try_from(retained).unwrap_or(u16::MAX),
+                delete_extra: old.waypoints.len() == retained + 2,
             }));
         }
         for (waypoint_index, wp) in (0u16..).zip(&fleet.waypoints) {
-            let mut prior = old.waypoints.get(usize::from(waypoint_index));
+            let mut prior = old
+                .waypoints
+                .iter()
+                .take(retained)
+                .nth(usize::from(waypoint_index));
             if waypoint_index == 1 {
                 if let Some((_, leg)) = return_legs.iter().find(|(id, _)| *id == fleet_id) {
                     records.push(waypoint(fleet_id, 1, leg, prior.is_none()));
