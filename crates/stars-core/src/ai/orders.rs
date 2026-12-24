@@ -559,7 +559,19 @@ impl PlayerFiles<'_> {
                             design_index: slot,
                             // Robotoid's direct retirement at 17:05c6
                             // overlaps the BP saved by 7:1d74.
-                            header_high: if kind == super::AiPersonality::TurinDrone && slot <= 2 {
+                            header_high: if kind == super::AiPersonality::Macinti
+                                && slot == 2
+                                && state.turn < 20
+                                && run
+                                    .factory_frame
+                                    .as_ref()
+                                    .is_some_and(|f| f.reached_capacity_check)
+                            {
+                                // The direct retirement at 20:1fb3 reuses the
+                                // pointer saved by 28:21f1 during Cyber's
+                                // final production costing (21:20c8).
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
