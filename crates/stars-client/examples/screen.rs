@@ -6,7 +6,8 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`.
+//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms`, `shot:file.png` or `orders:file.x`.
+//! The mouse steps take keys held too: `shift+click:x,y`.
 
 use std::path::Path;
 
@@ -36,11 +37,12 @@ fn main() -> Result<(), Failure> {
         |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
     let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
     let history = read(&format!("H{player}")).ok();
+    let orders = read(&format!("X{player}")).ok();
     let game = Game::open(&TurnFiles {
         universe: &universe,
         turn: &turn,
         history: history.as_deref(),
-        orders: None,
+        orders: orders.as_deref(),
     })?;
     world.start(format!("{base}.M{player}").to_lowercase(), game);
     let mut player = Player {
@@ -67,10 +69,20 @@ struct Player {
 impl Player {
     fn step(&mut self, step: &str) -> Result<(), Failure> {
         let (what, how) = step.split_once(':').ok_or("a step is what:how")?;
+        let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
+        let held = Mods {
+            shift: held.contains("shift"),
+            ctrl: held.contains("ctrl"),
+            alt: held.contains("alt"),
+        };
         let left = Button::Left;
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "orders" => {
+                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                std::fs::write(how, session.game.orders_file(false)?)?;
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {
@@ -91,7 +103,7 @@ impl Player {
             _ => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
                 self.at = Point::new(x.parse()?, y.parse()?);
-                self.tell(Event::Move, Mods::default());
+                self.tell(Event::Move, held);
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
@@ -107,7 +119,7 @@ impl Player {
                     _ => return Err(format!("there is no step {what}").into()),
                 };
                 for event in events {
-                    self.tell(*event, Mods::default());
+                    self.tell(*event, held);
                 }
             }
         }

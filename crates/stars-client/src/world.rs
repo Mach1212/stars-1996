@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use stars_formats::ProductionTemplate;
+
 use crate::art::Art;
 use crate::game::Game;
 use crate::view::View;
@@ -61,7 +63,11 @@ impl World {
         }
     }
 
-    pub fn start(&mut self, name: String, game: Game) {
+    pub fn start(&mut self, name: String, mut game: Game) {
+        // The first of the player's templates for queues is what new planets build, in every game.
+        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(0));
+        let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
+        game.default_queue = Some(kept.and_then(|t| t.queue).unwrap_or_default());
         let view = View::new(&game);
         self.session = Some(Session { name, game, view });
     }
