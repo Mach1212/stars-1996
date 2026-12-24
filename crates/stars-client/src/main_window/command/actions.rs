@@ -237,7 +237,10 @@ impl CommandPane {
             return;
         };
         let before = session.view.command;
-        session.view.take_command(command);
+        match command {
+            Command::Planet(id) => session.show_planet(id),
+            Command::Fleet(word) => session.show_fleet(word),
+        }
         self.sync(world);
         let Some(session) = &world.session else {
             return;

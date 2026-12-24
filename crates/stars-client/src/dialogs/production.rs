@@ -17,7 +17,6 @@ use crate::guide;
 use crate::input::{Button, Event, Input, Mods};
 use crate::names::MINERALS;
 use crate::tutorial::{self, Deed, Dialog};
-use crate::view::Command;
 use crate::win::form::{Item, CANCEL, HELP, OK};
 use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
@@ -658,7 +657,7 @@ impl ProductionDialog {
         let sort: i32 = world.settings.get(REPORT_SORT).unwrap_or(0);
         let ascending = sort & 0x100 != 0;
         self.planet = adjacent(&session.game, self.planet, forward, with_dock, ascending);
-        session.view.take_command(Command::Planet(self.planet));
+        session.show_planet(self.planet);
         self.load(world);
     }
 
