@@ -31,7 +31,7 @@ use crate::GameState;
 /// Resources that scrapped ships give planets to spend this year, by planet.
 pub type Recycled = BTreeMap<i16, i32>;
 
-/// The most resources a year's scrapping gives, a 16-bit word.
+/// The most resources one scrapped fleet gives, a 16-bit word.
 const MOST_RESOURCES: i32 = 0xffff;
 
 /// A colony module and an orbital construction module, among the mechanical parts.
@@ -166,7 +166,9 @@ pub(crate) fn dismantle(
     account.push(planet_id);
     if recycles {
         let given = worth.resources.min(MOST_RESOURCES);
-        *recycled.entry(planet_id).or_default() += given;
+        // 2.60i caps each fleet, then adds to an unsigned word (22:5ce0).
+        let credit = recycled.entry(planet_id).or_default();
+        *credit = (*credit + given) & 0xffff;
         let own = crate::turn::planet_resources(state, place);
         let gained = crate::production::with_recycled(own, given) - own;
         account.extend(Message::long(gained));

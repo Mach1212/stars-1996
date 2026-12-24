@@ -37,6 +37,11 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
       - run: nix build .#image --print-build-logs
+      - name: The server can write to a new volume
+        run: |
+          image=$(docker load --quiet --input result | sed 's/^Loaded image: //')
+          docker create --volume new:/data "$image"
+          test "$(docker run --rm --volume new:/data busybox stat -c %u /data)" = 65532
       - name: Publish
         env:
           TOKEN: ${{ github.token }}

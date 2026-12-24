@@ -26,8 +26,9 @@ try {
   const online = new Online(app, config);
   app.set_discord(config.discord ?? undefined);
   const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("screen"));
+  const paste = (/** @type {string} */ text) => app.paste(text, performance.now());
   new Screen(canvas, app, () => {
-    for (const wish of app.wishes()) grant(wish, online);
+    for (const wish of app.wishes()) grant(wish, online, paste);
     online.send();
     storage.save(app);
   });

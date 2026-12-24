@@ -118,6 +118,83 @@ fn an_armed_fleet_attacks_what_it_meets() {
     }
 }
 
+#[test]
+fn a_negative_gate_survivor_count_is_unsigned_on_the_board() {
+    let mut state = tutorial_world();
+    let ours = armed_fleet(&state, 0);
+    let mut scout = state
+        .fleets
+        .iter()
+        .find(|f| f.owner == 1 && f.id == 0)
+        .unwrap()
+        .clone();
+    scout.stacks[0].count = -1;
+    state.fleets = vec![state.fleets[ours].clone(), scout];
+    for fleet in &mut state.fleets {
+        fleet.position = stars_core::movement::Point::new(1300, 1300);
+        fleet.orbiting = None;
+    }
+    for plan in &mut state.players[0].battle_plans {
+        plan.attack_who = combat::attack_who::EVERYONE;
+    }
+
+    let battles = combat::do_battles(&mut state, &mut stars_core::Rng::randomize(9));
+    let record = &battles[0].record;
+    let token = record.tokens.iter().position(|t| t.player == 1).unwrap();
+    assert_eq!(record.tokens[token].ships, 65_535);
+    assert!(record.actions.iter().any(|a| usize::from(a.token) == token));
+}
+
+#[test]
+fn a_negative_armed_stack_can_start_a_battle() {
+    let mut state = tutorial_world();
+    let ours = armed_fleet(&state, 0);
+    let scout = state
+        .fleets
+        .iter()
+        .position(|f| f.owner == 1 && f.id == 0)
+        .unwrap();
+    state.fleets[ours].stacks[0].count = -1;
+    for plan in &mut state.players[0].battle_plans {
+        plan.attack_who = combat::attack_who::EVERYONE;
+    }
+    let fight = combat::who_fights(&state, &[ours, scout], None).unwrap();
+    assert_eq!(fight.present, 0b11);
+}
+
+#[test]
+fn a_fleet_left_off_the_board_is_skipped_but_has_not_bombed() {
+    let mut state = tutorial_world();
+    let mut armed = state.fleets[armed_fleet(&state, 0)].clone();
+    armed.position = stars_core::movement::Point::new(1300, 1300);
+    armed.orbiting = None;
+    for plan in &mut state.players[0].battle_plans {
+        plan.attack_who = combat::attack_who::EVERYONE;
+    }
+    let mut scouts = armed.clone();
+    scouts.owner = 1;
+    scouts.stacks.clear();
+    let scout = state.designs[1][0].clone();
+    state.designs[1][..16].fill(scout);
+    for design in 0..16 {
+        scouts.stack_mut(design).count = 1;
+    }
+    state.fleets = vec![armed];
+    for id in 0..16 {
+        scouts.id = id;
+        state.fleets.push(scouts.clone());
+    }
+
+    combat::do_battles(&mut state, &mut stars_core::Rng::randomize(9));
+    let skipped: Vec<_> = state.fleets.iter().filter(|f| f.marks.skipped).collect();
+    assert_eq!(skipped.len(), 1);
+    assert!(!skipped[0].marks.bombed);
+    assert!(!state
+        .messages
+        .iter()
+        .any(|m| m.id == stars_core::message::id::NO_ROOM_IN_BATTLE));
+}
+
 /// A starbase stands on the board of a battle over its planet even when its
 /// owner is a friend of both sides, unless they have a fleet there: then they
 /// are asked, and keep out of it with everything.

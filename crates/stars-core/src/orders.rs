@@ -70,6 +70,18 @@ pub fn packet_capacity(packet: &crate::packet::Packet) -> i32 {
     i32::from(packet.size) * 10
 }
 
+/// `ChgCargo` (10:3bc5) uses signed room even for an overfull packet.
+/// Trying to unload to one takes the excess out instead.
+pub(crate) fn change_packet(packet: &mut crate::packet::Packet, kind: usize, delta: i32) -> i32 {
+    let room = packet_capacity(packet) - packet.mass();
+    let Some(held) = packet.minerals.get_mut(kind) else {
+        return 0;
+    };
+    let moved = delta.max(-i32::from(*held)).min(room);
+    *held = held.wrapping_add(moved as i16);
+    moved
+}
+
 fn resolve(state: &GameState, class: Option<GrobjClass>, id: u16) -> Option<End> {
     match class? {
         GrobjClass::Planet => {
@@ -118,26 +130,7 @@ fn chg_cargo(state: &mut GameState, end: End, kind: usize, mut delta: i32) -> i3
     }
     match end {
         End::Nowhere => 0,
-        End::Packet(index) => {
-            if kind >= MINERALS {
-                return 0;
-            }
-            let packet = &mut state.packets[index];
-            let current = i32::from(packet.minerals[kind]);
-            if current + delta < 0 {
-                delta = -current;
-            }
-            let free = packet_capacity(packet) - packet.mass();
-            if free < delta {
-                delta = free;
-            }
-            if delta == 0 {
-                return 0;
-            }
-            packet.minerals[kind] =
-                i16::try_from((current + delta).clamp(0, i32::from(i16::MAX))).unwrap_or(0);
-            delta
-        }
+        End::Packet(index) => change_packet(&mut state.packets[index], kind, delta),
         End::Planet(index) | End::Seen(index) => {
             let planet = match end {
                 End::Seen(_) => &mut state.known_planets[index],
@@ -538,12 +531,11 @@ pub fn resolve_colonist_drops_with(
             planet.starbase_design = Some(0);
             state.count_built(who, usize::from(crate::startup::FIRST_STARBASE_SLOT), 1);
         }
-        // And the artifact, if the planet held one and the game has them.
-        if state.planets[index].artifact && state.random_events {
+        // 2.60i clears the artifact before testing the game option (23:2829).
+        if std::mem::take(&mut state.planets[index].artifact) && state.random_events {
             if let Some(rng) = rng.as_deref_mut() {
                 let colonists = state.planets[index].pop;
                 let find = crate::ground::artifact_bonus(colonists, rng);
-                state.planets[index].artifact = false;
                 if let Some(player) = state.players.get_mut(who) {
                     player.research.points[find.field] =
                         player.research.points[find.field].saturating_add(find.resources);
@@ -1737,6 +1729,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn recycling_caps_each_fleet_but_wraps_the_planets_total() {
+        let mut state = game();
+        state.players[0].race.lrt_bits |= 1 << crate::race::lrt::ULTIMATE_RECYCLING;
+        let mut planet = Planet::unowned(1);
+        planet.owner = Some(0);
+        state.planets.push(planet);
+        state.designs[0] = vec![scout()];
+        let mut scrap = fleet(0, 0, Cargo::default());
+        scrap.orbiting = Some(1);
+        scrap.stacks[0].count = 10_000;
+        scrap.waypoints[0].task = stars_formats::task::SCRAP;
+        state.fleets.push(scrap);
+        let mut recycled = crate::dismantle::Recycled::from([(1, 20)]);
+        crate::dismantle::dismantle(&mut state, 0, &mut crate::Rng::randomize(7), &mut recycled);
+        assert_eq!(recycled[&1], 19);
+    }
+
     /// Scrapped in deep space, a third of the minerals is left as salvage.
     #[test]
     fn scrapping_in_deep_space_leaves_salvage() {
@@ -1865,6 +1875,32 @@ mod tests {
             execute_arrival_tasks(&mut state);
             assert_eq!(state.fleets[0].waypoints[1].warp, warp, "to {away:?}");
         }
+    }
+
+    #[test]
+    fn a_route_back_to_the_same_planet_still_gets_a_leg() {
+        let mut state = game();
+        let mut home = Planet::unowned(1);
+        home.owner = Some(0);
+        home.position = Some(Point::new(0, 0));
+        home.route_dest = Some(1);
+        state.planets.push(home);
+        let mut ship = scout();
+        ship.slots.push(DesignSlot {
+            category: crate::components::slot::ENGINE,
+            item: 3,
+            count: 1,
+        });
+        state.designs[0] = vec![ship];
+        let mut ours = fleet(0, 3, Cargo::default());
+        ours.waypoints[0].task = stars_formats::task::ROUTE;
+        state.fleets.push(ours);
+
+        execute_arrival_tasks(&mut state);
+        let legs = &state.fleets[0].waypoints;
+        assert_eq!(legs.len(), 2);
+        assert_eq!((legs[1].target, legs[1].warp), (Some(1), 2));
+        assert_eq!(state.messages[0].id, id::REROUTED);
     }
 
     /// A routed fleet that arrives with mining robots at a planet nobody
@@ -2003,6 +2039,27 @@ mod tests {
             state.messages.last().map(|m| m.id),
             Some(crate::message::id::COLONISTS_CONTROL)
         );
+    }
+
+    #[test]
+    fn settling_consumes_an_artifact_even_with_random_events_off() {
+        let mut state = game();
+        state.random_events = false;
+        let mut planet = Planet::unowned(1);
+        planet.artifact = true;
+        state.planets.push(planet);
+        let landing = ColonistDrop {
+            planet: 1,
+            player: 0,
+            fleet: 3,
+            colonists: 4,
+            can_colonize: true,
+        };
+        let mut rng = crate::Rng::randomize(77);
+        resolve_colonist_drops_with(&mut state, &[landing], Some(&mut rng));
+        assert_eq!(state.planets[0].owner, Some(0));
+        assert!(!state.planets[0].artifact);
+        assert_eq!(rng, crate::Rng::randomize(77));
     }
 
     /// Colonising is refused where it would make no sense, and the order is

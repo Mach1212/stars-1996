@@ -59,6 +59,11 @@ Resources = (Current_production x Extra_resources) /
 and the original *adds* that to the planet's own output. The effect saturates:
 a planet already producing a lot gains very little.
 
+The extra resources are one unsigned word per world. 2.60i caps each
+fleet's credit at 65,535 (`22:5cc3`–`5cd3`), **adds with wraparound**
+(`22:5ce0`), then widens that word without a sign (`23:00a1`–`00ad`,
+`23:0155`–`0161`). Two fleets can therefore give the planet less than one.
+
 ## Edge cases & clamps
 
 - A player flagged as cheating has production resources forced to 32.
@@ -175,7 +180,11 @@ The rest of `FBuildObject`'s planetary arms, each with the message it sends:
   planet's `iScanner` to the scanner's index — Viewer 50 is 0, which is
   what every corpus home world stores — and tells the owner
   (`idmHasBuiltNewPlanetaryScanner`, `0x7c`, `[planet, -0x8000, index]`);
-  `turn::install_planetary_scanner`;
+  `produce::install_planetary_scanner`. In 2.60i an Alternate Reality
+  race cannot build any scanner (`2:5801`). If the generic item is
+  already queued the search stops at zero (`2:585a`), so both the
+  message and the installation carry index zero (`23:1aae`–`1b19`).
+  Its scan still goes by population;
 - the **Genesis Device** (`0xd`) tells every player
   (`idmStrongFundamentalForcesHaveRebirthed`, `0x11b`); unless the owner
   is Alternate Reality it levels the mines, factories and defences and

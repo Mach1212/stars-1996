@@ -159,9 +159,9 @@ impl App {
         true
     }
 
-    /// Writes a text as if it was typed.
+    /// Writes a text as if it was typed. Only fields of several lines take its line breaks.
     pub fn paste(&mut self, text: &str, now: f64) {
-        for letter in text.chars().filter(|letter| !letter.is_control()) {
+        for letter in text.chars().filter(|l| *l == '\n' || !l.is_control()) {
             self.tell(Event::Text(letter), now);
         }
     }
@@ -323,6 +323,7 @@ fn object(wish: Wish) -> Object {
         Wish::Visit(url) => ("visit", Some(url)),
         Wish::Copy(text) => ("copy", Some(text)),
         Wish::CopyLink(path) => ("copy_link", Some(path)),
+        Wish::Paste => ("paste", None),
     };
     set("wish", name.into());
     if let Some(text) = text {
