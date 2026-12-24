@@ -50,6 +50,8 @@ pub struct List {
     pub scroll: Scroll,
     /// Whether the window draws its items whole, selection and all.
     pub owner_drawn: bool,
+    /// Whether the bar stays, disabled, when everything fits (`LBS_DISABLENOSCROLL`).
+    pub bar_always: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -283,11 +285,21 @@ impl Form {
         let next = around.find(|at| {
             let control = &self.controls[*at];
             let chosen = !matches!(control.kind, Kind::Radio(false)) || !self.has_choice(*at);
-            control.tab_stop && control.visible && control.enabled && chosen
+            // A choice that is on takes the keyboard whether or not its template says so, as
+            // Windows gives it the tab stop when it is checked.
+            let stop = control.tab_stop || control.kind == Kind::Radio(true);
+            stop && control.visible && control.enabled && chosen
         });
         if let Some(at) = next {
             self.focus_on(at);
         }
+    }
+
+    /// Gives the keyboard to the first control that takes it, as a dialog does when it opens; for
+    /// after the choices were set.
+    pub fn focus_first(&mut self) {
+        self.focus = None;
+        self.focus_next(false);
     }
 
     /// The controls that belong together, from one that starts a group to the next that does.
@@ -612,6 +624,7 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
             let list = List {
                 marked: (style & 0x8 != 0).then(Vec::new),
                 line: LINE,
+                bar_always: style & 0x1000 != 0,
                 ..List::default()
             };
             area = area.grow(1, 1);
@@ -833,7 +846,7 @@ impl List {
     }
 
     fn bar(&self, area: Rect) -> Option<Rect> {
-        (self.scroll.furthest() > 0)
+        (self.bar_always || self.scroll.furthest() > 0)
             .then(|| Rect::new(area.right - BAR, area.top, area.right, area.bottom))
     }
 

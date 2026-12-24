@@ -8,6 +8,7 @@ use super::text::PACES;
 use super::waiting::Waiting;
 use crate::gfx::{Canvas, Size};
 use crate::input::Input;
+use crate::new_game::advanced::AdvancedWizard;
 use crate::win::form::{CANCEL, OK};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::plan::Plan;
@@ -22,6 +23,7 @@ const SEATS: u16 = 14;
 const SIZE: u16 = 15;
 const DENSITY: u16 = 16;
 const DISTANCE: u16 = 17;
+const VICTORY: u16 = 18;
 const MARKS: u16 = 20;
 
 const ACCESSES: [(Access, &str); 3] = [
@@ -74,6 +76,7 @@ impl SetupDialog {
             .combo(DENSITY, (16, 128, 72, 50))
             .label((16, 146, 60, 9), "&Positions:")
             .combo(DISTANCE, (16, 156, 72, 50))
+            .button(VICTORY, (8, 188, 70, 14), "&Victory Conditions...")
             .default_button(OK, (86, 188, 44, 14), "OK")
             .button(CANCEL, (138, 188, 44, 14), "Cancel");
         for ((id, top), (text, _)) in (MARKS..).zip((89..).step_by(13)).zip(CHOICES) {
@@ -214,6 +217,12 @@ impl Window for SetupDialog {
             None => {}
         }
         match self.form.handle(input).map(|act| act.id) {
+            Some(VICTORY) => {
+                let size = Span::ALL[self.form.selected(SIZE).unwrap_or(1).min(4)];
+                let victory = self.setup.universe.victory.as_deref();
+                let page = AdvancedWizard::victory_only(world, size, victory);
+                Answer::Open(Box::new(page))
+            }
             Some(OK) if !self.waiting.is_on() => {
                 let setup = self.read();
                 let ask = match &self.game {
@@ -229,5 +238,12 @@ impl Window for SetupDialog {
             Some(CANCEL) => Answer::Close(Reply::Cancel),
             _ => Answer::Nothing,
         }
+    }
+
+    fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
+        if let Reply::File(bytes) = reply {
+            self.setup.universe.victory = Some(bytes);
+        }
+        Answer::Nothing
     }
 }

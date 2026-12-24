@@ -12,6 +12,9 @@
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
+//! A player of `0` starts at the title screen instead, with the folder's files in the game's folder,
+//! and `save:folder` writes the game's folder out as it stands.
+//!
 //! `open:transfer,<fleet>,<target>` opens the cargo transfer of a fleet, by its owner and number in
 //! one word, with a planet by its number, `f<fleet>`, `t<packet or salvage>` or `space`, and
 //! `open:cargo,<planet>,<target>` that of a planet, `open:split,<fleet>` the split of a fleet,
@@ -31,6 +34,7 @@ use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
+use stars_client::title::TitleScreen;
 use stars_client::view::{Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::World;
@@ -49,25 +53,35 @@ fn main() -> Result<(), Failure> {
     let exe = std::fs::read(original.join("STARS.exe"))?;
     let pack = Pack::from_original(&exe, std::fs::read(original.join("STARS!.HLP"))?)?;
     let mut world = World::new(Art::new(pack));
-    let read =
-        |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
-    let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
-    let history = read(&format!("H{player}")).ok();
-    let orders = read(&format!("X{player}")).ok();
-    let game = Game::open(&TurnFiles {
-        universe: &universe,
-        turn: &turn,
-        history: history.as_deref(),
-        orders: orders.as_deref(),
-    })?;
-    world.start(format!("{base}.M{player}").to_lowercase(), game);
+    let window: Box<dyn Window> = if player == "0" {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if let (Some(name), Ok(bytes)) = (path.file_name(), std::fs::read(&path)) {
+                world.files.write(&name.to_string_lossy(), bytes);
+            }
+        }
+        Box::new(TitleScreen::new())
+    } else {
+        let read =
+            |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
+        let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
+        let history = read(&format!("H{player}")).ok();
+        let orders = read(&format!("X{player}")).ok();
+        let game = Game::open(&TurnFiles {
+            universe: &universe,
+            turn: &turn,
+            history: history.as_deref(),
+            orders: orders.as_deref(),
+        })?;
+        world.start(format!("{base}.M{player}").to_lowercase(), game);
+        Box::new(MainWindow::new(&world))
+    };
     let mut player = Player {
         desk: Desk::default(),
         world,
         at: Point::default(),
         canvas: Canvas::new(1024),
     };
-    let window = Box::new(MainWindow::new(&player.world));
     player.desk.open(window, &player.world);
     for step in steps {
         player.step(step)?;
@@ -89,6 +103,14 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "save" => {
+                std::fs::create_dir_all(how)?;
+                for name in self.world.files.list() {
+                    if let Some(bytes) = self.world.files.read(&name) {
+                        std::fs::write(Path::new(how).join(name), bytes)?;
+                    }
+                }
+            }
             "lobby" => {
                 let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
                 self.world.online.lobby = Some(lobby);
@@ -105,7 +127,7 @@ impl Player {
                 self.world.settings.set(name, value);
             }
             "settings" => {
-                let lines = self.world.settings.0.iter();
+                let lines = self.world.settings.values.iter();
                 let lines: Vec<String> = lines
                     .map(|(name, value)| format!("{name}={value}"))
                     .collect();

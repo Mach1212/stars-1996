@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use crate::art::Art;
+use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
+use crate::gfx::Point;
 use crate::guide::Guide;
 use crate::online::Online;
 use crate::tutorial::Tutorial;
@@ -50,16 +52,39 @@ pub enum Wish {
 
 /// What the player chose and wants to find again, as `STARS.INI` keeps it: texts by their names.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Settings(pub BTreeMap<String, String>);
+pub struct Settings {
+    pub values: BTreeMap<String, String>,
+    changed: bool,
+}
 
 impl Settings {
     #[must_use]
     pub fn get<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
-        self.0.get(name)?.parse().ok()
+        self.values.get(name)?.parse().ok()
     }
 
     pub fn set(&mut self, name: &str, value: impl ToString) {
-        self.0.insert(name.to_string(), value.to_string());
+        let value = value.to_string();
+        if self.values.get(name) != Some(&value) {
+            self.values.insert(name.to_string(), value);
+            self.changed = true;
+        }
+    }
+
+    /// Whether anything was set since this was last asked, for whoever keeps the settings.
+    pub fn changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Where a window was left, kept as `x,y`.
+    #[must_use]
+    pub fn place(&self, name: &str) -> Option<Point> {
+        let (x, y) = self.values.get(name)?.split_once(',')?;
+        Some(Point::new(x.parse().ok()?, y.parse().ok()?))
+    }
+
+    pub fn set_place(&mut self, name: &str, at: Point) {
+        self.set(name, format!("{},{}", at.x, at.y));
     }
 }
 
@@ -67,6 +92,8 @@ pub struct World {
     pub art: Art,
     pub session: Option<Session>,
     pub settings: Settings,
+    /// The folder the game's files are in.
+    pub files: Box<dyn Files>,
     pub wishes: Vec<Wish>,
     pub online: Online,
     /// The Player's Guide: what its window shows, so that a Help button finds the window that is open.
@@ -83,6 +110,7 @@ impl World {
             art,
             session: None,
             settings: Settings::default(),
+            files: Box::new(MemoryFiles::new()),
             wishes: Vec::new(),
             online: Online::default(),
             guide: Guide::default(),
