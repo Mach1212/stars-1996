@@ -217,7 +217,7 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
 /// The Automitron's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -321,7 +321,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if !planet.starbase || planet.pop <= QUEUE_MIN_POP {
             continue;
         }
-        if planet.queue.iter().any(|q| q.ship) {
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let id = planet.id;
@@ -419,7 +419,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     i16::from(levels[0]),
                 );
                 let committed =
-                    crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+                    crate::ai::production::committed(state, player, &state.planets[index]);
                 let mut paid = true;
                 for (have, spent) in left.iter_mut().zip(committed.iter()) {
                     *have -= spent;
@@ -624,7 +624,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -693,14 +693,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(
-        state,
-        player,
-        me,
-        AiPersonality::Automitron,
-        rng,
-        &mut report,
-    );
+    fill_production_queues(state, player, AiPersonality::Automitron, &mut report);
     report
 }
 
@@ -850,7 +843,7 @@ pub(crate) fn drop_pass(
 /// (`IdNearestUnknownPlanet`, `1090:15a4`); with none left, the best
 /// enemy planet by the armada score from the home planet, or one at
 /// random. The planet is claimed (`vlpbAiPlanet[+15] = 4`) and the leg
-/// laid at the ideal warp. Wormholes (`plpthWorm`) are not kept.
+/// laid at the ideal warp. An orbiting scout may divert to a wormhole.
 ///
 /// Answers the target's id — a planet's, or the fleet word of a fleet —
 /// when a leg was laid.
@@ -969,35 +962,44 @@ pub(crate) fn target_scout(
                     best = Some((d, planet.id, p));
                 }
             }
-            let (id, p) = match best {
-                Some((_, id, p)) => (id, p),
-                None => {
-                    // Nothing unknown: the best enemy planet by the
-                    // armada score from home, else one at random.
-                    // `rgplr[].idPlanetHome`: the homeworld, read here as
-                    // the homeworld we still hold.
-                    let home = state
-                        .planets
-                        .iter()
-                        .find(|p| p.homeworld && p.owner == Some(me))
-                        .and_then(|p| p.position.map(|at| (p.id, at)));
-                    let from_home = home.and_then(|(h, at)| {
-                        armada_dest(state, player, me, h, at, &BTreeSet::new(), rng)
-                    });
-                    match from_home {
-                        Some(found) => found,
-                        None => {
-                            let n = i16::try_from(state.planets.len()).unwrap_or(1).max(1);
-                            let i = usize::try_from(rng.random(n))
-                                .unwrap_or(0)
-                                .min(state.planets.len().saturating_sub(1));
-                            let planet = state.planets.get(i)?;
-                            (planet.id, planet.position?)
+            let hole = if orbiting.is_some() && rng.random(100) < 5 {
+                scout_wormhole(state, &fleet, best.map_or(99_999_999, |b| b.0), rng)
+            } else {
+                None
+            };
+            if let Some(hole) = hole {
+                (hole.position, Some(0x4000 | hole.id), grobj::THING)
+            } else {
+                let (id, p) = match best {
+                    Some((_, id, p)) => (id, p),
+                    None => {
+                        // Nothing unknown: the best enemy planet by the
+                        // armada score from home, else one at random.
+                        // `rgplr[].idPlanetHome`: the homeworld, read here as
+                        // the homeworld we still hold.
+                        let home = state
+                            .planets
+                            .iter()
+                            .find(|p| p.homeworld && p.owner == Some(me))
+                            .and_then(|p| p.position.map(|at| (p.id, at)));
+                        let from_home = home.and_then(|(h, at)| {
+                            armada_dest(state, player, me, h, at, &BTreeSet::new(), rng)
+                        });
+                        match from_home {
+                            Some(found) => found,
+                            None => {
+                                let n = i16::try_from(state.planets.len()).unwrap_or(1).max(1);
+                                let i = usize::try_from(rng.random(n))
+                                    .unwrap_or(0)
+                                    .min(state.planets.len().saturating_sub(1));
+                                let planet = state.planets.get(i)?;
+                                (planet.id, planet.position?)
+                            }
                         }
                     }
-                }
-            };
-            (p, u16::try_from(id).ok(), grobj::PLANET)
+                };
+                (p, u16::try_from(id).ok(), grobj::PLANET)
+            }
         }
     };
     let (at, word, class) = target;
@@ -1014,7 +1016,7 @@ pub(crate) fn target_scout(
         .iter()
         .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
         .collect();
-    let warp = ideal_warp(&stacks, false);
+    let warp = ideal_warp(&stacks, true);
     let f = &mut state.fleets[index];
     f.waypoints.truncate(1);
     f.waypoints[0].task = stars_formats::task::NONE;
@@ -1031,6 +1033,40 @@ pub(crate) fn target_scout(
     });
     f.warp = Some(warp);
     word.and_then(|w| i16::try_from(w).ok())
+}
+
+// 18:0c48 keeps only the low word of the squared distance, then sign extends it.
+fn scout_wormhole<'a>(
+    state: &'a GameState,
+    fleet: &crate::fleet::Fleet,
+    nearest: i64,
+    rng: &mut Rng,
+) -> Option<&'a crate::wormhole::Wormhole> {
+    let bit = 1u16 << fleet.owner;
+    let (chance, _, hole) = state
+        .wormholes
+        .iter()
+        .filter_map(|hole| {
+            let dx = hole.position.x.wrapping_sub(fleet.position.x);
+            let dy = hole.position.y.wrapping_sub(fleet.position.y);
+            let d = i64::from(dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy)));
+            if d > nearest * 4 {
+                return None;
+            }
+            let chance = if hole.traversed_by & bit != 0 {
+                let age = (hole.years_still / 5 + u16::from(hole.stability))
+                    .saturating_sub(2)
+                    .min(6);
+                70 - 10 * i16::try_from(age).ok()?
+            } else if d <= nearest {
+                90
+            } else {
+                50
+            };
+            Some((chance, d, hole))
+        })
+        .min_by_key(|&(chance, d, _)| (-chance, d))?;
+    (rng.random(100) < chance).then_some(hole)
 }
 
 #[cfg(test)]

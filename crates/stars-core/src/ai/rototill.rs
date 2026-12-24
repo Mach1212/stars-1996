@@ -49,7 +49,7 @@ pub const QUEUE_MIN_POP: i32 = 999;
 /// The Rototill's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -359,7 +359,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -424,6 +424,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, AiPersonality::Rototill, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Rototill, &mut report);
     report
 }

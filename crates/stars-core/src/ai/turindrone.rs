@@ -60,11 +60,15 @@ pub const PLAN_DONE: usize = 0x39e;
 /// What the turn did, for a test to look at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
+    /// The single shuffled list used by all the planet passes (17:00fb).
+    pub planet_order: Vec<i16>,
     /// Where the research plan stands: the index of the entry being worked
     /// toward, or [`PLAN_DONE`].
     pub research: usize,
     /// Fleets given a scouting leg, by fleet id, and where to.
     pub scouted: Vec<(u16, i16)>,
+    /// Fleet and speed before KeepFleetsMoving changed the first leg.
+    pub speed_changes: Vec<(u16, u8)>,
     /// Fleets sent to settle, by fleet id, and where.
     pub colonising: Vec<(u16, i16)>,
     /// Ships queued, as `(planet, design slot, count)`.
@@ -107,6 +111,22 @@ pub struct Report {
     pub dropping: Vec<(u16, i16)>,
 }
 
+impl Report {
+    pub(super) fn start(state: &GameState, player: usize, rng: &mut Rng) -> Self {
+        let mut report = Self::default();
+        if state.players.get(player).is_some_and(|p| !p.dead) {
+            let owned: Vec<_> = state
+                .planets
+                .iter()
+                .filter(|p| p.owner.and_then(|n| usize::try_from(n).ok()) == Some(player))
+                .map(|p| p.id)
+                .collect();
+            report.planet_order = super::planet_order(&owned, rng, !state.tutorial);
+        }
+        report
+    }
+}
+
 /// Run the personality's turn for `player`, as the host does before the
 /// year is generated. The orders it gives are written straight into the
 /// state, which is what replaying the AI's log would do.
@@ -131,7 +151,7 @@ pub fn basic_turn(
     rng: &mut Rng,
     profile: &crate::ai::personality::Profile,
 ) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -155,7 +175,7 @@ pub fn basic_turn(
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, profile.personality, rng, &mut report);
+    fill_production_queues(state, player, profile.personality, &mut report);
     report
 }
 
@@ -167,7 +187,7 @@ pub fn turn_as(
     rng: &mut Rng,
     profile: &crate::ai::personality::Profile,
 ) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -270,7 +290,7 @@ pub fn turn_as(
             continue;
         }
         // A ship already in the queue and nothing more is added.
-        if planet.queue.iter().any(|q| q.ship) {
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let id = planet.id;
@@ -385,7 +405,7 @@ pub fn turn_as(
                 state.players[player].research_pct,
                 i16::from(levels[0]),
             );
-            let committed = crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+            let committed = crate::ai::production::committed(state, player, &state.planets[index]);
             for (have, spent) in left.iter_mut().zip(committed.iter()) {
                 *have -= spent;
                 if *have < 0 {
@@ -552,7 +572,7 @@ pub fn turn_as(
             .iter()
             .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
             .collect();
-        let warp = ideal_warp(&stacks, false);
+        let warp = ideal_warp(&stacks, true);
         let from = fleet.position;
         let fleet_id = fleet.id;
 
@@ -666,51 +686,9 @@ pub fn turn_as(
         if !is_scout {
             continue;
         }
-        // `IdNearestUnknownPlanet`: the nearest planet still marked unknown
-        // that no other fleet of ours is bound for; failing that, a planet
-        // at random.
-        let bound_for: BTreeSet<i16> = state
-            .fleets
-            .iter()
-            .filter(|f| f.owner == me && f.waypoints.len() > 1)
-            .filter_map(|f| f.waypoints[1].target)
-            .filter_map(|t| i16::try_from(t).ok())
-            .collect();
-        let mut best: Option<(i64, i16, Point)> = None;
-        for (id, at) in &positions {
-            let mark = usize::try_from(*id)
-                .ok()
-                .and_then(|i| marks.get(i).copied())
-                .unwrap_or(Mark::Unknown);
-            if mark != Mark::Unknown || bound_for.contains(id) {
-                continue;
-            }
-            let dx = i64::from(at.x) - i64::from(from.x);
-            let dy = i64::from(at.y) - i64::from(from.y);
-            let d2 = dx * dx + dy * dy;
-            if best.is_none_or(|(b, _, _)| d2 < b) {
-                best = Some((d2, *id, *at));
-            }
-        }
-        let target = match best {
-            Some((_, id, at)) => Some((id, at)),
-            None => {
-                let pick = usize::try_from(rng.random(i16::try_from(positions.len()).unwrap_or(1)))
-                    .unwrap_or(0);
-                positions.get(pick).copied()
-            }
-        };
-        if let Some((id, at)) = target {
-            if fleet.orbiting.and_then(|p| i16::try_from(p).ok()) == Some(id) {
-                continue;
-            }
-            lay_leg(
-                &mut state.fleets[index],
-                at,
-                id,
-                stars_formats::task::NONE,
-                warp,
-            );
+        if let Some(id) =
+            super::automitron::target_scout(state, player, me, index, &[], &mut marks, rng)
+        {
             report.scouted.push((fleet_id, id));
         }
     }
@@ -724,7 +702,7 @@ pub fn turn_as(
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, profile.personality, rng, &mut report);
+    fill_production_queues(state, player, profile.personality, &mut report);
 
     report
 }
@@ -921,7 +899,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         retire_first: bool,
         when_none_exist: bool,
     }
-    let battleship_pick = usize::try_from(rng.random(4)).unwrap_or(0);
     let wants = [
         Want {
             slot: 8,
@@ -998,10 +975,7 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         Want {
             slot: 4,
             hull: 9,
-            // One of the four at random, then the others if it fails.
-            fittings: (0..4)
-                .map(|i| fitting::BATTLESHIPS[(battleship_pick + i) % 4])
-                .collect(),
+            fittings: fitting::BATTLESHIPS.to_vec(),
             needs: above(1, 4) && above(4, 5) && above(3, 12) && above(2, 6),
             retire_first: false,
             when_none_exist: false,
@@ -1030,11 +1004,18 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             state.designs[player][usize::from(want.slot)].obsolete = true;
         }
         let who = Builder::player(&state.players[player]);
-        let Some(design) = want
-            .fittings
-            .iter()
-            .find_map(|f| create_design(want.hull, f, &who))
-        else {
+        // 17:3957 and 17:3bab draw on each attempt, even for a single fitting.
+        let design = match want.slot {
+            4 | 10 => (0..if want.slot == 4 { 5 } else { 4 }).find_map(|_| {
+                let pick = usize::try_from(rng.random(if want.slot == 4 { 4 } else { 1 })).ok()?;
+                create_design(want.hull, want.fittings[pick], &who)
+            }),
+            _ => want
+                .fittings
+                .iter()
+                .find_map(|f| create_design(want.hull, f, &who)),
+        };
+        let Some(design) = design else {
             continue;
         };
         install_design(state, player, want.slot, design, rng, report);
@@ -1073,6 +1054,13 @@ pub(crate) fn install_design(
         .unwrap_or(0);
     design.designed = state.turn;
     design.built = 0;
+    let regenerating = state.players[player]
+        .race
+        .has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
+    design.stored_armor = design
+        .armor(regenerating)
+        .and_then(|dp| u16::try_from(dp).ok())
+        .unwrap_or(0);
     let designs = &mut state.designs[player];
     let at = usize::from(slot);
     while designs.len() <= at {
@@ -2304,17 +2292,19 @@ pub(crate) fn basic_tasks(
     let _ = worth;
     // KeepFleetsMoving.
     let designs = state.designs.get(player).cloned().unwrap_or_default();
-    for fleet in state.fleets.iter_mut().filter(|f| f.owner == me) {
-        if fleet.waypoints.len() < 2 {
+    for index in 0..state.fleets.len() {
+        let fleet = &state.fleets[index];
+        if fleet.owner != me {
             continue;
         }
-        let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
-            .stacks
-            .iter()
-            .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
-            .collect();
-        let warp = ideal_warp(&stacks, false);
-        if warp > 0 {
+        let Some(warp) = super::dispatch::leg_warp(state, fleet, rng) else {
+            continue;
+        };
+        if warp != fleet.waypoints[1].warp {
+            report
+                .speed_changes
+                .push((fleet.id, fleet.waypoints[1].warp));
+            let fleet = &mut state.fleets[index];
             fleet.waypoints[1].warp = warp;
             fleet.warp = Some(warp);
         }
@@ -2357,9 +2347,8 @@ pub(crate) fn basic_tasks(
     }
 
     // The planets, in the AI's shuffled order.
-    let ids: Vec<i16> = owned.iter().map(|&i| state.planets[i].id).collect();
-    let order = crate::ai::planet_order(&ids, rng, true);
-    for id in order {
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -2374,7 +2363,7 @@ pub(crate) fn basic_tasks(
             ctx.research_pct,
             i16::from(ctx.tech[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
+        let committed = crate::ai::production::committed(state, player, &planet);
         if (0..3).any(|k| available[k] < committed[k]) {
             continue;
         }
@@ -2877,9 +2866,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
 pub(crate) fn fill_production_queues(
     state: &mut GameState,
     player: usize,
-    me: i16,
     personality: AiPersonality,
-    rng: &mut Rng,
     report: &mut Report,
 ) {
     let race = state.players[player].race.clone();
@@ -2891,20 +2878,15 @@ pub(crate) fn fill_production_queues(
         terraform_steps: 0,
         factories_cost_all_minerals: state.tutorial,
     };
-    let ids: Vec<i16> = state
-        .planets
-        .iter()
-        .filter(|p| p.owner == Some(me))
-        .map(|p| p.id)
-        .collect();
-    for id in crate::ai::planet_order(&ids, rng, true) {
+    for &id in &report.planet_order {
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
-        let decision = crate::ai::production::fill_prod_mines_and_factories(
+        let decision = crate::ai::production::fill_queue(
             &state.planets[index],
             &race,
             &ctx,
+            crate::ai::production::committed(state, player, &state.planets[index]),
         );
         if !decision.changed() {
             continue;

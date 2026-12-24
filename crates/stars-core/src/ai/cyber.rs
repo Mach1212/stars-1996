@@ -616,7 +616,7 @@ fn add_attack_fleet(
 /// The Cybertron's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -1024,7 +1024,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -1090,17 +1090,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // --- The planet pass.
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
-    let order = crate::ai::planet_order(
-        &state
-            .planets
-            .iter()
-            .filter(|p| p.owner == Some(me))
-            .map(|p| p.id)
-            .collect::<Vec<_>>(),
-        rng,
-        true,
-    );
-    for id in order {
+    for &id in &report.planet_order {
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -1118,7 +1108,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             state.players[player].research_pct,
             i16::from(levels[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
+        let committed = crate::ai::production::committed(state, player, &planet);
         // A planet that cannot pay for its queue is left alone.
         if available.iter().zip(committed.iter()).any(|(a, c)| a < c) {
             continue;
@@ -1282,7 +1272,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     cyber_packets(state, player, me, &mut yearly, rng, &mut report);
-    fill_production_queues(state, player, me, AiPersonality::Cyber, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
     let _ = BTreeSet::<i16>::new();
     report
 }
@@ -1812,8 +1802,10 @@ fn cyber_packets(
         crate::ai::Control::Computer { skill_bits, .. } => skill_bits,
         crate::ai::Control::Human => 0,
     };
-    let order: Vec<usize> = (0..state.planets.len())
-        .filter(|&i| state.planets[i].owner == Some(me) && state.planets[i].starbase)
+    let order: Vec<usize> = report
+        .planet_order
+        .iter()
+        .filter_map(|&id| state.planets.iter().position(|p| p.id == id && p.starbase))
         .collect();
     for index in order {
         let planet = state.planets[index].clone();
@@ -1830,7 +1822,7 @@ fn cyber_packets(
             state.players[player].research_pct,
             i16::from(levels[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
+        let committed = crate::ai::production::committed(state, player, &planet);
         let mut done = false;
         let (my_warp, my_paired) = driver_warp(state, &planet);
         // A starbase without a mass driver cannot fling. The original
@@ -2195,8 +2187,12 @@ fn best_scanner_dest(
         }
         _ => return None,
     }
-    let spread = i16::try_from((f64::from(size) * 0.3) as i32).unwrap_or(i16::MAX);
-    let jitter = i32::from(rng.random(spread)) - (f64::from(size) * 0.15) as i32;
+    // At 21:1be3 the x87 retains the product of the double approximation
+    // of 0.3 and the map width. It falls just short of the integer. The
+    // same holds for 0.15. Every map width is a multiple of 400.
+    let half = size * 3 / 20;
+    let spread = i16::try_from(2 * half - 1).unwrap_or(i16::MAX);
+    let jitter = i32::from(rng.random(spread)) - (half - 1);
     if x == 0 || x == size {
         y += jitter;
         let over = if y > size {

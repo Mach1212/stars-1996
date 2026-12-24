@@ -1,0 +1,86 @@
+//! Order records from 2.60i with the oracle's deterministic seed.
+use stars_core::ai::orders::PlayerFiles;
+use stars_core::{rng::Rng, GameState};
+use stars_formats::{OrderLog, StarsFile, Universe};
+use std::path::Path;
+
+fn opening(game: &str, players: usize) -> Option<OrderLog> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/games")
+        .join(game)
+        .join("2401");
+    if !folder.exists() {
+        return None;
+    }
+    let read = |ext: &str| std::fs::read(folder.join(format!("Game.{ext}"))).unwrap();
+    let universe = Universe::decode(&read("xy")).unwrap();
+    let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
+    let mut rng = Rng::for_deterministic_turn();
+    let mut log = None;
+    for n in 1..=players {
+        log = Some(
+            PlayerFiles {
+                universe: &universe,
+                turn: &StarsFile::decode(&read(&format!("m{n}"))).unwrap(),
+                history: Some(&StarsFile::decode(&read(&format!("h{n}"))).unwrap()),
+                control: host.players[n - 1].control,
+            }
+            .orders(&mut rng)
+            .unwrap(),
+        );
+    }
+    log
+}
+
+#[test]
+fn turindrone_scout_starts_at_quick_jump_speed() {
+    let Some(log) = opening("all-computer-players", 1) else {
+        return;
+    };
+    let scout = log.records[1].as_waypoint().unwrap();
+    assert_eq!((scout.target_id, scout.warp), (202, 5));
+    assert_eq!(
+        log.records.len(),
+        3,
+        "the queued scouts consume this year's resources"
+    );
+}
+
+#[test]
+fn cyber_loads_the_colony_ship_before_departure() {
+    let Some(log) = opening("no-random-events", 11) else {
+        return;
+    };
+    let transfer = log.records[1].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id2, transfer.items_mask, transfer.quantities),
+        (39, 8, vec![25])
+    );
+    let colony = log.records[2].as_waypoint().unwrap();
+    assert_eq!(
+        (colony.fleet_id, colony.task, colony.warp),
+        (transfer.id1, stars_formats::task::COLONIZE, 6)
+    );
+    assert_eq!(log.records.len(), 4);
+}
+
+#[test]
+fn automitron_replaces_the_colony_design_before_sending_the_scout() {
+    let Some(log) = opening("no-random-events", 10) else {
+        return;
+    };
+    let delete = log.records[1].as_ship_design_change().unwrap();
+    assert_eq!((delete.design_index, delete.design), (1, None));
+    let replacement = log.records[2].as_ship_design_change().unwrap();
+    assert_eq!(
+        (replacement.design_index, replacement.design.unwrap().armor),
+        (1, Some(50))
+    );
+    let legs: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_waypoint())
+        .map(|w| (w.target_id, w.warp))
+        .collect();
+    assert_eq!(legs, [(62, 6), (62, 5)]);
+}

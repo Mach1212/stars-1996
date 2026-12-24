@@ -24,10 +24,10 @@ use crate::ai::dispatch::ideal_warp;
 use crate::ai::parts::{create_design, Fitting};
 use crate::ai::personality::Profile;
 use crate::ai::turindrone::{
-    basic_tasks, check_status, colony_design, ensure_research, fill_production_queues,
-    install_design, lay_leg, marks, merge_all, mineral_worth, move_to_nearest_starbase,
-    split_out_designs, target_armada, target_freighter, validate_starbase_history, valued_planets,
-    Report, COLONY_SLOT, QUEUE_MIN_POP,
+    basic_tasks, check_status, ensure_research, fill_production_queues, install_design, lay_leg,
+    marks, merge_all, mineral_worth, move_to_nearest_starbase, split_out_designs, target_armada,
+    target_freighter, validate_starbase_history, valued_planets, Report, COLONY_SLOT,
+    QUEUE_MIN_POP,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -529,10 +529,31 @@ fn ensure_designs(
     }
 }
 
-/// The Robotoid's turn.
-#[allow(clippy::too_many_lines)]
+/// Run just the personality with a fresh stream. Without the host's
+/// preparation pass, the planet list is shuffled when first used.
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    run(state, player, rng, profile, None)
+}
+
+pub(super) fn host_turn(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &Profile,
+) -> Report {
+    let prepared = Report::start(state, player, rng);
+    run(state, player, rng, profile, Some(prepared))
+}
+
+fn run(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &Profile,
+    prepared: Option<Report>,
+) -> Report {
+    let standalone = prepared.is_none();
+    let mut report = prepared.unwrap_or_default();
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -632,7 +653,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // most six, and one more for a starbase (`vlpbAiPlanet[+10]`); the
     // byte at `+9` says they are somebody's.
     let mut marks = marks(state, player, me, &explored, AiPersonality::Robotoid);
-    let colony_design = colony_design(state, player);
 
     // --- The planet pass: the queue at every planet with a starbase and
     // people enough.
@@ -651,17 +671,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             .map(|s| s.count)
             .sum()
     };
-    let order: Vec<i16> = crate::ai::planet_order(
-        &state
-            .planets
-            .iter()
-            .filter(|p| p.owner == Some(me))
-            .map(|p| p.id)
-            .collect::<Vec<_>>(),
-        rng,
-        true,
-    );
-    for id in order {
+    if standalone {
+        report.planet_order = Report::start(state, player, rng).planet_order;
+    }
+    for &id in &report.planet_order {
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -669,7 +682,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if !planet.starbase || planet.pop < QUEUE_MIN_POP {
             continue;
         }
-        if planet.queue.iter().any(|q| q.ship) {
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -703,9 +716,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     n += 1;
                 }
             }
-            if let Some(design) = colony_design {
-                added.push((design, n));
-            }
+            added.push((COLONY_SLOT, n));
         }
         // Mine layers, four at a time: a Frigate in slot 0, one roll in
         // four, the fleet of them here under ten (under seventeen with one
@@ -788,7 +799,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         i16::from(levels[0]),
                     );
                     let committed =
-                        crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+                        crate::ai::production::committed(state, player, &state.planets[index]);
                     let mut paid = true;
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
@@ -839,7 +850,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         i16::from(levels[0]),
                     );
                     let committed =
-                        crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+                        crate::ai::production::committed(state, player, &state.planets[index]);
                     let mut paid = true;
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
@@ -1114,7 +1125,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -1249,7 +1260,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, AiPersonality::Robotoid, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Robotoid, &mut report);
     report
 }
 

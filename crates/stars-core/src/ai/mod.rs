@@ -16,6 +16,7 @@ pub mod colonise;
 pub mod cyber;
 pub mod dispatch;
 pub mod macinti;
+pub mod orders;
 pub mod parts;
 pub mod personality;
 pub mod production;
@@ -42,19 +43,28 @@ pub fn play_turns(
         else {
             continue;
         };
-        let profile = personality::Profile::of(personality);
-        let turn = match profile.shape {
-            personality::Shape::Basic => turindrone::basic_turn,
-            personality::Shape::TurinDrone => turindrone::turn_as,
-            personality::Shape::Robotoid => robotoid::turn,
-            personality::Shape::Automitron => automitron::turn,
-            personality::Shape::Cyber => cyber::turn,
-            personality::Shape::Rototill => rototill::turn,
-            personality::Shape::Macinti => macinti::turn,
-        };
-        turns.push((player, turn(state, player, rng, &profile)));
+        turns.push((player, play_one(state, player, personality, rng)));
     }
     turns
+}
+
+fn play_one(
+    state: &mut crate::GameState,
+    player: usize,
+    personality: AiPersonality,
+    rng: &mut crate::rng::Rng,
+) -> turindrone::Report {
+    let profile = personality::Profile::of(personality);
+    let turn = match profile.shape {
+        personality::Shape::Basic => turindrone::basic_turn,
+        personality::Shape::TurinDrone => turindrone::turn_as,
+        personality::Shape::Robotoid => robotoid::host_turn,
+        personality::Shape::Automitron => automitron::turn,
+        personality::Shape::Cyber => cyber::turn,
+        personality::Shape::Rototill => rototill::turn,
+        personality::Shape::Macinti => macinti::turn,
+    };
+    turn(state, player, rng, &profile)
 }
 
 /// One of the seven computer opponents Stars! ships.

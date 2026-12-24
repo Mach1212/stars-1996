@@ -1,5 +1,27 @@
 # The computer players
 
+## Writing orders
+
+The host remembers each player's control word. It visits computer players in
+slot order and skips slots with an order file (`4:39f8`). Each plays from
+its own `.mN` and `.hN`, with positions from `.xy`. It shuffles its planets
+once before choosing orders (`17:00fb`). Cyber keeps a word per planet in
+history block 41. Robotoid keeps starbases and their haulers there.
+
+Replacing a live design writes a deletion before the new design (`18:070e`).
+Scouts and colony ships start with the engine's raw ideal warp. The engine
+slot counts from zero. An orbiting scout looking for an unknown planet rolls
+for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
+another order for the same leg. It checks fuel and slows the fleet if this
+costs no time (`11:5650`).
+
+An existing ship order blocks more ship orders. An upgrade in a starbase
+slot does not (`17:0832`). The AI reserves the full price of each queued
+item, including ships already under construction (`18:3600`).
+
+The order and history headers each draw `Random(2000)` at `14:5478`.
+The next player continues the same random stream.
+
 Status: **identification, the planet list and the terraform decision verified;
 mine/factory decision reproduces the choice but not the amounts; the seven
 personalities' research, designs, colony-ship targets and unrolled queue

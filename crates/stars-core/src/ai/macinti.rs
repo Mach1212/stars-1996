@@ -531,7 +531,7 @@ fn starbase_recycle_table(state: &GameState, player: usize) -> [u8; 10] {
 /// The Macinti's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -763,16 +763,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let designs = state.designs.get(player).cloned().unwrap_or_default();
 
     // --- The planet pass.
-    let order = crate::ai::planet_order(
-        &state
-            .planets
-            .iter()
-            .filter(|p| p.owner == Some(me))
-            .map(|p| p.id)
-            .collect::<Vec<_>>(),
-        rng,
-        true,
-    );
+    let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
             .fleets
@@ -1067,9 +1058,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                     state.players[player].research_pct,
                                     i16::from(levels[0]),
                                 );
-                                let committed = crate::ai::production::queue_cost(
-                                    &state.planets[index].queue,
-                                    &race,
+                                let committed = crate::ai::production::committed(
+                                    state,
+                                    player,
+                                    &state.planets[index],
                                 );
                                 let mut paid = true;
                                 for (have, spent) in left.iter_mut().zip(committed.iter()) {
@@ -1552,7 +1544,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, AiPersonality::Macinti, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Macinti, &mut report);
     report
 }
 
