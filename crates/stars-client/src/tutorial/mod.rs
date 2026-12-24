@@ -8,6 +8,9 @@ mod window;
 use stars_formats::tutorial::{PAGES, PARAGRAPHS_PER_PAGE};
 
 use self::window::TutorWindow;
+use stars_core::ShipDesign;
+
+use crate::art::Art;
 use crate::view::{Layout, ZOOMS};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::Answer;
@@ -24,6 +27,22 @@ const NO_DELETING: u16 = 0x1ed;
 const NO_CUSTOMIZING: u16 = 0x1ee;
 const FINISH_FIRST: u16 = 0x1f3;
 const NO_MERGE_THIS_YEAR: u16 = 0x200;
+const WRONG_FLEETS_MERGED: u16 = 0x1fe;
+const DESIGN_NOT_ASKED_YET: u16 = 0x1f4;
+const WRONG_PICTURE: u16 = 0x1f5;
+const NOT_A_DESTROYER: u16 = 0x1f6;
+const NOT_A_MINER: u16 = 0x1f7;
+const NOT_A_MINE_LAYER: u16 = 0x1f8;
+const NOT_A_BOMBER: u16 = 0x1f9;
+const NAME_NOT_GATER: u16 = 0x1fc;
+const NAME_NOT_MINE_LAYER: u16 = 0x1fd;
+const NO_STARGATE: u16 = 0x1ff;
+const ALREADY_COPIED: u16 = 0x1ef;
+const WRONG_DESIGN_COPIED: u16 = 0x1f0;
+const WRONG_HULL: u16 = 0x1fa;
+const WRONG_DESIGN_EDITED: u16 = 0x1fb;
+const GATER: u16 = 0x4c3;
+const MINE_LAYER: u16 = 0x201;
 /// What the Hint opens while the page waits for the turn, and when nothing else was asked for.
 const WAITING_TOPIC: u16 = 0xdb6;
 /// Past this year the tutorial lets the player leave without asking.
@@ -224,32 +243,69 @@ impl Tutorial {
             .map(|_| ASK_TO_LEAVE)
     }
 
-    /// Whether the ship designer may do something, or the text that says why not.
-    pub fn designer_allows(&self, turn: i16, action: DesignerAction) -> Result<(), u16> {
+    /// Whether the ship designer may do something, or the text that says why not
+    /// (`FTutorialEnabledShipBuilder`): a design is copied or edited only on the page that asks for it,
+    /// from the hull or design the page names, and only once.
+    pub fn designer_allows(
+        &self,
+        turn: i16,
+        action: DesignerAction,
+        state: &DesignerState,
+    ) -> Result<(), u16> {
         let Some(run) = &self.run else {
             return Ok(());
         };
         match action {
             DesignerAction::Delete => Err(NO_DELETING),
             DesignerAction::Copy => {
-                let asked = COPY_PAGES.contains(&(turn, run.idt));
-                asked.then_some(()).ok_or(NO_CUSTOMIZING)
+                let copy = COPY_PAGES
+                    .iter()
+                    .find(|c| (c.turn, c.page) == (turn, run.idt));
+                let Some(copy) = copy else {
+                    return Err(NO_CUSTOMIZING);
+                };
+                let count = if copy.starbase {
+                    state.starbases
+                } else {
+                    state.designs
+                };
+                if count == copy.designs_after {
+                    return Err(ALREADY_COPIED);
+                }
+                let shown = state.hulls == !copy.starbase && state.chosen == copy.chosen;
+                if shown && state.starbase == copy.starbase {
+                    Ok(())
+                } else if copy.starbase {
+                    Err(WRONG_DESIGN_COPIED)
+                } else {
+                    Err(WRONG_HULL)
+                }
             }
             DesignerAction::Edit => {
-                let asked = (turn, run.idt) == EDIT_PAGE;
-                asked.then_some(()).ok_or(NO_CUSTOMIZING)
+                if (turn, run.idt) != EDIT_PAGE {
+                    return Err(NO_CUSTOMIZING);
+                }
+                let shown = !state.hulls && !state.starbase && state.chosen == EDITED_DESIGN;
+                shown.then_some(()).ok_or(WRONG_DESIGN_EDITED)
             }
             DesignerAction::Accept => Ok(()),
             DesignerAction::CancelEdit => Err(FINISH_FIRST),
         }
     }
 
-    /// Whether the Merge Fleets dialog may take its fleets this year, or the text that says why not.
-    pub fn merge_allows(&self, turn: i16) -> Result<(), u16> {
-        match &self.run {
-            Some(_) if !MERGE_YEARS.contains(&turn) => Err(NO_MERGE_THIS_YEAR),
-            _ => Ok(()),
+    /// Whether the Merge Fleets dialog may take the fleets marked in its list, by their places in it,
+    /// or the text that says why not (`FOKMergeDialog`).
+    pub fn merge_allows(&self, turn: i16, marked: &[usize]) -> Result<(), u16> {
+        if self.run.is_none() {
+            return Ok(());
         }
+        let Some((_, wanted)) = MERGES.iter().find(|(year, _)| *year == turn) else {
+            return Err(NO_MERGE_THIS_YEAR);
+        };
+        let first_four = |i: &usize| *i < 4;
+        let mut marked: Vec<usize> = marked.iter().copied().filter(first_four).collect();
+        marked.sort_unstable();
+        (marked == wanted).then_some(()).ok_or(WRONG_FLEETS_MERGED)
     }
 
     /// Leaves the tutorial, giving the view back what it had.
@@ -278,10 +334,223 @@ pub enum DesignerAction {
     CancelEdit,
 }
 
-/// The years and pages on which a design is to be copied, and the one on which a design is edited.
-const COPY_PAGES: [(i16, usize); 5] = [(13, 328), (20, 416), (22, 448), (27, 544), (29, 576)];
+/// What the designer shows as it asks leave: starbases or ships, the hull types or the existing
+/// designs, which entry of the dropdown, and how many designs the player has of each kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesignerState {
+    pub starbase: bool,
+    pub hulls: bool,
+    pub chosen: usize,
+    pub designs: usize,
+    pub starbases: usize,
+}
+
+/// A page that has a design copied: from which entry of which list, and how many designs the player
+/// has once it is done.
+struct Copy {
+    turn: i16,
+    page: usize,
+    starbase: bool,
+    chosen: usize,
+    designs_after: usize,
+}
+
+const COPY_PAGES: [Copy; 5] = [
+    Copy {
+        turn: 13,
+        page: 328,
+        starbase: false,
+        chosen: 7,
+        designs_after: 7,
+    },
+    Copy {
+        turn: 20,
+        page: 416,
+        starbase: true,
+        chosen: 0,
+        designs_after: 2,
+    },
+    Copy {
+        turn: 22,
+        page: 448,
+        starbase: false,
+        chosen: 3,
+        designs_after: 8,
+    },
+    Copy {
+        turn: 27,
+        page: 544,
+        starbase: false,
+        chosen: 4,
+        designs_after: 9,
+    },
+    Copy {
+        turn: 29,
+        page: 576,
+        starbase: false,
+        chosen: 8,
+        designs_after: 10,
+    },
+];
+/// The page on which a design is edited, and which of the existing designs it is.
 const EDIT_PAGE: (i16, usize) = (25, 496);
-const MERGE_YEARS: [i16; 2] = [23, 27];
+const EDITED_DESIGN: usize = 2;
+/// The years with a merge, and which of the first four fleets of the list are to be marked.
+const MERGES: [(i16, [usize; 2]); 2] = [(23, [0, 1]), (27, [2, 3])];
+/// The page on which the first design is finished: "The ship design name and image are just fine."
+const DESIGN_DONE_PAGE: usize = 336;
+
+/// A part in a slot, as the pages want it: the category's bit, the item, how many.
+type Wanted = (u16, u16, u8);
+
+/// What a design must have on each page a design is accepted on, with the text that says what is wrong.
+struct Recipe {
+    turn: i16,
+    page: Option<usize>,
+    parts: &'static [(usize, Wanted)],
+    wrong_parts: u16,
+    name: Option<(u16, u16)>,
+    picture: Option<u8>,
+}
+
+const RECIPES: [Recipe; 6] = {
+    use pages::parts::*;
+    use stars_core::components::slot;
+    [
+        Recipe {
+            turn: 13,
+            page: Some(DESIGN_DONE_PAGE),
+            parts: &[
+                (0, (slot::ENGINE, LONG_HUMP_6, 1)),
+                (1, (slot::SCANNER, RHINO_SCANNER, 1)),
+                (2, (slot::MINING, ROBO_MINER, 1)),
+                (3, (slot::MINING, ROBO_MINER, 1)),
+            ],
+            wrong_parts: NOT_A_MINER,
+            name: None,
+            picture: None,
+        },
+        Recipe {
+            turn: 20,
+            page: Some(416),
+            parts: &[(0, (slot::SPECIAL_SB, STARGATE_100_250, 1))],
+            wrong_parts: NO_STARGATE,
+            name: Some((GATER, NAME_NOT_GATER)),
+            picture: Some(137),
+        },
+        Recipe {
+            turn: 22,
+            page: Some(448),
+            parts: &[
+                (0, (slot::ENGINE, DADDY_LONG_LEGS_7, 1)),
+                (2, (slot::MINES, MINE_DISPENSER_50, 3)),
+            ],
+            wrong_parts: NOT_A_MINE_LAYER,
+            name: Some((MINE_LAYER, NAME_NOT_MINE_LAYER)),
+            picture: None,
+        },
+        Recipe {
+            turn: 25,
+            page: None,
+            parts: &[
+                (0, (slot::ENGINE, DADDY_LONG_LEGS_7, 1)),
+                (1, (slot::SPECIAL_M, COLONIZATION_MODULE, 1)),
+            ],
+            wrong_parts: NOT_A_MINER,
+            name: None,
+            picture: None,
+        },
+        Recipe {
+            turn: 27,
+            page: Some(544),
+            parts: &[
+                (0, (slot::ENGINE, RADIATING_HYDRO_RAM_SCOOP, 1)),
+                (1, (slot::BEAM, YAKIMORA_LIGHT_PHASER, 1)),
+                (2, (slot::BEAM, YAKIMORA_LIGHT_PHASER, 1)),
+                (3, (slot::BEAM, YAKIMORA_LIGHT_PHASER, 1)),
+                (4, (slot::ARMOR, CARBONIC_ARMOR, 2)),
+                (5, (slot::SPECIAL_M, FUEL_TANK, 1)),
+                (6, (slot::SPECIAL_E, BATTLE_COMPUTER, 1)),
+            ],
+            wrong_parts: NOT_A_DESTROYER,
+            name: None,
+            picture: Some(25),
+        },
+        Recipe {
+            turn: 29,
+            page: Some(576),
+            parts: &[
+                (0, (slot::ENGINE, RADIATING_HYDRO_RAM_SCOOP, 2)),
+                (1, (slot::BOMB, BLACK_CAT_BOMB, 4)),
+                (2, (slot::BOMB, BLACK_CAT_BOMB, 4)),
+                (3, (slot::SPECIAL_M, FUEL_TANK, 1)),
+            ],
+            wrong_parts: NOT_A_BOMBER,
+            name: None,
+            picture: None,
+        },
+    ]
+};
+
+impl Tutorial {
+    /// Whether a design may be kept with the designer's Done, or the text that says what is wrong with it
+    /// (`FTutorialEnabledShipBuilder`'s accept arm, with `FCheckBuilderPart` for each slot).
+    pub fn design_accepted(
+        &self,
+        turn: i16,
+        design: &ShipDesign,
+        name: &str,
+        art: &Art,
+    ) -> Result<(), u16> {
+        let Some(run) = &self.run else {
+            return Ok(());
+        };
+        let Some(recipe) = RECIPES.iter().find(|r| r.turn == turn) else {
+            return Err(NO_CUSTOMIZING);
+        };
+        if recipe.page.is_some_and(|page| page != run.idt) {
+            return Err(DESIGN_NOT_ASKED_YET);
+        }
+        let fitted = |slot: usize, (category, item, count): Wanted| {
+            design.slots.get(slot).is_some_and(|s| {
+                s.count == count
+                    && (count == 0 || (s.category == category && u16::from(s.item) == item))
+            })
+        };
+        if !recipe
+            .parts
+            .iter()
+            .all(|(slot, wanted)| fitted(*slot, *wanted))
+        {
+            return Err(recipe.wrong_parts);
+        }
+        if let Some((wanted, complaint)) = recipe.name {
+            if !name.eq_ignore_ascii_case(art.string(wanted)) {
+                return Err(complaint);
+            }
+        }
+        if recipe
+            .picture
+            .is_some_and(|picture| design.picture != picture)
+        {
+            return Err(WRONG_PICTURE);
+        }
+        Ok(())
+    }
+}
+
+/// A dialog tells the tutorial that it is up, or that it closes with this answer.
+pub fn watch(world: &mut World, dialog: Dialog, answer: &Answer) {
+    if !world.tutorial.is_running() {
+        return;
+    }
+    let deed = if matches!(answer, Answer::Close(_) | Answer::Replace(_)) {
+        Deed::Closed(dialog)
+    } else {
+        Deed::Opened(dialog)
+    };
+    world.tutorial.did(deed);
+}
 
 /// Help > Tutorial, and the title screen's Begin Tutorial: starts the tutorial, or shows its window
 /// again.
@@ -391,7 +660,7 @@ fn advance(world: &mut World) {
     let Some(session) = &world.session else {
         return;
     };
-    let outcome = checks::task_done(session, run, turn);
+    let outcome = checks::task_done(session, &world.settings, &world.art, run, turn);
     let before = (run.bold, run.help);
     run.bold = outcome.bold;
     run.help = outcome.help;
@@ -438,7 +707,7 @@ fn skip_done_pages(world: &mut World) {
             run.finished = true;
             return;
         }
-        let outcome = checks::task_done(session, run, turn);
+        let outcome = checks::task_done(session, &world.settings, &world.art, run, turn);
         run.bold = outcome.bold;
         run.help = outcome.help;
         if !outcome.done || outcome.wait {
@@ -525,7 +794,15 @@ mod tests {
     #[test]
     fn the_designer_is_held_to_the_pages() {
         let mut tutorial = Tutorial::default();
-        assert_eq!(tutorial.designer_allows(13, DesignerAction::Delete), Ok(()));
+        let hulls = DesignerState {
+            starbase: false,
+            hulls: true,
+            chosen: 7,
+            designs: 6,
+            starbases: 1,
+        };
+        let (copy, delete) = (DesignerAction::Copy, DesignerAction::Delete);
+        assert_eq!(tutorial.designer_allows(13, delete, &hulls), Ok(()));
         tutorial.run = Some(Run {
             idt: 328,
             bold: 328,
@@ -552,16 +829,30 @@ mod tests {
             years: Vec::new(),
         });
         assert_eq!(
-            tutorial.designer_allows(13, DesignerAction::Delete),
+            tutorial.designer_allows(13, delete, &hulls),
             Err(NO_DELETING)
         );
-        assert_eq!(tutorial.designer_allows(13, DesignerAction::Copy), Ok(()));
+        assert_eq!(tutorial.designer_allows(13, copy, &hulls), Ok(()));
+        let other = DesignerState { chosen: 5, ..hulls };
+        assert_eq!(tutorial.designer_allows(13, copy, &other), Err(WRONG_HULL));
+        let copied = DesignerState {
+            designs: 7,
+            ..hulls
+        };
         assert_eq!(
-            tutorial.designer_allows(14, DesignerAction::Copy),
+            tutorial.designer_allows(13, copy, &copied),
+            Err(ALREADY_COPIED)
+        );
+        assert_eq!(
+            tutorial.designer_allows(14, copy, &hulls),
             Err(NO_CUSTOMIZING)
         );
-        assert_eq!(tutorial.merge_allows(23), Ok(()));
-        assert_eq!(tutorial.merge_allows(24), Err(NO_MERGE_THIS_YEAR));
+        assert_eq!(tutorial.merge_allows(23, &[1, 0]), Ok(()));
+        assert_eq!(
+            tutorial.merge_allows(23, &[0, 1, 2]),
+            Err(WRONG_FLEETS_MERGED)
+        );
+        assert_eq!(tutorial.merge_allows(24, &[0, 1]), Err(NO_MERGE_THIS_YEAR));
         assert_eq!(tutorial.asks_before_leaving(29), Some(ASK_TO_LEAVE));
         assert_eq!(tutorial.asks_before_leaving(30), None);
         tutorial.did(Deed::Opened(Dialog::Research));

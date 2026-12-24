@@ -16,6 +16,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Event, Input};
+use crate::tutorial::{self, Dialog};
 use crate::view::Object;
 use crate::win::form::{CANCEL, HELP, OK};
 use crate::win::look::TEXT;
@@ -370,6 +371,14 @@ impl Window for TransferDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::CargoTransfer, &answer);
+        answer
+    }
+}
+
+impl TransferDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         match self.arrows.handle(input, self.form.size.width / 2) {
             Some(Step::Move {
                 pair,
@@ -385,9 +394,7 @@ impl Window for TransferDialog {
         }
         Answer::Nothing
     }
-}
 
-impl TransferDialog {
     fn act(&mut self, input: &Input, world: &mut World) -> Answer {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;

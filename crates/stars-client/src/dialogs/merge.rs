@@ -7,8 +7,10 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::view::Command;
 use crate::win::form::{CANCEL, HELP, OK};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -125,11 +127,22 @@ impl Window for MergeDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::MergeFleets, &answer);
+        answer
+    }
+}
+
+impl MergeDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;
         };
         match act.id {
             OK => {
+                if let Some(refused) = self.refused(world) {
+                    return refused;
+                }
                 self.order(world);
                 return Answer::Close(Reply::Ok);
             }
@@ -139,5 +152,22 @@ impl Window for MergeDialog {
             _ => {}
         }
         Answer::Nothing
+    }
+
+    /// The tutorial's objection to merging what is marked, if it has one.
+    fn refused(&self, world: &World) -> Option<Answer> {
+        let turn = world.session.as_ref()?.game.state.turn;
+        let marks = self.form.list(LIST).marked.clone().unwrap_or_default();
+        let marked: Vec<usize> = (0..)
+            .zip(marks)
+            .filter(|(_, on)| *on)
+            .map(|(i, _)| i)
+            .collect();
+        let text = world.tutorial.merge_allows(turn, &marked).err()?;
+        Some(
+            MessageBox::new(world.text(text), Buttons::Ok)
+                .with_icon(Icon::Hand)
+                .open(),
+        )
     }
 }
