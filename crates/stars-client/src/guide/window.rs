@@ -255,7 +255,7 @@ impl GuideWindow {
         let Ok(read) = self.loaded.file.topic(topic) else {
             return;
         };
-        let text_width = width - 2 * MARGIN;
+        let text_width = width - MARGIN - 1;
         let band = Layout::new(&*self.loaded).lay(&read.band, text_width);
         let band_height = if band.height > 0 { band.height + 1 } else { 0 };
         let room = self.size.height - self.bar().bottom - band_height;
@@ -291,7 +291,7 @@ impl GuideWindow {
                 disabled: !self.enabled(*kind, guide),
                 default: false,
             };
-            push_button(canvas, self.button(i), label, Font::Dialog, state, HILITE);
+            push_button(canvas, self.button(i), label, Font::Dialog, state, SHADOW);
         }
     }
 

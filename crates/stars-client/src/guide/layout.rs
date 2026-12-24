@@ -1,19 +1,23 @@
 //! Laying a topic out the way WinHelp 3.1 does, in the original's pixels.
 
-use stars_formats::help::{self, Align, Block, Jump, Paragraph, Placement, Run, Style, Table};
+use stars_formats::help::{self, Align, Block, Jump, Paragraph, Placement, Run, Table};
 
 use crate::gfx::{Color, Font, Rect, Size};
 
-/// How far the text stays from the edges of the window, and from a picture beside it.
+/// How far the text stays from the left edge of the window, and from a picture beside it. At the
+/// right it leaves only the last pixel free.
 pub const MARGIN: i32 = 8;
 const BESIDE: i32 = 9;
 /// Where tabs stop when the paragraph names none further: every half inch.
 const TAB: i32 = 48;
 /// A rule stands this far from the text it belongs to.
 const RULE_GAP: i32 = 4;
-/// How high a paragraph with nothing in it is, measured on WinHelp's screen.
-const EMPTY: i32 = 19;
+/// The text beside a line at its left stands this much further in.
+const BESIDE_LINE: i32 = 5;
+/// Words end this far before the end of a rule.
+const BEFORE_EDGE: i32 = 3;
 const BORDER_ABOVE: u8 = 2;
+const BORDER_LEFT: u8 = 4;
 const BORDER_BELOW: u8 = 8;
 
 /// The measures of the file are half points; the screen has 96 dots to the inch.
@@ -78,6 +82,10 @@ impl Look {
             (20, true, false) => Font::Arial10Bold,
             (20, false, true) => Font::Arial10Italic,
             (20, true, true) => Font::Arial10BoldItalic,
+            (16, false, false) => Font::Arial8,
+            (16, true, false) => Font::Arial8Bold,
+            (16, false, true) => Font::Arial8Italic,
+            (16, true, true) => Font::Arial8BoldItalic,
             (half_points, bold, italic) => Font::Arial {
                 ppem: ppem(half_points),
                 bold,
@@ -184,9 +192,18 @@ struct Float {
     bottom: i32,
 }
 
+/// Where the lines of a paragraph go, and to which side.
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    left: i32,
+    right: i32,
+    align: Align,
+}
+
 pub struct Layout<'a> {
     source: &'a dyn Source,
     page: Page,
+    width: i32,
     y: i32,
     floats: Vec<Float>,
     /// How far the current line goes, the separating space of the last word included.
@@ -200,6 +217,7 @@ impl<'a> Layout<'a> {
         Self {
             source,
             page: Page::default(),
+            width: 0,
             y: 0,
             floats: Vec::new(),
             pending_space: 0,
@@ -207,6 +225,7 @@ impl<'a> Layout<'a> {
     }
 
     pub fn lay(mut self, blocks: &[Block], width: i32) -> Page {
+        self.width = width;
         for block in blocks {
             match block {
                 Block::Text(paragraphs) => {
@@ -251,15 +270,24 @@ impl<'a> Layout<'a> {
         let style = &paragraph.style;
         self.y += px(style.above);
         let mut float_foot = 0;
-        let (indent, edge) = (left + px(style.left), right - px(style.right));
+        let (mut indent, edge) = (left + px(style.left), right - px(style.right));
         if style.border & BORDER_ABOVE != 0 {
             self.y += 1;
-            self.rule(indent, edge);
+            self.rule(indent + 1, edge - 1);
             self.y += RULE_GAP - 1;
         }
-        let mut line = self.start(indent + px(style.first), edge);
+        let beside = (style.border & BORDER_LEFT != 0).then_some((indent + 1, self.y));
+        if beside.is_some() {
+            indent += BESIDE_LINE;
+        }
+        let room = Room {
+            left: indent,
+            right: edge.min(self.width - BEFORE_EDGE),
+            align: style.align,
+        };
+        let mut line = self.start(indent + px(style.first), room.right);
         if paragraph.runs.is_empty() {
-            self.y += EMPTY;
+            self.y += self.source.look(paragraph.font).font.height();
         }
         let stops = style
             .tabs
@@ -275,7 +303,7 @@ impl<'a> Layout<'a> {
                     while let Some(next) = runs.next_if(|next| matches!(next, Run::Text { .. })) {
                         stretch.push(next);
                     }
-                    self.flow(&mut line, &stretch, indent, edge);
+                    self.flow(&mut line, &stretch, room);
                 }
                 Run::Tab => {
                     let next = stops.iter().copied().find(|stop| *stop > line.x);
@@ -285,36 +313,41 @@ impl<'a> Layout<'a> {
                     self.pending_space = 0;
                 }
                 Run::Break => {
-                    self.flush(&mut line, style, false);
-                    line = self.start(indent, edge);
+                    self.break_line(&mut line, room);
                 }
                 Run::Picture { number, placement } => {
                     let size = self.picture_size(*number);
                     match placement {
                         Placement::Inline => {
-                            self.inline_picture(&mut line, *number, size, indent, edge)
+                            self.inline_picture(&mut line, *number, size, room);
                         }
                         Placement::Left | Placement::Right => {
                             if !first || !line.items.is_empty() {
-                                self.flush(&mut line, style, false);
+                                self.flush(&mut line, room.align, false);
                             }
                             float_foot = self.float_picture(*number, size, indent);
-                            line = self.start(indent + px(style.first), edge);
+                            line = self.start(indent + px(style.first), room.right);
                         }
                     }
                 }
             }
             first = false;
         }
-        self.flush(&mut line, style, true);
+        self.flush(&mut line, room.align, true);
         self.floats.clear();
         if style.border & BORDER_BELOW != 0 {
             // A picture beside the text counts up to its last row.
             self.y = self.y.max(float_foot - 1) + RULE_GAP;
-            self.rule(indent, edge);
+            self.rule(indent + 2, edge);
             self.y += 1;
         } else {
             self.y = self.y.max(float_foot);
+        }
+        if let Some((x, top)) = beside {
+            self.page.pieces.push(Piece {
+                area: Rect::new(x, top + 2, x + 1, self.y - 1),
+                ink: Ink::Rule,
+            });
         }
         self.y += px(style.below);
     }
@@ -348,9 +381,9 @@ impl<'a> Layout<'a> {
         })
     }
 
-    fn inline_picture(&mut self, line: &mut Line, number: u16, size: Size, indent: i32, edge: i32) {
+    fn inline_picture(&mut self, line: &mut Line, number: u16, size: Size, room: Room) {
         if line.x + size.width > line.right && !line.items.is_empty() {
-            self.break_line(line, indent, edge);
+            self.break_line(line, room);
         }
         line.items.push(Item {
             x: line.x,
@@ -401,7 +434,7 @@ impl<'a> Layout<'a> {
 
     /// Adds the words of a stretch of text in one or more fonts to the line, breaking it where they do
     /// not fit: a word that changes font on the way stays whole.
-    fn flow(&mut self, line: &mut Line, runs: &[&Run], indent: i32, edge: i32) {
+    fn flow(&mut self, line: &mut Line, runs: &[&Run], room: Room) {
         let mut segments = Vec::new();
         let mut all = String::new();
         for run in runs {
@@ -437,7 +470,7 @@ impl<'a> Layout<'a> {
             let width = self.stretch_width(&segments, &all, from, from + shown.len());
             let space = self.stretch_width(&segments, &all, from + shown.len(), from + word.len());
             if line.x + width > line.right && !line.items.is_empty() {
-                self.break_line(line, indent, edge);
+                self.break_line(line, room);
             }
             for segment in &segments {
                 let (a, b) = (segment.from.max(from), segment.to.min(from + word.len()));
@@ -543,14 +576,13 @@ impl<'a> Layout<'a> {
         line.x += width;
     }
 
-    fn break_line(&mut self, line: &mut Line, indent: i32, edge: i32) {
-        let style = Style::default();
-        self.flush(line, &style, false);
-        *line = self.start(indent, edge);
+    fn break_line(&mut self, line: &mut Line, room: Room) {
+        self.flush(line, room.align, false);
+        *line = self.start(room.left, room.right);
     }
 
     /// Places a line's items at the current height and goes below it.
-    fn flush(&mut self, line: &mut Line, style: &Style, last: bool) {
+    fn flush(&mut self, line: &mut Line, align: Align, last: bool) {
         if line.items.is_empty() {
             if last {
                 return;
@@ -561,7 +593,7 @@ impl<'a> Layout<'a> {
         let ascent = line.items.iter().map(|i| i.ascent).max().unwrap_or(0);
         let descent = line.items.iter().map(|i| i.descent).max().unwrap_or(0);
         let end = line.x - self.pending_space;
-        let shift = match style.align {
+        let shift = match align {
             Align::Left => 0,
             Align::Right => (line.right - end).max(0),
             Align::Centre => (line.right - end).max(0) / 2,
@@ -617,6 +649,8 @@ fn split_words(text: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
+    use stars_formats::help::Style;
+
     use super::*;
 
     #[test]
@@ -662,6 +696,7 @@ mod tests {
                 tabs: vec![36],
                 ..Style::default()
             },
+            font: 0,
             runs: vec![text("1."), Run::Tab, text("If necessary")],
         };
         let page = Layout::new(&Plain).lay(&[Block::Text(vec![paragraph])], 400);
