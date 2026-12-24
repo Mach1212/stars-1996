@@ -81,6 +81,10 @@ pub struct Report {
     pub(crate) ship_transfers: Vec<stars_formats::CargoTransfer>,
     /// Cyber submits the starbase return leg before the pickup search.
     pub(crate) return_legs: Vec<(u16, Waypoint)>,
+    /// Cyber rendezvous after a planet lookup: fleet, planet, scratch word.
+    pub(crate) buddy_frames: Vec<(u16, u16, u16)>,
+    pub(super) cyber_returns: Vec<(u16, super::cyber::ReturnFrame)>,
+    pub(super) cyber_armadas: Vec<(u16, super::cyber::ReturnFrame)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
@@ -1199,11 +1203,21 @@ pub(crate) fn install_design(
                 .collect()
         })
         .unwrap_or_default();
-    design.name = pick_name(hull, &taken, rng);
-    design.picture = crate::components::HULLS
+    // 18:048a scans the live designs before picking the name. Only
+    // exhaustion of all four pictures costs a random draw.
+    let first = crate::components::HULLS
         .get(usize::try_from(hull).unwrap_or(0))
         .and_then(|h| u8::try_from(h.picture).ok())
         .unwrap_or(0);
+    design.picture = (first..=first.saturating_add(3))
+        .find(|&picture| {
+            !state.designs[player]
+                .iter()
+                .take(16)
+                .any(|d| !d.obsolete && d.hull_id == hull && d.picture == picture)
+        })
+        .unwrap_or_else(|| first + u8::try_from(rng.random(4)).unwrap_or(0));
+    design.name = pick_name(hull, &taken, rng);
     store_design(state, player, slot, design, report);
 }
 

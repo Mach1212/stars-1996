@@ -78,6 +78,42 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
 }
 
 #[test]
+fn cyber_inherits_the_previous_armada_threshold_and_meets_at_home() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 11) else {
+        return;
+    };
+    assert_eq!(
+        log.records[1].record_type,
+        stars_formats::LogRecordType::FleetOrderUpdate
+    );
+    assert_eq!(
+        log.records[1].data,
+        [1, 20, 0, 0, 206, 4, 39, 4, 0, 20, 96, 18, 144, 0, 34, 0, 112, 163, 185, 51, 168]
+    );
+}
+
+#[test]
+fn cyber_uses_the_last_free_picture_then_rolls_for_the_next_design() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 12) else {
+        return;
+    };
+    let pictures: Vec<_> = log.records[1..4]
+        .iter()
+        .map(|r| {
+            let change = r.as_ship_design_change().unwrap();
+            (change.design_index, change.design.unwrap().pic)
+        })
+        .collect();
+    assert_eq!(pictures, [(11, 31), (10, 31), (13, 76)]);
+}
+
+#[test]
 fn robotoid_keeps_warship_claims_out_of_the_mineral_search() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;

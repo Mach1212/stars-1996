@@ -14,6 +14,7 @@ pub struct OrderRun {
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     design_years: [i16; 16],
+    armada_potency: [u8; 4],
 }
 
 /// In 2.60i, two local words in Cyber's factory calculations overlap
@@ -56,6 +57,7 @@ impl OrderRun {
             memory_frame: Vec::new(),
             factory_frame: None,
             design_years: [0; 16],
+            armada_potency: [0; 4],
         }
     }
 }
@@ -95,13 +97,18 @@ fn order_heap_top(
     end
 }
 
-/// A return leg writes the task but not its ten data bytes. They overlap
-/// the previous fleet lookup's saved pointer, caller frame and DI (7:1542).
-/// Reconstruct the values, never actual Rust pointers.
-fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
+/// Reconstruct the Win16 address, never an actual Rust pointer.
+fn fleet_pointer(heaps: usize, index: usize) -> Option<(u16, u16)> {
     let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
     let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
     let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
+    Some((fleet, selector))
+}
+
+/// A return leg writes the task but not its ten data bytes. They overlap
+/// the previous fleet lookup's saved pointer, caller frame and DI (7:1542).
+fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
+    let (fleet, selector) = fleet_pointer(heaps, index)?;
     let words = [
         fleet,
         selector,
@@ -110,6 +117,81 @@ fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec
         u16::try_from(top + 2 + 4 + 18).ok()?,
     ];
     Some(words.into_iter().flat_map(u16::to_le_bytes).collect())
+}
+
+// 21:07c6 and 21:35c4 overlap by six bytes. The colony search
+// (18:0b25), fleet refresh (7:1590) and pickup search (21:23e7)
+// leave different parts of their arguments in that space.
+fn cyber_payloads(
+    before: &GameState,
+    state: &mut GameState,
+    sightings: &[i16],
+    heaps: usize,
+    report: &super::turindrone::Report,
+) {
+    let pointer = |word| {
+        before
+            .fleets
+            .iter()
+            .position(|f| f.word() == word)
+            .and_then(|i| fleet_pointer(heaps, i))
+    };
+    for (armada, events) in [
+        (false, &report.cyber_returns),
+        (true, &report.cyber_armadas),
+    ] {
+        for &(word, frame) in events {
+            let Some(fleet) = state.fleets.iter_mut().find(|f| f.word() == word) else {
+                continue;
+            };
+            let Some(leg) = fleet.waypoints.get_mut(1) else {
+                continue;
+            };
+            let lookup = frame.lookup.and_then(pointer);
+            let source = frame
+                .pickup
+                .and_then(|id| i16::try_from(id).ok())
+                .and_then(|id| sightings.binary_search(&id).ok());
+            let planet = source
+                .and_then(|i| u16::try_from(18 + 56 * i).ok())
+                .unwrap_or(0);
+            // Reused planet heap selector (14:0785).
+            let segment = if source.is_some() { 0x580 } else { 0 };
+            let data = if armada {
+                let Some((offset, page)) = lookup.filter(|_| frame.searched) else {
+                    continue;
+                };
+                let distance = 99_999_999u32.to_le_bytes();
+                [
+                    u16::from_le_bytes([distance[0], distance[1]]),
+                    u16::from_le_bytes([distance[2], distance[3]]),
+                    offset,
+                    page,
+                    segment,
+                ]
+            } else {
+                let Some((offset, _)) = pointer(word) else {
+                    continue;
+                };
+                let Some(first) = frame
+                    .colony
+                    .map(|warp| 0x1102 | (u16::from(warp) << 4))
+                    .or_else(|| lookup.map(|p| p.0))
+                else {
+                    continue;
+                };
+                let slot = fleet
+                    .stacks
+                    .iter()
+                    .filter(|s| s.count > 0)
+                    .map(|s| s.design)
+                    .max()
+                    .unwrap_or(0);
+                [first, u16::from(slot), offset, planet, segment]
+            };
+            leg.task_data = data.into_iter().flat_map(u16::to_le_bytes).collect();
+        }
+    }
 }
 
 /// The host supplies only the control word. The map supplies positions even
@@ -151,7 +233,7 @@ fn history_entries(bytes: &[u8]) -> Vec<StarbaseHistoryEntry> {
 }
 
 impl PlayerFiles<'_> {
-    fn load(&self, player: usize) -> Result<GameState, FormatError> {
+    fn load(&self, player: usize) -> Result<(GameState, Vec<i16>), FormatError> {
         let (mut state, _) = GameState::from_file(self.turn);
         let me = state.players.get_mut(player).ok_or_else(|| {
             FormatError::Malformed(format!("missing player {player} in turn file"))
@@ -199,6 +281,9 @@ impl PlayerFiles<'_> {
         }
         known.append(&mut state.known_planets);
         known.append(&mut state.planets);
+        let mut sightings: Vec<_> = known.iter().map(|p| p.id).collect();
+        sightings.sort_unstable();
+        sightings.dedup();
         for world in known {
             let Some(slot) = worlds.get_mut(usize::from(world.id.unsigned_abs())) else {
                 return Err(FormatError::Malformed(format!(
@@ -221,7 +306,7 @@ impl PlayerFiles<'_> {
         }
         state.planets = worlds;
         state.apply_universe(self.universe);
-        Ok(state)
+        Ok((state, sightings))
     }
 
     /// Play one slot. The same generator continues into the next player's turn.
@@ -242,7 +327,7 @@ impl PlayerFiles<'_> {
         let rng = &mut run.rng;
         let number = self.turn.latest_segment().header.player;
         let player = usize::from(number);
-        let mut state = self.load(player)?;
+        let (mut state, sightings) = self.load(player)?;
         let mut log = OrderLog::new(0, [0; 11]);
         let mut vacated = Vec::new();
         if let Control::Computer {
@@ -262,7 +347,43 @@ impl PlayerFiles<'_> {
                 let mut profile = super::personality::Profile::of(kind);
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
+                // Cyber reads 0x5340 left by the preceding personalities
+                // (21:33d0), even though it loads its own galaxy.
+                state.ai_armada_potency = run.armada_potency;
                 let mut report = super::play_one(&mut state, player, &profile, rng);
+                run.armada_potency = state.ai_armada_potency;
+                cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
+                // 7:0210 searches only recorded planets. Its upper bound
+                // survives in the order built at 18:5fca.
+                for &(word, id, scratch) in &report.buddy_frames {
+                    let mut low = 0;
+                    let mut high = sightings.len();
+                    while low < high {
+                        let mid = (low + high - 1) / 2;
+                        match sightings[mid].unsigned_abs().cmp(&id) {
+                            std::cmp::Ordering::Less => low = mid + 1,
+                            std::cmp::Ordering::Greater => high = mid,
+                            std::cmp::Ordering::Equal => break,
+                        }
+                    }
+                    if let Some(leg) = state
+                        .fleets
+                        .iter_mut()
+                        .find(|f| f.word() == word)
+                        .and_then(|f| f.waypoints.last_mut())
+                    {
+                        leg.task_data = [
+                            scratch,
+                            u16::try_from(high).unwrap_or(u16::MAX),
+                            0xa370,
+                            0x33b9,
+                            0xa8,
+                        ]
+                        .into_iter()
+                        .flat_map(u16::to_le_bytes)
+                        .collect();
+                    }
+                }
                 let top = order_heap_top(self.turn, &before, &report.ship_transfers);
                 for (word, leg) in &mut report.return_legs {
                     if let Some(bytes) = before
@@ -428,7 +549,11 @@ impl PlayerFiles<'_> {
                     record.flags1 &= !1;
                     // The creation call has one extra frame (18:01d0).
                     // Automitron reuses 9:4c10, not the deletion's word.
-                    let header_high = if kind == super::AiPersonality::Automitron && slot < 16 {
+                    let header_high = if kind == super::AiPersonality::Cyber && slot < 16 {
+                        // 21:2f3a is deeper than base fitting. The scratch
+                        // word at 0xa0e8 holds the low bits of 9:48ae's product.
+                        0
+                    } else if kind == super::AiPersonality::Automitron && slot < 16 {
                         creation
                     } else {
                         inherited
