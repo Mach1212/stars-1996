@@ -6,20 +6,33 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms`, `shot:file.png`, or `select:` with
-//! `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` for what is selected on the map.
-//! `pointer:x,y` prints the name of the pointer over a place.
+//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
+//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
+//! name), `vcr:N` to open the Battle VCR on battle `N`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
+//! the server had sent that. A mouse step takes the keys held with it first, as in
+//! `shift+ctrl+press:x,y`.
+//!
+//! `select:` with `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` says what is selected
+//! on the map, and `pointer:x,y` prints the name of the pointer over a place.
+//!
+//! A player of `0` starts at the title screen instead, with the folder's files in the game's folder,
+//! and `save:folder` writes the game's folder out as it stands.
 
 use std::path::Path;
 
 use stars_client::art::Art;
+use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
+use stars_client::multiplayer::MultiplayerWindow;
+use stars_client::online::Line;
+use stars_client::title::TitleScreen;
 use stars_client::view::Object;
-use stars_client::win::Desk;
-use stars_client::world::World;
+use stars_client::win::{Desk, Window};
+use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
 
 type Failure = Box<dyn std::error::Error>;
@@ -35,28 +48,40 @@ fn main() -> Result<(), Failure> {
     let exe = std::fs::read(original.join("STARS.exe"))?;
     let pack = Pack::from_original(&exe, std::fs::read(original.join("STARS!.HLP"))?)?;
     let mut world = World::new(Art::new(pack));
-    let read =
-        |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
-    let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
-    let history = read(&format!("H{player}")).ok();
-    let orders = read(&format!("X{player}")).ok();
-    let game = Game::open(&TurnFiles {
-        universe: &universe,
-        turn: &turn,
-        history: history.as_deref(),
-        orders: orders.as_deref(),
-    })?;
-    world.start(format!("{base}.M{player}").to_lowercase(), game);
+    let window: Box<dyn Window> = if player == "0" {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if let (Some(name), Ok(bytes)) = (path.file_name(), std::fs::read(&path)) {
+                world.files.write(&name.to_string_lossy(), bytes);
+            }
+        }
+        Box::new(TitleScreen::new())
+    } else {
+        let read =
+            |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
+        let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
+        let history = read(&format!("H{player}")).ok();
+        let orders = read(&format!("X{player}")).ok();
+        let game = Game::open(&TurnFiles {
+            universe: &universe,
+            turn: &turn,
+            history: history.as_deref(),
+            orders: orders.as_deref(),
+        })?;
+        world.start(format!("{base}.M{player}").to_lowercase(), game);
+        Box::new(MainWindow::new(&world))
+    };
     let mut player = Player {
         desk: Desk::default(),
         world,
         at: Point::default(),
         canvas: Canvas::new(1024),
     };
-    let window = Box::new(MainWindow::new(&player.world));
     player.desk.open(window, &player.world);
+    let folder = Path::new(out).parent().unwrap_or(Path::new("."));
     for step in steps {
         player.step(step)?;
+        player.keep_downloads(folder)?;
     }
     player.shot(out)
 }
@@ -75,6 +100,36 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "save" => {
+                std::fs::create_dir_all(how)?;
+                for name in self.world.files.list() {
+                    if let Some(bytes) = self.world.files.read(&name) {
+                        std::fs::write(Path::new(how).join(name), bytes)?;
+                    }
+                }
+            }
+            "lobby" => {
+                let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
+                self.world.online.lobby = Some(lobby);
+                self.world.online.line = Line::Open;
+                let window = Box::new(MultiplayerWindow::new(&self.world));
+                self.desk.open(window, &self.world);
+            }
+            "orders" => {
+                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                std::fs::write(how, session.game.orders_file(false)?)?;
+            }
+            "set" => {
+                let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
+                self.world.settings.set(name, value);
+            }
+            "settings" => {
+                let lines = self.world.settings.values.iter();
+                let lines: Vec<String> = lines
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                std::fs::write(how, lines.join("\n"))?;
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {
@@ -90,6 +145,11 @@ impl Player {
                 let name = self.desk.pointer(at, &self.world).unwrap_or("arrow");
                 println!("{how} {name}");
             }
+            "vcr" => {
+                let window =
+                    BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;
+                self.desk.open(Box::new(window), &self.world);
+            }
             "key" => {
                 let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
                 let mods = Mods {
@@ -100,12 +160,20 @@ impl Player {
                 self.tell(Event::Key(key(name)?), mods);
             }
             _ => {
+                let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
+                let mods = Mods {
+                    shift: held.contains("shift"),
+                    ctrl: held.contains("ctrl"),
+                    alt: held.contains("alt"),
+                };
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
                 self.at = Point::new(x.parse()?, y.parse()?);
-                self.tell(Event::Move, Mods::default());
+                self.tell(Event::Move, mods);
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
+                    "rpress" => &[Event::Press(Button::Right)],
+                    "rrelease" => &[Event::Release(Button::Right)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],
@@ -118,7 +186,7 @@ impl Player {
                     _ => return Err(format!("there is no step {what}").into()),
                 };
                 for event in events {
-                    self.tell(*event, Mods::default());
+                    self.tell(*event, mods);
                 }
             }
         }
@@ -166,6 +234,16 @@ impl Player {
             now: self.world.now,
         };
         self.desk.handle(&input, &mut self.world);
+    }
+
+    /// Writes the files the game offered beside the picture, under their own names.
+    fn keep_downloads(&mut self, folder: &Path) -> Result<(), Failure> {
+        for wish in std::mem::take(&mut self.world.wishes) {
+            if let Wish::Download { name, bytes, .. } = wish {
+                std::fs::write(folder.join(name), bytes)?;
+            }
+        }
+        Ok(())
     }
 
     fn shot(&mut self, path: &str) -> Result<(), Failure> {

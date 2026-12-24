@@ -31,6 +31,19 @@ pub fn environment_value(variable: usize, value: i32) -> String {
     }
 }
 
+/// All of a race's people: the plural name it was given, or its name with an `s`.
+#[must_use]
+pub fn plural_of(name: &str, plural: &str) -> String {
+    if !plural.trim().is_empty() {
+        return plural.trim_end().to_string();
+    }
+    let mut name = name.trim_end().to_string();
+    if !(name.ends_with('s') || name.ends_with("se")) {
+        name.push('s');
+    }
+    name
+}
+
 const DEEP_SPACE: u16 = 0x351;
 const FLEET: u16 = 0x4d9;
 /// How long a design's name can be in the name of a fleet.
@@ -51,14 +64,10 @@ impl Game {
             let end = if plural { "" } else { "'s" };
             return format!("Player {}{end}", player + 1);
         };
-        if plural && !named.plural_name.trim().is_empty() {
-            return named.plural_name.trim_end().to_string();
+        if plural {
+            return plural_of(&named.name, &named.plural_name);
         }
-        let mut name = named.name.trim_end().to_string();
-        if plural && !(name.ends_with('s') || name.ends_with("se")) {
-            name.push('s');
-        }
-        name
+        named.name.trim_end().to_string()
     }
 
     /// The design most of a fleet's ships are of, and of how many designs they are.
@@ -178,7 +187,7 @@ impl Game {
                 let packet = packets.find(|p| p.id == number && of_owner(p.owner));
                 packet.map_or_else(String::new, |p| {
                     if p.warp == 0 {
-                        art.string(SALVAGE).trim_end().to_string()
+                        art.string(SALVAGE).to_string()
                     } else {
                         format!("{whose}Mineral Packet")
                     }

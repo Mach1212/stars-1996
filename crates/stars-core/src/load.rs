@@ -261,7 +261,15 @@ pub fn partial_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
             planet.env = environment(env);
             planet.min_conc = [conc.ironium, conc.boranium, conc.germanium];
             planet.env_orig = Some(environment(record.original_environment.unwrap_or(env)));
-            Detail::Scanned
+            if let Some(surface) = record.surface_minerals {
+                let kt = |amount: u32| i32::try_from(amount).unwrap_or(i32::MAX);
+                planet.surface_min = [surface.ironium, surface.boranium, surface.germanium].map(kt);
+            }
+            if record.detail >= 4 {
+                Detail::Surveyed
+            } else {
+                Detail::Scanned
+            }
         }
         _ => Detail::Minimal,
     };
@@ -372,6 +380,9 @@ impl GameState {
         state.turn = i16::try_from(segment.header.turn).unwrap_or(0);
         state.game_over = segment.header.flag_game_over;
         state.generation = segment.header.generation;
+        if segment.header.file_type == stars_formats::FileType::Turn {
+            state.viewer = Some(usize::from(segment.header.player));
+        }
         // The host's password, which only a host file carries: a type-36 block
         // after the player blocks (`file.c`, read as `lSaltCur` when the file
         // is a `.hst`). In any other file that block type is an order record

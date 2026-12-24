@@ -4,9 +4,13 @@ use crate::gfx::{Canvas, Font, Point, Rect};
 use crate::win::look::HILITE;
 
 const WORD: &str = "FILTERED";
-const FONT: Font = Font::Arial8Bold;
 /// How much of the box stays free around the word.
 const MARGIN: i32 = 8;
+/// How far Arial's letters stand above their line and hang below it, in the units of which its
+/// square has 2048. Windows cuts both down to whole pixels.
+const ASCENT: i32 = 1854;
+const DESCENT: i32 = 434;
+const EM: i32 = 2048;
 
 /// `a * b / c`, rounded as Windows rounds it.
 fn scaled(a: i32, b: i32, c: i32) -> i32 {
@@ -17,6 +21,15 @@ fn scaled(a: i32, b: i32, c: i32) -> i32 {
         (product + half) / i64::from(c)
     };
     i32::try_from(rounded).unwrap_or(0)
+}
+
+/// Bold Arial with `em` pixels to the square its letters are drawn in.
+fn font(em: i32) -> Font {
+    Font::Arial {
+        ppem: u8::try_from(em).unwrap_or(u8::MAX),
+        bold: true,
+        italic: false,
+    }
 }
 
 /// How high the original takes the letters of a size to be: a ninth more than their square.
@@ -40,9 +53,9 @@ fn fit(area: Rect) -> Option<(i32, i32, Point)> {
         }
         let angle = f64::from(height - line(em)).atan2(f64::from(width));
         let tilt = (angle.to_degrees() * 10.0 + 0.5) as i32;
-        let extent = FONT.extent_at(WORD, em);
         let (sin, cos) = angle.sin_cos();
-        let (long, high) = (f64::from(extent.width), f64::from(extent.height));
+        let high = ASCENT * em / EM + DESCENT * em / EM;
+        let (long, high) = (f64::from(font(em).width(WORD)), f64::from(high));
         let across = (cos * long + sin * high) as i32;
         let down = (sin * long + cos * high) as i32;
         if across + MARGIN <= width && down + MARGIN <= height {
@@ -66,7 +79,7 @@ fn fit(area: Rect) -> Option<(i32, i32, Point)> {
 #[allow(clippy::cast_precision_loss)]
 pub fn draw(canvas: &mut Canvas, area: Rect) {
     if let Some((em, tilt, at)) = fit(area) {
-        canvas.text_sized(at, WORD, FONT, em, tilt as f32 / 10.0, HILITE);
+        canvas.text_turned(at, WORD, font(em), tilt as f32 / 10.0, HILITE);
     }
 }
 

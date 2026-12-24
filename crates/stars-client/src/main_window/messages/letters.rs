@@ -146,7 +146,7 @@ impl Writing {
         self.focus.is_some()
     }
 
-    pub fn lose_keyboard(&mut self) {
+    pub fn blur(&mut self) {
         self.focus = None;
         self.recipient.open = false;
     }
@@ -371,7 +371,7 @@ impl Recipients {
         if focused && !self.open {
             canvas.fill(inside.grow(-1, -1), ACTIVE);
             let corner = Point::new(area.left, area.top);
-            canvas.focus_frame_of(inside.grow(-1, -1), corner, TEXT);
+            canvas.dotted_frame(inside.grow(-1, -1), corner, TEXT);
         }
         let name = self.names.get(self.selected).map_or("", String::as_str);
         canvas.clipped(inside, |canvas| {

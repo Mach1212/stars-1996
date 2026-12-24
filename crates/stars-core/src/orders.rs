@@ -24,6 +24,9 @@ pub const CARGO_KINDS: usize = 5;
 pub const COLONISTS: usize = 3;
 /// Index of fuel among the cargo kinds.
 pub const FUEL: usize = 4;
+/// How much fuel and how much cargo a fleet is taken to have room for by a
+/// player who does not know its ships (`LGetFleetStat`).
+pub const UNKNOWN_ROOM: i32 = 32000;
 
 /// Split a raw fleet id word into its owner and per-player fleet number.
 ///
@@ -40,6 +43,9 @@ pub fn split_fleet_id(word: u16) -> (i16, u16) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
     Planet(usize),
+    /// A planet the player has only seen, by index into
+    /// [`GameState::known_planets`].
+    Seen(usize),
     Fleet(usize),
     /// A mineral packet or salvage, by index into [`GameState::packets`].
     Packet(usize),
@@ -68,11 +74,9 @@ fn resolve(state: &GameState, class: Option<GrobjClass>, id: u16) -> Option<End>
     match class? {
         GrobjClass::Planet => {
             let target = i16::try_from(id).ok()?;
-            state
-                .planets
-                .iter()
-                .position(|p| p.id == target)
-                .map(End::Planet)
+            let held = state.planets.iter().position(|p| p.id == target);
+            let seen = || state.known_planets.iter().position(|p| p.id == target);
+            held.map(End::Planet).or_else(|| seen().map(End::Seen))
         }
         GrobjClass::Fleet => {
             let (owner, number) = split_fleet_id(id);
@@ -134,8 +138,11 @@ fn chg_cargo(state: &mut GameState, end: End, kind: usize, mut delta: i32) -> i3
                 i16::try_from((current + delta).clamp(0, i32::from(i16::MAX))).unwrap_or(0);
             delta
         }
-        End::Planet(index) => {
-            let planet = &mut state.planets[index];
+        End::Planet(index) | End::Seen(index) => {
+            let planet = match end {
+                End::Seen(_) => &mut state.known_planets[index],
+                _ => &mut state.planets[index],
+            };
             if kind == FUEL {
                 return 0;
             }
@@ -172,10 +179,27 @@ fn chg_cargo(state: &mut GameState, end: End, kind: usize, mut delta: i32) -> i3
             if current + delta < 0 {
                 delta = -current;
             }
-            let free = if kind == FUEL {
-                fleet.fuel_capacity(&designs) - fleet.cargo.fuel
+            // A player knows the ships of their own fleets only
+            // (`FLEET.det`): `LGetFleetStat` takes any other to hold
+            // 32,000 of each, and `ChgCargo` moves nobody on or off it.
+            let unknown = state
+                .viewer
+                .is_some_and(|me| usize::try_from(fleet.owner) != Ok(me));
+            if unknown && kind == COLONISTS {
+                delta = 0;
+            }
+            let (tank, hold) = if unknown {
+                (UNKNOWN_ROOM, UNKNOWN_ROOM)
             } else {
-                fleet.cargo_capacity(&designs) - fleet.cargo.mass()
+                (
+                    fleet.fuel_capacity(&designs),
+                    fleet.cargo_capacity(&designs),
+                )
+            };
+            let free = if kind == FUEL {
+                tank - fleet.cargo.fuel
+            } else {
+                hold - fleet.cargo.mass()
             };
             if free < delta {
                 delta = free;
@@ -235,6 +259,7 @@ pub fn apply_cargo_transfer(
     let owner = match source {
         End::Fleet(index) => Some(state.fleets[index].owner),
         End::Planet(index) => state.planets[index].owner,
+        End::Seen(index) => state.known_planets[index].owner,
         End::Packet(_) | End::Nowhere => None,
     };
     let player = owner.and_then(|owner| usize::try_from(owner).ok());
@@ -1380,6 +1405,41 @@ mod tests {
         assert_eq!(orders.landings, vec![], "it is their own planet");
         // The colonists still arrive; they are simply added to the population.
         assert_eq!(state.planets[0].pop, 125);
+    }
+
+    /// On a player's own machine what is given to others is there to be taken
+    /// back until the year ends: a planet they have only seen shows it, and a
+    /// fleet of somebody else's takes minerals whatever its ships are, but no
+    /// colonists.
+    #[test]
+    fn a_players_own_view_takes_what_is_given_to_others() {
+        let mut state = game();
+        state.viewer = Some(0);
+        state.designs[0] = vec![crate::startup::SHIPS[crate::startup::ship::TEAMSTER].design()];
+        state.known_planets = vec![Planet::unowned(1)];
+        let cargo = Cargo {
+            minerals: [40, 0, 0],
+            colonists: 30,
+            fuel: 0,
+        };
+        state.fleets = vec![fleet(0, 3, cargo), fleet(1, 4, Cargo::default())];
+
+        let mut orders = TurnOrders::default();
+        apply_cargo_transfer(&mut state, &transfer(3, 1, -25), &mut orders);
+        assert_eq!(orders.landings, vec![]);
+        assert_eq!(state.known_planets[0].pop, 25);
+
+        let gift = CargoTransferRecord {
+            destination: (1 << 9) | 4,
+            destination_class: Some(GrobjClass::Fleet),
+            mode: 0x22,
+            selector: 0b1001,
+            quantities: [-40, 0, 0, -5, 0],
+            ..transfer(3, 1, 0)
+        };
+        apply_cargo_transfer(&mut state, &gift, &mut orders);
+        let theirs = state.fleets[1].cargo;
+        assert_eq!((theirs.minerals, theirs.colonists), ([40, 0, 0], 0));
     }
 
     /// A fleet given away changes hands, taking its designs with it.

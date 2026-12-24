@@ -28,9 +28,43 @@ const KINDS: [u16; 10] = [
 ];
 
 const MAGIC: &[u8; 8] = b"STARSPK1";
+// Private entries keep the pack readable by clients that only need the UI.
+const HOST_DATA: u16 = 0xfffe;
+
+fn host_entries(exe: &[u8]) -> Option<Vec<(u16, Name, Vec<u8>)>> {
+    let segment = |selector| {
+        let (start, len) = super::segment_offset(exe, selector)?;
+        exe.get(start..start + len)
+    };
+    let data = segment(0x1110)?;
+    let mut entries = vec![(
+        HOST_DATA,
+        Name::Id(0),
+        segment(0x1088)?.get(0x30b..0x366)?.to_vec(),
+    )];
+    // The wizard indexes two arrays of near pointers in DGROUP (15:706f).
+    for (at, count) in [(0x13de, 24), (0xa42, 6)] {
+        for index in 0..count {
+            let offset = usize::from(u16_at(data, at + 2 * index)?);
+            let rest = data.get(offset..)?;
+            let end = rest.iter().position(|&b| b == 0)?;
+            let text: String = rest[..end]
+                .iter()
+                .copied()
+                .map(crate::strings::windows_1252)
+                .collect();
+            entries.push((
+                HOST_DATA,
+                Name::Id(u16::try_from(entries.len()).ok()?),
+                text.into_bytes(),
+            ));
+        }
+    }
+    Some(entries)
+}
 
 /// The original's pictures, windows and texts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pack {
     resources: Vec<(u16, Name, Vec<u8>)>,
     strings: Vec<String>,
@@ -55,10 +89,11 @@ impl Pack {
     pub fn from_original(exe: &[u8], help: Vec<u8>) -> Result<Self> {
         let other = || FormatError::Malformed("this is not STARS.exe 2.60i".to_string());
         let kept = |resource: &super::Resource| resource.kind.id().filter(|k| KINDS.contains(k));
-        let resources = resources(exe)?
+        let mut resources: Vec<_> = resources(exe)?
             .into_iter()
             .filter_map(|r| Some((kept(&r)?, r.name.clone(), r.data(exe)?.to_vec())))
             .collect();
+        resources.extend(host_entries(exe).ok_or_else(other)?);
         let pack = Self {
             resources,
             strings: STRINGS.read(exe).ok_or_else(other)?,
@@ -138,6 +173,29 @@ impl Pack {
             tutorial,
             help,
         })
+    }
+
+    /// The starbase fitting tables, including the six Macinti entries.
+    ///
+    /// # Errors
+    /// Older packs do not contain host data.
+    pub fn starbase_tables(&self) -> Result<&[u8]> {
+        self.data(HOST_DATA, &Name::Id(0))
+    }
+
+    /// The twenty-four random race names followed by the six computer names.
+    ///
+    /// # Errors
+    /// When the pack predates host data or a name is malformed.
+    pub fn race_names(&self) -> Result<Vec<String>> {
+        (1..=30)
+            .map(|id| {
+                let bytes = self.data(HOST_DATA, &Name::Id(id))?;
+                std::str::from_utf8(bytes)
+                    .map(str::to_owned)
+                    .map_err(|_| malformed("invalid race name"))
+            })
+            .collect()
     }
 
     fn data(&self, kind: u16, name: &Name) -> Result<&[u8]> {

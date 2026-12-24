@@ -60,15 +60,41 @@ pub const PLAN_DONE: usize = 0x39e;
 /// What the turn did, for a test to look at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
+    /// The single shuffled list used by all the planet passes (17:00fb).
+    pub planet_order: Vec<i16>,
+    /// Whether the last planet reached the factory count in the final pass.
+    pub counted_factories: bool,
     /// Where the research plan stands: the index of the entry being worked
     /// toward, or [`PLAN_DONE`].
     pub research: usize,
     /// Fleets given a scouting leg, by fleet id, and where to.
     pub scouted: Vec<(u16, i16)>,
+    /// Fleet and speed before KeepFleetsMoving changed the first leg.
+    pub speed_changes: Vec<(u16, u8)>,
+    /// Salvage can replace the selected fleet without changing its cached ID.
+    pub(crate) stale_selection: Option<u16>,
+    /// Type 41 retains the ID in a slot after its hauler moves away.
+    pub(crate) vacated: Vec<(usize, usize, u16)>,
+    /// Transfers whose order or direction cannot be recovered from net cargo.
+    pub(crate) transfers: Vec<stars_formats::CargoTransfer>,
+    /// Cyber submits the starbase return leg before the pickup search.
+    pub(crate) return_legs: Vec<(u16, Waypoint)>,
+    /// Fleet orders submitted before a later pass can change them.
+    pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
     pub colonising: Vec<(u16, i16)>,
     /// Ships queued, as `(planet, design slot, count)`.
     pub queued: Vec<(i16, u8, i32)>,
+    /// Queue as submitted by the personality, before the common passes.
+    pub production: Vec<(i16, Vec<QueueItem>)>,
+    /// Queue before the last production pass, for planets that pass changes.
+    pub before_fill: Vec<(i16, Vec<QueueItem>)>,
+    /// New bases are ordered in planet ID order before the shuffled upgrades.
+    pub(crate) new_bases: Vec<(i16, Vec<QueueItem>)>,
+    /// The queue submitted before the blocked-item ETA is recalculated.
+    pub(crate) blocked: Vec<(i16, Vec<QueueItem>)>,
+    /// Stations before Cyber's separate packet pass.
+    pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
     /// Fleets given the Scrap task, by fleet id.
@@ -107,6 +133,53 @@ pub struct Report {
     pub dropping: Vec<(u16, i16)>,
 }
 
+impl Report {
+    pub(super) fn queue(
+        &mut self,
+        planet: &mut crate::Planet,
+        ships: &[(u8, i32)],
+        items: &[(u16, i32)],
+    ) {
+        if ships.is_empty() && items.is_empty() {
+            return;
+        }
+        for &(design, count) in ships {
+            for _ in 0..count {
+                planet.queue.push(QueueItem {
+                    count: 1,
+                    item: u16::from(design),
+                    ship: true,
+                    completion: 0,
+                });
+            }
+            self.queued.push((planet.id, design, count));
+        }
+        for &(item, count) in items {
+            planet.queue.push(QueueItem {
+                count,
+                item,
+                ship: false,
+                completion: 0,
+            });
+        }
+        self.production.push((planet.id, planet.queue.clone()));
+    }
+
+    pub(super) fn start(state: &GameState, player: usize, rng: &mut Rng) -> Self {
+        let mut report = Self::default();
+        if state.players.get(player).is_some_and(|p| !p.dead) {
+            let owned: Vec<_> = state
+                .planets
+                .iter()
+                .filter(|p| p.owner.and_then(|n| usize::try_from(n).ok()) == Some(player))
+                .map(|p| p.id)
+                .collect();
+            report.planet_order = super::planet_order(&owned, rng, !state.tutorial);
+        }
+        report
+    }
+}
+
 /// Run the personality's turn for `player`, as the host does before the
 /// year is generated. The orders it gives are written straight into the
 /// state, which is what replaying the AI's log would do.
@@ -131,7 +204,7 @@ pub fn basic_turn(
     rng: &mut Rng,
     profile: &crate::ai::personality::Profile,
 ) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -155,7 +228,7 @@ pub fn basic_turn(
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, profile.personality, rng, &mut report);
+    fill_production_queues(state, player, profile.personality, &mut report);
     report
 }
 
@@ -167,7 +240,7 @@ pub fn turn_as(
     rng: &mut Rng,
     profile: &crate::ai::personality::Profile,
 ) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -184,6 +257,9 @@ pub fn turn_as(
 
     // `IroEnsureAi(vrgbTurinDroneRes, 31, &ishdefSBLatest, 15)`: the field
     // under study, from the personality's plan.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(
         state,
         player,
@@ -192,7 +268,7 @@ pub fn turn_as(
     );
     // `ValidateStarbaseHistory`, which `IroEnsureAi` runs for the
     // personality: the planets the haulers work from.
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
     let history_count =
         i32::try_from(state.players[player].starbase_history.len()).unwrap_or(i32::MAX);
 
@@ -265,12 +341,18 @@ pub fn turn_as(
     let potency = potency(state.turn);
     state.ai_armada_potency = potency;
     for index in 0..state.planets.len() {
-        let planet = &state.planets[index];
-        if planet.owner != Some(me) || !planet.starbase || planet.pop < QUEUE_MIN_POP {
+        let planet = &mut state.planets[index];
+        if planet.owner != Some(me)
+            || crate::hab::pct_planet_desirability(planet, &state.players[player].race) < 0
+        {
+            continue;
+        }
+        if !planet.starbase || planet.pop < QUEUE_MIN_POP {
+            planet.no_research = planet.pop < QUEUE_MIN_POP;
             continue;
         }
         // A ship already in the queue and nothing more is added.
-        if planet.queue.iter().any(|q| q.ship) {
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let id = planet.id;
@@ -385,7 +467,7 @@ pub fn turn_as(
                 state.players[player].research_pct,
                 i16::from(levels[0]),
             );
-            let committed = crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+            let committed = crate::ai::production::committed(state, player, &state.planets[index]);
             for (have, spent) in left.iter_mut().zip(committed.iter()) {
                 *have -= spent;
                 if *have < 0 {
@@ -427,17 +509,7 @@ pub fn turn_as(
                 added.push((latest, n));
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The fleet pass: every fleet of ours with no orders.
@@ -552,7 +624,7 @@ pub fn turn_as(
             .iter()
             .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
             .collect();
-        let warp = ideal_warp(&stacks, false);
+        let warp = ideal_warp(&stacks, true);
         let from = fleet.position;
         let fleet_id = fleet.id;
 
@@ -648,7 +720,7 @@ pub fn turn_as(
                 .find(|e| e.fleets.contains(&fleet_id))
                 .map_or(first_starbase, |e| e.planet);
             if let Some(target) =
-                target_freighter(state, player, me, index, &worth, home, &valued, rng)
+                target_freighter(state, player, me, index, &worth, home, &valued, &mut report)
             {
                 report.hauling.push((fleet_id, target));
             }
@@ -666,51 +738,9 @@ pub fn turn_as(
         if !is_scout {
             continue;
         }
-        // `IdNearestUnknownPlanet`: the nearest planet still marked unknown
-        // that no other fleet of ours is bound for; failing that, a planet
-        // at random.
-        let bound_for: BTreeSet<i16> = state
-            .fleets
-            .iter()
-            .filter(|f| f.owner == me && f.waypoints.len() > 1)
-            .filter_map(|f| f.waypoints[1].target)
-            .filter_map(|t| i16::try_from(t).ok())
-            .collect();
-        let mut best: Option<(i64, i16, Point)> = None;
-        for (id, at) in &positions {
-            let mark = usize::try_from(*id)
-                .ok()
-                .and_then(|i| marks.get(i).copied())
-                .unwrap_or(Mark::Unknown);
-            if mark != Mark::Unknown || bound_for.contains(id) {
-                continue;
-            }
-            let dx = i64::from(at.x) - i64::from(from.x);
-            let dy = i64::from(at.y) - i64::from(from.y);
-            let d2 = dx * dx + dy * dy;
-            if best.is_none_or(|(b, _, _)| d2 < b) {
-                best = Some((d2, *id, *at));
-            }
-        }
-        let target = match best {
-            Some((_, id, at)) => Some((id, at)),
-            None => {
-                let pick = usize::try_from(rng.random(i16::try_from(positions.len()).unwrap_or(1)))
-                    .unwrap_or(0);
-                positions.get(pick).copied()
-            }
-        };
-        if let Some((id, at)) = target {
-            if fleet.orbiting.and_then(|p| i16::try_from(p).ok()) == Some(id) {
-                continue;
-            }
-            lay_leg(
-                &mut state.fleets[index],
-                at,
-                id,
-                stars_formats::task::NONE,
-                warp,
-            );
+        if let Some(id) =
+            super::automitron::target_scout(state, player, me, index, &[], &mut marks, rng)
+        {
             report.scouted.push((fleet_id, id));
         }
     }
@@ -724,7 +754,7 @@ pub fn turn_as(
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, profile.personality, rng, &mut report);
+    fill_production_queues(state, player, profile.personality, &mut report);
 
     report
 }
@@ -752,7 +782,7 @@ pub(crate) fn marks(
         let Ok(at) = usize::try_from(planet.id) else {
             continue;
         };
-        if !explored.contains(&planet.id) && planet.owner != Some(me) {
+        if !explored.contains(&planet.id) && planet.owner.is_none() {
             continue;
         }
         // `PctPlanetOptValue`: the planet as terraforming could leave it.
@@ -761,10 +791,13 @@ pub(crate) fn marks(
         let value = pct_planet_opt_value(planet, race, reach);
         marks[at] = mark_planet(planet, me, personality, value);
     }
-    // A planet one of our colony fleets is already bound for is claimed.
+    // 18:0ac5: only Robotoid and Macinti require a colonization task.
     for fleet in state.fleets.iter().filter(|f| f.owner == me) {
         if let Some(next) = fleet.waypoints.get(1) {
-            if next.task == stars_formats::task::COLONIZE && next.target_class == grobj::PLANET {
+            if next.target_class == grobj::PLANET
+                && (next.task == stars_formats::task::COLONIZE
+                    || !super::colonise::settles_anywhere(personality))
+            {
                 if let Some(at) = next.target.map(usize::from) {
                     if let Some(mark) = marks.get_mut(at) {
                         *mark = Mark::Claimed;
@@ -921,7 +954,6 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         retire_first: bool,
         when_none_exist: bool,
     }
-    let battleship_pick = usize::try_from(rng.random(4)).unwrap_or(0);
     let wants = [
         Want {
             slot: 8,
@@ -998,10 +1030,7 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
         Want {
             slot: 4,
             hull: 9,
-            // One of the four at random, then the others if it fails.
-            fittings: (0..4)
-                .map(|i| fitting::BATTLESHIPS[(battleship_pick + i) % 4])
-                .collect(),
+            fittings: fitting::BATTLESHIPS.to_vec(),
             needs: above(1, 4) && above(4, 5) && above(3, 12) && above(2, 6),
             retire_first: false,
             when_none_exist: false,
@@ -1030,11 +1059,18 @@ fn ensure_designs(state: &mut GameState, player: usize, rng: &mut Rng, report: &
             state.designs[player][usize::from(want.slot)].obsolete = true;
         }
         let who = Builder::player(&state.players[player]);
-        let Some(design) = want
-            .fittings
-            .iter()
-            .find_map(|f| create_design(want.hull, f, &who))
-        else {
+        // 17:3957 and 17:3bab draw on each attempt, even for a single fitting.
+        let design = match want.slot {
+            4 | 10 => (0..if want.slot == 4 { 5 } else { 4 }).find_map(|_| {
+                let pick = usize::try_from(rng.random(if want.slot == 4 { 4 } else { 1 })).ok()?;
+                create_design(want.hull, want.fittings[pick], &who)
+            }),
+            _ => want
+                .fittings
+                .iter()
+                .find_map(|f| create_design(want.hull, f, &who)),
+        };
+        let Some(design) = design else {
             continue;
         };
         install_design(state, player, want.slot, design, rng, report);
@@ -1071,22 +1107,30 @@ pub(crate) fn install_design(
         .get(usize::try_from(hull).unwrap_or(0))
         .and_then(|h| u8::try_from(h.picture).ok())
         .unwrap_or(0);
+    store_design(state, player, slot, design, report);
+}
+
+pub(super) fn store_design(
+    state: &mut GameState,
+    player: usize,
+    slot: u8,
+    mut design: crate::design::ShipDesign,
+    report: &mut Report,
+) {
+    let hull = design.hull_id;
     design.designed = state.turn;
     design.built = 0;
+    let regenerating = state.players[player]
+        .race
+        .has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
+    design.stored_armor = design
+        .armor(regenerating)
+        .and_then(|dp| u16::try_from(dp).ok())
+        .unwrap_or(0);
     let designs = &mut state.designs[player];
     let at = usize::from(slot);
-    while designs.len() <= at {
-        designs.push(crate::design::ShipDesign {
-            hull_id: -1,
-            slots: Vec::new(),
-            name: String::new(),
-            picture: 0,
-            stored_armor: 0,
-            obsolete: true,
-            designed: 0,
-            built: 0,
-            gift: false,
-        });
+    if designs.len() <= at {
+        designs.resize_with(at + 1, crate::design::ShipDesign::none);
     }
     designs[at] = design;
     report.designed.push((slot, hull));
@@ -1383,7 +1427,7 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 /// 2. Every own planet with a starbase not yet listed is added.
 /// 3. Every own planet without one that has 8,000 people or more, mines
 ///    and factories both past nineteen, and minerals worth 7,000 kT —
-///    each surface stock plus the square of its concentration over four
+///    each surface stock plus four times its squared concentration
 ///    — is added too, unless (the Robotoid only) it lies within fifty
 ///    light years of a listed planet.
 /// 4. Every own transport (`FIsAiTransport`: a hull from the Small
@@ -1395,7 +1439,12 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 ///
 /// The original keeps the table in the player's history file; here it
 /// lives with the [`crate::Player`] for the game in hand.
-pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me: i16) {
+pub(crate) fn validate_starbase_history(
+    state: &mut GameState,
+    player: usize,
+    me: i16,
+    report: &mut Report,
+) {
     use crate::ai::StarbaseHistoryEntry;
 
     let personality = match state.players[player].control {
@@ -1426,10 +1475,10 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
     }
 
     // 2. Every starbase of ours.
-    for planet in state
-        .planets
+    for planet in report
+        .planet_order
         .iter()
-        .filter(|p| p.owner == Some(me) && p.starbase)
+        .filter_map(|id| state.planets.iter().find(|p| p.id == *id && p.starbase))
     {
         if history.len() >= 64 {
             break;
@@ -1457,7 +1506,7 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
         let minerals: i64 = (0..3)
             .map(|k| {
                 let conc = i64::from(planet.min_conc[k]);
-                i64::from(planet.surface_min[k]) + conc * conc / 4
+                i64::from(planet.surface_min[k]) + conc * conc * 4
             })
             .sum();
         if minerals < 7000 {
@@ -1544,6 +1593,7 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
         let want = history[i].fleets.len() + 2;
         if let Some(j) = history.iter().position(|e| e.fleets.len() >= want) {
             if let Some(fleet) = history[j].fleets.pop() {
+                report.vacated.push((j, history[j].fleets.len(), fleet));
                 history[i].fleets.push(fleet);
             }
         }
@@ -1746,11 +1796,10 @@ pub(crate) fn target_freighter(
     worth: &[u8],
     home: i16,
     valued: &Valued,
-    rng: &mut Rng,
+    report: &mut Report,
 ) -> Option<i16> {
     use stars_formats::{ItemAction, TransportTask, XferAction};
 
-    let _ = rng;
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let home = state.planets.iter().find(|p| p.id == home)?.clone();
     let fleet = state.fleets[index].clone();
@@ -1764,12 +1813,17 @@ pub(crate) fn target_freighter(
     let free = (capacity - held).max(0);
     let fill = 100 - free * 100 / capacity;
 
-    // Home's scarcity.
-    let mut order: Vec<usize> = (0..3).collect();
-    order.sort_by_key(|k| home.surface_min[*k]);
-    let scarce = order[0];
-    let least = i64::from(home.surface_min[order[0]]);
-    let next = i64::from(home.surface_min[order[1]]);
+    // 18:1a49 remembers the previous minimum, not the runner-up.
+    let mut scarce = 0;
+    let mut least = 1_000_000_000;
+    let mut next = least;
+    for (index, stock) in home.surface_min.into_iter().enumerate() {
+        if stock < least {
+            next = least;
+            least = stock;
+            scarce = index;
+        }
+    }
     let scarcity = i32::from(least < next >> 1) + i32::from(least < next >> 2);
     let useful = |stock: [i64; 3]| -> i64 {
         if scarcity == 2 {
@@ -1813,6 +1867,10 @@ pub(crate) fn target_freighter(
     };
     let race = state.players[player].race.clone();
     let mut best: Option<(i64, i16, Point)> = None;
+    let kind = match state.players[player].control {
+        super::Control::Computer { personality, .. } => personality,
+        super::Control::Human => None,
+    };
     for planet in &state.planets {
         let Some(at) = planet.position else {
             continue;
@@ -1825,8 +1883,16 @@ pub(crate) fn target_freighter(
             .ok()
             .and_then(|i| worth.get(i).copied())
             .unwrap_or(0);
+        let estimate = planet.pop_guess.unwrap_or(0) / 400;
         let score = if planet.owner.is_none() && worth_here & 0x80 != 0 {
             i64::from(worth_here & 0x7f) * 500 / distance(at)
+        } else if kind == Some(AiPersonality::Robotoid)
+            && at_home
+            && planet.owner != Some(me)
+            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id))
+            && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
+        {
+            6500 / distance(at)
         } else if planet.owner.is_none()
             || (planet.owner != Some(me)
                 && !(valued.planets.contains(&planet.id)
@@ -1885,13 +1951,23 @@ pub(crate) fn target_freighter(
             continue;
         }
         let at = state.packets[p].position;
+        let packet = crate::orders::packet_word(state.packets[p].owner, state.packets[p].id);
         if at == from {
-            let take = |k: usize, state: &mut GameState| {
+            let mut take = |k: usize, state: &mut GameState| {
                 let room = (capacity - state.fleets[index].cargo.mass()).max(0);
                 let amount = i32::from(state.packets[p].minerals[k]).min(room);
                 if amount > 0 {
                     state.packets[p].minerals[k] -= i16::try_from(amount).unwrap_or(0);
                     state.fleets[index].cargo.minerals[k] += amount;
+                    report.transfers.push(stars_formats::CargoTransfer {
+                        id1: fleet.word(),
+                        id2: packet,
+                        grobj1: grobj::FLEET,
+                        grobj2: grobj::THING,
+                        items_mask: 1 << k,
+                        quantities: vec![amount],
+                        quantity_bytes: Vec::new(),
+                    });
                 }
             };
             if scarcity != 0 {
@@ -1905,8 +1981,9 @@ pub(crate) fn target_freighter(
             took = true;
             continue;
         }
-        let dx = (i64::from(at.x) - i64::from(from.x)).abs();
-        let dy = (i64::from(at.y) - i64::from(from.y)).abs();
+        // 18:24e3 compares the larger signed difference, not its magnitude.
+        let dx = i64::from(from.x) - i64::from(at.x);
+        let dy = i64::from(from.y) - i64::from(at.y);
         if dx.max(dy) > 200 {
             continue;
         }
@@ -1919,7 +1996,7 @@ pub(crate) fn target_freighter(
         let score = share * 100 / distance(at);
         if best.is_none_or(|(b, _, _)| score > b) {
             best = Some((score, -1, at));
-            salvage = Some((state.packets[p].id, at));
+            salvage = Some((packet, at));
         }
     }
     let held: i32 = state.fleets[index].cargo.mass();
@@ -1927,20 +2004,26 @@ pub(crate) fn target_freighter(
         best = Some((25_000, home.id, home.position?));
         salvage = None;
     }
+    // 18:24cc reads into the selection buffer directly. A subsequent move
+    // selects its fleet normally (18:2672), but a failed search leaves
+    // the previous selection ID pointing at this idle freighter.
+    if took && best.is_none() {
+        report.stale_selection = report.hauling.last().map(|&(id, _)| id);
+    }
     let (_, target, at) = best?;
+    report.stale_selection = None;
 
-    let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
-        .stacks
-        .iter()
-        .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
-        .collect();
-    let warp = ideal_warp(&stacks, false);
+    // 18:20ab sets warp four. The speed pass may adjust it later.
+    let warp = 4;
     if let Some((id, at)) = salvage {
         let fleet = &mut state.fleets[index];
         lay_leg(fleet, at, 0, stars_formats::task::NONE, warp);
         if let Some(leg) = fleet.waypoints.get_mut(1) {
             leg.target = Some(id);
             leg.target_class = grobj::THING;
+            // 18:231b clears the task and valid bit, not the three load actions.
+            leg.flags = 0;
+            leg.task_data = vec![0, 16, 0, 16, 0, 16];
         }
         return Some(-1);
     }
@@ -1960,20 +2043,41 @@ pub(crate) fn target_freighter(
     for item in items.iter_mut().take(3) {
         item.action = mineral;
     }
-    // The TurinDrone's colonists.
-    if at_home && home.pop > 1200 && target_owned {
-        let target_pop = target_planet.as_ref().map_or(0, |p| p.pop);
-        if target_pop < home.pop {
-            let room = (capacity - held).max(0);
-            let take = 1000.min(room).min(home.pop);
-            if let Some(h) = state.planets.iter_mut().find(|p| p.id == home.id) {
-                h.pop -= take;
+    if let Some(dest) = target_planet.as_ref().filter(|_| target_owned && !to_home) {
+        let requested = match kind {
+            Some(AiPersonality::TurinDrone)
+                if at_home && home.pop > 1200 && dest.pop < home.pop =>
+            {
+                1000
             }
-            state.fleets[index].cargo.colonists += take;
+            Some(AiPersonality::Robotoid) if at_home && dest.owner != Some(me) => {
+                if home.pop > 900 {
+                    300
+                } else {
+                    100
+                }
+            }
+            Some(AiPersonality::Robotoid)
+                if at_home && dest.pop < 1000 && home.pop > 500 && home.pop > 3 * dest.pop / 2 =>
+            {
+                let percent = match home.pop {
+                    2001.. => 10,
+                    1501.. => 8,
+                    1001.. => 5,
+                    pop => (pop - 400) / 100,
+                };
+                home.pop * percent / 100
+            }
+            _ => 0,
+        };
+        if requested > 0 || kind == Some(AiPersonality::TurinDrone) {
+            items[3].action = XferAction::UnloadAll;
         }
-    }
-    if target_owned && !to_home {
-        items[3].action = XferAction::UnloadAll;
+        let take = requested.min((capacity - held).max(0)).min(home.pop);
+        if let Some(h) = state.planets.iter_mut().find(|p| p.id == home.id) {
+            h.pop -= take;
+        }
+        state.fleets[index].cargo.colonists += take;
     }
     // Home's scarcity shapes the loading.
     if !to_home && scarcity != 0 {
@@ -1983,7 +2087,7 @@ pub(crate) fn target_freighter(
                 item.action = XferAction::FillPercent;
                 item.quantity = if k == scarce { 66 } else { 33 };
             }
-        } else {
+        } else if scarcity == 2 || their_scarce >= free {
             for (k, item) in items.iter_mut().take(3).enumerate() {
                 if k != scarce {
                     item.action = XferAction::None;
@@ -2304,30 +2408,43 @@ pub(crate) fn basic_tasks(
     let _ = worth;
     // KeepFleetsMoving.
     let designs = state.designs.get(player).cloned().unwrap_or_default();
-    for fleet in state.fleets.iter_mut().filter(|f| f.owner == me) {
-        if fleet.waypoints.len() < 2 {
+    for index in 0..state.fleets.len() {
+        let fleet = &state.fleets[index];
+        if fleet.owner != me {
             continue;
         }
-        let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
-            .stacks
-            .iter()
-            .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
-            .collect();
-        let warp = ideal_warp(&stacks, false);
-        if warp > 0 {
+        let Some(warp) = super::dispatch::leg_warp(state, fleet, rng) else {
+            continue;
+        };
+        // 9:2aa4 reuses the buffer when the requested ID is already selected.
+        if report.stale_selection.take() == Some(fleet.id) {
+            continue;
+        }
+        if warp != fleet.waypoints[1].warp {
+            report
+                .speed_changes
+                .push((fleet.id, fleet.waypoints[1].warp));
+            let fleet = &mut state.fleets[index];
             fleet.waypoints[1].warp = warp;
             fleet.warp = Some(warp);
         }
     }
 
-    // QueueAiStarbases: the newest starbase design, by the year it was made.
-    let latest_starbase: Option<u8> = designs
-        .iter()
-        .enumerate()
-        .skip(usize::from(crate::startup::FIRST_STARBASE_SLOT))
-        .filter(|(_, d)| d.hull().is_some() && !d.obsolete)
-        .max_by_key(|(_, d)| d.designed)
-        .and_then(|(i, _)| u8::try_from(i - usize::from(crate::startup::FIRST_STARBASE_SLOT)).ok());
+    // 18:50a0 and 18:50c8 compare the first slots of the two banks.
+    let newest = |base: u8| {
+        let at = usize::from(base) + 16;
+        let first = designs.get(at).map_or(0, |d| d.designed);
+        if designs
+            .get(at + 5)
+            .is_some_and(|d| d.is_starbase() && !d.obsolete && d.designed > first)
+        {
+            base + 5
+        } else {
+            base
+        }
+    };
+    let latest_starbase = newest(0);
+    let latest_fort = newest(1);
     let ctx = crate::ai::production::Context {
         personality: Some(personality),
         research_pct: state.players[player].research_pct,
@@ -2342,30 +2459,60 @@ pub(crate) fn basic_tasks(
         .collect();
     for &index in &owned {
         let planet = &state.planets[index];
+        let cyber = personality == AiPersonality::Cyber;
+        let design = if cyber && planet.min_conc.iter().any(|&v| v <= 15) {
+            latest_fort
+        } else {
+            latest_starbase
+        };
+        let tracked = if cyber {
+            !planet.starbase
+                && planet.pop >= 500
+                && crate::hab::pct_planet_desirability(planet, &race) >= 15
+        } else {
+            state.players[player]
+                .starbase_history
+                .iter()
+                .any(|entry| entry.planet == planet.id)
+        };
         if let Some(slot) = crate::ai::ships::queue_ai_starbase(
             planet,
             &ctx,
-            latest_starbase,
-            crate::ai::ships::PlanetTask::default(),
+            Some(design),
+            crate::ai::ships::PlanetTask {
+                tracked,
+                free: personality == AiPersonality::Robotoid
+                    || crate::hab::pct_planet_desirability(planet, &race) >= 0,
+            },
         ) {
             let id = planet.id;
             state.planets[index]
                 .queue
                 .push(crate::ai::ships::starbase_entry(slot));
+            report
+                .new_bases
+                .push((id, state.planets[index].queue.clone()));
             report.starbases.push(id);
         }
     }
 
     // The planets, in the AI's shuffled order.
-    let ids: Vec<i16> = owned.iter().map(|&i| state.planets[i].id).collect();
-    let order = crate::ai::planet_order(&ids, rng, true);
-    for id in order {
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
         let planet = state.planets[index].clone();
         let hostile = crate::hab::pct_planet_desirability(&planet, &race) < 0;
-        if planet.pop < 60 && !hostile {
+        let robotoid = personality == AiPersonality::Robotoid;
+        let minimum = if robotoid {
+            40
+        } else if hostile {
+            0
+        } else {
+            60
+        };
+        if planet.pop < minimum {
             continue;
         }
         let available = crate::ai::production::resources_available(
@@ -2374,28 +2521,33 @@ pub(crate) fn basic_tasks(
             ctx.research_pct,
             i16::from(ctx.tech[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
-        if (0..3).any(|k| available[k] < committed[k]) {
+        let committed = crate::ai::production::committed(state, player, &planet);
+        if personality != AiPersonality::Macinti && (0..3).any(|k| available[k] < committed[k]) {
             continue;
         }
         let mut written = false;
-        if !hostile {
-            if let (Some(latest), Some(current)) = (latest_starbase, planet.starbase_design) {
+        if robotoid || !hostile || personality == AiPersonality::Cyber {
+            if let Some(current) = planet.starbase_design {
                 // `FUpgradeAiStarbase`.
                 let starbase_design = |index: u8| {
                     designs
                         .get(usize::from(crate::startup::FIRST_STARBASE_SLOT) + usize::from(index))
                         .filter(|d| d.hull().is_some() && !d.obsolete)
                 };
+                let bank = if crate::ai::ships::is_orbital_fort_family(current) {
+                    latest_fort
+                } else {
+                    latest_starbase
+                };
                 let inputs = crate::ai::ships::UpgradeInputs {
-                    latest,
-                    latest_orbital_fort: latest,
-                    design_turn: i32::from(starbase_design(current).map_or(0, |d| d.designed)),
+                    latest: latest_starbase,
+                    latest_orbital_fort: latest_fort,
+                    design_turn: i32::from(starbase_design(bank).map_or(0, |d| d.designed)),
                     // The sideways move wants a live design two above.
                     sideways_design_free: starbase_design(current + 2).is_some(),
                     recycle: state.players[player].mac_starbase_recycle,
-                    capacity_pct: i16::try_from(crate::ai::macinti::pct_planet_capacity(
-                        &planet, &race,
+                    capacity_pct: i16::try_from(crate::ai::macinti::capacity(
+                        &planet, &race, &designs,
                     ))
                     .unwrap_or(999),
                 };
@@ -2428,7 +2580,11 @@ pub(crate) fn basic_tasks(
                 }
             }
         }
-        if !written {
+        if !written && !robotoid {
+            let ctx = crate::ai::production::Context {
+                terraform_steps: crate::terraform::terraform_steps(&planet, &race, ctx.tech),
+                ..ctx
+            };
             let steps = crate::ai::production::queue_ai_terraforming(&planet, &race, &ctx);
             if steps > 0 {
                 state.planets[index].queue.insert(
@@ -2779,11 +2935,8 @@ fn ai_fling(
 /// mine cost, capped at what the planet could operate over what it has —
 /// or, when that is none, one auto alchemy.
 ///
-/// The original then re-estimates (`1090:1b7c`–`1090:1c41`) and takes the
-/// mines out again when the item's date has not come forward and the
-/// mines themselves take longer than the item did, or trims their count
-/// otherwise. Here the mines stay only when the item's date comes
-/// forward; the trim is not written.
+/// The queue is submitted at 18:110c before the selected copy is used
+/// to compare the delivery dates with mines and with alchemy.
 fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, report: &mut Report) {
     use crate::production::{eta, item, planetary_item_cost, QueueItem};
     use crate::race::RaceStat;
@@ -2793,7 +2946,10 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let energy = i16::from(state.players[player].research.levels[0]);
     let who = Builder::player(&state.players[player]);
-    for index in 0..state.planets.len() {
+    for &id in &report.planet_order {
+        let Some(index) = state.planets.iter().position(|p| p.id == id) else {
+            continue;
+        };
         let planet = state.planets[index].clone();
         if planet.owner != Some(me) {
             continue;
@@ -2833,40 +2989,26 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         if i64::from(cost) > resources * (due - 1) {
             continue;
         }
-        let room = (i64::from(crate::resources::max_operable_mines(&planet, &race, false))
+        let room = (i64::from(crate::resources::max_operable_mines(&planet, &race, true))
             - i64::from(planet.mines))
         .max(0);
         let each = i64::from(race.stat(RaceStat::MineBuild)).max(1);
         let mines = room.min(resources / each);
-        if mines < 1 {
-            state.planets[index].queue.insert(
-                0,
-                QueueItem {
-                    count: 1,
-                    item: item::AUTO_ALCHEMY,
-                    ship: false,
-                    completion: 0,
-                },
-            );
-            report.unblocked.push((planet.id, 0));
-            continue;
-        }
         let mines = i32::try_from(mines).unwrap_or(i32::MAX);
         state.planets[index].queue.insert(
             0,
             QueueItem {
-                count: mines,
-                item: item::MINE,
+                count: mines.max(1),
+                item: if mines == 0 {
+                    item::AUTO_ALCHEMY
+                } else {
+                    item::MINE
+                },
                 ship: false,
                 completion: 0,
             },
         );
-        let after = eta(&state.planets[index], &who, research_pct, &designs, 1).first;
-        let after = i64::from(if after == -1 { 600 } else { after });
-        if due <= after {
-            state.planets[index].queue.remove(0);
-            continue;
-        }
+        report.blocked.push((planet.id, planet.queue));
         report.unblocked.push((planet.id, mines));
     }
 }
@@ -2877,9 +3019,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
 pub(crate) fn fill_production_queues(
     state: &mut GameState,
     player: usize,
-    me: i16,
     personality: AiPersonality,
-    rng: &mut Rng,
     report: &mut Report,
 ) {
     let race = state.players[player].race.clone();
@@ -2891,24 +3031,29 @@ pub(crate) fn fill_production_queues(
         terraform_steps: 0,
         factories_cost_all_minerals: state.tutorial,
     };
-    let ids: Vec<i16> = state
-        .planets
-        .iter()
-        .filter(|p| p.owner == Some(me))
-        .map(|p| p.id)
-        .collect();
-    for id in crate::ai::planet_order(&ids, rng, true) {
+    for &id in &report.planet_order {
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
-        let decision = crate::ai::production::fill_prod_mines_and_factories(
-            &state.planets[index],
-            &race,
-            &ctx,
-        );
+        let planet = &state.planets[index];
+        let committed = crate::ai::production::committed(state, player, planet);
+        let left = crate::ai::production::remaining(planet, &race, &ctx, committed);
+        report.counted_factories = left[3] >= 0;
+        let queued: i32 = planet
+            .queue
+            .iter()
+            .filter(|q| !q.ship && q.item == crate::production::item::TERRAFORM)
+            .map(|q| q.count)
+            .sum();
+        let ctx = crate::ai::production::Context {
+            terraform_steps: crate::terraform::terraform_steps(planet, &race, ctx.tech) - queued,
+            ..ctx
+        };
+        let decision = crate::ai::production::fill_queue(planet, &race, &ctx, left);
         if !decision.changed() {
             continue;
         }
+        report.before_fill.push((id, planet.queue.clone()));
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY

@@ -372,7 +372,9 @@ fn paragraph_html(paragraph: &Paragraph, topics: &BTreeMap<i32, Topic>, maps: &M
     };
     for run in &paragraph.runs {
         match run {
-            Run::Text { font, text, jump } => {
+            Run::Text {
+                font, text, jump, ..
+            } => {
                 let text = escape(text).replace('\u{a0}', "&nbsp;");
                 match jump {
                     Some(Jump::Topic(t)) if topics.contains_key(t) => {

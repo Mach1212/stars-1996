@@ -49,12 +49,18 @@ impl Art {
             .filter(|(id, _)| Name::Id(*id) == *name);
         let colours: Vec<_> = of_system.map(|(_, entry)| (*entry, [r, g, b])).collect();
         let picture = match name {
-            Name::Text(text) if text.ends_with("Ico") => self.pack.icon(text),
+            Name::Text(text) if text.to_ascii_lowercase().ends_with("ico") => self.pack.icon(text),
             _ => self.pack.bitmap_recoloured(name, &colours),
         };
         let image = Rc::new(picture.map_or_else(|_| nothing(), |picture| convert(&picture)));
         images.insert(name.clone(), Rc::clone(&image));
         image
+    }
+
+    /// Shows another picture in the place of one.
+    pub fn replace(&self, name: Name, picture: &resources::Image) {
+        let image = Rc::new(convert(picture));
+        self.images.borrow_mut().insert(name, image);
     }
 
     /// Draws one picture of a sheet of them.

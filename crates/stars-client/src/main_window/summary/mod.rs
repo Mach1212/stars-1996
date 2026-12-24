@@ -7,6 +7,7 @@ mod popups;
 mod thing;
 mod things;
 
+use stars_core::startup::FIRST_STARBASE_SLOT;
 use stars_formats::resources::Name;
 use stars_formats::{LogRecord, ThingParam};
 
@@ -17,6 +18,7 @@ use super::messages::fill;
 use super::messages::marks::{self, Cut};
 use super::pane::Pane;
 use crate::gfx::{Canvas, Font, Image, Point, Rect, Size};
+use crate::hull::{design_popup, design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
 use crate::view::Object;
 use crate::win::look::{thin_frame, TEXT};
@@ -29,8 +31,6 @@ const SUMMARY: &str = " Summary";
 const DEEP_SPACE: &str = "Deep Space";
 /// What is left of ships, whose name the original writes with the blank it ends in.
 const SALVAGE: u16 = 0x385;
-/// The name under which the most the mineral bars show is kept between games.
-const SCALE_KEPT: u16 = 0xa2;
 const FONT: Font = Font::System;
 const BOX_FONT: Font = Font::Arial8Bold;
 const LINE: i32 = Font::Arial8.height();
@@ -69,6 +69,8 @@ enum Spot {
 enum Asked {
     Choices(Vec<Object>),
     Scale,
+    /// The designs of a fleet of a player, and where the mouse was pressed for them.
+    Designs(usize, Vec<u8>, Point),
 }
 
 #[derive(Default)]
@@ -297,6 +299,55 @@ impl SummaryPane {
         PopupMenu::answer(items, input.screen)
     }
 
+    /// Shows a design of the fleet that is selected: the only one it has, or the one chosen from a
+    /// menu of them.
+    fn ask_design(&mut self, input: &Input, world: &World, session: &Session) -> Answer {
+        let game = &session.game;
+        let Object::Fleet(word) = session.view.selected else {
+            return Answer::Nothing;
+        };
+        let Some(fleet) = game.fleet(word) else {
+            return Answer::Nothing;
+        };
+        let owner = usize::try_from(fleet.owner).unwrap_or(0);
+        let stacks = fleet.stacks.iter().filter(|stack| stack.count > 0);
+        let designs: Vec<u8> = stacks.map(|stack| stack.design).collect();
+        if let [only] = designs[..] {
+            return design_popup(world, owner, usize::from(only), input.screen);
+        }
+        let item = |(id, slot): (u16, &u8)| Item::Command {
+            id,
+            text: game
+                .design_name(owner, *slot)
+                .unwrap_or("")
+                .replace('&', "&&"),
+            enabled: true,
+            checked: false,
+        };
+        let items = (0..).zip(&designs).map(item).collect();
+        self.asked = Some(Asked::Designs(owner, designs, input.screen));
+        PopupMenu::answer(items, input.screen)
+    }
+
+    /// Shows the design of the starbase of the planet that is selected, with how badly it is hurt.
+    fn tell_starbase(input: &Input, world: &World, session: &Session) -> Answer {
+        let Object::Planet(id) = session.view.selected else {
+            return Answer::Nothing;
+        };
+        let planet = session.game.planet(id);
+        let base = planet.and_then(|planet| Some((planet, planet.owner?, planet.starbase_design?)));
+        let Some((planet, owner, design)) = base else {
+            return Answer::Nothing;
+        };
+        let damage = (planet.starbase_damage > 0).then(|| Damage {
+            ships: 1,
+            percent: (i32::from(planet.starbase_damage) / 5).max(1),
+        });
+        let slot = usize::from(FIRST_STARBASE_SLOT) + usize::from(design);
+        let owner = usize::try_from(owner).unwrap_or(0);
+        design_popup_with(world, owner, slot, damage, input.screen)
+    }
+
     fn ask_scale(&mut self, input: &Input, session: &Session) -> Answer {
         let item = |(id, most): (u16, &i32)| Item::Command {
             id,
@@ -329,7 +380,7 @@ impl SummaryPane {
         let width = canvas.text(at.x, at.y, world.text(thing::DETONATE), BOX_FONT, TEXT);
         if self.box_focused {
             let around = Rect::at(at.x - 2, at.y - 1, width + 4, BOX_FONT.height() + 2);
-            canvas.focus_frame_of(around, Point::new(area.left, area.top), TEXT);
+            canvas.dotted_frame(around, Point::new(area.left, area.top), TEXT);
         }
     }
 }
@@ -401,6 +452,8 @@ impl Pane for SummaryPane {
                 Answer::Nothing
             }
             (Spot::Scale, Button::Left) => self.ask_scale(input, session),
+            (Spot::Ships, Button::Right) => self.ask_design(input, world, session),
+            (Spot::Starbase, Button::Left) => Self::tell_starbase(input, world, session),
             (spot, Button::Left) => Self::tell(spot, input, world, session),
             _ => Answer::Nothing,
         }
@@ -414,7 +467,6 @@ impl Pane for SummaryPane {
         let (Some(asked), Some(chosen)) = (self.asked.take(), chosen) else {
             return Answer::Nothing;
         };
-        let kept = world.text(SCALE_KEPT).to_string();
         let Some(session) = &mut world.session else {
             return Answer::Nothing;
         };
@@ -424,10 +476,15 @@ impl Pane for SummaryPane {
                     here::select(&mut session.view, &session.game, *object);
                 }
             }
+            Asked::Designs(owner, designs, pointer) => {
+                if let Some(slot) = designs.get(chosen) {
+                    return design_popup(world, owner, usize::from(*slot), pointer);
+                }
+            }
             Asked::Scale => {
                 if let Some(most) = SCALES.get(chosen) {
                     session.view.mineral_scale = *most;
-                    world.settings.set(&kept, most);
+                    session.view.remember(&mut world.settings);
                 }
             }
         }
@@ -440,7 +497,7 @@ impl Pane for SummaryPane {
         Some(if spot == Spot::Next { HAND } else { HELP })
     }
 
-    fn lose_keyboard(&mut self) {
+    fn blur(&mut self) {
         self.box_focused = false;
     }
 }

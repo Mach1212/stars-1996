@@ -3,8 +3,8 @@
 use stars_formats::resources::window::{Class, Dialog, Place};
 
 use super::look::{
-    arrow_button, mark, marked_text, push_button, Arrow, State, ACTIVE, BAR, FACE, HILITE, SHADOW,
-    TEXT,
+    arrow_button, mark, marked_text, push_button_on, Arrow, State, ACTIVE, BAR, CREAM, FACE,
+    HILITE, SHADOW, TEXT,
 };
 use super::scroll::Scroll;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
@@ -48,6 +48,10 @@ pub struct List {
     /// How high an item is.
     pub line: i32,
     pub scroll: Scroll,
+    /// Whether the window draws its items whole, selection and all.
+    pub owner_drawn: bool,
+    /// Whether the bar stays, disabled, when everything fits (`LBS_DISABLENOSCROLL`).
+    pub bar_always: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -107,6 +111,9 @@ pub struct Act {
 pub struct Form {
     pub size: Size,
     pub controls: Vec<Control>,
+    /// What the dialog gives its controls to stand on: [`FACE`], or [`HILITE`] when it leaves
+    /// that to Windows.
+    pub paper: Color,
     focus: Option<usize>,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
@@ -129,6 +136,7 @@ impl Form {
         let mut form = Self {
             size: Size::new(frame.width(), frame.height()),
             controls,
+            paper: FACE,
             focus: None,
             held: None,
         };
@@ -227,11 +235,18 @@ impl Form {
         let area = self.get(id).area;
         let kind = &mut self.get_mut(id).kind;
         let height = match kind {
-            Kind::Combo(combo) => combo.full - area.height(),
+            Kind::Combo(combo) => combo.list_height(area),
             _ => area.height(),
         };
         if let Kind::List(list) | Kind::Combo(Combo { list, .. }) = kind {
             list.fill(items, selected, height);
+        }
+    }
+
+    /// How high a list is with its dropped-down part.
+    pub fn drop_height(&mut self, id: u16, full: i32) {
+        if let Kind::Combo(combo) = &mut self.get_mut(id).kind {
+            combo.full = full;
         }
     }
 
@@ -274,11 +289,21 @@ impl Form {
         let next = around.find(|at| {
             let control = &self.controls[*at];
             let chosen = !matches!(control.kind, Kind::Radio(false)) || !self.has_choice(*at);
-            control.tab_stop && control.visible && control.enabled && chosen
+            // A choice that is on takes the keyboard whether or not its template says so, as
+            // Windows gives it the tab stop when it is checked.
+            let stop = control.tab_stop || control.kind == Kind::Radio(true);
+            stop && control.visible && control.enabled && chosen
         });
         if let Some(at) = next {
             self.focus_on(at);
         }
+    }
+
+    /// Gives the keyboard to the first control that takes it, as a dialog does when it opens; for
+    /// after the choices were set.
+    pub fn focus_first(&mut self) {
+        self.focus = None;
+        self.focus_next(false);
     }
 
     /// The controls that belong together, from one that starts a group to the next that does.
@@ -330,21 +355,29 @@ impl Form {
                     disabled: !control.enabled,
                     default: default == Some(at),
                 };
-                control.draw(canvas, state, item);
+                control.draw(canvas, state, self.paper, item);
             }
         }
         for control in self.controls.iter().filter(shown) {
             if let Kind::Combo(combo) = &control.kind {
                 if combo.open {
-                    combo
-                        .list
-                        .draw(canvas, combo.drop(control.area), control.id, item);
+                    let drop = combo.drop(control.area);
+                    combo.list.draw(canvas, drop, control.id, false, item);
                 }
             }
         }
     }
 
     /// The button that Enter presses.
+    /// Makes another button the one that Enter presses.
+    pub fn set_default(&mut self, id: u16) {
+        for control in &mut self.controls {
+            if let Kind::Push { default } = &mut control.kind {
+                *default = control.id == id;
+            }
+        }
+    }
+
     fn default_button(&self) -> Option<usize> {
         let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
         let default = |c: &Control| c.kind == Kind::Push { default: true };
@@ -510,11 +543,14 @@ impl Form {
         }
         let at = self.focus?;
         let id = self.controls[at].id;
-        let height = self.controls[at].area.height();
+        let area = self.controls[at].area;
         let changed = match &mut self.controls[at].kind {
             Kind::Edit(edit) => edit.key(key, input),
-            Kind::List(list) => list.key(key, height),
-            Kind::Combo(combo) => combo.list.key(key, combo.full - height),
+            Kind::List(list) => list.key(key, area.height()),
+            Kind::Combo(combo) => {
+                let height = combo.list_height(area);
+                combo.list.key(key, height)
+            }
             Kind::Radio(_) => return self.next_choice(at, key),
             _ => false,
         };
@@ -571,6 +607,7 @@ impl Form {
             Kind::List(list) | Kind::Combo(Combo { list, .. }) if letter != ' ' => {
                 list.jump(letter).then_some(Act { id, what })
             }
+            Kind::List(list) => list.toggle().then_some(Act { id, what }),
             Kind::Push { .. } | Kind::Check(_) | Kind::Radio(_) if letter == ' ' => self.click(at),
             _ => None,
         }
@@ -600,6 +637,7 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
             let list = List {
                 marked: (style & 0x8 != 0).then(Vec::new),
                 line: LINE,
+                bar_always: style & 0x1000 != 0,
                 ..List::default()
             };
             area = area.grow(1, 1);
@@ -642,12 +680,18 @@ impl Control {
         !matches!(self.kind, Kind::Label(_) | Kind::Group | Kind::Blank) && self.area.contains(at)
     }
 
-    fn draw(&self, canvas: &mut Canvas, state: State, item: &mut dyn FnMut(&mut Canvas, &Item)) {
+    fn draw(
+        &self,
+        canvas: &mut Canvas,
+        state: State,
+        paper: Color,
+        item: &mut dyn FnMut(&mut Canvas, &Item),
+    ) {
         let color = if state.disabled { SHADOW } else { TEXT };
         let area = self.area;
         let middle = area.top + (area.height() - LINE) / 2;
         match &self.kind {
-            Kind::Push { .. } => push_button(canvas, area, &self.text, state),
+            Kind::Push { .. } => push_button_on(canvas, area, &self.text, state, paper),
             Kind::Check(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
                 canvas.frame(mark, color);
@@ -687,9 +731,9 @@ impl Control {
                     edit.draw(canvas, area.height() - 2, state.focused, color);
                 });
             }
-            Kind::List(list) => list.draw(canvas, area, self.id, item),
+            Kind::List(list) => list.draw(canvas, area, self.id, state.focused, item),
             Kind::Combo(combo) => {
-                canvas.fill(area, FACE);
+                canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
                 let button = Rect::new(area.right - BAR, area.top, area.right, area.bottom);
                 let field = Rect::new(area.left + 1, area.top + 1, button.left, area.bottom - 1);
@@ -740,7 +784,10 @@ pub struct Item<'a> {
 
 pub fn plain_item(canvas: &mut Canvas, item: &Item) {
     let y = item.area.top + (item.area.height() - LINE) / 2;
-    canvas.clipped(item.area, |canvas| {
+    let mut area = item.area;
+    // Some letters go below their line.
+    area.bottom += 2;
+    canvas.clipped(area, |canvas| {
         canvas.text(item.area.left, y, item.text, Font::Dialog, item.color);
     });
 }
@@ -780,9 +827,14 @@ pub fn wrapped(canvas: &mut Canvas, area: Rect, text: &str, align: Align, color:
 }
 
 impl Combo {
+    /// How high the list below the field is: the rest of the full height, sharing a border with it.
+    fn list_height(&self, area: Rect) -> i32 {
+        self.full - area.height() + 1
+    }
+
     /// Where its list drops down to.
     fn drop(&self, area: Rect) -> Rect {
-        let room = (self.full - area.height() - 2) / self.list.line.max(1);
+        let room = (self.list_height(area) - 2) / self.list.line.max(1);
         let lines = i32::try_from(self.list.items.len()).unwrap_or(room);
         let height = lines.clamp(1, room.max(1)) * self.list.line + 2;
         Rect::at(area.left, area.bottom - 1, area.width(), height)
@@ -791,6 +843,7 @@ impl Combo {
 
 impl List {
     pub fn fill(&mut self, items: Vec<String>, selected: Option<usize>, height: i32) {
+        self.scroll.hundredths = true;
         self.scroll.total = i32::try_from(items.len()).unwrap_or(i32::MAX);
         self.scroll.shown = ((height - 2) / self.line.max(1)).clamp(1, self.scroll.total.max(1));
         self.selected = selected.filter(|at| *at < items.len());
@@ -813,7 +866,7 @@ impl List {
     }
 
     fn bar(&self, area: Rect) -> Option<Rect> {
-        (self.scroll.furthest() > 0)
+        (self.bar_always || self.scroll.furthest() > 0)
             .then(|| Rect::new(area.right - BAR, area.top, area.right, area.bottom))
     }
 
@@ -885,6 +938,15 @@ impl List {
         changed
     }
 
+    /// Selects the item the keys are on, or lets it go, in a list where several can be selected.
+    fn toggle(&mut self) -> bool {
+        let (Some(marked), Some(at)) = (&mut self.marked, self.selected) else {
+            return false;
+        };
+        marked[at] = !marked[at];
+        true
+    }
+
     /// Selects the next item that starts with a letter.
     fn jump(&mut self, letter: char) -> bool {
         let count = self.items.len();
@@ -902,11 +964,13 @@ impl List {
         changed
     }
 
+    /// Draws the list, with dots around the item the keys are on when it has the keyboard.
     fn draw(
         &self,
         canvas: &mut Canvas,
         area: Rect,
         id: u16,
+        focused: bool,
         item: &mut dyn FnMut(&mut Canvas, &Item),
     ) {
         canvas.fill(area, HILITE);
@@ -923,8 +987,12 @@ impl List {
                     Some(marked) => marked[index],
                     None => self.selected == Some(index),
                 };
-                if selected {
-                    canvas.fill(place, ACTIVE);
+                let mut area = place;
+                if !self.owner_drawn {
+                    if selected {
+                        canvas.fill(place, ACTIVE);
+                    }
+                    area.left += 2;
                 }
                 item(
                     canvas,
@@ -932,11 +1000,16 @@ impl List {
                         list: id,
                         index,
                         text: &self.items[index],
-                        area: Rect::new(place.left + 2, place.top, place.right, place.bottom),
+                        area,
                         selected,
                         color: TEXT,
                     },
                 );
+                if focused && self.selected == Some(index) {
+                    let corner = Point::new(inside.left, inside.top);
+                    let dots = if selected { CREAM } else { TEXT };
+                    canvas.dotted_frame(place, corner, dots);
+                }
             }
         });
         if let Some(bar) = bar {

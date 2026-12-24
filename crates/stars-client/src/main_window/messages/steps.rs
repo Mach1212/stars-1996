@@ -127,6 +127,7 @@ mod tests {
             name: String::new(),
             game,
             view,
+            origin: crate::world::Origin::default(),
         };
         session.view.message = Some(1);
         toggle_filtered(&mut session);

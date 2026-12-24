@@ -8,8 +8,6 @@ use crate::world::World;
 /// Something a pane wants of the main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
-    /// Nothing, but what was handled is not for anybody else.
-    Taken,
     /// A line of the menu, by its number in the original.
     Command(u16),
     /// A key, as if the player had pressed it with nothing in the way.
@@ -33,6 +31,14 @@ pub trait Pane {
         Answer::Nothing
     }
 
+    /// A button of the mouse went down somewhere else: what had the keyboard here lets go of it.
+    fn blur(&mut self) {}
+
+    /// Whether something here has the keyboard, so that keys go to this pane alone.
+    fn has_keyboard(&self) -> bool {
+        false
+    }
+
     /// The name of the pointer over a place, or nothing for the arrow.
     fn pointer(&self, _at: Point, _size: Size, _world: &World) -> Option<&'static str> {
         None
@@ -42,12 +48,4 @@ pub trait Pane {
     fn request(&mut self) -> Option<Request> {
         None
     }
-
-    /// Whether the player is writing in this pane, so that keys are for it alone.
-    fn has_keyboard(&self) -> bool {
-        false
-    }
-
-    /// The player went on to something else.
-    fn lose_keyboard(&mut self) {}
 }

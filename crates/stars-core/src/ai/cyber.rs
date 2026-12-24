@@ -616,7 +616,7 @@ fn add_attack_fleet(
 /// The Cybertron's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -662,6 +662,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // `IroEnsureAi(vrgbCyberRes, 42, &ishdefSBLatest, 17)`. The Cybertron
     // keeps no starbase history.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
     ensure_designs(state, player, skill, rng, &mut report);
     // `MergeAllShdefs`, every year: the mine layers, the Destroyers, the
@@ -767,7 +770,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             continue;
         };
         let w = &mut state.players[player].cyber_words[id];
-        if *w & lasting::COOLDOWN != 0 {
+        // 21:03ba walks the player's planet records, not the XY positions.
+        if (planet.owner.is_some() || explored.contains(&planet.id)) && *w & lasting::COOLDOWN != 0
+        {
             let down = (*w - 0x20) & lasting::COOLDOWN;
             *w = (*w & !lasting::COOLDOWN) | down;
         }
@@ -1024,7 +1029,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -1090,17 +1095,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // --- The planet pass.
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
-    let order = crate::ai::planet_order(
-        &state
-            .planets
-            .iter()
-            .filter(|p| p.owner == Some(me))
-            .map(|p| p.id)
-            .collect::<Vec<_>>(),
-        rng,
-        true,
-    );
-    for id in order {
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -1118,7 +1114,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             state.players[player].research_pct,
             i16::from(levels[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
+        let committed = crate::ai::production::committed(state, player, &planet);
         // A planet that cannot pay for its queue is left alone.
         if available.iter().zip(committed.iter()).any(|(a, c)| a < c) {
             continue;
@@ -1250,24 +1246,28 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
+        // 21:0d2b queues terraforming first. Each group is a single
+        // counted entry (21:0f2e and 21:31bf), not one per ship.
+        if !items.is_empty() || !added.is_empty() {
+            let queue = &mut state.planets[index].queue;
+            for (item, count) in items {
+                queue.push(QueueItem {
+                    item,
+                    count,
+                    ship: false,
                     completion: 0,
                 });
             }
-            report.queued.push((id, design, count));
-        }
-        for (item_id, count) in items {
-            state.planets[index].queue.push(QueueItem {
-                count,
-                item: item_id,
-                ship: false,
-                completion: 0,
-            });
+            for (slot, count) in added {
+                queue.push(QueueItem {
+                    item: u16::from(slot),
+                    count,
+                    ship: true,
+                    completion: 0,
+                });
+                report.queued.push((id, slot, count));
+            }
+            report.production.push((id, queue.clone()));
         }
     }
 
@@ -1282,13 +1282,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     cyber_packets(state, player, me, &mut yearly, rng, &mut report);
-    fill_production_queues(state, player, me, AiPersonality::Cyber, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
     let _ = BTreeSet::<i16>::new();
     report
 }
 
 /// `FEnumDropOffStage1` (`10a8:3d00`): the nearest own planet under
-/// 20,000 people that no freighter is bound for, within 170 light years.
+/// 20,000 people that no freighter is bound for, within 400 light years.
 fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> Option<i16> {
     let mut best: Option<(i64, i16)> = None;
     for planet in &state.planets {
@@ -1302,7 +1302,7 @@ fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
             continue;
         }
         let d = d2(at, from);
-        if d >= 28_929 {
+        if d > 160_000 {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {
@@ -1314,7 +1314,7 @@ fn drop_off_stage1(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
 
 /// `FEnumDropOffStage2` (`10a8:3dfe`): the nearest own planet that, with
 /// the freighters bound for it counted at 21,000 people each, is under
-/// 100,000, fewer than three bound, within 170 light years.
+/// 100,000, fewer than three bound, within 400 light years.
 fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> Option<i16> {
     let mut best: Option<(i64, i16)> = None;
     for planet in &state.planets {
@@ -1329,7 +1329,7 @@ fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
             continue;
         }
         let d = d2(at, from);
-        if d >= 28_929 {
+        if d > 160_000 {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {
@@ -1381,7 +1381,8 @@ fn cyber_freighter(
         }
         Some(p) => {
             let planet = state.planets[p].clone();
-            let transfer = |state: &mut GameState, amount: i32| {
+            let mut transfer = |state: &mut GameState, amount: i32| {
+                let before = state.fleets[index].cargo.colonists;
                 // `XferAiSupply`: capped by what the source has and what
                 // the destination can take.
                 if amount >= 0 {
@@ -1394,6 +1395,24 @@ fn cyber_freighter(
                     let give = (-amount).min(state.fleets[index].cargo.colonists).max(0);
                     state.fleets[index].cargo.colonists -= give;
                     state.planets[p].pop += give;
+                }
+                let delta = state.fleets[index].cargo.colonists - before;
+                if delta != 0 {
+                    let planet = planet.id.unsigned_abs();
+                    let (id1, id2, grobj1, grobj2) = if delta > 0 {
+                        (fleet.word(), planet, grobj::FLEET, grobj::PLANET)
+                    } else {
+                        (planet, fleet.word(), grobj::PLANET, grobj::FLEET)
+                    };
+                    report.transfers.push(stars_formats::CargoTransfer {
+                        id1,
+                        id2,
+                        grobj1,
+                        grobj2,
+                        items_mask: 8,
+                        quantities: vec![delta.abs()],
+                        quantity_bytes: Vec::new(),
+                    });
                 }
             };
             if planet.owner == Some(me) {
@@ -1423,12 +1442,17 @@ fn cyber_freighter(
                     };
                     let f = &mut state.fleets[index];
                     f.waypoints.truncate(1);
+                    f.waypoints[0].warp = 0;
+                    f.waypoints[0].flags = stars_formats::waypoint_flags::VALID_TASK;
                     f.waypoints[0].task = stars_formats::task::TRANSPORT;
                     f.waypoints[0].transport = Some(TransportTask { items });
                     f.waypoints[0].task_data = Vec::new();
                     report.dropping.push((fleet.id, planet.id));
                     move_to_nearest_starbase(state, me, index, false);
-                    return None;
+                    // 21:25a1 continues through the empty-freighter search.
+                    if let Some(leg) = state.fleets[index].waypoints.get(1) {
+                        report.return_legs.push((fleet.word(), leg.clone()));
+                    }
                 }
             }
             if loaded {
@@ -1487,7 +1511,7 @@ fn cyber_freighter(
         .iter()
         .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
         .collect();
-    let warp = ideal_warp(&stacks, false);
+    let warp = ideal_warp(&stacks, true);
     move_fleet(
         &mut state.fleets[index],
         at,
@@ -1759,8 +1783,12 @@ fn decay(paired: bool, distance: f64, speed: i32) -> f64 {
 /// it: a quarter of the population, in hundreds, twelve bits; and the
 /// defence guess nibble, taken here from the defences built.
 fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
-    let pop = (planet.pop / 4) & 0xfff;
-    let defense = i32::from(planet.defenses / 10).min(15);
+    let pop = planet.pop_guess.map_or((planet.pop / 4) & 0xfff, |p| {
+        i32::try_from(p / 400).unwrap_or_default()
+    });
+    let defense = planet
+        .defense_guess
+        .map_or(i32::from(planet.defenses / 10).min(15), i32::from);
     (pop, defense)
 }
 
@@ -1769,7 +1797,7 @@ fn guesses(planet: &crate::planet::Planet) -> (i32, i32) {
 /// At every own planet with a starbase, in turn:
 ///
 /// 1. **Supplies.** Unless more packets are owed to a target (bit 7): a
-///    planet that is no small starbase with over 700 kT of some mineral
+///    planet with a small starbase with over 700 kT of some mineral
 ///    and at least 35 resources left over — a seventh of half of them
 ///    per packet — finds the nearest own starbase planet, cooldown
 ///    over, short of a mineral it has over 700 kT of, within 3.5 times
@@ -1812,9 +1840,15 @@ fn cyber_packets(
         crate::ai::Control::Computer { skill_bits, .. } => skill_bits,
         crate::ai::Control::Human => 0,
     };
-    let order: Vec<usize> = (0..state.planets.len())
-        .filter(|&i| state.planets[i].owner == Some(me) && state.planets[i].starbase)
+    let order: Vec<usize> = report
+        .planet_order
+        .iter()
+        .filter_map(|&id| state.planets.iter().position(|p| p.id == id && p.starbase))
         .collect();
+    // The repeat path skips 21:18de but still reads the last routing
+    // word at 21:18f5. Before the first scan this local overlaps the
+    // fleet-class word in the blocked-queue build list (26:031a).
+    let mut cooldown = (!report.blocked.is_empty()).then_some(usize::from(grobj::FLEET) << 1);
     for index in order {
         let planet = state.planets[index].clone();
         let Ok(idx) = usize::try_from(planet.id) else {
@@ -1824,13 +1858,14 @@ fn cyber_packets(
             continue;
         };
         let word = state.players[player].cyber_words[idx];
+        report.before_packets.push(planet.clone());
         let mut available = crate::ai::production::resources_available(
             &planet,
             &race,
             state.players[player].research_pct,
             i16::from(levels[0]),
         );
-        let committed = crate::ai::production::queue_cost(&planet.queue, &race);
+        let committed = crate::ai::production::committed(state, player, &planet);
         let mut done = false;
         let (my_warp, my_paired) = driver_warp(state, &planet);
         // A starbase without a mass driver cannot fling. The original
@@ -1842,7 +1877,7 @@ fn cyber_packets(
 
         // 1. Supplies.
         if word & lasting::MORE == 0 {
-            let rich = !small_starbase(&planet) && planet.surface_min.iter().any(|m| *m > 700);
+            let rich = small_starbase(&planet) && planet.surface_min.iter().any(|m| *m > 700);
             let per = available[3] / 2 / 5;
             if rich && per >= 7 {
                 let mut n = per;
@@ -1958,7 +1993,13 @@ fn cyber_packets(
                         .ok()
                         .and_then(|o| state.players.get(o))
                         .is_some_and(|q| q.race.prt() == Some(crate::race::Prt::Ar));
-                    if ar {
+                    // 21:2a6e requires a full report of the defending base.
+                    let known_base = usize::try_from(owner)
+                        .ok()
+                        .and_then(|i| state.designs.get(i))
+                        .and_then(|designs| crate::production::starbase_hull(other, designs))
+                        .is_some_and(|h| h >= 32);
+                    if ar || (other.starbase && !known_base) {
                         continue;
                     }
                     let (tw, tp) = driver_warp(state, other);
@@ -2031,12 +2072,15 @@ fn cyber_packets(
                     ];
                     for (m, count) in counts.iter().enumerate() {
                         if *count > 0 {
-                            state.planets[index].queue.push(QueueItem {
-                                count: *count,
-                                item: items[m],
-                                ship: false,
-                                completion: 0,
-                            });
+                            state.planets[index].queue.insert(
+                                0,
+                                QueueItem {
+                                    count: *count,
+                                    item: items[m],
+                                    ship: false,
+                                    completion: 0,
+                                },
+                            );
                         }
                     }
                     let p = &mut state.planets[index];
@@ -2065,14 +2109,22 @@ fn cyber_packets(
                 let w = &mut state.players[player].cyber_words[idx];
                 *w = (*w & !lasting::DIRECTION) | (u16::try_from(dir).unwrap_or(0) & 7);
                 dest = best_scanner_dest(state, me, &planet, my_warp, dir, rng);
+                cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
             if more || dest.is_some() {
-                let cool = dest
-                    .and_then(|d| usize::try_from(d).ok())
-                    .is_some_and(|i| state.players[player].cyber_words[i] & lasting::COOLDOWN != 0);
+                // The scanner returns the one-based routing word (21:1d71).
+                // 21:18f5 also uses it, unadjusted, as the cooldown index.
+                let cool = cooldown
+                    .and_then(|i| state.players[player].cyber_words.get(i))
+                    .is_some_and(|word| word & lasting::COOLDOWN != 0);
                 if !cool {
-                    let mut left = available;
+                    let mut left = crate::ai::production::resources_available(
+                        &planet,
+                        &race,
+                        state.players[player].research_pct,
+                        i16::from(levels[0]),
+                    );
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
                     }
@@ -2091,14 +2143,19 @@ fn cyber_packets(
                             item::PACKET_BORANIUM,
                             item::PACKET_GERMANIUM,
                         ];
-                        state.planets[index].queue.push(QueueItem {
-                            count: 1,
-                            item: items[pick],
-                            ship: false,
-                            completion: 0,
-                        });
-                        if let Some(i) = dest.and_then(|d| usize::try_from(d).ok()) {
-                            state.players[player].cyber_words[i] |= lasting::COOLDOWN;
+                        state.planets[index].queue.insert(
+                            0,
+                            QueueItem {
+                                count: 1,
+                                item: items[pick],
+                                ship: false,
+                                completion: 0,
+                            },
+                        );
+                        if let Some(word) =
+                            cooldown.and_then(|i| state.players[player].cyber_words.get_mut(i))
+                        {
+                            *word |= lasting::COOLDOWN;
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {
@@ -2195,8 +2252,12 @@ fn best_scanner_dest(
         }
         _ => return None,
     }
-    let spread = i16::try_from((f64::from(size) * 0.3) as i32).unwrap_or(i16::MAX);
-    let jitter = i32::from(rng.random(spread)) - (f64::from(size) * 0.15) as i32;
+    // At 21:1be3 the x87 retains the product of the double approximation
+    // of 0.3 and the map width. It falls just short of the integer. The
+    // same holds for 0.15. Every map width is a multiple of 400.
+    let half = size * 3 / 20;
+    let spread = i16::try_from(2 * half - 1).unwrap_or(i16::MAX);
+    let jitter = i32::from(rng.random(spread)) - (half - 1);
     if x == 0 || x == size {
         y += jitter;
         let over = if y > size {

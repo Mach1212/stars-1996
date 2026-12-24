@@ -18,7 +18,7 @@ use super::pane::{Pane, Request};
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
-use crate::win::look::{push_button_on, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
 use crate::win::text::lines;
 use crate::win::Answer;
@@ -276,7 +276,7 @@ impl MessagesPane {
             };
             writing.finish(&mut self.letter, session, step);
             writing.take_up(self.letter, &session.game);
-            writing.lose_keyboard();
+            writing.blur();
             return;
         }
         match choice {
@@ -426,6 +426,7 @@ impl MessagesPane {
         // The field scrolls until its last line is the top one, as if empty lines followed.
         let fits = Long::fits(places);
         self.scroll.shown = fits;
+        self.scroll.hundredths = true;
         self.scroll.total = i32::try_from(long.lines.len()).unwrap_or(0) + fits - 1;
         self.scroll.go(self.scroll.at);
         Some(long)
@@ -481,7 +482,7 @@ impl MessagesPane {
                 disabled: !self.is_enabled(choice, session),
                 default: false,
             };
-            push_button_on(canvas, area, label, BUTTON_FONT, HILITE, state);
+            push_button_with(canvas, area, label, BUTTON_FONT, state, HILITE);
         }
     }
 }
@@ -517,18 +518,10 @@ impl Pane for MessagesPane {
         };
         let writes = self.writing.as_ref().is_some_and(Writing::has_keyboard);
         match (input.event, &mut self.writing) {
-            (Event::Key(key), Some(writing)) if writes => {
-                writing.key(key, input, places.text);
-                self.request = Some(Request::Taken);
-            }
-            (Event::Text(letter), Some(writing)) if writes => {
-                writing.write(letter, places.text);
-                self.request = Some(Request::Taken);
-            }
+            (Event::Key(key), Some(writing)) if writes => writing.key(key, input, places.text),
+            (Event::Text(letter), Some(writing)) if writes => writing.write(letter, places.text),
             (Event::Key(key), _) => {
-                if self.key(key, input, session) && self.request.is_none() {
-                    self.request = Some(Request::Taken);
-                }
+                self.key(key, input, session);
             }
             (Event::Text(_) | Event::Tick | Event::Wheel(_), _) => {}
             _ => self.mouse(input, &places, session),
@@ -553,9 +546,9 @@ impl Pane for MessagesPane {
         self.writing.as_ref().is_some_and(Writing::has_keyboard)
     }
 
-    fn lose_keyboard(&mut self) {
+    fn blur(&mut self) {
         if let Some(writing) = &mut self.writing {
-            writing.lose_keyboard();
+            writing.blur();
         }
     }
 }

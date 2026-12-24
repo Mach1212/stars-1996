@@ -1,5 +1,67 @@
 # The computer players
 
+## Writing orders
+
+The host remembers each player's control word. It visits computer players in
+slot order and skips slots with an order file (`4:39f8`). Each plays from
+its own `.mN` and `.hN`, with positions from `.xy`. It shuffles its planets
+once before choosing orders (`17:00fb`). Cyber keeps a word per planet in
+history block 41. Robotoid keeps starbases and their haulers there.
+
+Replacing a live design writes a deletion before the new design (`18:070e`).
+Scouts and colony ships start with the engine's raw ideal warp. The engine
+slot counts from zero. An orbiting scout looking for an unknown planet rolls
+for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
+another order for the same leg. It checks fuel and slows the fleet if this
+costs no time (`11:5650`).
+
+An existing ship order blocks more ship orders. An upgrade in a starbase
+slot does not (`17:0832`). The AI reserves the full price of each queued
+item, including ships already under construction (`18:3600`).
+
+The order and history headers each draw `Random(2000)` at `14:5478`.
+The next player continues the same random stream.
+
+A current owner replaces the remembered owner even when the new sighting
+has no environment data. An empty ship slot keeps the previous design
+year. Macinti checks this year when choosing cruisers (`20:1fcd`).
+
+Robotoid handles colony fleets before haulers. The latter take battle
+plan 4. Their first leg starts at warp 4. When checking fuel the speed
+pass compares the full trip with the sum of separately rounded yearly
+burns and takes the larger estimate. Cyber freighters look for planets
+up to 400 light years away (`21:27a7`).
+
+Haulers compare the lowest mineral stock with the previous low, not
+the second lowest. If ironium is lowest, even in a tie, they treat it
+as very scarce and collect only ironium (`18:1a49`).
+
+TurinDrone turns off research on habitable colonies below 20,000 people.
+Robotoid, Rototill and Macinti can send a colony ship through a wormhole
+from an owned planet before turn 120. Macinti measures how full a colony
+is against the hull of its starbase. Its haulers unload all three minerals
+and colonists, not fuel.
+
+For speed decisions the computer rounds the radius of a minefield and
+adds ten light years. The boundary itself is outside (`18:5e0e`, `18:12a6`).
+
+The starbase builder takes its fittings and names from the executable.
+It uses the first unused picture for the hull. When all four are taken it
+draws one. It then draws from thirteen names, avoiding names already on
+the same hull (`18:041e`). Macinti replaces unused designs in two groups of
+three. It spends spare resources on terraforming, rounding up at 70
+resources per step (`21:2139`).
+
+The design header keeps three bits of the previous stack word (`9:5815`).
+Cyber's factory calculations can leave a player pointer there for
+Macinti's next starbase order (`9:48ed`) or Automitron's next ship
+creation (`9:4c10`). A deletion and a creation can use different words.
+
+Each production pass submits its own queue. Only consecutive queue
+records for the same planet combine (`9:5f42`). A scanner packet goes at
+the front. Cyber uses the one-based destination as a cooldown index.
+Waypoint orders omit trailing zero bytes (`9:5c7b`, `9:5d12`).
+
 Status: **identification, the planet list and the terraform decision verified;
 mine/factory decision reproduces the choice but not the amounts; the seven
 personalities' research, designs, colony-ship targets and unrolled queue
@@ -463,7 +525,8 @@ banks. Those take the orbital-fort branch and measure themselves against
 
 For everyone but Macinti, a design counted as outdated is replaced with
 `latest + (isb % 5)`, one lower for the orbital-fort family. How eagerly
-depends on the design's age: no eagerness for its first ten turns, then half
+depends on the age of the first design in the newest bank (`18:54ef`).
+There is no eagerness for its first ten turns, then half
 the turns elapsed, plus a flat five percent. Failing that, the AI may still
 move sideways to `isb + 2`, but only six times in a hundred and only on a
 planet holding at least 200 of every surface mineral. Cyber does none of this
@@ -991,19 +1054,21 @@ queue and factories at the back. Of those:
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
-* `AddMinesToBlockedQueues` (`1090:1792`): at every own planet whose
+* `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
   when the planet's resources after the research share over the years
   until it is due would cover its resource cost — so it is waiting on
   minerals — mines go in front of it: the resources divided by the
-  race's mine cost, at most the operable deficit; none affordable puts
-  one auto alchemy in front instead. The mines are then re-estimated
-  and taken out again when they do not help (`1090:1b7c`–`1090:1c41`;
-  the transcription keeps them only when the head's date comes forward
-  and does not write the count trim).
+  race's mine cost, at most the number of additional mines next year's
+  population can operate. If none fit, it adds one auto alchemy instead.
+  The order is written before the computer compares the two estimates.
 
 #### The starbase history
+
+The original reuses one buffer for computer histories. Unused hauler
+slots in a new entry can still hold earlier players' fleet numbers.
+Only the active slots count.
 
 `vlpbAiData` is the personality's own table, kept in the player's
 history file (`FWriteHistFile`, `1048:d637`): a size word, an entry
@@ -1014,8 +1079,8 @@ Macinti, from turn 20, keeps it: entries whose planet is no longer ours
 are dropped; every own planet with a starbase not yet listed is added;
 so is every own planet without one that has 8,000 people or more, mines
 and factories both past nineteen, and minerals worth 7,000 kT — each
-surface stock plus the square of its concentration over four
-(`1090:50b1`) — unless (the Robotoid only) it lies within fifty light
+surface stock plus four times its squared concentration
+(`18:312d`) — unless (the Robotoid only) it lies within fifty light
 years of a listed planet; every own transport (`FIsAiTransport`,
 `1090:4c08`: a hull from the Small Freighter to the Super Freighter, or
 the Privateer, Rogue or Galleon) listed nowhere is assigned to the
@@ -1126,7 +1191,7 @@ of the mode word (`Control::skill_bits`). In order:
    to `IdRandomPlanetNearby(pt, 105, avoid starbases)` (`1090:5f54`, a
    reservoir draw, redrawn up to twice when it lands on a starbase) at
    warp 4; the rest set Lay Mines on their current waypoint. Otherwise
-   an attack fleet (`FIsAiAttack` `1090:4a72`: hull 5–10, or a Meta
+   an attack fleet (`18:2db2`: hull 6–10, an armed Frigate, or an armed Meta
    Morph or Nubian with under 500 kT of cargo) loses a Lay Mines task
    and, with ships in 2–7, claims the planet it is bound for or sits at
    (`[+10] |= 0x80`); a transport (`FIsAiTransport`) with nothing aboard
@@ -1461,7 +1526,9 @@ nearest own planet under 20,000 people no freighter is bound for within
 freighters bound for it counted at 21,000 each is under 100,000, fewer
 than three bound (`FEnumDropOffStage2`, `10a8:3dfe`); with none it
 unloads where it stands if that is ours and counts the unloading. The
-leg is at the ideal warp.
+leg is at the ideal warp. When the freighter drops colonists on another
+player's planet, the first return leg retains the fleet lookup's pointer
+and register words in its unused task bytes (`18:4510`).
 
 #### `DoCyberPackets` (`10a8:1a78`)
 
@@ -1469,7 +1536,7 @@ At every own starbase planet — here only one whose starbase carries a
 mass driver; the original queues packets regardless and production
 never builds them:
 
-1. **Supplies**, unless more packets are owed (bit 7): a planet not in
+1. **Supplies**, unless more packets are owed (bit 7): a planet in
    the small starbase slots with over 700 kT of some mineral and `res/2
    /5 ≥ 7` finds the nearest own starbase planet, cooldown over, short
    of a mineral it has over 700 kT of, within `3.5 × min(warp)²` where
@@ -1480,7 +1547,8 @@ never builds them:
 2. **Attack**, otherwise, at skill 2 or more or at skill 1 one in three:
    the throwable — each mineral less 70 kT summed, capped at `70 × ((res
    /2 − 5)/5)` — over 150 kT finds the nearest other player's planet
-   (not Alternate Reality, cooldown over) within `2.5 × speed²` (speed =
+   (not Alternate Reality, cooldown over, any defending base fully
+   identified) within `2.5 × speed²` (speed =
    driver warp + 3) that the throwable, decayed by `pow(0.75 or 0.875
    paired, distance/speed²)`, would wipe out: a packet lands `(speed² −
    their driver²) × (100 − (defence guess + 5)) / 16000` of itself, and

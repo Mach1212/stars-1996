@@ -12,6 +12,7 @@ use stars_formats::task;
 use super::fill;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect};
+use crate::hull::with_commas;
 use crate::names::{environment_value, ENVIRONMENT, MINERALS};
 use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
 use crate::world::{Session, World};
@@ -145,18 +146,6 @@ pub fn reach(game: &Game, planet: &Planet) -> [Option<i8>; 3] {
     terraform_targets(planet, &player.race, player.research.levels, Intent::Help)
 }
 
-fn with_commas(number: i64) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
 /// How far apart the numbers below the minerals are, for a scale that ends at `most`.
 fn scale_step(most: i32, room: i32) -> i32 {
     let widest = SCALE.width(&most.to_string());
@@ -257,7 +246,7 @@ fn draw_people(
         return;
     };
     if planet.detail == Detail::Full {
-        let people = with_commas(i64::from(planet.pop) * 100);
+        let people = with_commas(planet.pop * 100);
         canvas.text_right(right, top, &format!("{label}{people}"), BOLD, TEXT);
         return;
     }
@@ -435,13 +424,6 @@ fn draw_minerals(canvas: &mut Canvas, layout: &Layout, session: &Session, planet
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_get_commas_between_their_thousands() {
-        assert_eq!(with_commas(841_900), "841,900");
-        assert_eq!(with_commas(800), "800");
-        assert_eq!(with_commas(1_000_000), "1,000,000");
-    }
 
     #[test]
     fn the_scale_has_round_steps() {
