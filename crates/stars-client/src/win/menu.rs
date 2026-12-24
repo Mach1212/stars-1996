@@ -401,6 +401,9 @@ impl MenuBar {
 
     /// `None` when it was not meant for the menu.
     pub fn handle(&mut self, input: &Input, top: i32) -> Option<Outcome> {
+        if input.is_middle() {
+            return self.is_open().then_some(Outcome::Open);
+        }
         let title = self.titles(top).find(|(_, place)| place.contains(input.at));
         let title = title.map(|(i, _)| i);
         let count = self.menus.len();

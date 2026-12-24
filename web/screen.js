@@ -105,7 +105,7 @@ export class Screen {
       app.pressed(which, last.count, event.timeStamp);
     };
     canvas.addEventListener("pointerdown", (event) => {
-      if (!event.isPrimary || event.button === 1) return;
+      if (!event.isPrimary || event.button > 2) return;
       event.preventDefault();
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
@@ -124,13 +124,15 @@ export class Screen {
       move(event);
     });
     const release = (/** @type {PointerEvent} */ event) => {
-      if (!event.isPrimary || event.button === 1) return;
+      if (!event.isPrimary || event.button > 2) return;
       clearTimeout(hold);
       app.released(event.pointerType === "touch" ? button : Math.max(0, event.button), event.timeStamp);
     };
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    // Some browsers paste what is selected elsewhere when the middle button is let go.
+    canvas.addEventListener("auxclick", (event) => event.preventDefault());
     canvas.addEventListener(
       "wheel",
       (event) => {

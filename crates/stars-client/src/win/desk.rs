@@ -692,6 +692,10 @@ impl Desk {
     /// Says whether the window made anything of it.
     fn tell(&mut self, at: usize, input: &Input, world: &mut World) -> bool {
         let open = &mut self.windows[at];
+        // The controls and menus of Windows leave the middle button alone.
+        if input.is_middle() && open.window.frame() != Frame::Main {
+            return false;
+        }
         let inside = open.inside();
         let corner = Point::new(inside.left, inside.top);
         let answer = open.window.handle(&input.relative_to(corner), world);
@@ -913,8 +917,12 @@ mod tests {
         for (event, hears) in [
             (Event::Release(Button::Right), "menu"),
             (Event::Key(Key::Down), "menu"),
+            (Event::Press(Button::Middle), ""),
+            (Event::Release(Button::Middle), ""),
             (Event::Press(Button::Left), "menu main"),
             (Event::Release(Button::Left), "main"),
+            (Event::Press(Button::Middle), "main"),
+            (Event::Release(Button::Middle), "main"),
         ] {
             heard.borrow_mut().clear();
             desk.handle(&input(event, Point::new(5, 300)), &mut world);

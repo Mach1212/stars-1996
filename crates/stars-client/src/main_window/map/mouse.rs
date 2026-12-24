@@ -462,17 +462,17 @@ impl MapPane {
         if single && Self::aim(session, &scan, input.mods) {
             return Answer::Nothing;
         }
+        if button == Button::Middle || button == Button::Right && input.mods.shift {
+            self.hold = Some(Hold::Tape {
+                from: scan.at,
+                over: None,
+            });
+            self.measure(session, input, parts.map);
+            return Answer::Nothing;
+        }
         let (game, view) = (&session.game, &session.view);
         match button {
-            Button::Right if input.mods.shift => {
-                self.hold = Some(Hold::Tape {
-                    from: scan.at,
-                    over: None,
-                });
-                self.measure(session, input, parts.map);
-                Answer::Nothing
-            }
-            Button::Right => {
+            Button::Middle | Button::Right => {
                 let corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
                 let session = world.session.as_ref();
                 session.map_or(Answer::Nothing, |session| {
@@ -565,7 +565,7 @@ impl MapPane {
         };
         let map = Size::new(parts.map.width(), parts.map.height());
         match (button, self.hold) {
-            (Button::Right, Some(Hold::Tape { .. })) => self.hold = None,
+            (Button::Middle | Button::Right, Some(Hold::Tape { .. })) => self.hold = None,
             (Button::Left, Some(Hold::Stop { over, pressed, .. })) => {
                 let answer = self.drop_stop(world, over, map);
                 // While the player is asked about the stop, it stays where it was dropped.

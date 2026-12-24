@@ -6,12 +6,12 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
-//! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
-//! name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the player's fleet
-//! of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a setting,
-//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
-//! the server had sent that. A mouse step takes the keys held with it first, as in
+//! `release:x,y`, `rpress:x,y`, `mpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`,
+//! `wait:ms`, `shot:file.png` (a file the game offers to download is written beside `out.png`, under
+//! its own name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the
+//! player's fleet of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a
+//! setting, `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window
+//! as if the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
 //!
 //! `select:` with `planet,7`, `fleet,0x1204`, `thing,0x2001` or `space,1200,1300` says what is selected
@@ -192,6 +192,8 @@ impl Player {
                     "press" => &[Event::Press(left)],
                     "rpress" => &[Event::Press(Button::Right)],
                     "rrelease" => &[Event::Release(Button::Right)],
+                    "mpress" => &[Event::Press(Button::Middle)],
+                    "mrelease" => &[Event::Release(Button::Middle)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],

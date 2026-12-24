@@ -210,6 +210,9 @@ impl MainWindow {
             }
             (None, None) => None,
         };
+        if input.is_middle() && part != Some(Part::Map) {
+            return Answer::Nothing;
+        }
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
