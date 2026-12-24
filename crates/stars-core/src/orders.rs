@@ -12,7 +12,7 @@
 use stars_formats::{CargoTransferRecord, GrobjClass};
 
 use crate::ground::Landing;
-
+use crate::message::id as message_id;
 use crate::planet::MINERALS;
 use crate::GameState;
 
@@ -200,17 +200,63 @@ fn chg_cargo(state: &mut GameState, end: End, kind: usize, mut delta: i32) -> i3
 /// The replay makes two passes over the five kinds, applying every negative
 /// before every positive, so that room freed by unloading is available to
 /// whatever loads afterwards. Each side is applied on the *opposite* pass from
-/// the other, and if one side moves less than asked — a full hold, an empty
-/// planet — the other is held to that smaller amount.
+/// the other, and if one side moves less than asked — a full hold, a packet
+/// somebody else emptied — the other is held to that smaller amount and the
+/// player told (`FRunLogRecord`; `9:6694` in 2.60i). What the destination of an
+/// unload has no room for is lost.
+///
+/// Colonists put down on a planet of somebody else's do not reach it: they join
+/// `drops`, and are taken back out of those.
 pub fn apply_cargo_transfer(
     state: &mut GameState,
     record: &CargoTransferRecord,
+    drops: &mut Vec<ColonistDrop>,
 ) -> [i32; CARGO_KINDS] {
     let Some(source) = resolve(state, record.source_class, record.source) else {
         return [0; CARGO_KINDS];
     };
     let destination =
         resolve(state, record.destination_class, record.destination).unwrap_or(End::Nowhere);
+    let landing = match (source, destination) {
+        (End::Fleet(fleet), End::Planet(planet)) => {
+            let (fleet, planet) = (&state.fleets[fleet], &state.planets[planet]);
+            (planet.owner != Some(fleet.owner)).then_some((
+                planet.id,
+                fleet.owner,
+                planet.owner.is_some(),
+            ))
+        }
+        _ => None,
+    };
+    let owner = match source {
+        End::Fleet(index) => Some(state.fleets[index].owner),
+        End::Planet(index) => state.planets[index].owner,
+        End::Packet(_) | End::Nowhere => None,
+    };
+    let player = owner.and_then(|owner| usize::try_from(owner).ok());
+    let tell = |state: &mut GameState, id: u16, params: &[i32]| {
+        let Some(player) = player else { return };
+        let (object, name) = match source {
+            End::Fleet(index) => {
+                let number = state.fleets[index].id;
+                (crate::message::fleet_object(number), number as i16)
+            }
+            _ => (record.source as i16, record.source as i16),
+        };
+        let about = if id == message_id::UNABLE_TO_TRANSFER {
+            object
+        } else {
+            name
+        };
+        state.messages.push(crate::message::Message {
+            player,
+            id,
+            object,
+            params: std::iter::once(about)
+                .chain(params.iter().map(|p| *p as i16))
+                .collect(),
+        });
+    };
 
     let mut wanted = record.quantities;
     let mut moved = [0i32; CARGO_KINDS];
@@ -221,15 +267,48 @@ pub fn apply_cargo_transfer(
             if quantity == 0 {
                 continue;
             }
-            let source_now = (pass == 0) == (quantity < 0);
-            if source_now {
+            if (pass == 0) == (quantity < 0) {
                 let applied = chg_cargo(state, source, kind, quantity);
                 if applied != quantity {
                     wanted[kind] = applied;
+                    let missing = [quantity - applied, kind as i32, quantity];
+                    tell(state, message_id::UNABLE_TO_TRANSFER, &missing);
                 }
                 moved[kind] = applied;
+                continue;
+            }
+            if let (COLONISTS, Some((planet, player, inhabited))) = (kind, landing) {
+                let theirs = |d: &&mut ColonistDrop| d.planet == planet && d.player == player;
+                match drops.iter_mut().find(theirs) {
+                    Some(drop) => drop.colonists -= quantity.min(drop.colonists),
+                    None if quantity < 0 => drops.push(ColonistDrop {
+                        planet,
+                        player,
+                        colonists: -quantity,
+                        can_colonize: inhabited,
+                    }),
+                    None => {}
+                }
+                continue;
+            }
+            if destination == End::Nowhere {
+                continue;
+            }
+            let given = -chg_cargo(state, destination, kind, -quantity);
+            if given == quantity {
+                continue;
+            }
+            wanted[kind] = given;
+            if matches!(destination, End::Packet(_)) {
+                if given == 0 {
+                    tell(state, message_id::PACKET_EMPTY, &[kind as i32]);
+                } else {
+                    let got = [kind as i32, given, kind as i32];
+                    tell(state, message_id::PACKET_SHORT, &got);
+                }
             } else {
-                chg_cargo(state, destination, kind, -wanted[kind]);
+                let missing = [given - quantity, kind as i32, -quantity];
+                tell(state, message_id::UNABLE_TO_TRANSFER, &missing);
             }
         }
     }
@@ -277,64 +356,13 @@ pub fn apply_cargo_transfers(
     state: &mut GameState,
     records: &[CargoTransferRecord],
 ) -> (usize, Vec<ColonistDrop>) {
-    let mut applied = 0;
-    let mut drops: Vec<ColonistDrop> = Vec::new();
-    for record in records {
-        // Who owns each end, before the transfer changes anything.
-        let landing = colonist_landing(state, record);
-        let moved = apply_cargo_transfer(state, record);
-        if moved.iter().any(|q| *q != 0) {
-            applied += 1;
-        }
-        // The recorded quantity is what the *source* gained, so an unload is
-        // negative and the colonists that land are its magnitude.
-        if let Some((planet, player, inhabited)) = landing {
-            let landed = -moved[COLONISTS];
-            if landed > 0 {
-                if let Some(ground) = state.planets.iter_mut().find(|p| p.id == planet) {
-                    ground.pop -= landed;
-                }
-                match drops
-                    .iter_mut()
-                    .find(|d| d.planet == planet && d.player == player)
-                {
-                    Some(existing) => existing.colonists += landed,
-                    None => drops.push(ColonistDrop {
-                        planet,
-                        player,
-                        colonists: landed,
-                        // The transfer log's rule (`log.c`): only onto a
-                        // planet somebody holds.
-                        can_colonize: inhabited,
-                    }),
-                }
-            }
-        }
-    }
-    (applied, drops)
-}
-
-/// Whether this transfer is a landing, on which planet, by whom, and
-/// whether the planet is inhabited.
-fn colonist_landing(state: &GameState, record: &CargoTransferRecord) -> Option<(i16, i16, bool)> {
-    if record.source_class != Some(GrobjClass::Fleet)
-        || record.destination_class != Some(GrobjClass::Planet)
-        || record.quantities[COLONISTS] >= 0
-    {
-        return None;
-    }
-    let (owner, number) = split_fleet_id(record.source);
-    let fleet = state
-        .fleets
+    let mut drops = Vec::new();
+    let applied = records
         .iter()
-        .find(|f| f.owner == owner && f.id == number)?;
-    let planet_id = i16::try_from(record.destination).ok()?;
-    let planet = state.planets.iter().find(|p| p.id == planet_id)?;
-    // Onto your own planet this is cargo, not a landing.
-    if planet.owner == Some(fleet.owner) {
-        return None;
-    }
-    Some((planet_id, fleet.owner, planet.owner.is_some()))
+        .filter(|record| apply_cargo_transfer(state, record, &mut drops) != [0; CARGO_KINDS])
+        .count();
+    drops.retain(|drop| drop.colonists > 0);
+    (applied, drops)
 }
 
 /// Settle every colonist landing, the way `DropColonists` does.
@@ -1304,7 +1332,7 @@ mod tests {
             selector: 1 << 0,
             quantities,
         };
-        let moved = apply_cargo_transfer(&mut state, &record);
+        let moved = apply_cargo_transfer(&mut state, &record, &mut Vec::new());
         assert_eq!(moved[0], 12);
         assert_eq!(state.packets[0].minerals, [0, 0, 3]);
         assert_eq!(state.fleets[0].cargo.minerals[0], 12);
@@ -1318,7 +1346,7 @@ mod tests {
             quantities,
             ..record
         };
-        let moved = apply_cargo_transfer(&mut state, &record);
+        let moved = apply_cargo_transfer(&mut state, &record, &mut Vec::new());
         assert_eq!(moved[0], -7);
         assert_eq!(state.packets[0].minerals, [7, 0, 3]);
     }
@@ -1351,7 +1379,7 @@ mod tests {
             selector: 1 << 0,
             quantities,
         };
-        let moved = apply_cargo_transfer(&mut state, &record);
+        let moved = apply_cargo_transfer(&mut state, &record, &mut Vec::new());
         assert_eq!(moved[0], -6);
         assert_eq!(state.fleets[0].cargo.minerals, [4, 0, 0]);
     }
@@ -1990,7 +2018,7 @@ mod tests {
         let mut record = transfer(3, 1, 0);
         record.quantities = [50, 0, 0, 0, 0];
         record.selector = 1;
-        let moved = apply_cargo_transfer(&mut state, &record);
+        let moved = apply_cargo_transfer(&mut state, &record, &mut Vec::new());
         assert_eq!(moved[0], 0, "with no hold the fleet loads nothing");
         assert_eq!(state.fleets[0].cargo.minerals[0], 0);
         assert_eq!(

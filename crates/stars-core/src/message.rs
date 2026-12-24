@@ -248,6 +248,17 @@ pub mod id {
     /// the field, the resources).
     pub const ARTIFACT_FOUND: u16 = 0x5e;
 
+    /// `idmDidntGetAttemptedTransferMineralPacketAnother`: somebody else had
+    /// taken part of what a fleet loaded from a packet (the fleet, the kind,
+    /// what it got, the kind).
+    pub const PACKET_SHORT: u16 = 0xdb;
+    /// `idmDidntGetAnyAttemptedTransferMineralPacket`: they had taken it all
+    /// (the fleet, the kind).
+    pub const PACKET_EMPTY: u16 = 0xdc;
+    /// `idmUnableTransferKtKtRequest`: a transfer moved less than was asked
+    /// (the fleet or planet, what is missing, the kind, what was asked).
+    pub const UNABLE_TO_TRANSFER: u16 = 0xdd;
+
     // The Transport task (`SatisfyOrders`, `10b0:686a`), the fleet as the
     // object and first parameter; a place is `x, y`, `-1` and a planet, or
     // `-1` and a fleet word.
@@ -2103,6 +2114,24 @@ impl Message {
                 long(1),
                 cargo_kind(param(3)),
                 names.fleet(u16::try_from(i32::from(param(4)) & 0x1ff).unwrap_or(0))
+            ),
+            id::PACKET_SHORT => format!(
+                "{} got only {}kT of {} out of a mineral packet; somebody else was there first.",
+                fleet(),
+                param(2),
+                cargo_kind(param(1))
+            ),
+            id::PACKET_EMPTY => format!(
+                "{} got no {} out of a mineral packet; somebody else was there first.",
+                fleet(),
+                cargo_kind(param(1))
+            ),
+            id::UNABLE_TO_TRANSFER => format!(
+                "{} could not transfer {}kT of the {}kT of {} it was asked to.",
+                if self.object < 0 { fleet() } else { planet(self.object) },
+                param(1),
+                param(3),
+                cargo_kind(param(2))
             ),
             id::TRANSFER_FUTILE => format!(
                 "{} had orders to transfer cargo with something that is not there; the order is dropped.",

@@ -1303,9 +1303,11 @@ fn lay_mines_for_fleet(state: &mut GameState, index: usize) -> Vec<(u8, i32)> {
 
 /// What a minefield does to a fleet once it has it: the damage
 /// ([`crate::minefield::apply_damage`]), the cargo the dead ships can no
-/// longer carry dropped as salvage where the fleet stands
-/// (`FleetTransferCargoBalance` into a fleet of the dead, then
-/// `DropSalvage`, `10b0:5f2c`), and the two owners told.
+/// longer carry dropped as salvage (`FleetTransferCargoBalance` into a fleet of
+/// the dead, then `DropSalvage`, `10b0:5f2c`), and the two owners told.
+///
+/// `flying` is where a fleet on its way was hit. One that was in a field when
+/// it went off leaves no salvage, and its owner hears of the field's center.
 ///
 /// A detonation that does nothing is not a hit (`10b0:5cf0`). A Space
 /// Demolition field owner's learning of the designs it hit (`10b0:6174`)
@@ -1315,11 +1317,14 @@ pub(crate) fn mine_hit(
     state: &mut GameState,
     index: usize,
     field: &crate::minefield::Minefield,
+    flying: Option<Point>,
     travelled: i32,
-    detonation: bool,
     rng: &mut Rng,
 ) -> Option<crate::minefield::MineHit> {
     use crate::message::{fleet_name_word, fleet_object, id, Message, THING_OBJECT};
+
+    let detonation = flying.is_none();
+    let at = flying.unwrap_or(field.position);
 
     let owner = usize::try_from(state.fleets[index].owner).ok()?;
     let designs = state.designs.get(owner).cloned().unwrap_or_default();
@@ -1369,8 +1374,11 @@ pub(crate) fn mine_hit(
             [&before, &[]],
             &designs,
         );
-        let (whose, at) = (state.fleets[index].owner, state.fleets[index].position);
-        crate::combat::drop_salvage(state, whose, at, dead.cargo.minerals, &mut salvage, rng);
+        if !detonation {
+            let whose = state.fleets[index].owner;
+            let minerals = dead.cargo.minerals;
+            crate::combat::drop_salvage(state, whose, at, minerals, &mut salvage, rng);
+        }
     }
 
     // Both sides hear of it.
@@ -1391,7 +1399,6 @@ pub(crate) fn mine_hit(
                 .insert((fo, owner, usize::from(stack.design)));
         }
     }
-    let at = state.fleets[index].position;
     let kind = i16::from(field.kind);
     let thing_full = |ith: u16, owner: i16, id: u16| -> i16 {
         ((ith << 13) | (u16::try_from(owner).unwrap_or(0) & 0xf) << 9 | (id & 0x1ff)) as i16
@@ -1556,7 +1563,7 @@ fn detonate_minefields(
             if fleet.is_empty() || fleet.marks.bombed || !field.contains(fleet.position) {
                 continue;
             }
-            if let Some(hit) = mine_hit(state, index, field, 0, true, rng) {
+            if let Some(hit) = mine_hit(state, index, field, None, 0, rng) {
                 hits.push((state.fleets[index].id, hit));
                 state.fleets[index].marks.bombed = true;
             }
@@ -3043,9 +3050,10 @@ fn validate_waypoints(
                     }
                     let (theirs, number) = crate::orders::split_fleet_id(word);
                     let quarry = (theirs, number);
-                    let still_there = state.fleets.iter().any(|f| {
-                        (f.owner, f.id) == quarry && !f.is_empty() && f.position == aimed_at
-                    });
+                    let still_there = state
+                        .fleets
+                        .iter()
+                        .any(|f| (f.owner, f.id) == quarry && f.position == aimed_at);
                     if still_there && (theirs == owner || !regrouped.contains(&quarry)) {
                         chases.targeted.insert(quarry);
                         continue;
@@ -3059,7 +3067,7 @@ fn validate_waypoints(
                     let mut by_lot = None;
                     let mut found = 0;
                     for (i, f) in state.fleets.iter().enumerate() {
-                        if f.owner != theirs || f.is_empty() || f.position != aimed_at {
+                        if f.owner != theirs || f.position != aimed_at {
                             continue;
                         }
                         if matches_target_class(f, designs, wanted) {

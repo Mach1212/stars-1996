@@ -1029,13 +1029,14 @@ pub fn mass_driver(planet: &Planet, designs: &[crate::design::ShipDesign]) -> Ma
 /// the **upgrade** price — `GetProductionCosts`' starbase arm credits the
 /// hull and the parts already in orbit
 /// ([`crate::design::ShipDesign::upgrade_cost`]).
-/// `None` for a slot the list does not hold.
+/// `None` for a slot the list does not hold. See there for `whole` and `parts`.
 #[must_use]
 pub fn design_cost_at(
     planet: &Planet,
     designs: &[crate::design::ShipDesign],
     slot: usize,
-    who: &crate::parts::Builder<'_>,
+    whole: &crate::parts::Builder<'_>,
+    parts: &crate::parts::Builder<'_>,
 ) -> Option<ItemCost> {
     let design = designs.get(slot).filter(|d| d.hull_id >= 0)?;
     let cost = if design.is_starbase() && planet.starbase {
@@ -1046,10 +1047,10 @@ pub fn design_cost_at(
                     .get(usize::from(isb & 0x0f) + usize::from(crate::startup::FIRST_STARBASE_SLOT))
             })
             .filter(|old| old.hull_id >= 0)
-            .and_then(|old| design.upgrade_cost(old, who))
-            .or_else(|| design.true_cost(who))?
+            .and_then(|old| design.upgrade_cost(old, whole, parts))
+            .or_else(|| design.true_cost(whole))?
     } else {
-        design.true_cost(who)?
+        design.true_cost(whole)?
     };
     Some(ItemCost {
         minerals: cost.minerals,
@@ -1308,7 +1309,7 @@ pub fn eta(
 
             let auto = entry.is_auto();
             let cost = if entry.ship {
-                design_cost_at(&pl, designs, usize::from(entry.item), who)
+                design_cost_at(&pl, designs, usize::from(entry.item), who, who)
             } else {
                 item_cost(entry.item, who)
             };
@@ -1541,7 +1542,7 @@ pub fn research_from_planet(
         }
         let auto = entry.is_auto();
         let cost = if entry.ship {
-            design_cost_at(planet, designs, usize::from(entry.item), who)
+            design_cost_at(planet, designs, usize::from(entry.item), who, who)
         } else {
             item_cost(entry.item, who)
         };

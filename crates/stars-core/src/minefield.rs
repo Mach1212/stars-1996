@@ -428,8 +428,9 @@ pub fn mine_expertise(race: &crate::race::Race) -> i32 {
 /// `Random(1000) < (warp - safe - expertise) × chance` (`10b0:5713`). The
 /// first hit stops the fleet there, and the field hit is the **deepest**
 /// enemy field of that kind at the hit point — the least
-/// `distance² − radius²` (`10b0:5cc0`). Returns the index of that field and
-/// how far along the leg the hit was; [`apply_damage`] does the rest.
+/// `distance² − radius²` (`10b0:5cc0`). Returns the index of that field, how
+/// far along the leg the hit was and the point where; [`apply_damage`] does the
+/// rest.
 #[must_use]
 pub fn traverse(
     minefields: &[Minefield],
@@ -438,7 +439,7 @@ pub fn traverse(
     expertise: i32,
     friendly: &dyn Fn(i16) -> bool,
     rng: &mut Rng,
-) -> Option<(usize, i32)> {
+) -> Option<(usize, i32, Point)> {
     let Leg {
         from,
         to,
@@ -502,7 +503,7 @@ pub fn traverse(
                         dx * dx + dy * dy - i64::from(f.mines.max(0))
                     })
                     .map(|(index, _)| index)?;
-                return Some((field, at));
+                return Some((field, at, hit));
             }
         }
     }
@@ -546,18 +547,16 @@ fn merge_span(list: &mut Vec<(i32, i32)>, (start, end): (i32, i32)) {
     }
 }
 
-/// The point `at` light years along a leg (`10b0:5a2e`: `MulDiv` of each
-/// difference by the distance over the leg's length).
+/// The point `at` light years along a leg (`22:389d` in 2.60i): `MulDiv` of each
+/// difference by the distance over the leg's length, in whole light years.
 fn leg_point(from: Point, to: Point, at: i32) -> Point {
     let dx = i64::from(to.x) - i64::from(from.x);
     let dy = i64::from(to.y) - i64::from(from.y);
-    let length = ((dx * dx + dy * dy) as f64).sqrt();
     #[allow(clippy::cast_possible_truncation)]
+    let length = (((dx * dx + dy * dy) as f64).sqrt() + 0.5) as i64;
     let scale = |d: i64| -> i16 {
-        if length <= 0.0 {
-            return 0;
-        }
-        ((d as f64) * f64::from(at) / length).round() as i16
+        let half = if d < 0 { -(length / 2) } else { length / 2 };
+        i16::try_from((d * i64::from(at) + half) / length.max(1)).unwrap_or(0)
     };
     Point::new(
         from.x.saturating_add(scale(dx)),
@@ -933,7 +932,7 @@ mod tests {
         }];
         let mut fleet = fleet(vec![stack(0, 10)]);
         let never = |_: i16| false;
-        let (index, at) = traverse(
+        let (index, at, _) = traverse(
             &fields,
             &fleet,
             Leg {
@@ -1029,8 +1028,8 @@ mod tests {
                 &mut rng,
             )
         };
-        let (_, at_one) = one.expect("a hit");
-        let (hit, at_two) = two.expect("a hit");
+        let (_, at_one, _) = one.expect("a hit");
+        let (hit, at_two, _) = two.expect("a hit");
         assert_eq!(at_one, at_two, "one roll a light year, not two");
         // The deeper field at the hit point: distance² less radius².
         let hit_x = 1000 + at_two;

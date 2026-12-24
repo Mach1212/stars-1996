@@ -111,9 +111,15 @@ fn run_queue(
         let designs = &state.designs[owner];
         let race = &state.players[owner].race;
         let who = Builder::player(&state.players[owner]).in_tutorial(state.tutorial);
-        // Plans that are gone cost nothing, and come to nothing.
+        // Designs were priced as the year began; what turned up since then only
+        // counts for the rest. Plans that are gone cost nothing, and come to
+        // nothing.
+        let priced = Builder {
+            levels: state.levels_at_load[owner],
+            ..who
+        };
         let cost = if entry.ship {
-            design_cost_at(planet, designs, usize::from(entry.item), &who)
+            design_cost_at(planet, designs, usize::from(entry.item), &priced, &who)
         } else {
             item_cost(entry.item, &who)
         };

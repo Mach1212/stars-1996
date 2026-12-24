@@ -57,7 +57,15 @@ pub(crate) fn move_fleets(
     for fleet in &mut state.fleets {
         fleet.marks.here_all_turn = true;
     }
-    let mut progress = vec![Progress::default(); state.fleets.len()];
+    // One that is already gone is not waited for.
+    let mut progress: Vec<Progress> = state
+        .fleets
+        .iter()
+        .map(|fleet| Progress {
+            done: fleet.is_empty(),
+            ..Progress::default()
+        })
+        .collect();
     for pass in 0..=CHASE_PASSES {
         for index in 0..state.fleets.len() {
             if state.fleets[index].is_empty() || (pass > 0 && progress[index].done) {
@@ -763,9 +771,9 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
     }
 }
 
-/// Take a fleet that is about to fly past everybody else's minefields. If it
-/// hits one it is left where that happens, and what it hit is returned with
-/// how far along that is.
+/// Take a fleet that is about to fly past everybody else's minefields. What it
+/// hits is returned with how far along that is. The fleet is not moved: one that
+/// dies stays where it set out from, and whoever is after it goes there.
 ///
 /// Wraps [`crate::minefield::traverse`]: it needs the fleet's race for its
 /// mine expertise, and the relations table to know whose fields are friendly —
@@ -787,7 +795,7 @@ fn cross_minefields(
         .collect();
     let friendly = |other: i16| usize::try_from(other).is_ok_and(|o| friends.get(o) == Some(&true));
     let from = state.fleets[index].position;
-    let (field_index, at) = crate::minefield::traverse(
+    let (field_index, at, place) = crate::minefield::traverse(
         &state.minefields,
         &state.fleets[index],
         crate::minefield::Leg {
@@ -800,9 +808,8 @@ fn cross_minefields(
         rng,
     )?;
 
-    state.fleets[index].position = advance(from, bound_for, at);
     let field = state.minefields[field_index].clone();
-    let hit = crate::turn::mine_hit(state, index, &field, at, false, rng)?;
+    let hit = crate::turn::mine_hit(state, index, &field, Some(place), at, rng)?;
 
     // The field pays for it too, and the player who found it can now see it.
     if let Some(field) = state

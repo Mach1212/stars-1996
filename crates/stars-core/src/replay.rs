@@ -28,6 +28,7 @@ use stars_formats::{
     PlanetRoutingOrder, ResearchOrder, ShipDesignChange, WaypointOrder,
 };
 
+use crate::design::ShipDesign;
 use crate::fleet::{Fleet, ShipStack, Waypoint};
 use crate::movement::Point;
 use crate::orders::CARGO_KINDS;
@@ -925,16 +926,28 @@ fn set_queue(
     let Some(index) = find_planet(state, player, id) else {
         return false;
     };
-    state.planets[index].queue = queue
-        .items
-        .iter()
-        .map(|item| QueueItem {
+    // Work done on an item is only believed if the queue had as much as an item
+    // of the kind with work done on it, and once for each.
+    let mut begun = std::mem::take(&mut state.planets[index].queue);
+    begun.retain(|item| item.completion != 0);
+    let items = queue.items.iter().map(|item| {
+        let ship = item.class == stars_formats::QueueClass::Fleet;
+        let mut completion = i32::from(item.completion);
+        if completion != 0 {
+            let same = |b: &QueueItem| b.item == item.item && b.ship == ship;
+            match begun.iter().position(same) {
+                Some(at) => drop(begun.remove(at)),
+                None => completion = 0,
+            }
+        }
+        QueueItem {
             count: i32::from(item.count),
             item: item.item,
-            ship: item.class == stars_formats::QueueClass::Fleet,
-            completion: i32::from(item.completion),
-        })
-        .collect();
+            ship,
+            completion,
+        }
+    });
+    state.planets[index].queue = items.collect();
     true
 }
 
@@ -988,38 +1001,65 @@ fn set_design(state: &mut GameState, player: usize, change: &ShipDesignChange) -
     }
     let designs = &mut state.designs[player];
     if designs.len() <= slot {
-        designs.resize_with(slot + 1, || crate::design::ShipDesign {
-            name: String::new(),
-            picture: 0,
-            stored_armor: 0,
-            obsolete: false,
-            designed: 0,
-            built: 0,
-            gift: false,
-            hull_id: -1,
-            slots: Vec::new(),
-        });
+        designs.resize_with(slot + 1, ShipDesign::none);
     }
     match &change.design {
         // A change carrying a design creates or replaces it.
         Some(record) => designs[slot] = crate::load::design_from_record(record),
         // A bare header deletes: the slot becomes free, which the rest of the
         // simulation reads as "no such design".
-        None => {
-            designs[slot] = crate::design::ShipDesign {
-                name: String::new(),
-                picture: 0,
-                stored_armor: 0,
-                obsolete: false,
-                designed: 0,
-                built: 0,
-                gift: false,
-                hull_id: -1,
-                slots: Vec::new(),
-            };
-        }
+        None => delete_design(state, player, slot),
     }
     true
+}
+
+/// Take a design away, and everything built to it (`DestroyAllIshdef`): the
+/// ships, whose share of the cargo goes with them, or the starbases, with the
+/// ships and packets their planets were to build. No planet with a starbase
+/// builds any more of it.
+fn delete_design(state: &mut GameState, player: usize, slot: usize) {
+    let mine = |owner: i16| usize::try_from(owner) == Ok(player);
+    let designs = state.designs[player].clone();
+    state.designs[player][slot] = ShipDesign::none();
+    let first = usize::from(crate::startup::FIRST_STARBASE_SLOT);
+    if let Some(base) = slot.checked_sub(first) {
+        for planet in &mut state.planets {
+            let built = planet.starbase_design.map(usize::from) == Some(base);
+            if planet.owner.is_some_and(mine) && planet.starbase && built {
+                planet.starbase = false;
+                planet.drop_queued_ships();
+                planet.drop_queued_packets();
+            }
+        }
+    }
+    let of_design = |stack: &crate::fleet::ShipStack| usize::from(stack.design) == slot;
+    let mut index = 0;
+    while let Some(fleet) = state.fleets.get_mut(index) {
+        let gone: Vec<_> = fleet.stacks.iter().copied().filter(of_design).collect();
+        if !mine(fleet.owner) || gone.iter().all(|s| s.count <= 0) {
+            index += 1;
+            continue;
+        }
+        let before = fleet.stacks.clone();
+        fleet.stacks.retain(|s| !of_design(s));
+        if fleet.is_empty() {
+            state.delete_fleet(index);
+            continue;
+        }
+        let mut dead = Fleet {
+            stacks: gone,
+            cargo: crate::fleet::Cargo::default(),
+            ..fleet.clone()
+        };
+        crate::fleet::balance_cargo([fleet, &mut dead], [&before, &[]], &designs);
+        index += 1;
+    }
+    for planet in &mut state.planets {
+        if planet.owner.is_some_and(mine) && planet.starbase {
+            let wanted = |q: &QueueItem| !q.ship || usize::from(q.item) != slot;
+            planet.queue.retain(wanted);
+        }
+    }
 }
 
 #[cfg(test)]

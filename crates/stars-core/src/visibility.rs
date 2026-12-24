@@ -351,22 +351,15 @@ fn scan_from(
     view: &mut View,
 ) {
     scan_things(state, player, at, range, fleet_pass, view);
-    if range.normal > 0 {
-        for (index, other) in state.fleets.iter().enumerate() {
-            if other.owner == player || other.stacks.is_empty() {
-                continue;
-            }
-            let reach = if other.orbiting.is_some() {
-                range.penetrating
-            } else {
-                range.normal
-            };
-            if reach > 0 && within(at, other.position, reach) {
-                let cloak = fleet_cloak(state, other, tachyon);
-                if within_cloaked(at, other.position, reach, cloak) {
-                    view.mark_fleet(index, Detail::Some);
-                }
-            }
+    // Even without a scanner, what is at the same place is seen.
+    for (index, other) in state.fleets.iter().enumerate() {
+        if other.owner == player || other.is_empty() || !within(at, other.position, range.normal) {
+            continue;
+        }
+        let cloak = fleet_cloak(state, other, tachyon);
+        let sees = |range: i32| within_cloaked(at, other.position, range, cloak);
+        if sees(range.normal) && (other.orbiting.is_none() || sees(range.penetrating)) {
+            view.mark_fleet(index, Detail::Some);
         }
     }
     if range.penetrating > 0 {

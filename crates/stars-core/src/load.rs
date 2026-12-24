@@ -724,17 +724,7 @@ impl GameState {
                 state.designs.resize_with(owner + 1, Vec::new);
             }
             if state.designs[owner].len() <= slot {
-                state.designs[owner].resize_with(slot + 1, || crate::design::ShipDesign {
-                    name: String::new(),
-                    picture: 0,
-                    stored_armor: 0,
-                    obsolete: false,
-                    designed: 0,
-                    built: 0,
-                    gift: false,
-                    hull_id: -1,
-                    slots: Vec::new(),
-                });
+                state.designs[owner].resize_with(slot + 1, crate::design::ShipDesign::none);
             }
             state.designs[owner][slot] = design_from_record(&record);
         }

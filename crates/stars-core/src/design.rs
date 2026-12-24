@@ -109,6 +109,22 @@ pub struct Cost {
 }
 
 impl ShipDesign {
+    /// A design slot with nothing in it.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            name: String::new(),
+            picture: 0,
+            stored_armor: 0,
+            obsolete: false,
+            designed: 0,
+            built: 0,
+            gift: false,
+            hull_id: -1,
+            slots: Vec::new(),
+        }
+    }
+
     /// The hull this design is built on.
     #[must_use]
     pub fn hull(&self) -> Option<&'static Hull> {
@@ -856,45 +872,31 @@ impl ShipDesign {
     /// and then, as for any starbase, a fifth off for Improved Starbases or
     /// Alternate Reality, and the doubled table price halved, rounding up.
     /// `None` for anything that is not a pair of starbase designs.
+    ///
+    /// The bases go at the prices of `whole`, and what is credited for the hull
+    /// and the parts at those of `parts`: during a year the first were worked
+    /// out as it began.
     #[must_use]
-    pub fn upgrade_cost(&self, old: &ShipDesign, who: &crate::parts::Builder<'_>) -> Option<Cost> {
+    pub fn upgrade_cost(
+        &self,
+        old: &ShipDesign,
+        whole: &crate::parts::Builder<'_>,
+        parts: &crate::parts::Builder<'_>,
+    ) -> Option<Cost> {
         use crate::components::slot;
 
         if !self.is_starbase() || !old.is_starbase() {
             return None;
         }
+        let four = |c: &Cost| [c.minerals[0], c.minerals[1], c.minerals[2], c.resources];
         // The full list price of each, before the starbase adjustments,
         // which `GetTrueHullCost` gives.
-        let list = |design: &ShipDesign| -> Option<[i32; 4]> {
-            let hull =
-                crate::parts::part(slot::SB_HULL, usize::try_from(design.hull_id - 32).ok()?)?;
-            let mut cost = true_part_cost(&hull, who);
-            for s in &design.slots {
-                if s.count == 0 {
-                    continue;
-                }
-                let Some(p) = slot_part(s) else { continue };
-                let each = true_part_cost(&p, who);
-                let n = i32::from(s.count);
-                cost.resources += each.resources * n;
-                for (total, add) in cost.minerals.iter_mut().zip(each.minerals.iter()) {
-                    *total += add * n;
-                }
-            }
-            Some([
-                cost.minerals[0],
-                cost.minerals[1],
-                cost.minerals[2],
-                cost.resources,
-            ])
-        };
-        let mut new = list(self)?;
-        let was = list(old)?;
+        let mut new = four(&self.parts_cost(whole)?);
+        let was = four(&old.parts_cost(whole)?);
 
         if self.hull_id == old.hull_id {
             let hull = crate::parts::part(slot::SB_HULL, usize::try_from(self.hull_id - 32).ok()?)?;
-            let hull_cost = true_part_cost(&hull, who);
-            let four = |c: &Cost| [c.minerals[0], c.minerals[1], c.minerals[2], c.resources];
+            let hull_cost = true_part_cost(&hull, parts);
             for (left, paid) in new.iter_mut().zip(four(&hull_cost)) {
                 *left -= paid;
             }
@@ -905,8 +907,8 @@ impl ShipDesign {
                 let (Some(a), Some(b)) = (slot_part(theirs), slot_part(ours)) else {
                     continue;
                 };
-                let a = four(&true_part_cost(&a, who)).map(|c| c * i32::from(theirs.count));
-                let b = four(&true_part_cost(&b, who)).map(|c| c * i32::from(ours.count));
+                let a = four(&true_part_cost(&a, parts)).map(|c| c * i32::from(theirs.count));
+                let b = four(&true_part_cost(&b, parts)).map(|c| c * i32::from(ours.count));
                 // What still has to be paid of the new part: for the same
                 // part, whatever the new total exceeds the old by; for
                 // another of the category, the new total less eight tenths
@@ -931,8 +933,8 @@ impl ShipDesign {
             }
         }
 
-        let cheap =
-            who.race.has_lrt(crate::race::lrt::ISB) || who.race.prt() == Some(crate::race::Prt::Ar);
+        let cheap = whole.race.has_lrt(crate::race::lrt::ISB)
+            || whole.race.prt() == Some(crate::race::Prt::Ar);
         for value in &mut new {
             if cheap {
                 *value -= *value / 5;

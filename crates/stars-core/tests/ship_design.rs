@@ -670,7 +670,7 @@ fn a_starbase_over_another_is_priced_as_an_upgrade() {
     // Two lasers to four: only the two more are paid for, halved.
     let old = fort((0, 2));
     let more = fort((0, 4));
-    let cost = more.upgrade_cost(&old, &who).expect("an upgrade");
+    let cost = more.upgrade_cost(&old, &who, &who).expect("an upgrade");
     assert_eq!(cost.resources, (2 * laser.resources + 1) / 2);
     assert_eq!(cost.minerals[1], (2 * laser.minerals[1] + 1) / 2);
     assert_eq!(cost.minerals[0], 0, "the hull is credited in full");
@@ -679,7 +679,7 @@ fn a_starbase_over_another_is_priced_as_an_upgrade() {
 
     // Two lasers to four X-Ray Lasers: the lasers count eight tenths.
     let better = fort((1, 4));
-    let cost = better.upgrade_cost(&old, &who).expect("an upgrade");
+    let cost = better.upgrade_cost(&old, &who, &who).expect("an upgrade");
     let b = 4 * xray.resources;
     let a = 2 * laser.resources;
     let owed = (b - a * 8 / 10).max(b * 2 / 10);
@@ -698,7 +698,7 @@ fn a_starbase_over_another_is_priced_as_an_upgrade() {
         gift: false,
     };
     let full = dock.true_cost(&who).unwrap();
-    let cost = dock.upgrade_cost(&old, &who).expect("an upgrade");
+    let cost = dock.upgrade_cost(&old, &who, &who).expect("an upgrade");
     let dock_list = 2 * full.resources;
     let old_list = STARBASE_HULLS[0].resource_cost as i32 + 2 * laser.resources;
     let expected = (dock_list / 2).max(dock_list - old_list / 2);
@@ -716,5 +716,5 @@ fn a_starbase_over_another_is_priced_as_an_upgrade() {
         built: 0,
         gift: false,
     };
-    assert!(scout.upgrade_cost(&old, &who).is_none());
+    assert!(scout.upgrade_cost(&old, &who, &who).is_none());
 }
