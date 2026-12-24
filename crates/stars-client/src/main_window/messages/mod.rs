@@ -21,14 +21,14 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 use crate::view::Object;
-use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{push_button, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
 use crate::win::slant;
 use crate::win::text::lines;
 use crate::win::Answer;
 use crate::world::{Session, World};
 
-pub use self::steps::first;
+pub use self::steps::{first, unfiltered_after};
 
 /// The texts shown in place of a message of a filtered kind, and of all when all are filtered.
 const KIND_FILTERED: u16 = 0x21;
@@ -533,7 +533,7 @@ impl MessagesPane {
                 disabled: !self.is_enabled(choice, session),
                 default: false,
             };
-            push_button_with(canvas, area, label, BUTTON_FONT, state, HILITE);
+            push_button(canvas, area, label, BUTTON_FONT, state, HILITE);
         }
     }
 }

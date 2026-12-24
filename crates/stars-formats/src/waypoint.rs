@@ -325,9 +325,7 @@ impl WaypointRecord {
     ///
     /// Source: the `ORDER` union's `TASKXPORT txp` arm — `ITEMACTION rgia[5]`,
     /// ten bytes immediately after the eight-byte header, each entry packed
-    /// `cQuan:12, iAction:4`. An earlier revision of `docs/formats/waypoint.md`
-    /// recorded this payload as an open question and kept it verbatim; the NB09
-    /// structures name it exactly.
+    /// `cQuan:12, iAction:4`, as the NB09 structures name it.
     ///
     /// Returns `None` when the waypoint is not a Transport task.
     #[must_use]

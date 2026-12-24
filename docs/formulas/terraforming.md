@@ -1,7 +1,7 @@
 # Subsystem: Terraforming
 
-- **Status:** verified — reach 99.9%, step count 100%; remote
-  terraforming transcribed but unverifiable on the current fixtures
+- **Status:** verified: reach 99.9%, step count 100%; remote terraforming in
+  constructed turns against [2.60i](rule-audit.md)
 - **Ghidra routine(s):** `AutoTerraform` (`10b8:48f6`),
   `RemoteTerraforming` (`10b8:4c56`), `IBestRemoteTerra` (`10b8:8b70`),
   `PctTerraFromLpfl` (`1080:275c`), `IBestTerraform` (`1048:5dd2`),
@@ -22,7 +22,7 @@ race's ideal. Two rules carry the whole model.
 `1..=99` — **not** from the planet's current values. Terraforming ten clicks
 and then researching a wider module does not let you go ten further. This is
 why the planet record keeps `rgEnvVarOrig` beside the current environment, and
-why `stars-core`'s `Planet` now carries `env_orig`.
+why the engine's `Planet` carries `env_orig`.
 
 ## 2. Reach is the best single module that applies
 
@@ -85,15 +85,9 @@ Across both sixteen-player AI games, `all-computer-players` and
 | AI auto-terraform order equals `min(steps, 4)`, fresh orders | **196 of 196 (100%)** |
 
 The 31 reach stragglers overshoot by one to three clicks. The order count has no
-residual — see below for what the earlier 70% figure was measuring.
+residual.
 
 ### Why this is scored per axis, and why immune axes are excluded
-
-An earlier revision of this document scored the reach **per planet-turn over
-every axis**, reported 96% on the first corpus and 90% once the second was
-added, and recorded the gap as unexplained — guessing at "a per-race term the
-reach is missing". The reach was not missing a term worth six points. The
-**observable was wrong**.
 
 `env - env_orig` is not a record of what a planet's current owner did. It is a
 record of what *any* actor ever did to that planet, and two mechanisms write to
@@ -116,21 +110,10 @@ a race immune on the violating axis, and the count of violations exceeded the
 count of planet-turns held — nearly every axis of nearly every planet those
 races held was "violating".
 
-That also explains the corpus split that prompted the investigation:
 `no-random-events` has **four** all-immune Hyper Expansion races to
 `all-computer-players`' two, so the same inherited marks are spread over a much
-smaller pool of owned planets.
-
-Scored where the formula actually governs — an axis the current owner can
-terraform — the model is right 99.9% of the time. Three earlier hypotheses were
-tested against the old framing and correctly rejected: Claim Adjuster orbital
-terraforming (`no-random-events` contains no Claim Adjuster at all), planets
-changing hands as an event count (81 conquests against 56 — but the right unit
-is planet-*turns*, since a conquered planet keeps the offset for every remaining
-year), and the Total Terraforming trait (both games carry it in similar numbers,
-6 players against 7). The trait gate was genuinely missing and has been added;
-on these fixtures it moves the score by a fraction of a point, because every
-race that terraforms at all also has adequate variable-specific modules.
+smaller pool of owned planets there. Scored where the formula actually governs, on an
+axis the current owner can terraform, the rule is right 99.9% of the time.
 
 ## The count: where it comes from, and the two-stage running balance
 
@@ -175,17 +158,12 @@ two terms above is ever non-`-1` per variable. The count is therefore the sum
 over the three variables of the improvement still available — exactly the rule
 `MANUAL.PDF` p. 6-14 states, and exactly what `terraform_steps` computes.
 
-### The observable, twice over
-
-Two earlier revisions of this document reported this count as wrong — first at
-23%, then, after restricting to fresh orders, as a 70% match with an unexplained
-30% of over-predictions. Both figures were artifacts of the same thing, applied
-at two different time scales.
+### What a recorded count says
 
 **A queue entry is a running balance, not a record of what was chosen.** It
 counts down as production builds it. That is why scoring every planet-turn that
 carries an order compares a fresh decision against the remains of an older one,
-and why restricting to planets with no order the turn before is necessary.
+and why only planets with no order the turn before can be scored.
 
 It is not sufficient. `Produce` runs **later in the same turn** the AI queued the
 item, so even a fresh order has already been drawn down by whatever the planet
@@ -202,11 +180,6 @@ orders in `all-computer-players` and **14 of 14** in `no-random-events` —
 comes from the previous year's environment, reach and race ideal; the recorded
 count is read from the file; the clicks built are measured from the environment
 delta.
-
-The two explanations tested against the old 30% residual — capping the count by
-what the planet can afford that year (7% exact, badly under-predicting) and
-counting habitability gain rather than clicks (66%) — were both correctly
-rejected, and neither was needed.
 
 ## The Claim Adjuster terraforms for free
 
@@ -261,8 +234,7 @@ drifted, and `0x156` with the planet's new value when the environment jumped.
 
 ### Why this matters beyond the Claim Adjuster
 
-It is the reason **Rototill queues no terraforming**, which `ai.md` had recorded
-as unexplained. The AI's order count comes from the production catalogue, and
+It is the reason **Rototill queues no terraforming** (`ai.md`). The AI's order count comes from the production catalogue, and
 `InitProduction` adds a terraform item only when `IpctCanTerraformLppl` exceeds
 zero. A Claim Adjuster's planets are already at their optimum every turn, so the
 count is zero and no item is offered. Measured: 0 available steps on all 718
@@ -296,13 +268,11 @@ proceed if fHelp, or the planet has no starbase
 ```
 
 The relations byte is `PLAYER + 0x70 + n` (`docs/formats/player.md`), and the
-starbase test is bit 9 of the planet's flags, which our own decoder already
-reads as `has_starbase`. So a starbase refuses a hostile adjuster but not a
+starbase test is bit 9 of the planet's flags, `has_starbase` in the decoder. So a starbase refuses a hostile adjuster but not a
 friendly one.
 
 `fHelp` is `FCanTerraformLppl`'s fifth parameter, and this is the only caller
-that ever passes `0`. **That resolves the direction-selection arm** which an
-earlier revision recorded as "not read confidently": with `fHelp == 0` the
+that ever passes `0`. With `fHelp == 0` the
 routine keeps whichever bound is *further* from the owner's ideal, and only when
 it is further than where the planet already sits —
 
@@ -353,13 +323,12 @@ the value has not changed it is `0x12d` or `0x15b`, with the one value. The
 fleet's owner always hears. The planet's owner, if that is somebody else, gets
 the same message when the value has changed.
 
-### Status of this section
+### In the engine and the fixtures
 
 Implemented as `terraform::{orbital_adjusters, remote_race, remote_intent,
 remote_terraform}` and run by `generate_turn`.
 
-**It is transcribed and unit-tested, but not differentially verified, and no
-fixture in this repository can verify it.** The corpus contains exactly one
+No fixture shows the effect. The corpus contains exactly one
 design carrying an Orbital Adjuster, in all 101 years of
 `all-computer-players`. It is a Claim Adjuster's starting fleet of two adjusters
 parked over its own homeworld, which sits at exactly 50/50/50 — its race's ideal
@@ -367,8 +336,8 @@ parked over its own homeworld, which sits at exactly 50/50/50 — its race's ide
 What the corpus does confirm is the part identification (the only matching
 design belongs to a Claim Adjuster), the click count, and the friendly gate;
 see `the_only_orbital_adjuster_in_the_corpus_belongs_to_a_claim_adjuster`.
-Verifying the effect, and the hostile branch in particular, needs a game where
-someone points an adjuster at a planet that is not already optimal.
+The effect, help and harm, was compared with 2.60i in constructed turns
+([rule audit](rule-audit.md)).
 
 ## Which factor a step moves
 
@@ -389,39 +358,13 @@ scores 1, and so beats one that cannot move at all, which scores 0.
 always working on "the factor that is the furthest out of range". The code does
 not measure distance from the ideal at all — it measures efficiency. A variable
 two clicks from a large habitability gain beats one ten clicks from a small
-one. Implementing the manual's rule first cost five points of whole-turn
-population accuracy, which is what sent this back to the binary.
+one.
 
-## Measured
+## What it is worth
 
-Terraforming is now applied during the turn, and the whole-turn replay no
-longer needs the recorded environment fed into it. That allowance was hiding
-how much the missing model cost:
+The whole-turn replay of the Exodus game agrees on more populations with terraforming
+than without it, as habitability and growth follow the environment: 85% against 82%
+when it was measured. `turn-order.md` has the figures of the replay.
 
-| configuration | population |
-|---------------|------------|
-| recorded environment fed in, no terraforming | 87% |
-| self-contained, no terraforming | 82% |
-| self-contained, terraforming modelled | **85%** |
-
-The old 87% was an oracle: the test copied each planet's *next* year
-environment into the starting state, so habitability and growth were computed
-from the answer. Removing that and modelling terraforming instead is worth
-three points over not modelling it, and leaves the replay standing on its own.
-
-The two points still separating it from the oracle are this model's own error —
-the reach, the step count and the factor choice compounding — and are the
-honest measure of what remains.
-
-## Open questions
-
-- (resolved) The step count's apparent 30% over-prediction: there was none. See
-  "The count" above.
-- ~~The direction-selection arm of `FCanTerraformLppl`.~~ Read: it is the
-  `fHelp == 0` branch — the flag means *hostile* — and `terraform::Intent`
-  carries it (`Help` toward the owner's ideal, `Harm` away from it);
-  `reachable_band` is what the environment graph draws.
-- ~~Claim Adjuster orbital terraforming (`MANUAL.PDF` p. 19-3).~~
-  `AutoTerraform` and `RemoteTerraforming` are both transcribed
-  (`terraform::auto_terraform`, `terraform::remote_terraform`); what still
-  separates the replay from the oracle is the model's own error above.
+`terraform::Intent` carries the direction, `Help` toward the owner's ideal and `Harm`
+away from it.

@@ -88,7 +88,7 @@ pub fn distance(a: Square, b: Square) -> u8 {
 ///
 /// # A version caveat
 ///
-/// This is the **2.7j** table, which is the binary this project reads. It
+/// This is the **2.7j** table. It
 /// matches every two-player battle in both fixture games, but not the
 /// three-player battles in `fixtures/games/all-computer-players`, which was
 /// saved by 2.66 — see `docs/formats/battle.md`. The same version split that

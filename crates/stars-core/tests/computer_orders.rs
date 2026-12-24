@@ -20,6 +20,10 @@ fn opening(game: &str, players: usize) -> Option<OrderLog> {
 }
 
 fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
+    orders_at_skill(game, year, players, None)
+}
+
+fn orders_at_skill(game: &str, year: &str, players: usize, skill: Option<u8>) -> Option<OrderLog> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/games")
         .join(game)
@@ -33,25 +37,152 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
         stars_core::ai::starbases::Catalogue::read(&std::fs::read(path).unwrap()).unwrap()
     });
     let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
-    let mut run = stars_core::ai::orders::OrderRun::with_host_fleets(
-        Rng::DETERMINISTIC_TURN_SEED,
-        host.fleets.len(),
-    );
+    let mut run = stars_core::ai::orders::OrderRun::with_host(Rng::DETERMINISTIC_TURN_SEED, &host);
     let mut log = None;
     for n in 1..=players {
+        let mut control = host.players[n - 1].control;
+        if let (Some(level), stars_core::ai::Control::Computer { skill_bits, .. }) =
+            (skill, &mut control)
+        {
+            *skill_bits = level;
+        }
         log = Some(
             PlayerFiles {
                 starbases: starbases.as_ref(),
                 universe: &universe,
                 turn: &StarsFile::decode(&read(&format!("m{n}"))).unwrap(),
                 history: Some(&StarsFile::decode(&read(&format!("h{n}"))).unwrap()),
-                control: host.players[n - 1].control,
+                control,
             }
             .orders(&mut run)
             .unwrap(),
         );
     }
     log
+}
+
+#[test]
+fn packet_targets_use_the_date_and_both_estimates_in_history() {
+    use stars_core::ai::{AiPersonality, Control};
+    use stars_formats::{DesignRecord, PlanetRecord};
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/games/all-computer-players/2425");
+    if !folder.exists() {
+        return;
+    }
+    let read = |ext: &str| std::fs::read(folder.join(format!("Game.{ext}"))).unwrap();
+    let universe = Universe::decode(&read("xy")).unwrap();
+    let mut turn = StarsFile::decode(&read("m1")).unwrap();
+    let mut history = StarsFile::decode(&read("h1")).unwrap();
+    // Seed 12345 passes the launch roll at planet 197 (18:4dc4).
+    for b in &mut turn.blocks {
+        if b.type_id == 26 {
+            let mut d = DesignRecord::from_payload(&b.data).unwrap();
+            if d.starbase && d.full_design && d.design_number == 2 {
+                d.slots[0] = stars_formats::Slot {
+                    category: stars_core::components::slot::SPECIAL_SB,
+                    item_id: 12,
+                    count: 1,
+                };
+                b.data = d.encode().unwrap();
+            }
+        } else if b.type_id == 13 {
+            let mut p = PlanetRecord::decode(&b.data, 13).unwrap();
+            if p.id == 197 {
+                p.surface_minerals = Some(stars_formats::Minerals {
+                    ironium: 6000,
+                    boranium: 6000,
+                    germanium: 6000,
+                });
+                b.data = p.encode();
+            }
+        }
+    }
+    let (index, mut target) = history
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.type_id == 14)
+        .find_map(|(i, b)| {
+            PlanetRecord::decode(&b.data, 14)
+                .filter(|p| p.id == 191)
+                .map(|p| (i, p))
+        })
+        .unwrap();
+    target.owner = Some(1);
+    for (year, defence, pop, fires) in [
+        (23u16, 13, 750, true),
+        (23, 14, 749, true),
+        (23, 14, 750, false),
+        (22, 13, 749, false),
+    ] {
+        target.trailing = year.to_le_bytes().to_vec();
+        target.defense_guess = Some(defence);
+        target.pop_guess = Some(pop * 400);
+        history.blocks[index].data = target.encode();
+        let log = PlayerFiles {
+            universe: &universe,
+            turn: &turn,
+            history: Some(&history),
+            starbases: None,
+            control: Control::Computer {
+                personality: Some(AiPersonality::TurinDrone),
+                skill_bits: 2,
+            },
+        }
+        .orders(&mut stars_core::ai::orders::OrderRun::new(12345))
+        .unwrap();
+        let route = log
+            .records
+            .iter()
+            .filter_map(|r| r.as_planet_routing())
+            .find(|r| r.planet_id == 197);
+        assert_eq!(
+            route.map(|r| (r.fling_target, r.fling_warp)),
+            fires.then_some((192, 9)),
+            "{year} {defence} {pop}"
+        );
+    }
+}
+
+#[test]
+fn base_fitting_precedes_scout_retirement_and_supplies_its_header() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    for player in [4, 10, 13] {
+        let Some(log) = orders_at_skill("all-computer-players", "2450", player, Some(2)) else {
+            return;
+        };
+        let first = log.records[0].as_ship_design_change().unwrap();
+        assert_eq!((first.mode, first.design_index), (1, 21));
+        assert!(log.records[5].as_research().is_some());
+        let retired = log.records[6].as_ship_design_change().unwrap();
+        assert_eq!(
+            (retired.mode, retired.design_index, retired.header_high),
+            (0, 0, 5)
+        );
+    }
+}
+
+#[test]
+fn macinti_settling_in_place_does_not_claim_a_destination() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders_at_skill("all-computer-players", "2425", 15, Some(0)) else {
+        return;
+    };
+    let colonies: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_waypoint())
+        .filter(|w| w.task == stars_formats::task::COLONIZE && w.target_id == 240)
+        .map(|w| (w.fleet_id & 511, w.waypoint_index))
+        .take(2)
+        .collect();
+    assert_eq!(colonies, [(5, 0), (6, 1)]);
 }
 
 #[test]

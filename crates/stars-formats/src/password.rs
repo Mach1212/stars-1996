@@ -8,7 +8,7 @@
 //!
 //! It is a checksum, not a modern password hash: seventeen characters at most,
 //! alternately added and multiplied into a 32-bit accumulator. This module
-//! exists so that a file this project writes carries the value the original
+//! exists so that a file written here carries the value the original
 //! would have written for the same password, and so that a `.xN` password
 //! change replays. It offers no way to go the other way, and there is no reason
 //! for one: the game only ever compares salts.
@@ -52,7 +52,7 @@ pub const PASSWORD_FIELD_LIMIT: usize = 16;
 /// multiplied, and so on — with 32-bit wrapping throughout. The original works
 /// on the typed string's **ANSI** bytes, so this agrees with it for an ASCII
 /// password and only for one; a password with accented characters would fold
-/// this project's UTF-8 bytes instead and would not match what Stars! stores.
+/// the UTF-8 bytes instead and would not match what Stars! stores.
 /// Every password in the fixtures is a mystery either way — see the module
 /// note — and ASCII is what the game's edit box invites.
 #[must_use]

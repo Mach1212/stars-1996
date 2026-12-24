@@ -1,8 +1,8 @@
 {
   "$comment": [
-    "Golden vectors for the Step 3 planetary formulas.",
+    "Golden vectors for the planetary formulas.",
     "Every case is taken from a statement in the original game manual",
-    "(documentation/MANUAL.PDF) rather than from our implementation, so that a",
+    "(MANUAL.PDF) rather than from our implementation, so that a",
     "regression here means the code drifted from the documented rule and not",
     "merely from itself. The Ghidra routine each case exercises is named so the",
     "vector can be re-derived from the binary.",

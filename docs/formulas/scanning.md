@@ -216,15 +216,11 @@ Two 100 ly scanners and one 60 ly scanner:
 
 Captured at: `../vectors/planetary-economy.json` (`scanning`).
 
-## Open questions
+## Where the ranges come from
 
-- `GetShdefScannerRange` is the routine that walks a design's slots and applies
-  the fourth-power law; it is a stub in the reconstructed NB09 sources, so the
-  per-design path must be read from our binary directly when ship designs land
-  in Step 5. The combination rule itself is confirmed by the manual and is
-  implemented.
-- ~~The stored ranges of individual scanner parts come from the components
-  table, which is not yet decoded.~~ **Resolved in Step 4:** the scanner and
-  planetary tables are transcribed in `components.md`, and
-  `scanning::planet_scanner_range_for_tech` looks the best planetary scanner up
-  from a player's technology levels.
+- `GetShdefScannerRange` walks a design's slots and applies the fourth-power law. It is
+  a stub in the reconstructed NB09 sources; `ShipDesign::scanner_range_for` is the
+  engine's.
+- The scanner and planetary tables are in `components.md`, and
+  `scanning::planet_scanner_range_for_tech` looks the best planetary scanner up from a
+  player's technology levels.

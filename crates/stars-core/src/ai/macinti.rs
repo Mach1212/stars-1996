@@ -133,13 +133,9 @@ pub fn potency(turn: i16) -> [u8; 4] {
 
 /// `PctPlanetCapacity` (`1048:6b2c`): how full a planet is, in percent,
 /// `(max/2 + pop × 100) / max`, at most 999; zero when the maximum is
-/// not known without the starbase hull.
+/// unavailable. Alternate Reality uses the fitted starbase hull.
 #[must_use]
-pub fn pct_planet_capacity(planet: &crate::planet::Planet, race: &crate::race::Race) -> i32 {
-    capacity(planet, race, &[])
-}
-
-pub(super) fn capacity(
+pub fn capacity(
     planet: &crate::Planet,
     race: &crate::Race,
     designs: &[crate::design::ShipDesign],
@@ -453,11 +449,9 @@ fn ensure_designs(
     }
 }
 
-/// `EnsureMacintiStarbaseDesigns` (`1090:7688`), as far as its recycling
-/// table `vAiMacRecycleSB` goes — the starbase designs it would draw
-/// (`FCreateAiStarbase`) are not, as no personality's starbase designs
-/// are. Slots 1 to 3 (the small starbases): a live design never built is
-/// 0 (drawn afresh; 1 when the drawing fails); one under 35 years old is
+/// `EnsureMacintiStarbaseDesigns` (`1090:7688`): build `vAiMacRecycleSB`
+/// after the catalogue refreshes the designs. In slots 1 to 3 (the small
+/// starbases), a live design never built is 0; one under 35 years old is
 /// 0 — or, for slot 1 from turn 26 when the design does not have eight
 /// slots, 3; under 50, 2; else 3 — and of those over 1 only the highest
 /// (the older on a tie) is kept. Slots 4 to 9: retired slots 1; the older
@@ -766,6 +760,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let designs = state.designs.get(player).cloned().unwrap_or_default();
 
     // --- The planet pass.
+    let mut armada_flags = 0;
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -795,7 +790,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if isb == 0 || (isb == 1 && turn >= 26) {
             continue;
         }
-        if planet.queue.len() >= 24 || planet.queue.iter().any(|q| q.ship && q.item < 16) {
+        if planet.queue.len() >= 24 {
+            continue;
+        }
+        // 26:08bf frees the selected queue, leaving BP at 12:04d0
+        // in the header reused by 20:2c39.
+        armada_flags = 0xa0;
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -1192,7 +1193,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if !has_leg {
                 if (layer_fleets_at_start > 55
                     || (layer_fleets_at_start > 40 && rng.random(3) != 0))
-                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng)
+                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
                 {
                     report.merged.push((fleet_id, fleet_id));
                     continue;
@@ -1295,7 +1296,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
             if (miner_fleets > 58 || (miner_fleets > 48 && rng.random(3) != 0))
-                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng)
+                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1421,7 +1422,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 18:0aa2 only counts onward legs. A colony order at
+                // waypoint zero leaves this world open to the next fleet.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|leg| leg.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
@@ -1464,6 +1472,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         let fleet_id = fleet.id;
         state.fleets[index].battle_plan = 4;
+        // The hauler search writes its far selector here (20:2966).
+        armada_flags = 0;
         if let Some(to) = target_mac_freighter(
             state,
             player,
@@ -1544,9 +1554,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 let r = i32::from(rng.random(100));
                 buddy = total - 10 < r || rng.random(20) == 0;
             }
-            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng) {
+            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng).joined {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
+            }
+            // 20:29c5 copies the existing leg before testing whether
+            // to keep it. The following fleet gets the same local word.
+            if let Some(leg) = fleet.waypoints.get(1) {
+                armada_flags = leg.flags & 0xe0;
             }
             if let Some(to) = target_potent_armada(
                 state,
@@ -1560,6 +1575,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 &claims,
                 rng,
             ) {
+                if orbiting.is_some() {
+                    if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                        leg.flags |= armada_flags;
+                    }
+                }
                 if let Some(leg) = state.fleets[index]
                     .waypoints
                     .get(1)
@@ -1583,7 +1603,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if join {
             let big = destroyers.latest.is_some_and(|l| count(l) > 19);
             if !(big && rng.random(20) != 0)
-                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng)
+                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1592,7 +1612,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
+        if let Some(super::robotoid::AttackMove::Target(to)) =
+            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
+        {
             report.attacking.push((fleet_id, to));
         }
     }

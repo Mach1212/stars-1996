@@ -10,7 +10,7 @@ use crate::input::{Event, Input, Key};
 use crate::main_window::MainWindow;
 use crate::multiplayer::MultiplayerWindow;
 use crate::new_game::NewGameDialog;
-use crate::win::look::{mark, push_button_in, State, FACE};
+use crate::win::look::{mark, push_button, State, FACE, HILITE};
 use crate::win::message::MessageBox;
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
@@ -200,7 +200,14 @@ impl Window for TitleScreen {
                 disabled: !self.enabled(button, world),
                 ..State::default()
             };
-            push_button_in(canvas, place, &button.label(world), Font::System, state);
+            push_button(
+                canvas,
+                place,
+                &button.label(world),
+                Font::System,
+                state,
+                HILITE,
+            );
         }
     }
 

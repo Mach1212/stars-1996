@@ -10,11 +10,8 @@ The waypoint's Transport task (task id 1, see `waypoint.md`) is not where a
 as production queue entries and fleet orders are, so the surviving record of
 what moved is elsewhere.
 
-An earlier revision of this document justified that with a stronger claim than
-the data supports: "every waypoint in both fixture games carries task 0 —
-without exception". **That is wrong**, and it was measured over the wrong block
-type. Orders are written as *two* block types, and only one of them is
-taskless — see `waypoint.md`. Counted over both, the fixtures hold 4,331
+Orders are written as *two* block types, and only one of them is taskless (see
+`waypoint.md`). Counted over both, the fixtures hold 4,331
 Transport, 4,935 Colonize, 741 Remote Mining, 1,726 Lay Minefield and 40 Patrol
 tasks, every one with `fValidTask` set.
 
@@ -54,10 +51,8 @@ so the `0x12` on every Exodus planet transfer is *fleet → planet*, and `0x22`
 is *fleet → fleet*. A destination of `grobjOther` means there isn't one: the
 cargo is jettisoned.
 
-**Byte 5 is a five-bit cargo mask, and the quantities are an array.** This is
-the part an earlier revision of this document got wrong. It recorded byte 5 as
-an unexplained constant and read a single quantity at byte 6, because every
-sample in the fixtures has the same value. The replay loop settles it:
+**Byte 5 is a five-bit cargo mask, and the quantities are an array.** Every sample in
+the fixtures has the same mask, and the replay loop says what it is:
 
 ```c
 grbit = (uint16_t)lpb[5];

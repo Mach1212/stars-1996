@@ -502,6 +502,30 @@ pub fn drop_rows(field: Rect, full: i32, style: Style) -> i32 {
     ((full - field.height() + 1 - 2) / style.line()).max(1)
 }
 
+/// The keys the window takes before a control sees them, but for those it leaves all keys to.
+#[must_use]
+pub fn window_takes(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Backspace
+            | Key::Delete
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::Char('0'..='9' | ',' | '.' | '<' | '>' | '[' | ']' | '{' | '}')
+    )
+}
+
+/// Whether a key opens the menu or stands for one of its lines.
+fn for_menu(input: &Input) -> bool {
+    match input.event {
+        Event::Key(Key::F(_) | Key::Alt) => true,
+        Event::Key(_) => input.mods.alt || input.mods.ctrl,
+        _ => false,
+    }
+}
+
 /// What an open list tells as it closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chose {
@@ -564,12 +588,15 @@ pub struct DropList {
     tracking: bool,
     /// A key chose in it, which shows on the item chosen.
     keyed: bool,
+    /// The window takes its keys before the list, as it does over the battle plans.
+    window_first: bool,
 }
 
 impl DropList {
     /// `field` is where the closed list is on the screen, and `full` how high the original makes
     /// the list with its field. `again` is the first item to show when the list opens anew after
-    /// a key chose; else the mouse opened it and holds it.
+    /// a key chose; else the mouse opened it and holds it. With `window_first` the keys of
+    /// [`window_takes`] are not for the list.
     #[must_use]
     pub fn answer(
         field: Rect,
@@ -577,6 +604,7 @@ impl DropList {
         items: Vec<Item>,
         (style, selected): (Style, Option<usize>),
         again: Option<i32>,
+        window_first: bool,
     ) -> Answer {
         let rows = drop_rows(field, full, style);
         let height = rows * style.line() + 2;
@@ -600,6 +628,7 @@ impl DropList {
             scroll,
             tracking: again.is_none(),
             keyed: again.is_some(),
+            window_first,
         }))
     }
 
@@ -650,6 +679,15 @@ impl Window for DropList {
         false
     }
 
+    fn passes_keys(&self, input: &Input) -> bool {
+        match input.event {
+            // The map reads these wherever the keyboard is.
+            Event::Key(Key::Char('v')) | Event::Text('+' | '-' | 'v' | 'V') => true,
+            Event::Key(key) => for_menu(input) || self.window_first && window_takes(key),
+            _ => false,
+        }
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         draw_list(canvas, self.area, &self.items, &self.scroll, self.look());
     }
@@ -682,7 +720,12 @@ impl Window for DropList {
             }
             // Escape and Enter do not close the list of a field that is not in a dialog.
             Event::Key(Key::Escape | Key::Enter) => {}
-            Event::Key(key) => return self.key(key),
+            // The menu takes its keys as what lies beside the list takes a press. The corner of the
+            // screen is no part of the pane.
+            _ if for_menu(input) => {
+                return Answer::Close(Chose::Beside(Point::default(), Button::Left).reply());
+            }
+            Event::Key(key) if !self.passes_keys(input) => return self.key(key),
             _ => {}
         }
         Answer::Nothing

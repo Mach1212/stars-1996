@@ -1,9 +1,5 @@
 # UI: the Cargo Transfer dialog
 
-- **Status:** verified — fleet to planet, fleet to fleet and fleet to
-  packet (the fleets-here tile's **Cargo**), the planet pane's form,
-  deep-space **Jettison**, and the Ship Transfer mode (**Split**, and the
-  tile's **Merge**)
 - **Ghidra routine(s):** `TransferDlg` (`1050:5686`), `DrawXferDlg`
   (`1050:6908`), `GetXferLeftRightRcs` (`1050:6b46`), `FSetupXferBtns`
   (`1050:6bea`), `DrawFleetCargoXferSide` (`1050:72de`), `DrawPlanetXferSide`
@@ -118,7 +114,7 @@ three mineral gauges too, the drag measured against the shell.
   stranger's fleet but nobody's people move; on a thing it moves the three
   minerals only, never past the shell (`wtMax × 10`; `wtMax` is the mass
   over ten rounded up, which `FPacketDecay` keeps current — see
-  `stars-core::orders::packet_capacity`), so a packet gives up all it has
+  `stars_core::orders::packet_capacity`), so a packet gives up all it has
   and takes back only up to the next ten kilotons;
 * a **press or drag in a gauge** reads the pointer's distance along the bar
   (less two pixels of frame) as a share of the tank or hold, and moves the
@@ -169,7 +165,7 @@ read from the code:
   starts over at its first entry after ships were split off, moved or
   merged (`FillShipDD`).
 
-## What this project does
+## In the client
 
 `TransferDialog::new` takes the two ends as the tiles name them — a fleet
 or a planet of the player's on the left, and a planet, a fleet, a packet

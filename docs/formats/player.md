@@ -61,10 +61,12 @@ header.
 
 ## Open questions
 
-- Meaning of the flags byte at offset 7 (`1` human vs `39` AI) — likely a
-  human/AI + submission-state field.
-- The `planets` field reads 128 for the host's player 0 (the full galaxy); its
-  exact semantics per player/file-type still need confirming across saves.
+- Bit 0 of the flags byte at offset 7. The other bits say whether a computer plays, how
+  well, and which one; see `../formulas/ai.md`.
+
+The `planets` field is the universe's planet count for the first player of a host file
+and zero for the others. In a turn file it is the number of planet blocks the file
+holds.
 
 ## The turn password (offset 12)
 

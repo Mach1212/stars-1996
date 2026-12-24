@@ -3,8 +3,8 @@
 use stars_formats::resources::window::{Class, Dialog, Place};
 
 use super::look::{
-    arrow_button, mark, marked_text, push_button_on, Arrow, State, ACTIVE, BAR, CREAM, FACE,
-    HILITE, SHADOW, TEXT,
+    arrow_button, mark, marked_text, push_button, Arrow, State, ACTIVE, BAR, CREAM, FACE, HILITE,
+    SHADOW, TEXT,
 };
 use super::scroll::Scroll;
 use super::Frame;
@@ -125,8 +125,8 @@ pub struct Act {
 pub struct Form {
     pub size: Size,
     pub controls: Vec<Control>,
-    /// What the dialog gives its controls to stand on: [`FACE`], or [`HILITE`] when it leaves
-    /// that to Windows.
+    /// What the buttons stand on: [`HILITE`] as Windows has it, or [`FACE`] in the few dialogs
+    /// that say so.
     pub paper: Color,
     /// Whether the dialog stays open beside the main window. Then nothing of Windows reads its
     /// keys before the control that has the keyboard, so Tab, Enter and Escape do nothing, and
@@ -169,7 +169,7 @@ impl Form {
         let mut form = Self {
             size: Size::new(frame.width(), frame.height()),
             controls,
-            paper: FACE,
+            paper: HILITE,
             beside: false,
             focus: None,
             left_default: None,
@@ -878,7 +878,9 @@ impl Control {
         // Windows keeps a disabled box or circle black and grays its words; a disabled field
         // writes in light gray.
         match &self.kind {
-            Kind::Push { .. } => push_button_on(canvas, area, &self.text, state, paper),
+            Kind::Push { .. } => {
+                push_button(canvas, area, &self.text, Font::Dialog, state, paper);
+            }
             Kind::Check(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
                 canvas.frame(mark, TEXT);

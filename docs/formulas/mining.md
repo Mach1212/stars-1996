@@ -51,10 +51,6 @@ that move surface minerals and are invisible here — cargo transfers, mineral
 packets, mineral alchemy — not mining. Of the 14,192 readings this test can
 attribute to mining, 13,981 (98.5%) agree.
 
-This was measured while looking for the source of the AI's production
-inaccuracy, on the assumption that mining was a likely culprit. It is not.
-
-
 ## Inputs
 
 | Name | Type | Range / units | Source |
@@ -131,9 +127,8 @@ where `clamp_for_decay` flattens the curve at the extremes:
 | `< 5` | 10 |
 
 The banked level is the **remainder** of the point, not the progress
-through it: `rgpctMinLevel` counts down. (This project had it as the
-progress until the tutorial's Stove Top lost a point of every
-concentration every year, where `tutorial.m1` shows none lost in three.)
+through it: `rgpctMinLevel` counts down. In the tutorial's file `tutorial.m1` Stove
+Top has lost no point of any concentration in three years.
 
 `12500 / concentration` is precisely the manual's "to calculate approximately
 how many Mine years must pass to reduce a mineral's concentration by one,
@@ -165,13 +160,6 @@ exact across years.
 
 Captured at: `../vectors/planetary-economy.json` (`mining`).
 
-## Open questions
-
-- ~~The remote-mining path is specified here but not yet exercised.~~ The
-  Remote Mining task runs it (`waypoint-tasks.md`); no fleet in the corpus
-  carries a mining robot, so it rests on the transcription.
-
-
 ## Remote mining
 
 A fleet orbiting a planet with the Remote Mining waypoint task (task 3) mines
@@ -191,8 +179,7 @@ that design present. A Robo-Midget Miner rates 5, so a ship carrying two mines
 as ten planetary mines would. **The total is capped at 4000** once it passes
 3999.
 
-**What those mines extract** — [`minerals_mined`] with an explicit count, which
-this crate already had. Remote miners always work at efficiency 10 whatever the
+**What those mines extract**: `minerals_mined` with an explicit count. Remote miners always work at efficiency 10 whatever the
 race's mining skill, and they do not get the homeworld concentration floor,
 both of which fall out of the `fRemote` flag through `EstMineralsMined`.
 
@@ -205,10 +192,10 @@ adds each one's `CMineFromLpfl` contribution. An AR race has no planetary mines
 at all — `CMaxOperableMines` returns 0 for it — so this is how it mines
 anything.
 
-### Not verified
+### In the fixtures
 
 The waypoint task that triggers it reads 0 on all 50,173 waypoints in the
 fixtures, because a task is consumed when it executes (see
 `../formats/cargo.md` for the same effect on transport orders). Nothing in the
-corpus records a fleet with a live mining order, so the mine count is
-transcribed and unit-tested but not scored against a recording.
+corpus records a fleet with a live mining order. Constructed turns with remote miners
+matched [2.60i](rule-audit.md).

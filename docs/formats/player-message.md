@@ -8,7 +8,7 @@
   (`1048:cbb8`)
 - **Implemented in:** `crates/stars-formats/src/player_message.rs`,
   `stars_core::GameState::player_messages`, `TurnOrders::messages`,
-  `App::outgoing` and the writing mode in `crates/stars-ui/src/app.rs`
+  `Game::letters` and `crates/stars-client/src/main_window/messages/letters.rs`
 
 A letter one player writes to another, or to everybody. The client keeps
 its outgoing letters in a list (`vlpmsgplrOut`, `MSGPLR`s), writes them into
@@ -53,7 +53,7 @@ project does not write (nothing reads them).
 the year's messages, which is why the pane counts them in
 (`cMsg + vcmsgplrIn`) — see `../ui/message-pane.md`.
 
-In this project the host side is `TurnOrders::messages`: the replay hands
+The host side is `TurnOrders::messages`: the replay hands
 each `rtPlrMsg` record on with the file's owner stamped as its sender, the
 turn puts the lot into `GameState::player_messages` at its start (last
 year's are cleared with the messages), and `save::player_file` writes each

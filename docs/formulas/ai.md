@@ -123,11 +123,9 @@ records for the same planet combine (`9:5f42`). A scanner packet goes at
 the front. Cyber uses the one-based destination as a cooldown index.
 Waypoint orders omit trailing zero bytes (`9:5c7b`, `9:5d12`).
 
-Status: **identification, the planet list and the terraform decision verified;
-mine/factory decision reproduces the choice but not the amounts; the seven
-personalities' research, designs, colony-ship targets and unrolled queue
-items verified against both corpus games** (*What the corpus confirms of the
-personalities*, below).
+The seeded comparison checks the submitted orders of all six selectable
+personalities at all four strengths. It includes queue counts, design
+headers and intermediate changes. The Maid is a separate dispatch case.
 
 Stars! ships seven computer opponents. This document records which player a
 save file hands to which opponent, maps the roughly 95 functions that make up
@@ -142,8 +140,7 @@ contains **no Mystery Traders at all** — 85 appear in the first, none in the
 second — which is what that option removes, and which also means
 `ITechLearnATech`'s Mystery Trader half never fires there.
 
-Figures below quoting a single corpus were measured before the second was
-added; those quoting both say so.
+Figures below are for the first game unless they say both.
 
 ## Identifying a computer player
 
@@ -154,13 +151,13 @@ The player record's flags byte (offset 7 of a type-6 block, see
 | Bits of the flags byte | Meaning                                    | Confidence |
 |------------------------|--------------------------------------------|------------|
 | 1                      | set for a computer player                  | confirmed  |
-| 2–3                    | the difficulty setting                     | confirmed as a four-valued field |
+| 2–4                    | the difficulty setting                     | confirmed |
 | 5–7                    | which of the seven opponents               | confirmed  |
 
 `fixtures/games/all-computer-players` settles this. Its sixteen players cover
-six of the seven personalities and all four values of bits 2–3:
+six of the seven personalities and all four settings:
 
-| Flags | Personality | Bits 2–3 | Players |
+| Flags | Personality | Bits 2–4 | Players |
 |-------|-------------|----------|---------|
 | `0x03` | Robotoid   | 0 | 1 |
 | `0x0f` | Robotoid   | 3 | 1 |
@@ -174,10 +171,8 @@ six of the seven personalities and all four values of bits 2–3:
 | `0xa3` | Macinti    | 0 | 1 |
 | `0xaf` | Macinti    | 3 | 1 |
 
-Bits 2–3 take all four values independently of the personality, which is what
-a difficulty setting looks like; the game was set up with mixed difficulties.
-Which value is "Easy" is still not read out of the binary, so `stars-core`
-exposes them as `skill_bits` rather than naming them.
+`skill_bits` is `(mode >> 10) & 7`. The four settings are 0 Easy,
+1 Standard, 2 Tough and 3 Expert (`opponents::LEVEL_NAMES`).
 
 The personality numbering is confirmed independently by behaviour, not just by
 the dispatch table — see the terraform signature below.
@@ -236,8 +231,7 @@ mainly in which ships they build and when they decide to attack.
 
 ### The seven personalities — what is each one's own
 
-**Status:** the research plans and shares recovered for all seven, and
-every turn transcribed: the Maid's in `turindrone::basic_turn`; the
+Every turn is transcribed: the Maid's in `turindrone::basic_turn`; the
 TurinDrone's in `turindrone.rs`; the Robotoid's in `robotoid.rs` (*The
 Robotoid's turn*, below); the Automitron's in `automitron.rs` (*The
 Automitron's turn*); the Cybertron's in `cyber.rs` (*The Cybertron's
@@ -348,10 +342,10 @@ Three of those read straight off the corpus:
   | Robotoid    | none |
   | Rototill    | none |
 
-  Every personality that reaches the routine uses its full 1–4 range. Cyber —
-  the one the code refuses — shows only ever a count of 1, from some other
-  source. Nothing else in the data would single out that one personality, so
-  this confirms both the gate and that personality 4 really is Cyber.
+  Cyber queues terraforming in its own planet pass (`21:0d2b`). Below
+  10% desirability it requests `resources_left / 70 + 1`. Otherwise it
+  requests one step if the planet can improve and more than 70 resources
+  remain. The table counts entries left after production.
 
 - **The population gate holds where the routine is the only source**: 14 of 563
   Turindrone entries and 7 of 302 Automitron entries sit below it (2%), which
@@ -417,26 +411,18 @@ if (!(gameFlags >> 11 & 1))
 ```
 
 It collects **every planet the player owns** and shuffles it with a forward
-Fisher-Yates using the game's own `Random`. It is not a filtered working set,
-which is what an earlier revision of this document guessed it was. Implemented
-as `ai::planet_order`.
+`ai::planet_order` uses a forward Fisher-Yates shuffle with the game's
+own `Random`. The tutorial skips the shuffle.
 
-The shuffle is skipped when bit 11 of the game flags word is set — the same
-flag `FFillProdMinesAndFactories` tests when costing factories — which makes an
-AI turn reproducible.
-
-### Mines and factories — the decision is right, the amounts are not
+### Mines and factories — submitted orders and completed buildings
 
 Because there is no selection gate, `FFillProdMinesAndFactories` runs on every
 AI planet every turn, and the transcription in
 `ai::production::fill_prod_mines_and_factories` was scored against that.
 
-**The recorded queue is the wrong observable.** The next turn's production
-builds these entries and empties the queue, so across the corpus mines or
-factories grow on 7684 planet-year pairs while only 80 ever show a queue entry.
-An earlier revision of this document scored against the queue and concluded the
-transcription "over-fires 140x". That was an artifact of the observable, not a
-property of the routine, and it is withdrawn.
+The `.xN` file records the counts ordered. Production can finish a job
+and remove it before the next `.hst` is written. The following figures
+compare a standalone estimate to completed buildings, not to orders.
 
 Scored against the change in a planet's mine and factory counts, over 21,508
 planet-year pairs:
@@ -458,24 +444,9 @@ most planet-years build nothing, so that comparison says nothing either way.
 Scoring each prediction against a different planet's outcome from the same year
 gives 35%. The split above is the measure that carries information.
 
-### The 34% is mostly the observable, not the routine
-
-Part of the residual is structural rather than a transcription error, and a
-larger part than an earlier revision of this document allowed. That revision
-noted "the queue is chosen from one year's resources but built from the next
-year's, after anything else queued takes its share", tried the empty-queue
-control alone, saw it move exact counts only 34% → 39%, and concluded most of
-the gap lay in the economy. The empty-queue control on its own is not enough,
-because it does not remove the biggest competitor for a planet's resources:
-**ships**.
-
-`FFillProdMinesAndFactories(PLANET *lppl)` takes the planet and nothing else —
-no resource budget is threaded into it, unlike `FQueueAiTerraforming`, which
-receives `rgResAvail` and `rgResCost`. So the routine decides a count in
-ignorance of what else the planet is building, and `Produce` then works the
-queue in order. On a planet with a starbase, ships are queued ahead of the
-installations and take their share first, so the *change in building counts* —
-the observable — is production's output, not the AI's decision.
+The standalone `queue_cost` helper lacks the player's designs. The full
+turn uses `committed` to charge for ships and starbases as well as
+installations. The host then works the queue in order.
 
 Removing both competitors at once isolates the decision. On the 7,997
 planet-year pairs with **no starbase and an empty queue**, where the AI's
@@ -490,25 +461,12 @@ decision and the year's building are the same quantity:
 | *chance control* — same predictions, another clean planet's outcome | 2,312 (28%) |
 | *predict-nothing control* | 3,982 (49%) |
 
-85% against a 49% floor and a 28% chance rate is a materially different reading
-of the routine from "right about a third of the time". The headline figure is a
-real number about *whole-turn outcomes* and is the right thing to quote when
-asking how well the pipeline reproduces a year; it is the wrong thing to quote
-when asking whether `FFillProdMinesAndFactories` is transcribed correctly.
+That is 85% against a 49% floor and a 28% chance rate.
 
 ### The population the cap is measured against
 
-Isolating the decision this way also made a real transcription error visible,
-which the contaminated figure had buried. The first measurement of the clean
-subset gave 72%, with a lopsided error: mine over-prediction outnumbered
-under-prediction roughly ten to one, and the commonest wrong answer was **one
-mine too many**. Splitting those cases by which limit was binding showed 379 of
-487 bound by the operable-mine cap rather than by affordability — so the cap was
-one too high, not the resource estimate.
-
 `CMaxOperableMines(lppl, iplr, fNextYear)` takes a flag saying whether to
-advance the planet's population by this year's growth first. The implementation
-passed `true`. Both call sites in `FFillProdMinesAndFactories` push a literal
+advance the planet's population by this year's growth first. Both call sites in `FFillProdMinesAndFactories` push a literal
 zero:
 
 ```asm
@@ -521,14 +479,10 @@ zero:
 
 and the same shape at `10a8:308b` before `CMaxOperableFactories` at
 `10a8:3099`. The decompiler mangles this argument list — the far planet pointer
-takes two slots, so it reports `fNextYear` where `iplr` belongs — which is why
-the flag had been read wrongly in the first place.
+takes two slots, so it reports `fNextYear` where `iplr` belongs.
 
 **The AI sizes its order against the population the planet has now, not the one
-it will have after growing.** With that corrected the clean subset went 72% →
-85%, mines 75% → 92%, and the cap-bound over-predictions fell from 379 to 4. It
-lifted every headline figure too: exact-where-it-built 34% → 56%, precision 72%
-→ 76%, recall unchanged.
+it will have after growing.**
 
 `cargo run --release -p stars-core --example ai_production --
 fixtures/games/all-computer-players` reproduces every figure here.
@@ -573,10 +527,9 @@ while 934 upgrade to a newer design and 303 queue an *older* one. Not one
 queues the design already in place. Implemented as
 `ai::ships::upgrade_ai_starbase`.
 
-**Every arm is gated on `Random(100)`**, so no single decision can be checked
-against a recording without the RNG in the same state. What *is* checkable is
-the arithmetic each arm uses once it fires, which is deterministic given the
-design being replaced.
+The seeded comparison checks upgrade rolls and resulting orders. Cyber
+chooses the newest fort for a new base if any mineral concentration is
+at most 15. Otherwise it chooses the newest station.
 
 The ten starbase slots are two banks of five: slot `n` and slot `n + 5` are the
 same hull, which is why the routine works in `isb % 5` throughout and why the
@@ -596,10 +549,9 @@ before turn 40.
 Macinti is different, and is why it has 1060 of the starbase orders — the most
 of any personality. Both Macinti players here are Alternate Reality races,
 which live on their starbases. Its arm consults `vAiMacRecycleSB`, a per-turn
-table indexed by design: a design marked 3 is never left alone, one marked 2 is
-left alone nine times in ten. When the table has *not* claimed the design, the
-only move available is a one-in-twelve nudge to `isb + 1`, and only from the
-four slots that have one above them. When the table *has* claimed it, the AI
+table indexed by design. A 3 forces recycling. A 2 forces it on rolls
+0 through 9. Otherwise slots 4, 5, 7 and 8 have an 8% chance of moving
+to `isb + 1`, and slots below 4 use a capacity check. When forced, the AI
 jumps three hulls — `isb + 3`, wrapping down to `isb - 3` where that would pass
 9. Designs below 4 instead walk the table upward for the first unclaimed slot.
 
@@ -623,14 +575,10 @@ design to queued design with a current design of 4 or more:
 appear from 4, 5, 7 and 8 and never from 6 or 9, exactly as the code excludes
 them.
 
-Two of the routine's inputs cannot come from a fixture and are taken from the
-caller: `vAiMacRecycleSB`, which lives only for the turn, and bit 9 at offset
-`0x7b` of a design record, whose meaning is not recovered.
-
-The AI's per-planet scratch state — `vlpbAiPlanet`, sixteen bytes per planet,
-and `vlpbAiData`, the list of planets it is working on — is allocated inside
-`DoAiTurn` and never written to a save file, so neither can be recovered from
-fixtures. `ai::ships::PlanetTask` takes them from the caller.
+Macinti builds `vAiMacRecycleSB` after refreshing the designs. The
+sideways move requires a live design in slot `isb + 2`. The basic task
+pass derives `PlanetTask` from habitability and starbase history. Cyber
+uses population and habitability instead of the history list.
 
 ### Colonisation
 
@@ -693,44 +641,16 @@ Consistent with the post-terraforming gate, but not proof of it: Robotoid
 skips the test altogether and still settled nothing hostile, which says more
 about the planets near it than about the rule.
 
-**The "nearest planet" rule is not yet scored, and the reason is worth
-recording.** Two attempts failed for instructive reasons:
-
-- Ranking the settled planet against all unowned planets, by distance from the
-  player's nearest planet, gives 19% exact and 41% within the nearest three
-  against a chance rate near zero. Better than chance, but the candidate set is
-  wrong: it includes planets the AI has never seen, which for every personality
-  but Robotoid and Macinti are not candidates at all.
-- Scoring a colony fleet against its own position gives 1% against a 1% chance
-  rate — no signal. That measurement is simply invalid: a ship under way has
-  already flown past planets that were not candidates when its orders were
-  given. Restricting to fleets still in orbit over their origin, which is the
-  moment of the decision, leaves **4** cases in the whole game, because a fleet
-  departs within the same turn generation that gives it orders.
-
-Partial planet records are now loaded, into `GameState::known_planets`. That
-improved the landing measurement — from 19% exact and 41% within three to **27%
-and 52%**, with mean rank falling from 20.3 to 7.7 against a chance rate of 1%
-— because an unowned planet's environment comes from the host's partial record,
-so the candidate set can finally be filtered by habitability.
-
-It did **not** do what was predicted of it, and that is worth recording. The
-expectation was that a player's `.mN` file would carry its own view of the
-galaxy as partial records. It does not: across the corpus a player's file holds
-full records for exactly the planets it owns and almost nothing else — usually
-one further planet, occasionally eighteen. There is no planet-knowledge block
-in a player file at all; the block types present are messages, fleets,
-waypoints, designs, battle plans, battle recordings, scores and objects.
-
-So the AI's known-planet set still cannot be reconstructed, and the residual
-gap to "strictly nearest" is still unmeasured. The remaining proxy is the one
-that matters: distance is taken from the player's nearest planet rather than
-from the colony fleet, whose position at the moment of decision no file
-records.
+`PlayerFiles` combines current sightings in `.mN` with remembered
+planets in `.hN` and positions in `.xy`. The search uses the fleet's
+position before movement. Compare the target in `.xN`, not the landing
+site in a later host file. Macinti and Robotoid reserve a planet only
+for an onward colonization leg (`18:0aa2`, `18:0ade`). Settling at
+waypoint zero leaves the planet available to another fleet.
 
 ### War and fleet dispatch
 
-Both are transcribed; neither is verified, and the corpus is the reason.
+The order comparison checks targets and speeds before the host moves fleets.
 
 #### Recognising a warship
 
@@ -761,40 +681,13 @@ cost array and into the fuel table that follows it. With the two tests above it
 stepping down one and two to reach a free speed, three is the only reading that
 fits, and that is what is implemented.
 
-#### Why neither is scored
+Scouts and colony ships skip the fuel back-off (`18:4086`, `18:08c0`).
+The speed pass can then update the same leg.
 
-**War outcomes are barely present.** The host files carry no battle records —
-across the corpus the block types are 0, 6, 8, 13, 16, 19, 20, 26, 28, 30 and
-43, with nothing from the battle format — and only **56** planets change hands
-between owners in 101 turns. There is no way to ask whether the AI attacked
-when it should have.
+### The TurinDrone turn
 
-**Dispatch is barely present either.** A fleet recorded in a host file has
-already arrived: its warp is clear and its orders are spent. Across 101 turns
-only **36** AI waypoint legs still carry a warp. On those, `ideal_warp` matches
-3 with the fuel back-off applied and 19 with it skipped, and every disagreement
-in the first case is an under-prediction of one or two — precisely what an
-unwanted back-off looks like.
-
-That points at `fIgnoreScoops` being set at the call sites. `FColonizeAiFleet`
-passes a second argument the decompiler renders as a planet id, so what reaches
-the flag is unresolved. 36 samples cannot settle it, and choosing the mode that
-scores better would be fitting a reading to 19 data points, so both modes are
-exposed and neither is asserted.
-
-Scoring either properly needs the `.x` order files, which record what a player
-*submitted* rather than what survived the turn. The corpus has none — it has
-`.hst`, `.mN` and `.xy` only.
-
-### The TurinDrone turn — recovered, being written
-
-`DoTurinDroneAiTurn` (`1088:3670`, about eight kilobytes) is the
-personality the tutorial's Berserkers use (`tutorial.hst` gives them
-`0x27`: TurinDrone, skill 0). Read from Ghidra; the community decompile
-has it as a stub. What follows is the routine's shape, in order, with the
-design slots it works in. `ai::turindrone` is the transcription, begun
-with the parts the tutorial's first years need — scouting, colonising and
-the year-0 queue — and marked where it stops.
+`ai::turindrone` implements `DoTurinDroneAiTurn` (`1088:3670`).
+The tutorial's Berserkers use this personality (`0x27`, Standard).
 
 #### The design slots
 
@@ -1017,7 +910,7 @@ freighter or colony ship (slots 2–3 as the turn-0 designs stand), is
 given the **Scrap** task instead: the Berserkers recycle their opening
 Santa Maria and Teamster.
 
-#### What `ai::turindrone` does so far
+#### Design, queue and fleet passes
 
 `EnsureTurinDroneShdefs` with every slot's tech and fittings;
 `CheckAiShdefStatus` over each range (`ai::turindrone::check_status`:
@@ -1078,9 +971,8 @@ the base, a planet another armada claims counting one time in four, the
 nearer of equals winning and a score of one no target; with the "computer
 players form alliances" option (`GameState::ais_band`, flag bit 4) the
 human players' planets are tried first (`FEnumCalcArmadaHumanDest`,
-`1088:3406`). The research plan (`IroEnsureAi`, above; the starbase
-design upkeep it also does is not). And `HandleBasicAiTasks` from the
-pieces already here: `KeepFleetsMoving` re-speeding every fleet with orders to
+`1088:3406`). The catalogue refreshes base designs before research.
+`HandleBasicAiTasks` includes `KeepFleetsMoving`, which adjusts fleets with orders to
 `IFindIdealWarp`'s warp, `QueueAiStarbases` by `ai::ships::
 queue_ai_starbase`, then for every own planet with 60 kT of people (or
 one that is hostile) whose queue's minerals are covered, a starbase
@@ -1110,10 +1002,16 @@ queue and factories at the back. Of those:
   guess under 750 (a quarter of the population — under 300,000 people),
   not Alternate Reality, and not Packet Physics if it has a starbase. The
   driver is aimed at it at warp 13 and the packets queued: eighty
-  germanium at 649 resources and a two-in-three roll; then thirty mixed
+  germanium with over 20,000 kT of germanium available and a two-in-three
+  roll (`18:4f8b`); then thirty mixed
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
+  The sighting turn comes from the planet's history record. A current
+  sighting refreshes it. At `18:4e6e` the last eligible turn is the
+  sighting turn plus two. At `18:4e7d` a defence estimate of 14 or more
+  rules out the target only if the population estimate is at least
+  750 units of 400 colonists. Rejected targets consume no draw.
 * `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
@@ -1148,8 +1046,9 @@ nearest listed planet with room; and an entry with fewer than four
 haulers takes the last hauler of the first entry with at least two more
 than it. The TurinDrone reads it twice: the cruiser limit is
 `max(planets/10, 2 × entries)`, and a hauler's home is its entry's
-planet. `Player::starbase_history` holds it for the game in hand; the
-history file's copy is not read or written.
+planet. `PlayerFiles` reads the entries from block 41 of `.hN` into
+`Player::starbase_history` and returns the updated memory for the
+history writer. Compaction moves all twenty bytes of each retained row.
 
 The claim bits in the scratch bytes, which last the turn: `[+1] |= 0x80`
 a miner's planet, `[+3] |= 0x80` a colonist drop's planet (no hauler
@@ -1175,20 +1074,18 @@ five units of mineral alchemy each. The alchemy goes in front of the
 defences and both in front of the queue (`AddItemToQueue`, mode 0).
 `turindrone::fix_planets_under_attack` and `planets_under_attack`, with
 `tests/turindrone.rs::a_planet_under_bombers_rushes_its_defences`. The
-differential runs over the two corpus games come out as before with it in.
+differential runs over the two corpus games cover it.
 
-Not yet: the `det` bit 15 the first pass clears and the colonise
-and armada targeting set (nothing in the TurinDrone's turn reads it). A
-fleet of
-battleships or Rogues with no bombers
+The first pass clears `det` bit 15. Colonization and armada targeting
+set it. Rust does not store this bit separately because the TurinDrone
+does not read it. A fleet of battleships or Rogues with no bombers
 aboard is given nothing by the TurinDrone — its ladder of `rgcsh` tests
 (`1088:4932`–`1088:4eb0`: miners, orders pending, colony ships, freighters,
 bombers, scouts and destroyers, mine layers) has no rung for one, and it
 waits at its starbase to be merged with bombers; `IdTargetArmada`
-(`1088:288e`) is called only from `DoRobotoidAiTurn`. None of it is
-verified against a corpus turn yet.
+(`1088:288e`) is called only from `DoRobotoidAiTurn`.
 
-### The Robotoid's turn — transcribed
+### The Robotoid's turn
 
 `DoRobotoidAiTurn` (`1088:0312`) is `ai::robotoid::turn`, run for a
 Robotoid player in place of the TurinDrone's. Its skill is bits 10–12
@@ -1273,6 +1170,9 @@ of the mode word (`Control::skill_bits`). In order:
     own planet (one roll in five at one without a starbase), or sent to
     the nearest starbase. In deep space it keeps an existing planet leg.
     A fleet with ships in 2–10 goes to `IdTargetArmada` (`17:1b70`).
+    It keeps a planet leg if the target was not seen this year. When
+    retargeted in deep space, it heads for the nearest enemy planet within
+    150 light years, or the nearest planet if none is in range (`17:1c98`).
     Slots 2–5 count once, 6–7 twice. Bombers are in 9–10.
     At a base the fleet needs the first and third potencies to launch.
     Away it needs the second and fourth to stay out. Skilled players
@@ -1322,10 +1222,10 @@ design with the year (`turindrone::install_design`).
 `tests/robotoid.rs` runs it in the Berserkers' seat on the tutorial's
 world: the starting scouts scrapped, colony ships queued two at a time
 and sent out, nothing scouting, the designs drawn on the hulls the table
-names. Not verified against a corpus turn: the Robotoid games in
-`fixtures/` are being read for that.
+names. `compare_orders` checks the submitted Robotoid records against
+2.60i on the player's own files.
 
-### The Automitron's turn — transcribed
+### The Automitron's turn
 
 `DoAutomitronAiTurn` (`1098:01e0`) is `ai::automitron::turn`. In order:
 
@@ -1425,9 +1325,9 @@ Failing all that, and for an unarmed fleet: `IdNearestUnknownPlanet`
 (`1090:15a4`) — the nearest planet marked unknown (`[+15] == 0x10`); with
 none, `LpplFindBestEnum(home planet, FEnumCalcArmadaDest)` from
 `rgplr[].idPlanetHome`, else a planet at random. A planet target is
-claimed (`[+15] = 4`) and the leg laid at `IFindIdealWarp`. The wormhole
-the routine may be handed (`plpthWorm`, one time in twenty at a planet
-by `IdNearestUnknownPlanet`) is not kept, as in the other transcriptions.
+claimed (`[+15] = 4`) and the leg laid at `IFindIdealWarp`. An orbiting
+scout rolls one time in twenty for a wormhole search. If the diversion
+succeeds, the waypoint targets the object (`0x4000 | id`) instead.
 
 #### The Automitron's design slots
 
@@ -1457,7 +1357,7 @@ the player began with there.
 world: the starting colony ship scrapped, the scouts sent out, the
 Medium Freighter colony design drawn and sent to settle.
 
-### The Cybertron's turn — transcribed
+### The Cybertron's turn
 
 `DoCyberAiTurn` (`10a8:002a`) is `ai::cyber::turn`. The Cybertron is the
 Packet Physics opponent and plays unlike the others: it spreads its
@@ -1669,7 +1569,7 @@ range in year 0 (the nowhere mark it sets lands past the homeworld, so
 another colony ship is queued all the same), its scouts are scrapped,
 and no packet flies to scan for it.
 
-### The Rototill's turn — transcribed
+### The Rototill's turn
 
 `DoRototillAiTurn` (`1098:1e22`) is `ai::rototill::turn`, the simplest
 of the five middles. It hands `IroEnsureAi` no plan and 15 % from turn
@@ -1718,7 +1618,7 @@ with; it merges nothing, rates no armada and recycles nothing. In order:
 `tests/rototill.rs` runs it in the Berserkers' seat: no design drawn in
 forty years, scouts out, colony ships settling and replaced.
 
-### The Macinti's turn — transcribed
+### The Macinti's turn
 
 `DoMacintiAiTurn` (`10a0:0008`) is `ai::macinti::turn`. The Macinti is
 the Alternate Reality opponent: its colony ships carry an Orbital
@@ -1749,11 +1649,12 @@ there. In order:
    `SplitOutShdefs` for the old designs, then slots 0, 1, {14, 15} and
    {10, 11}.
 6. `EnsureMacintiShdefs` (`10a0:2e9c`), below; `EnsureMacintiStarbase-
-   Designs` (`1090:7688`) — only its recycling table is kept
-   (`Player::mac_starbase_recycle`), which the starbase upgrade reads,
-   with `PctPlanetCapacity` (`1048:6b2c`: `(max/2 + pop × 100)/max`, at
-   most 999; 0 for an Alternate Reality race, whose maximum is not
-   modelled). `FShouldWeBuildColonizers`. The colony slot is 1 when its
+   Designs` (`1090:7688`) refreshes bases from the catalogue. Upgrades
+   use `Player::mac_starbase_recycle` and `PctPlanetCapacity`
+   (`1048:6b2c`): `(max/2 + pop × 100)/max`, capped at 999.
+   Alternate Reality uses the fitted starbase hull for the maximum.
+   Without a usable hull the capacity percentage is zero.
+   `FShouldWeBuildColonizers`. The colony slot is 1 when its
    design has the Enigma Pulsar, else 7 while it holds a live colony
    design, else 1; with slot 1 chosen while slot 7 is still the early
    colony slot and slot 1's design is over five years old, the old
@@ -1897,9 +1798,9 @@ and it matters: a planet absent from the player's files is *unknown*
 (mark `0x10`), which the Robotoid and the Macinti settle and the others
 do not, and a planet the history still calls the player's own but the
 file no longer lists has been lost and behaves as unowned. Fleet ids are
-per player, so a fleet is matched on owner and id together. The original's
-random draws cannot be reproduced — its seed is not in the files — so the
-tests measure agreement and hold it to a floor.
+per player, so a fleet is matched on owner and id together. These host
+snapshots do not supply the original orders seed. The following figures
+measure agreement with later outcomes, not seeded order parity.
 
 | What | Agreement over both games |
 |------|---------------------------|
@@ -1911,26 +1812,21 @@ tests measure agreement and hold it to a floor.
 | Starting scouts broken up by turn 21, 6, 11 (Robotoid, Cybertron, Macinti); the Automitron's colony ship in year 0 | every case |
 | Lay Mines, Remote Mining, Colonize on the slots each personality gives them to | 15,000 waypoints, none astray |
 
-Three things the comparison corrected:
+Three things that are easy to miss:
 
 * `EnsureTurinDroneShdefs` runs **after** `CheckAiShdefStatus` and
-  `SplitOutShdefs` (`1088:3936`, `1088:3942`), not before: a slot the
-  status check retires that year is redrawn the same year. Running it
-  first missed the TurinDrone's turn-99 design in slot 10.
-* The research share is only carried by a logged field record (above):
-  the Rototill's 15 % stands from year 0.
-* The Cybertron's yearly planet words are written through a stale pointer
-  (above): nothing a colony ship, a freighter or a defender fleet marks
-  is read back, so a colony ship is queued in the year one found nowhere
-  to go, and the freighters' bound and unloaded counts never build up.
-  Modelling the skew took the Cybertron's covered queue items from 88 to
-  133 of 302, its colony ships to 75 of 75.
+  `SplitOutShdefs` (`1088:3936`, `1088:3942`), not before: a slot the status check
+  retires that year is redrawn the same year.
+* The research share is only carried by a logged field record (above): the Rototill's
+  15 % stands from year 0.
+* The Cybertron's yearly planet words are written through a stale pointer (above):
+  nothing a colony ship, a freighter or a defender fleet marks is read back, so a
+  colony ship is queued in the year one found nowhere to go, and the freighters' bound
+  and unloaded counts never build up.
 
-What the corpus cannot settle is anything behind a `Random`: which warship
-group a planet builds, when a scout is added, the fittings drawn by lot.
-Those are transcribed from the binary and checked only by the unit tests
-in `tests/turindrone.rs`, `tests/robotoid.rs`, `tests/automitron.rs`,
-`tests/cyber.rs`, `tests/rototill.rs` and `tests/macinti.rs`.
+To check choices made by `Random`, run both engines from the same
+pre-order files with the same seed. Compare the resulting `.xN` records
+and draw limits as described in [Comparing orders](#comparing-orders).
 
 ### Other queue sources
 
@@ -1941,8 +1837,7 @@ ones are `FQueueAiDefenses` (`1090:939a`), `FQueueAiScanner` (`1090:90d6`),
 reached from `FixPlanetsUnderAttack`), `FAddPacketToQueue` (`10a8:2bc0`),
 `DoCyberPackets` (`10a8:1a78`), `FAIFling` (`1090:7dd6`) and
 `iAddAttackFleet` (`10a8:4eba`), plus each personality routine directly.
-Attributing a recorded entry to one of these needs more of them transcribed —
-which is why Cyber's always-1 terraform entries have no known source yet.
+Cyber's own planet pass queues terraforming before ship groups (`21:0d2b`).
 
 ## Source
 
@@ -1975,7 +1870,3 @@ which is why Cyber's always-1 terraform entries have no known source yet.
 - `GetResourcesAvailable` (`1090:56d0`) and `GetProdQCost` (`1090:57c0`) —
   what the production decision reads, via `CMaxOperableMines`,
   `CMinesOperating` and their factory counterparts.
-- The reconstructed C in `sirgwain/stars-decompile` is almost entirely stubs
-  here — `ai.c` 10 of 12, `ai2.c` 5 of 6, `ai3.c` 6 of 6, `ai4.c` 16 of 17 and
-  `aiutil.c` 58 of 61 functions are empty — so it is of no help for this
-  subsystem.

@@ -290,7 +290,7 @@ impl GuideWindow {
                 disabled: !self.enabled(*kind, guide),
                 default: false,
             };
-            push_button(canvas, self.button(i), label, state);
+            push_button(canvas, self.button(i), label, Font::Dialog, state, HILITE);
         }
     }
 

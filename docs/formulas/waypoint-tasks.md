@@ -1,8 +1,7 @@
 # Waypoint tasks
 
-Status: **verified in outline** — every one of the ten tasks is simulated, and
-Transport is transcribed whole. What is left is detail inside two of the
-others, noted where it applies.
+Every one of the ten tasks is simulated, and constructed turns of each matched
+[2.60i](rule-audit.md).
 
 A waypoint carries a task in the low nibble of its flags word (`ORDER.grTask`,
 see [`waypoint.md`](../formats/waypoint.md)), performed when the fleet reaches
@@ -111,10 +110,7 @@ Counting every waypoint block in `fixtures/`:
 | Patrol (7) | 40 |
 | Merge (4), Scrap (5), Route (8), Give (9) | **0** |
 
-So the four tasks with no example in the corpus are exactly the four that are
-cheap to model, and the two that people actually use are the two that need a
-subsystem. Laying minefields was the bigger of those two, and now has one — see
-[`minefields.md`](minefields.md).
+Four tasks have no example in the corpus.
 
 ## Merge (4)
 

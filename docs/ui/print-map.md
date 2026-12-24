@@ -1,16 +1,12 @@
 # Print Map — File (Print Map...)
 
-Status: **the dialog and the page geometry recovered**; the pages come
-out as pictures rather than on paper.
-
 `CommandHandler` answers menu id `0xd5` (`1020:3288`) with the **Print
 Map** dialog and then, on Print, the Windows print dialog (`PrintDlg`,
 `1020:3395`) and a page loop on the printer's DC.
 
 ## The dialog
 
-Resource 214, `Print Map`, 180 by 70 dialog units (`crate::dialog::
-PRINT_MAP`); `PrintMapDlg` is at `1108:a1c2`:
+Resource 214, `Print Map`, 180 by 70 dialog units; `PrintMapDlg` is at `1108:a1c2`:
 
 | id | class | at | text |
 |----|-------|----|------|
@@ -36,7 +32,7 @@ PRINT_MAP`); `PrintMapDlg` is at `1108:a1c2`:
   the box and `break`s — out of the **loop**. `EndDialog(hwnd, 1)`
   follows regardless, so the frame prints with whatever the array held:
   a bad first box leaves both counts as they were, a bad second leaves
-  only the first updated. Reproduced.
+  only the first updated.
 - **Help**: `WINHELP(HELP_CONTEXT, 0xc3c)` — *Printing a Map of the
   Universe* (`help.md`).
 
@@ -99,28 +95,16 @@ Map"`:
 `DrawPlanetPrintDot` (`1038:7e44`) is three `PatBlt` strips for the
 small dot (7 across) and four for the large (11 across), `BLACKNESS`.
 
-## What this project does
+## In the client
 
-There is no printer behind an egui window, and no print dialog. **Print**
-lays the pages out with the arm's arithmetic on a US Letter sheet at 96
-dots an inch (816 by 1056: `printmap::PAGE`) — `printmap::Layout` is the
-block above, `Layout::plot` the planet mapping, `App::paint_print_page`
-the page loop drawn with egui's painter — into a **preview** window that
-shows one page at a time, stepped with Previous/Next, and offers **Save
-pages…**: the desktop rasterises each page (`stars_ui::raster`) and
-writes `<name>.bmp`, or `<name>-1.bmp`, `-2`… for several
-(`stars_formats::resources::write_bmp`). The seven strings are the
-game's own when a copy of the executable is at hand
-(`resources::text`), this project's wording otherwise.
+`crates/stars-client/src/print.rs` has the dialog and the pages. A browser has no
+printer to draw on, so **Print** gives the pages as a PDF, `<game>-map.pdf`: US Letter
+at 300 dots an inch (`PAGE`), with `Layout` for the arithmetic above and Helvetica in
+the place of Arial. The words are the original's.
 
-`tests/print_map.rs` covers the layout in both orientations and the
-clamp, the plotting, the dialog's one-digit rule and the print-anyway
-quirk, a page rendered to a picture, and the strings.
+What differs:
 
-## What is not
-
-* Paper: the Windows print dialog, `STARTDOC`/`NEWFRAME`, the printer's
-  own resolution and fonts. The page is Letter at 96 dpi.
-* `HfontPrinterCreate`'s face is the `[Fonts]` proportional face; the
-  page uses egui's.
-* The dialog's sticky position.
+* a bad page count is told of, its box gets the keyboard, and **nothing is printed**;
+* the page counts and the place of the dialog are kept in the settings, as
+  `PrintMapPages` and `PrintMapWin`;
+* there is no print dialog of Windows, and so no other paper or resolution.

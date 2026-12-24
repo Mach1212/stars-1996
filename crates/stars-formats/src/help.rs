@@ -1064,7 +1064,7 @@ pub enum Jump {
     Topic(i32),
     /// Show a topic in a popup.
     Popup(i32),
-    /// Run a macro — which this project does not.
+    /// Run a macro, which nothing here does.
     Macro(String),
     /// A topic the file does not have.
     Missing,
@@ -1333,8 +1333,8 @@ fn read_paragraphs(
                 let kind = inner.u8()?;
                 let target = inner.i32()?;
                 marked = command < 0xee;
-                // Types 4 and 6 name another file, which this project does
-                // not open; 0 and 1 stay in this one.
+                // Types 4 and 6 name another file, which nothing here
+                // opens; 0 and 1 stay in this one.
                 jump = Some(match (kind, command) {
                     (0 | 1, 0xea | 0xeb) => Jump::Popup(target),
                     (0 | 1, _) => Jump::Topic(target),

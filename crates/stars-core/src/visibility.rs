@@ -38,7 +38,8 @@
 //! race's minefields show the fleets loose inside them, a cloaked one on a
 //! roll (`SetVisPFThings`, `1070:b9ee`). An **Interstellar Traveler** sees
 //! every gated planet within reach of their own gates. The marking of
-//! space objects that the passes also settle is not modelled here.
+//! space objects that the passes also settle is done as the year ends
+//! (`turn.rs`).
 //!
 //! Each entry carries how much is seen — a [`Detail`] — which is what the
 //! host writes for it: a planet a scannerless fleet sits at only by its

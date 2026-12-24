@@ -1,9 +1,5 @@
 # The report windows
 
-Status: **verified** — the columns, the sort, the grid, the per-column
-click routing, all seven of its pop-ups, all four tables and the three
-tutorial pages that watch the sort are done.
-
 Four windows share one piece of code: **Planets**, **Fleets**, **Others'
 Fleets** and **Battles**, listed together on the Report menu, all four
 showing F3 — which is one key that walks round them rather than four
@@ -141,14 +137,13 @@ if (iSubsort > 3 + (irpt == 1)) iSubsort = 3 + (irpt == 1);
 fAscending = iSel < 7;
 ```
 
-### One bug, reproduced
+### A bug of the original's
 
 `fAscending = iSel < 7` is right for a three-mineral submenu, where Weighted
 Average sits at index 6 and the reverse submenu starts at 8. The fleets'
 Cargo column has a fourth name in it, which pushes Weighted Average to index
 7 — and the direction test does not follow it. **Sort by Cargo → Weighted
-Average sorts descending**, from either submenu. This project reproduces it,
-with a test that says so.
+Average sorts descending**, from either submenu. The client does the same.
 
 ### The previous column breaks ties
 
@@ -204,10 +199,8 @@ command pane and in the production dialog go through them
 (`SelectAdjPlanet`, `SelectAdjFleet`), whether the report is open or not.
 
 The last two share one index array (`vlprgidMisc`), so opening either
-invalidates the other's cache. This project sorts with a **stable** sort
-where the original uses `qsort`: two rows that even the tie-break cannot
-separate keep the order the galaxy gives them, rather than whatever the
-quicksort's partitioning happened to leave.
+invalidates the other's cache. The original uses `qsort`, so two rows that even the
+tie-break cannot separate come out as its partitioning leaves them.
 
 ## Scrolling
 
@@ -234,7 +227,7 @@ one runs beside the rows only, from `dyArial8 + 6` down, and the horizontal
 one sits under the last row, starting at the name column's right edge and
 stopping short of the vertical one.
 
-### A second off-by-one, reproduced
+### A second off-by-one
 
 That walk reads the visibility bit of the column **above** the one it is
 measuring. `grbit` starts at `1 << cFields` — one past the last column —
@@ -242,13 +235,12 @@ and shifts right once a turn, while the width subtracted is the column
 below it. With every column shown this cannot be told apart, because
 `grbitVisible` starts with all sixteen bits set and the phantom bit is set
 too. Hide one column and the column to its **left** is the one left out of
-the measurement, so the bar's range comes out one short. Reproduced, with
-a test that says which column is wrong and why.
+the measurement, so the bar's range comes out one short.
 
 ## What survives a restart
 
 `ReadIniSettings` (`1000:1db3`) and `WriteIniSettings` (`1020:7a76`) keep
-four things per report in `stars.ini`, two of them in `[Misc]` and one in
+three things per report in `stars.ini`, two of them in `[Misc]` and one in
 `[Windows]`:
 
 | key | holds |
@@ -260,8 +252,7 @@ four things per report in `stars.ini`, two of them in `[Misc]` and one in
 and the same three for `ReportFleet…`, `ReportEFleet…` and `ReportBtl…` —
 except that the third report's sort key is spelled **`ReportEFltSort`**,
 not `ReportEFleetSort` as the pattern would have it. Spelling it the
-obvious way loses that report's sort in silence, so it has a test of its
-own.
+obvious way loses that report's sort in silence.
 
 Two things are **not** kept. `iSubsort` is not written, so a report left
 sorted on germanium comes back sorted on ironium. And `cFieldFirst` is not
@@ -283,11 +274,9 @@ and subtracts before writing, and `InitInstance` passes the four straight to
 `CreateWindow` as `x, y, nWidth, nHeight`. One reader, two writers, and
 nothing in the format to tell them apart.
 
-All four are kept: the columns, the sort, and the rectangle. A report is a
-**window over the map**, which is what it always was — `ReportDlg`
-`CreateWindow`s one, sizes it from `ptSize`, places it with `StickyDlgPos`
-and leaves the scanner drawing behind it. This project drew them as screens
-instead until the rectangles needed somewhere to go.
+A report is a **window over the map**: `ReportDlg` `CreateWindow`s one, sizes it
+from `ptSize`, places it with `StickyDlgPos` and leaves the scanner drawing behind
+it.
 
 `StickyDlgPos` (`1040:…`) stores the top-left on the way out and puts the
 window back on the way in, pulling it on-screen again if the screen has
@@ -296,10 +285,10 @@ treats specially, and the one all four `RPT` blocks start at, beside a size
 of 600 by 400. `WM_GETMINMAXINFO` will not let one get smaller than
 300 by 220.
 
-Two details of the writing. The rectangle is stored as a **far corner**,
-not a size — see the note above about `Main`, which is the other way round
-— and it is always written with the letter **`M`** whatever the window was
-actually doing, because only the frame's letter is ever read back.
+The client keeps the same settings under the same names. It also keeps what the
+original forgets, under names of its own: the mineral of the sort, the first column
+and the first row shown (`ReportPlanSub`, `ReportPlanFirst`, `ReportPlanRow`), and the sort before
+(`ReportSortPrev`).
 
 ## Clicking a row
 
@@ -338,15 +327,10 @@ Which third of a mineral cell was clicked is worked out as
 `for (i = 1; i < 4 && i * dx / 3 <= x; i++)`, then `i - 1`: thirds of the
 column's width, left to right, ironium first.
 
-### What this project does with it
+### The pop-ups
 
-All of the routing, and the actions it has: the selection, the production
-queue, waypoint 1, the VCR. **All seven pop-ups** are raised.
-
-Three come from panels this project already had or could build straight
-out: the fleet summary, the component panel for the best defence (the
-Technology Browser's own), and the **mineral** pop-up, which `DrawPopup`
-builds inline rather than through a helper:
+The **mineral** pop-up is one that `DrawPopup` builds inline rather than through a
+helper:
 
 ```
         Ironium
@@ -355,81 +339,55 @@ builds inline rather than through a helper:
    Mining Rate: 12kT/yr
 ```
 
-Each row reads `Unknown` instead of a figure when there is no figure — no
-surface total for a planet nobody has landed on, no concentration for one
-nobody has scanned — and the rate row is left out rather than filled in.
-The note after the concentration is a home world's: `(30)` while it is
-below thirty, because a home world mines as if it were thirty
-(`MANUAL.PDF` p. 6-5), and `(HW)` above.
+Each row reads `Unknown` instead of a figure when there is no figure: no surface
+total for a planet nobody has landed on, no concentration for one nobody has
+scanned. The rate row is then left out rather than filled in. The note after the
+concentration is a home world's: `(30)` while it is below thirty, because a home
+world mines as if it were thirty (`MANUAL.PDF` p. 6-5), and `(HW)` above.
 
 Three more are **sentences** rather than tables. `PtDisplayFactoryMineInfo`,
-`PtDisplayResourceInfo` and `PtDisplayPlanetPopInfo` each stream a dozen
-string fragments together in alternating faces, picking between them on
-who owns the planet, whether it is worth anything, and whether there is
-room to grow. The *choices* are the specification and are reproduced; the
-*wording* is this project's own, because the game's prose is the game's.
-So, for instance, where the original writes
+`PtDisplayResourceInfo` and `PtDisplayPlanetPopInfo` each stream a dozen string
+fragments together in alternating faces, picking between them on who owns the
+planet, whether it is worth anything, and whether there is room to grow. The
+resources sentence **stops early** when nothing is allocated to research, rather than
+saying so twice, and a hostile world's kill rate is printed in **tenths** of a
+percent.
 
-> You have 12 mines on Stove Top.  You may build up to 25; however, your
-> colonists are currently capable of operating only 20 of them.
+`grPopupShdef` is a design drawn with the designer's own panel, `DrawSlotDlg` and
+`DrawBuildSelHull`. Its window is sized from a formula, `dyArial8 * 7 + 0x13a` tall.
 
-this says the same three figures in its own sentence. Each panel keeps its
-structure as data — `IndustrySummary`, `ResourceSummary`,
-`PopulationSummary` — so what is asserted in tests is the facts, not the
-phrasing. Two details of the originals are easy to miss and are kept: the
-resources sentence **stops early** when nothing is allocated to research,
-rather than saying so twice, and a hostile world's kill rate is printed in
-**tenths** of a percent.
+`Popup` (`10c0:0c7c`) sizes the panel pop-ups by **running the drawing routine with
+`fPrint = 0`** and taking the point it returns.
 
-The seventh, `grPopupShdef`, is a design drawn with the designer's own
-panel — `DrawSlotDlg` and `DrawBuildSelHull`, the two the dialog itself
-draws. Rather than a second copy of that drawing, `App::designer_peek`
-holds the design the pop-up is showing and every `designer_*` accessor
-answers about it, so the panel is drawn by the designer's code with the
-dialog shut. The original sizes that window from a formula
-(`dyArial8 * 7 + 0x13a` tall); this sizes it from the schematic the design
-actually needs, with the same seven lines of room under it.
+### The VCR
 
-Worth noting how the original sizes the four panel pop-ups: `Popup`
-(`10c0:0c7c`) **runs the drawing routine with `fPrint = 0`** and takes the
-point it returns. Measuring by laying the text out is the same trick.
+Two details of `ExecuteReportClick` go with the Battles report. A row moves the
+selection to where the battle happened and **returns**; only a click that finds the
+selection already there falls through to `BattleVCR`. That call is guarded by
+`hwndVCRDlg == 0`, so a recording that plays is never swapped for another. A battle in
+deep space has no planet to select, so it opens at once.
 
-There is no cargo transfer dialog here: cargo moves through the fleet
-pane's tiles, so Fuel and Cargo select the fleet and stop there.
+## In the client
 
-## What this project has
+`crates/stars-client/src/reports/`: `mod.rs` is the window with its bars, its menus
+and the sort, `columns.rs` what the four have in common, and `planets.rs`,
+`fleets.rs`, `others.rs` and `battles.rs` the cells and sort keys of each. The sort
+goes by a key for every cell rather than by a comparison for every column.
 
-`crates/stars-ui/src/report.rs` holds the model: the four reports, their
-columns, the state each keeps, the menu with its indices laid out as the
-original lays them out, and the comparator with its tie-break. Sorting is
-driven by a key per cell rather than by fifty-four hand-written comparisons,
-which is the same order for every column this project can compute.
+The composition and the classes of others' fleets come from the designs the player
+has seen (`Game::designs_seen`).
 
-`crates/stars-ui/src/views/report.rs` draws it, and the four report screens
-— Planets, Fleets, **Others' Fleets** (new: the original's third report had
-no screen here before) and Battles — are that grid. Header cells are raised
-rings with no fill, centred except the first; rows are separated by the
-shadow lines `PATBLT` draws; widths follow `DxReportColHdr`'s rules against
-the font actually in use. Clicking a header opens the column menu with both
-buttons, as the original does; clicking a row selects what it is about.
+A click on a row does less than the table above says. It selects what the row is
+about, and then
 
-One difference worth stating: two columns **cannot be computed from a
-player's own file** and read as
-empty: another player's Composition, and the Others' Fleets class counts,
-both of which need that player's ship designs. The original has the same
-problem and solves it with a table of designs the player has seen; this
-project does not keep one yet.
+* on **Defense** in the Planets report shows the panel of the best defense;
+* on **Destination**, **ETA** and **Task** in the Fleets report takes hold of
+  waypoint 1;
+* in the Battles report opens the VCR at the second click.
 
-The Battles report is the fourth table, and the VCR is what it was always
-meant to be: a window of its own (`hwndVCRDlg`) that opens over the report,
-not a screen. Two details of `ExecuteReportClick` come with it. A row moves
-the selection to where the battle happened and **returns** — only a click
-that finds the selection already there falls through to `BattleVCR` — and
-that call is guarded by `hwndVCRDlg == 0`, so a recording already playing
-is never swapped for another; the window has to be closed first. A battle
-in deep space has no planet to select, so it opens at once.
-
-Nothing on this screen is outstanding.
+The other pop-ups, the production queue and the cargo transfer are not opened from a
+report. A press on the same figure in a tile or in the summary opens them
+(`planet-pane.md`, `fleet-pane.md`, `mine-survey-pane.md`).
 
 ## What the tutorial asks of it
 
@@ -444,6 +402,4 @@ which are what stops a page asking twice.
 | 59 | "Open the Planet Summary Report and sort by Population" | latches on `icolSort == 2` |
 
 None of them asks **which** report is open: the arms test `vprptCur` for a
-null and read `icolSort` off whatever it points at. This project derives
-that pointer from the screen, which is the same thing here — the four
-report screens are the four report windows.
+null and read `icolSort` off whatever it points at.

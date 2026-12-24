@@ -69,7 +69,7 @@ fn a_dialogs_help_button_finds_its_topic() {
         Some("Research Dialog")
     );
     // The password dialog (`1040:5c5f`) asks for 0x441, which the file
-    // does not have — WinHelp says so, and so must this project.
+    // does not have, and WinHelp says so.
     assert_eq!(help.topic_for_context(0x441), None);
 }
 

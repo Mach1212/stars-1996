@@ -12,7 +12,6 @@ use crate::input::{Button, Event, Input, Key};
 use crate::part;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{Kind, CANCEL};
-use crate::win::look::HILITE;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -68,7 +67,6 @@ pub fn show(world: &mut World, place: Place) -> Answer {
 /// The controls of the template, where the original puts them around its panel.
 fn arranged(world: &World) -> Option<Form> {
     let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
-    form.paper = HILITE;
     form.beside = true;
     form.leave_default(PREV);
     let wide = Font::Arial8Bold.width(&form.text(PREV)) + 14;

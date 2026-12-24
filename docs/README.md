@@ -15,9 +15,9 @@ What is known about Stars! 2.60i and what the rebuild goes by, plus how to run a
 
 ## What to trust
 
-The original is right, whatever a document says. Most of these were written for the port this project began
-with, which was taken from release 2.7j. Where 2.60i was found to differ, the document has been corrected, but
-not every line has been checked again. `tools/reference/` runs the original to find out.
+The original is right, whatever a document says. Most of the documents describe release 2.7j, and 2.60i where
+it was found to differ. Not every line has been checked against 2.60i. `tools/reference/` runs the original to
+find out.
 
 An address like `28:2f52` or `10e0:444c` is a place in the original's code, as segment and offset. The short
 segments are 2.60i's, the long ones 2.7j's.

@@ -9,15 +9,19 @@ use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
 use crate::gfx::{Point, Size};
 use crate::guide::Guide;
+use crate::main_window::message_after;
 use crate::online::Online;
 use crate::tutorial::Tutorial;
 use crate::view::{Command, Object, View};
 
-/// The settings that keep what was commanded in a game when it closed, by their names in the
-/// original's string table: `Selection` is a letter for the kind, one for the player and the id,
-/// as `SB12` for the second player's fleet 12; `GameID` says which game, in hex.
+/// The settings that keep where a player was in a game, by their names in the original's string
+/// table: `Selection` is a letter for the kind, one for the player and the id, as `SB12` for the
+/// second player's fleet 12; `Message` is how many messages come before the one shown; `GameID`
+/// says which game, in hex, and `Turn` which year of it.
 const SELECTION: u16 = 0x098;
+const MESSAGE: u16 = 0x0cb;
 const GAME_ID: u16 = 0x0ac;
+const TURN: u16 = 0x09c;
 
 /// A game that is open, and what the player looks at in it.
 pub struct Session {
@@ -227,11 +231,16 @@ impl World {
     /// Opens a game, closing the one that was open: the map looks as the player left it, and
     /// commands what was commanded when this game was last open.
     pub fn start(&mut self, name: String, mut game: Game) {
+        let before = self.session.as_ref().map(|session| session.view.clone());
         self.close();
         game.default_queue = self.default_queue();
         game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
-        view.recall(&self.settings);
+        // From one turn to the next the map goes on showing what it did.
+        match before {
+            Some(before) => view.look_like(&before),
+            None => view.recall(&self.settings),
+        }
         self.session = Some(Session {
             name,
             game,
@@ -241,10 +250,16 @@ impl World {
         self.restore_selection();
     }
 
-    /// Closes the game that is open, keeping what was commanded in it and which game it was, as
-    /// the original's `CloseGame` does for `RestoreSelection`.
+    /// Closes the game that is open.
     pub fn close(&mut self) {
-        let Some(session) = self.session.take() else {
+        self.keep_place();
+        self.session = None;
+    }
+
+    /// Keeps where the player is in the open game, for the next time it is opened
+    /// (`WriteIniSettings`).
+    pub fn keep_place(&mut self) {
+        let Some(session) = &self.session else {
             return;
         };
         let (kind, id) = match session.view.command {
@@ -252,21 +267,27 @@ impl World {
             Command::Fleet(word) => ('S', i32::from(word)),
         };
         let player = char::from(b'B' + u8::try_from(session.game.me).unwrap_or(0));
-        let (selection, game_id) = (
-            self.text(SELECTION).to_string(),
-            self.text(GAME_ID).to_string(),
-        );
-        self.settings.set(&selection, format!("{kind}{player}{id}"));
-        self.settings
-            .set(&game_id, format!("{:x}", session.game.info.id));
+        let message = session.view.message.unwrap_or(0);
+        let kept = [
+            (SELECTION, format!("{kind}{player}{id}")),
+            (MESSAGE, message.to_string()),
+            (GAME_ID, format!("{:x}", session.game.info.id)),
+            (TURN, session.game.state.turn.to_string()),
+        ];
+        for (name, value) in kept {
+            self.settings.set(self.art.string(name), value);
+        }
     }
 
     /// Commands again what was commanded when this game was last open, if it is still the
-    /// player's, else the home planet, and brings it to the middle of the map: the original's
-    /// `RestoreSelection`, which runs whenever a turn is opened.
+    /// player's, else the home planet, and brings it to the middle of the map. The same year goes on
+    /// at the message it was left at. The original's `RestoreSelection`, which runs whenever a turn is
+    /// opened.
     fn restore_selection(&mut self) {
         let kept: String = self.settings.get(self.text(SELECTION)).unwrap_or_default();
         let game_id: Option<String> = self.settings.get(self.text(GAME_ID));
+        let turn: Option<i16> = self.settings.get(self.text(TURN));
+        let message: Option<usize> = self.settings.get(self.text(MESSAGE));
         let Some(session) = &mut self.session else {
             return;
         };
@@ -290,6 +311,11 @@ impl World {
                 .map(Object::Planet),
             _ => None,
         };
+        let before = message.and_then(|at| at.checked_sub(1));
+        if let Some(before) = before.filter(|_| mine && turn == Some(game.state.turn)) {
+            let next = message_after(game, before);
+            session.view.message = next.or(session.view.message);
+        }
         match kept {
             Some(Object::Fleet(word)) => session.show_fleet(word),
             Some(Object::Planet(id)) => session.show_planet(id),
@@ -317,7 +343,52 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    use stars_formats::resources::pack::Pack;
+
     use super::*;
+
+    /// A player who comes back finds the message they were at, but only in the year it belongs to.
+    #[test]
+    fn a_turn_opened_again_goes_on_at_the_message_it_was_left_at() {
+        let Some(original) = std::env::var_os("STARS_REFERENCE") else {
+            return;
+        };
+        let part = |name| std::fs::read(std::path::Path::new(&original).join(name)).unwrap();
+        let pack = Pack::from_original(&part("STARS.exe"), part("STARS!.HLP")).expect("2.60i");
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/games/no-random-events/2415"
+        );
+        let read = |name: &str| std::fs::read(format!("{folder}/{name}")).ok();
+        let (Some(universe), Some(turn)) = (read("Game.xy"), read("Game.m1")) else {
+            return;
+        };
+        let open = || {
+            Game::open(&crate::game::TurnFiles {
+                universe: &universe,
+                turn: &turn,
+                history: None,
+                orders: None,
+            })
+            .unwrap()
+        };
+        let mut world = World::new(Art::new(pack.clone()));
+        let shown = |world: &World| world.session.as_ref().unwrap().view.message;
+        world.start("game.m1".to_string(), open());
+        let first = shown(&world).expect("a message");
+        let last = open().state.messages.len() - 1;
+        assert!(first < last);
+        world.session.as_mut().unwrap().view.message = Some(last);
+        world.keep_place();
+        let mut again = World::new(Art::new(pack));
+        again.settings = world.settings.clone();
+        again.start("game.m1".to_string(), open());
+        assert_eq!(shown(&again), Some(last));
+        let mut later = open();
+        later.state.turn += 1;
+        world.start("game.m1".to_string(), later);
+        assert_eq!(shown(&world), Some(first));
+    }
 
     #[test]
     fn a_window_is_kept_as_the_settings_file_writes_one() {

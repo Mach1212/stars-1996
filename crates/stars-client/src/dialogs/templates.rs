@@ -9,7 +9,7 @@ use crate::guide;
 use crate::input::Input;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{from_units, CANCEL, HELP, OK};
-use crate::win::look::{group_frame, HILITE, TEXT};
+use crate::win::look::{group_frame, TEXT};
 use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
@@ -77,7 +77,6 @@ impl TemplatesDialog {
     pub fn new(world: &World, queue: &[QueueItem], leftover: bool) -> Option<Self> {
         let template = world.art.pack().dialog(TEMPLATE).ok()?;
         let mut form = Form::new(&template);
-        form.paper = HILITE;
         // The original measures the list while it still has lines as high as the system font's.
         let list = template.controls.iter().find(|c| c.id == CONTENTS)?;
         let list = from_units(list.place).grow(1, 1);

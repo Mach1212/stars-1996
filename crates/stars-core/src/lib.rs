@@ -26,24 +26,26 @@
 //! contract; this code is one implementation of them, and the golden vectors
 //! under `docs/vectors/` are checked against both.
 //!
-//! ## What is implemented
+//! ## Where things are
 //!
-//! | Subsystem | Module | Status |
-//! |-----------|--------|--------|
-//! | PRNG | [`rng`] | complete (`Random`/`Randomize`) |
-//! | Habitability & maximum population | [`hab`] | complete except Alternate Reality |
-//! | Population growth & death | [`population`] | complete except Alternate Reality |
-//! | Mining & concentration decay | [`mining`] | complete |
-//! | Resources, mine/factory caps | [`resources`] | complete except Alternate Reality |
-//! | Scanner ranges | [`scanning`] | ranges complete; per-design scanners need ship designs |
-//! | Fleet movement & fuel | [`movement`] | geometry and fuel complete; engine tables need parts data |
-//! | Production, research, combat, AI | — | delivery Step 4 |
-//! | New game creation | [`newgame`] | universe, homeworlds and starting fleets |
-//! | Race advantage points | [`advantage`] | complete |
+//! | Subsystem | Module |
+//! |-----------|--------|
+//! | A year, from the orders to the files | [`turn`], [`host`] |
+//! | PRNG | [`rng`] |
+//! | Habitability & maximum population | [`hab`] |
+//! | Population growth & death | [`population`] |
+//! | Mining & concentration decay | [`mining`] |
+//! | Resources, mine/factory caps | [`resources`] |
+//! | Production and research | [`production`], [`research`] |
+//! | Scanner ranges, and what a player sees | [`scanning`], [`visibility`] |
+//! | Fleet movement & fuel | [`movement`], [`fleet`] |
+//! | Battles, bombing and landings | [`battle`], [`combat`], [`bombing`], [`ground`] |
+//! | Computer players | [`ai`] |
+//! | New game creation | [`newgame`] |
+//! | Race advantage points | [`advantage`] |
 //!
-//! Alternate Reality races live on their starbases, so their population,
-//! mining and scanning all depend on ship designs; those paths return `None`
-//! until the design layer lands in Step 5.
+//! Alternate Reality races live on their starbases, so some functions need the
+//! hull of one; those without it return `None` for such a race.
 
 #![forbid(unsafe_code)]
 
@@ -176,8 +178,8 @@ pub struct Player {
     /// [`stars_formats::password`] — and this is that value, at offset 12 of
     /// the player block. It travels with the player and is what a
     /// `rtChgPassword` order changes. Nothing in the engine reads it: whether
-    /// to ask for a password before opening a turn is a question for a
-    /// frontend, not for the simulation.
+    /// to ask for a password before opening a turn is a question for the
+    /// client, not for the simulation.
     pub password: u32,
     /// Which messages this player has silenced (`rtMsgFilt`, type 33).
     ///

@@ -60,9 +60,8 @@ short:
 |   |                         | 6 | Fuel Transports    |
 |   |                         | 7 | Freighters         |
 
-Modelled as `stars_core::battle::Tactic` and `TargetClass`, whose values the
-combat code has always used — with the last three tactics in the wrong order
-until the dialog was built. See `../ui/battle-plans.md`.
+`stars_core::battle::Tactic` and `TargetClass` have these values. See
+`../ui/battle-plans.md`.
 
 ## The plan id is not reliably the slot
 
@@ -79,9 +78,8 @@ The default plans ship with ids `0, 1, 2, 3, 3` — *Sniper* and *Chicken* share
 
 The nibble is nonetheless what an order record is **routed by**, and what
 `ReadBattlePlan` (`1070:40ce`) stamps back into a plan when it stores one, so a
-plan the player has edited carries its true slot. This project stamps the slot
-whenever it writes a plan — into a log record and into a block — and leaves the
-loaded defaults alone, so a file it did not touch comes back byte for byte.
+plan the player has edited carries its true slot. The client stamps the slot into the
+record of a plan that was edited.
 
 ## Deleting
 

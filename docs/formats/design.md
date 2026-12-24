@@ -59,8 +59,8 @@ Layout recovered from the stars-4x `starsapi` project (`DesignBlock.java`).
   zero for every design, so a zero there means "not yet computed" rather than
   "no armour".
 - Slot `category` is a tech-category bitmask (engine, beam weapon, armor,
-  scanner, …); resolving `(category, item_id)` to concrete component names needs
-  the item database (a later `stars-core` concern).
+  scanner, …). `stars_core::components` has the tables that `(category, item_id)`
+  points into.
 
 ## Verified values (`Game.hst`, turn 0 — 15 designs)
 

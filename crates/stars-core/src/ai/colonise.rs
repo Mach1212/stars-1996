@@ -181,9 +181,8 @@ pub fn nearest_colonisable(
 /// corpus settle planets whose *current* value is negative.
 ///
 /// `reachable` is what `FCanTerraformLppl` returns: the value each of gravity,
-/// temperature and radiation could be brought to. Terraforming is not modelled
-/// yet, so the caller supplies it; passing the planet's current environment
-/// gives the untreated value.
+/// temperature and radiation could be brought to. The caller computes it
+/// with [`crate::terraform::optimal_env`] using the player's tech levels.
 #[must_use]
 pub fn pct_planet_opt_value(planet: &Planet, race: &crate::race::Race, reachable: [i8; 3]) -> i16 {
     let mut probe = planet.clone();

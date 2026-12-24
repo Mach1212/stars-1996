@@ -95,7 +95,8 @@ pub trait Window {
     }
 
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
-    /// original's menu work over its reports.
+    /// original's menu work over its reports. A dialog that keeps the player from what is below it
+    /// never passes any on.
     fn passes_keys(&self, _input: &Input) -> bool {
         false
     }
@@ -578,6 +579,7 @@ impl Desk {
         let inside = open.inside();
         let menu = open.window.is_modal() && !open.window.activates();
         let count = self.windows.len();
+        let goes_on = menu && (pressed || open.window.passes_keys(input));
         if !pointed || captured || inside.contains(input.at) {
             if pressed {
                 self.held = Some(Held::Inside(at));
@@ -586,7 +588,8 @@ impl Desk {
             let mut at = at;
             while !self.tell(at, input, world) && key && at > 0 {
                 let open = &self.windows[at].window;
-                if open.is_modal() || !open.passes_keys(input) {
+                let dialog = open.is_modal() && open.activates();
+                if dialog || !open.passes_keys(input) {
                     break;
                 }
                 // Beside a dialog nothing reads the keys of the game.
@@ -598,8 +601,9 @@ impl Desk {
         } else if input.pressed() {
             self.press_frame(at, input, world);
         }
-        // A press closes a menu or a list only beside it, and is for what lies there too.
-        if pressed && menu && self.windows.len() < count {
+        // A press closes a menu or a list only beside it, and is for what lies there too. So is a key
+        // that closed a list and that the list passes on.
+        if goes_on && self.windows.len() < count {
             self.handle(input, world);
         }
     }
@@ -865,7 +869,7 @@ mod tests {
         fn frame(&self) -> Frame {
             match self.name {
                 "main" => Frame::Main,
-                "menu" => Frame::Bare,
+                "menu" | "list" => Frame::Bare,
                 _ => Frame::Dialog,
             }
         }
@@ -876,7 +880,7 @@ mod tests {
 
         fn size(&self) -> Size {
             match self.name {
-                "main" | "menu" => SCREEN,
+                "main" | "menu" | "list" => SCREEN,
                 "dialog" => Size::new(300, 200),
                 _ => Size::new(200, 100),
             }
@@ -891,7 +895,7 @@ mod tests {
         }
 
         fn activates(&self) -> bool {
-            !self.on_top && self.name != "menu"
+            !self.on_top && !matches!(self.name, "menu" | "list")
         }
 
         fn captures(&self) -> bool {
@@ -907,7 +911,7 @@ mod tests {
         }
 
         fn passes_keys(&self, _input: &Input) -> bool {
-            self.name == "browser"
+            matches!(self.name, "browser" | "list")
         }
 
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
@@ -923,6 +927,7 @@ mod tests {
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
                 Event::Press(_) if self.name == "menu" => Answer::Close(Reply::Cancel),
+                Event::Key(Key::F(_)) if self.name == "list" => Answer::Close(Reply::Cancel),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -987,6 +992,33 @@ mod tests {
         assert_eq!(desk.active(), 0, "back to where the dialog came from");
         tell(&mut desk, &mut world, Event::Press(Button::Left), middle);
         assert_eq!(desk.active(), 1);
+    }
+
+    /// An open list leaves some keys to the window below: it stays open for one and closes for
+    /// another, and the window hears either once.
+    #[test]
+    fn keys_a_list_passes_on_reach_the_window_below_once() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for (name, modal) in [("main", false), ("list", true)] {
+            let note = Note {
+                name,
+                modal,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let keys = [
+            (Key::Down, "list main", 2),
+            (Key::F(4), "list reply main main", 1),
+        ];
+        for (key, who, left) in keys {
+            heard.borrow_mut().clear();
+            desk.handle(&input(Event::Key(key), Point::default()), &mut world);
+            assert_eq!((heard.borrow().join(" ").as_str(), desk.len()), (who, left));
+        }
     }
 
     #[test]

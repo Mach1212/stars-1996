@@ -13,7 +13,7 @@
 //! Scope: **data only**. This crate contains typed models and
 //! (de)serialization. It contains no game logic, no rendering, no file I/O
 //! against the real filesystem (callers pass in `&[u8]`), and no platform
-//! APIs. Those live in `stars-core` and the frontend crates.
+//! APIs. Those live in `stars-core`, `stars-client` and `stars-web`.
 //!
 //! ## Layers
 //!
@@ -146,7 +146,7 @@ use thiserror::Error;
 /// Errors produced while parsing or serializing a Stars! file.
 ///
 /// Reverse-engineered parsers must fail with a typed error (never panic) on
-/// corrupt, truncated, or unknown-version inputs so that frontends can report
+/// corrupt, truncated, or unknown-version inputs so that callers can report
 /// the problem gracefully.
 #[derive(Debug, Error)]
 pub enum FormatError {

@@ -96,8 +96,8 @@ pub struct PlayerRecord {
     /// present.
     pub full_data: bool,
     /// The trailing flags byte (offset 7): `1` for a human player, `39` for the
-    /// AI players in our fixtures. Exposed raw as its exact meaning is not yet
-    /// pinned down.
+    /// a computer player in the fixtures. `docs/formulas/ai.md` says what its bits
+    /// mean.
     pub flags_byte: u8,
     /// Player-relations table (one byte per player: `0` neutral, `1` friend,
     /// `2` enemy), present only when [`full_data`](Self::full_data) is set.

@@ -23,6 +23,7 @@ use stars_formats::{XferAction, CARGO_ORDER};
 
 pub use self::actions::next_planet;
 use self::controls::{DropList, Item, Style};
+pub use self::status::resources;
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
 use crate::art::pointer;
@@ -484,7 +485,14 @@ impl CommandPane {
         };
         self.asked = Some(Asked::Drop(drop));
         let field = area.shift(self.corner.x, self.corner.y);
-        DropList::answer(field, full, items, (style, chosen), again)
+        DropList::answer(
+            field,
+            full,
+            items,
+            (style, chosen),
+            again,
+            drop == Drop::Plan,
+        )
     }
 
     /// Where the field of a list is in the pane, if it shows.

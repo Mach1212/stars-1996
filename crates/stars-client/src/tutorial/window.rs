@@ -32,8 +32,12 @@ pub struct TutorWindow {
 
 impl TutorWindow {
     pub fn new(world: &World) -> Self {
+        let mut form = Form::new(&template(world, TUTOR));
+        if let Some(button) = world.tutorial.run.as_ref().and_then(|run| run.button) {
+            form.focus(button);
+        }
         Self {
-            form: Form::new(&template(world, TUTOR)),
+            form,
             told: false,
             opened_on: world.tutorial.page(),
         }
@@ -200,7 +204,11 @@ impl Window for TutorWindow {
                 answer => answer,
             };
         }
-        let Some(Act { id, .. }) = self.form.handle(input) else {
+        let act = self.form.handle(input);
+        if let Some(run) = &mut world.tutorial.run {
+            run.button = self.form.focused();
+        }
+        let Some(Act { id, .. }) = act else {
             return Answer::Nothing;
         };
         match id {

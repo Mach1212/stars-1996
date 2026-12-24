@@ -2,8 +2,8 @@
 
 Status: **verified** — every one of the 1,826 comparable score rows in the
 fixtures comes out exactly right: the score itself, and the planet, starbase
-and tech-level counts beside it. The victory conditions are implemented too,
-and checked as far as the fixtures allow (below). Implemented in
+and tech-level counts beside it. The victory conditions are checked as far as the
+fixtures allow (below). Implemented in
 [`stars_core::score`](../../crates/stars-core/src/score.rs) and checked by
 `crates/stars-core/tests/scores.rs` against the scoreboards Stars! wrote.
 
@@ -176,21 +176,14 @@ at the start of the next year. That ordering shows in the files
 year's row will not — and it is why the differential test skips a player the
 file marks dead.
 
-## What the corpus settled
+## Two things a count depends on
 
-Two bugs in the **loader** turned up while making these numbers agree, both
-found by the scoreboard rather than by any test of their own:
-
-- A planet with **no installations at all** — a colony settled that year — has
-  the `fIncImp` flag clear and no installations field, and the loader was
-  rejecting it as "not fully described", demoting it to a scanned sighting and
-  losing its population. That cost a point of score per such planet, and would
-  have cost far more than that everywhere else.
-- A **foreign design** — one player's design that another has merely seen,
-  stored without its slots — was being skipped without spending its owner's
-  design count, so the next player's first design was attributed to whoever the
-  foreign one belonged to. A design moved between players, and the ships built
-  to it stopped being counted.
+- A planet with **no installations at all**, a colony settled that year, has the
+  `fIncImp` flag clear and no installations field. It is fully described all the same,
+  and its population counts.
+- A **foreign design**, one player's design that another has merely seen, is stored
+  without its slots. It still spends one of its owner's design count, so the next
+  player's first design is the next player's.
 
 ## Source
 
