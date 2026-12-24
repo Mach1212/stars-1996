@@ -101,6 +101,8 @@ pub struct World {
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
+    /// Tells the dice of one visit from those of the next, as the clock may start anew.
+    pub chance: u32,
 }
 
 impl World {
@@ -116,6 +118,7 @@ impl World {
             guide: Guide::default(),
             tutorial: Tutorial::default(),
             now: 0.0,
+            chance: 0,
         }
     }
 

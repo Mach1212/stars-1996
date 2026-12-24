@@ -2,6 +2,7 @@ import start, { App } from "./stars_web.js";
 import { run } from "./extensions.js";
 import { Online } from "./online.js";
 import { Screen } from "./screen.js";
+import { Storage } from "./storage.js";
 import { grant } from "./wishes.js";
 
 const notice = document.getElementById("notice");
@@ -14,18 +15,21 @@ async function load(path) {
 }
 
 try {
-  const [pack, config] = await Promise.all([
+  const [pack, config, , storage] = await Promise.all([
     load("/pack").then((response) => response.arrayBuffer()),
     load("/config.json").then((response) => response.json()),
     start(),
+    Storage.open(),
   ]);
   const app = new App(new Uint8Array(pack));
+  await storage.load(app);
   const online = new Online(app, config);
   app.set_discord(config.discord ?? undefined);
   const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("screen"));
   new Screen(canvas, app, () => {
     for (const wish of app.wishes()) grant(wish, online);
     online.send();
+    storage.save(app);
   });
   const link = location.pathname.match(/^\/(join|play)\/([a-z0-9]+)$/);
   if (link) {
