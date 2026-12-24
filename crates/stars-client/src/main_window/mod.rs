@@ -70,9 +70,11 @@ impl MainWindow {
             Item::Menu { text, items } => Some((text, items)),
             _ => None,
         });
+        let mut panes = Panes::default();
+        panes.recall(&world.settings);
         Self {
             menu: MenuBar::new(menus.collect()),
-            panes: Panes::default(),
+            panes,
             toolbar: Toolbar::default(),
             command: CommandPane::new(world),
             messages: MessagesPane,
@@ -115,6 +117,16 @@ impl MainWindow {
     }
 
     fn mouse(&mut self, input: &Input, world: &mut World) -> Answer {
+        // The bars between the panes have the mouse before the panes do.
+        if let (None, Some(session)) = (self.held, &world.session) {
+            let below = input.relative_to(Point::new(0, TOP));
+            if self
+                .panes
+                .handle(&below, &session.view, &mut world.settings)
+            {
+                return Answer::Nothing;
+            }
+        }
         let part = match (self.held, &world.session) {
             (Some((part, _)), _) => Some(part),
             (None, Some(session)) => {
@@ -273,6 +285,7 @@ impl Window for MainWindow {
                     let size = Size::new(area.width(), area.height());
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
+                self.panes.draw_drag(canvas, &session.view);
             });
             self.toolbar.draw_tip(canvas, world);
         }
@@ -317,8 +330,12 @@ impl Window for MainWindow {
     }
 
     fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
-        let places = self.panes.places(&world.session.as_ref()?.view);
+        let view = &world.session.as_ref()?.view;
+        let places = self.panes.places(view);
         let place = Point::new(at.x, at.y - TOP);
+        if let Some(bar) = self.panes.pointer(place, view) {
+            return Some(bar);
+        }
         let part = places.at(place)?;
         let area = places.of(part)?;
         let pane: &dyn Pane = match part {

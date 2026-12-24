@@ -237,7 +237,11 @@ impl App {
     }
 
     pub fn cursor(&self, name: &str) -> Option<Cursor> {
-        let cursor = self.world.art.pack().cursor(&Name::Text(name.to_string()));
+        // Some of the original's pointers have numbers for names.
+        let name = name
+            .parse()
+            .map_or_else(|_| Name::Text(name.to_string()), Name::Id);
+        let cursor = self.world.art.pack().cursor(&name);
         let cursor = cursor.ok()?;
         Some(Cursor {
             width: cursor.image.width,
