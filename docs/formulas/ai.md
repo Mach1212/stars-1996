@@ -22,6 +22,11 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+Macinti searches the shuffled home planets for hauler destinations.
+The first equal score wins. A failed warship strength test leaves its
+output untouched (`20:2d54`). The next launch decision can use the
+last pickup score or the saved fleet offset instead.
+
 Cyber reads the last armada thresholds set by another personality
 (`21:33d0`). Opening its turn file does not reset them. Two repeat
 scanner launches share a cooldown even before the first new target.

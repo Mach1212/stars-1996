@@ -2350,12 +2350,13 @@ pub(crate) fn armada_dest(
     rng: &mut Rng,
 ) -> Option<(i16, Point)> {
     let explored = &state.players[player].explored;
+    let kind = match state.players[player].control {
+        super::Control::Computer { personality, .. } => personality,
+        super::Control::Human => None,
+    };
     let population_score = matches!(
-        state.players[player].control,
-        super::Control::Computer {
-            personality: Some(AiPersonality::Robotoid | AiPersonality::Cyber),
-            ..
-        }
+        kind,
+        Some(AiPersonality::Robotoid | AiPersonality::Cyber | AiPersonality::Macinti)
     );
     let human = |owner: i16| {
         usize::try_from(owner)
@@ -2369,7 +2370,10 @@ pub(crate) fn armada_dest(
             let (Some(owner), Some(at)) = (planet.owner, planet.position) else {
                 continue;
             };
-            if owner == me
+            // A retreat sets bit 7 even when the original mark was zero
+            // (21:353f). The scorer at 17:2196 tests the whole byte.
+            let reserved = claimed.contains(&planet.id.unsigned_abs());
+            if (owner == me && !(reserved && kind == Some(AiPersonality::Cyber)))
                 || planet.id == base
                 || (!population_score && !explored.contains(&planet.id))
             {
@@ -2383,6 +2387,9 @@ pub(crate) fn armada_dest(
                 score +=
                     u8::try_from((planet.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(5);
             }
+            if owner == me {
+                score = 0;
+            }
             let dx = i64::from(at.x) - i64::from(from.x);
             let dy = i64::from(at.y) - i64::from(from.y);
             let d2 = dx * dx + dy * dy;
@@ -2395,7 +2402,7 @@ pub(crate) fn armada_dest(
                 d if d < 250_000 => 1,
                 _ => 0,
             };
-            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
+            if reserved {
                 if rng.random(4) != 0 {
                     continue;
                 }

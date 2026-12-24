@@ -840,7 +840,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 } else {
                     fleet.orbiting
                 };
-                if let Some(id) = dest {
+                // 21:0628 marks only worlds already scored as hostile.
+                // A later retreat (21:353f) can also claim our own base.
+                if let Some(id) = dest.filter(|id| {
+                    state
+                        .planets
+                        .iter()
+                        .any(|p| p.id.unsigned_abs() == *id && p.owner.is_some_and(|o| o != me))
+                }) {
                     claims.insert(id);
                 }
                 bound += 1;

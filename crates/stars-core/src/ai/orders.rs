@@ -98,11 +98,14 @@ fn order_heap_top(
 }
 
 /// Reconstruct the Win16 address, never an actual Rust pointer.
+pub(super) fn fleet_offset(index: usize) -> u16 {
+    u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).expect("fleet fits a 62 KiB heap")
+}
+
 fn fleet_pointer(heaps: usize, index: usize) -> Option<(u16, u16)> {
     let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
     let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
-    let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
-    Some((fleet, selector))
+    Some((fleet_offset(index), selector))
 }
 
 /// A return leg writes the task but not its ten data bytes. They overlap
