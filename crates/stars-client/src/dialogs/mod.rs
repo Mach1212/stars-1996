@@ -1,5 +1,6 @@
 //! The dialogs of the game.
 
+pub mod about;
 pub mod designer;
 pub mod file;
 pub mod host;

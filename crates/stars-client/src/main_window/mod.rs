@@ -22,6 +22,7 @@ use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::battle::BattleWindow;
+use crate::dialogs::about::AboutDialog;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
@@ -70,6 +71,7 @@ const SCORE: u16 = 0x5f;
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
+const ABOUT: u16 = 0x63;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -246,6 +248,7 @@ impl MainWindow {
             SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
             RELATIONS => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             SCORE => ScoreWindow::new(world).map(|w| Box::new(w) as _),
+            ABOUT => AboutDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
             DUMP_PLANETS => return dump::planets(world),
