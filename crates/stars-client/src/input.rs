@@ -92,11 +92,13 @@ impl Input {
     /// Whether it is about the middle button.
     #[must_use]
     pub fn is_middle(&self) -> bool {
-        matches!(
-            self.event,
-            Event::Press(Button::Middle)
-                | Event::Double(Button::Middle)
-                | Event::Release(Button::Middle)
-        )
+        self.is_about(Button::Middle)
+    }
+
+    /// Whether this button went down or up.
+    #[must_use]
+    pub fn is_about(&self, button: Button) -> bool {
+        let events = [Event::Press, Event::Double, Event::Release];
+        events.into_iter().any(|event| self.event == event(button))
     }
 }

@@ -2,7 +2,7 @@
 
 use super::look::{mark, marked_text, without_mark, ACTIVE, FACE, HILITE, TEXT};
 use crate::gfx::{Canvas, Font, Paint, Pattern, Point, Rect, SCREEN};
-use crate::input::{Event, Input, Key};
+use crate::input::{Button, Event, Input, Key};
 
 const LINE: i32 = 18;
 const SEPARATOR: i32 = 7;
@@ -79,7 +79,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menu {
     items: Vec<Item>,
-    corner: Point,
+    pub(super) corner: Point,
     /// The line in hand.
     selected: Option<usize>,
     child: Option<Box<Menu>>,
@@ -187,6 +187,18 @@ impl Menu {
         }
     }
 
+    /// The line that answers to the mouse at a place. Windows 3.1 has each reach from the pixel after
+    /// its first to the one after its last, and the frame below and at the left belong to none.
+    fn line_at(&self, at: Point) -> Option<usize> {
+        let area = self.area();
+        let inside = Rect::new(area.left + 1, area.top + 1, area.right, area.bottom - 1);
+        let row = (at.y - 1).max(inside.top);
+        let mut places = self.places().filter(|_| inside.contains(at));
+        places
+            .find(|(_, place)| (place.top..place.bottom).contains(&row))
+            .map(|(i, _)| i)
+    }
+
     /// Whether a place is on the menu or on one that hangs from it.
     fn contains(&self, at: Point) -> bool {
         self.area().contains(at) || self.child.as_ref().is_some_and(|c| c.contains(at))
@@ -194,6 +206,7 @@ impl Menu {
 
     pub fn handle(&mut self, input: &Input) -> Outcome {
         match input.event {
+            Event::Key(Key::Char(_)) if input.mods.ctrl => return Outcome::Open,
             Event::Key(key) => return self.key(key),
             Event::Press(_) | Event::Double(_) => self.held = true,
             Event::Release(_) => self.held = false,
@@ -220,9 +233,9 @@ impl Menu {
             }
             child.let_go();
         }
-        let line = self.places().find(|(_, place)| place.contains(input.at));
-        let on_rule = line.is_some_and(|(i, _)| self.items[i] == Item::Separator);
-        let Some((i, _)) = line.filter(|_| !on_rule) else {
+        let line = self.line_at(input.at);
+        let on_rule = line.is_some_and(|i| self.items[i] == Item::Separator);
+        let Some(i) = line.filter(|_| !on_rule) else {
             if self.child.is_none() || self.area().contains(input.at) {
                 self.let_go();
             }
@@ -402,6 +415,11 @@ impl MenuBar {
         }
     }
 
+    /// Puts away what the player has in hand of it.
+    pub fn close(&mut self) {
+        self.hand = Hand::Nothing;
+    }
+
     #[must_use]
     pub fn is_open(&self) -> bool {
         matches!(self.hand, Hand::Menu(..))
@@ -465,8 +483,12 @@ impl MenuBar {
 
     /// `None` when it was not meant for the menu, or not for it alone.
     pub fn handle(&mut self, input: &Input, top: i32) -> Option<Outcome> {
-        if input.is_middle() {
-            return self.is_open().then_some(Outcome::Open);
+        // Only the left button is for the menu, and no letter with Ctrl: while it has the hand, the
+        // others do nothing at all.
+        let letter = matches!(input.event, Event::Key(Key::Char(_)));
+        let others = [Button::Middle, Button::Right];
+        if letter && input.mods.ctrl || others.into_iter().any(|b| input.is_about(b)) {
+            return (self.hand != Hand::Nothing).then_some(Outcome::Open);
         }
         match input.event {
             Event::Press(_) | Event::Double(_) | Event::Release(_) | Event::Move => {
@@ -485,7 +507,9 @@ impl MenuBar {
 
     fn point(&mut self, input: &Input, top: i32) -> Option<Outcome> {
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
-        let title = self.titles(top).find(|(_, place)| place.contains(input.at));
+        // As of a line, what answers of a title lies a pixel further right and lower than its paint.
+        let at = Point::new(input.at.x - 1, input.at.y - 1);
+        let title = self.titles(top).find(|(_, place)| place.contains(at));
         let title = title.map(|(i, _)| i);
         let Hand::Menu(at, menu) = &mut self.hand else {
             // A press lets go of a title the keys had, and opens another.
@@ -495,6 +519,7 @@ impl MenuBar {
             return Some(Outcome::Open);
         };
         let beside = !menu.contains(input.at);
+        // The menu lies over the last row that answers of its title.
         let Some(i) = title.filter(|_| beside) else {
             menu.again &= !pressed;
             // A press beside the menu puts it away and goes on to what is there.
@@ -693,11 +718,56 @@ mod tests {
     }
 
     #[test]
+    fn titles_and_lines_answer_a_pixel_beside_their_paint() {
+        let mut bar = bar();
+        let view = Font::System.width("View") + 2 * TITLE_MARGIN;
+        for (x, y, open) in [
+            (0, 5, false),
+            (1, 0, false),
+            (1, 1, true),
+            (view, LINE, true),
+        ] {
+            bar.handle(&input(PRESS, x, y), 0);
+            assert_eq!(bar.is_open(), open, "{x}, {y}");
+            bar.close();
+        }
+        let menu = Menu::open(bar.menus[1].1.clone(), Point::new(100, 100));
+        let right = menu.area().right - 1;
+        let lines = [
+            (101, 100, None),
+            (101, 101, Some(0)),
+            (right, 101 + LINE, Some(0)),
+        ];
+        for (x, y, line) in lines
+            .into_iter()
+            .chain([(101, 102 + LINE, Some(1)), (100, 110, None)])
+        {
+            assert_eq!(menu.line_at(Point::new(x, y)), line, "{x}, {y}");
+        }
+    }
+
+    #[test]
     fn a_press_beside_an_open_menu_closes_it_and_goes_on() {
         let mut bar = bar();
         alt(&mut bar, 'v');
         assert_eq!(bar.handle(&input(PRESS, 500, 400), 0), None);
         assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn the_right_button_and_letters_with_ctrl_do_nothing_to_an_open_menu() {
+        let mut bar = bar();
+        let press = Event::Press(Button::Right);
+        let mut ctrl = input(Event::Key(Key::Char('t')), 5, 5);
+        ctrl.mods.ctrl = true;
+        assert_eq!(bar.handle(&input(press, 5, 5), 0), None);
+        assert_eq!(bar.handle(&ctrl, 0), None);
+        bar.handle(&input(PRESS, 5, 5), 0);
+        bar.handle(&input(RELEASE, 5, 5), 0);
+        for input in [input(press, 500, 400), input(press, 20, 25), ctrl] {
+            assert_eq!(bar.handle(&input, 0), Some(Outcome::Open));
+            assert!(bar.is_open());
+        }
     }
 
     #[test]

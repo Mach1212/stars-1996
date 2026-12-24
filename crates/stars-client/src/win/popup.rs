@@ -5,7 +5,7 @@ use super::look::TEXT;
 use super::menu::{Item, Menu, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
-use crate::input::{Event, Input, Key};
+use crate::input::{Button, Event, Input, Key};
 use crate::tutorial::Deed;
 use crate::world::World;
 
@@ -116,21 +116,40 @@ impl Window for Popup {
 }
 
 /// A menu at the pointer. It replies with the number of what was chosen, or [`Reply::Cancel`].
-pub struct PopupMenu(Menu);
+pub struct PopupMenu {
+    menu: Menu,
+    /// What opened it: the button of the mouse that is the first to go up, or as good as the left one
+    /// when a key did. The right button does nothing to a menu that it did not open.
+    opened_by: Option<Button>,
+}
 
 impl PopupMenu {
     /// Opens it under the button of the mouse that was pressed for it.
     #[must_use]
     pub fn answer(items: Vec<Item>, at: Point) -> Answer {
-        Answer::Open(Box::new(Self(Menu::open(items, at))))
+        Answer::Open(Box::new(Self::new(items, at)))
     }
 
     /// Opens it for a key.
     #[must_use]
     pub fn for_key(items: Vec<Item>, at: Point) -> Answer {
+        let mut menu = Self::new(items, at);
+        menu.menu.rest();
+        menu.opened_by = Some(Button::Left);
+        Answer::Open(Box::new(menu))
+    }
+
+    /// Where it has no room at the right, it lies at the left of the place.
+    fn new(items: Vec<Item>, at: Point) -> Self {
         let mut menu = Menu::open(items, at);
-        menu.rest();
-        Answer::Open(Box::new(Self(menu)))
+        let width = menu.area().width();
+        if at.x + width > SCREEN.width {
+            menu.corner.x = (at.x + 1 - width).max(0);
+        }
+        Self {
+            menu,
+            opened_by: None,
+        }
     }
 }
 
@@ -152,11 +171,17 @@ impl Window for PopupMenu {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
-        self.0.draw(canvas);
+        self.menu.draw(canvas);
     }
 
     fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
-        match self.0.handle(input) {
+        if let Event::Release(button) = input.event {
+            self.opened_by.get_or_insert(button);
+        }
+        if self.opened_by == Some(Button::Left) && input.is_about(Button::Right) {
+            return Answer::Nothing;
+        }
+        match self.menu.handle(input) {
             Outcome::Open => Answer::Nothing,
             Outcome::Closed => Answer::Close(Reply::Cancel),
             Outcome::Chosen(id) => Answer::Close(Reply::Number(i32::from(id))),

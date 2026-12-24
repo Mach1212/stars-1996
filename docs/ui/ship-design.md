@@ -347,3 +347,8 @@ The pictures are the original's.
 The window always has the size and the rows of a screen of 800 by 600 and above.
 While the tutorial runs, `Tutorial::designer_allows` and `Tutorial::design_accepted`
 hold it to the pages, as `FTutorialEnabledShipBuilder` does.
+
+**What differs.** The questions before a design is deleted or changed stay above the
+designer. 2.60i gives them the pressed button for an owner, so the designer can still be
+used under them: a click on it brings it to the front, and the question waits unseen
+behind it.

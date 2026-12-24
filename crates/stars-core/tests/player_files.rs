@@ -229,7 +229,7 @@ fn what_the_scanners_reach_goes_into_the_file() {
         theirs.mass,
         Some(u32::try_from(scout_mass * 3 + 10).unwrap())
     );
-    assert_eq!(theirs.direction(), None, "not moving");
+    assert_eq!(theirs.warp, Some(0), "not moving");
 
     let designs: Vec<DesignRecord> = blocks(&bytes, 26)
         .iter()

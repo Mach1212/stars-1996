@@ -605,6 +605,10 @@ impl Window for GuideWindow {
         self.menu.is_open()
     }
 
+    fn left(&mut self) {
+        self.menu.close();
+    }
+
     fn stays_on_top(&self) -> bool {
         self.on_top
     }

@@ -644,6 +644,10 @@ impl Pane for CommandPane {
         self.answered(reply, world)
     }
 
+    fn took_keyboard(&self) -> bool {
+        true
+    }
+
     fn blur(&mut self) {
         self.focus = None;
     }

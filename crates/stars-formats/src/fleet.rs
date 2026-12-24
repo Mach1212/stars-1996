@@ -467,20 +467,17 @@ impl FleetRecord {
     /// Which way a fleet seen at a distance is heading, if it is known to be.
     ///
     /// Only the partial forms carry this — a player's own fleets are described
-    /// in full and their course is read from their waypoints instead. Two
-    /// things gate it, both from `GetScanFleetOrientation` (`1058:978c`): the
-    /// **`fdirValid`** flag, which is bit 0 of [`Self::warp_high`], and a
-    /// non-zero [`Self::warp`]. Without both, the stored bytes mean nothing —
-    /// and in this repository's fixtures they are then almost always zero,
-    /// which is what makes `0x00` far and away the commonest byte overall
-    /// while being unremarkable among the fleets that really are moving.
+    /// in full and their course is read from their waypoints instead. It is
+    /// known when the **`fdirValid`** flag is set, bit 0 of [`Self::warp_high`].
+    /// With a [`Self::warp`] of zero the fleet is known to stand still, and the
+    /// stored bytes mean nothing.
     ///
     /// The components are **biased by `0x7f`**, so the vector is
     /// `(x - 0x7f, y - 0x7f)`. It is a direction and not a distance: its length
     /// varies, so nothing should be read into the magnitude.
     #[must_use]
     pub fn direction(&self) -> Option<(i16, i16)> {
-        if self.warp? == 0 || self.warp_high & 1 == 0 {
+        if self.warp_high & 1 == 0 {
             return None;
         }
         Some((

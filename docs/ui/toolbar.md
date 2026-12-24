@@ -151,9 +151,12 @@ All else is the combo box's own. This is what 2.60i was seen to do:
   been on the list: press the button, go to a line, let go. Letting go without
   that leaves the list open. The pointer alone, with no button down, moves
   nothing;
-* a press of either button **beside the list** closes it, and the left one is
-  for what lies there as well: a planet clicked on the map is selected. A press
-  on the list's own button only closes it;
+* a press of either button **beside the list** that takes the keyboard closes it
+  (the map, the tiles, a button of the message pane), and the left one is for what
+  lies there as well: a planet clicked on the map is selected. A press on the
+  toolbar, the summary or the message's text takes the keyboard from nobody: it
+  does what it does, and the list stays. The client puts the list away while that
+  button is down. A press on the list's own button only closes it;
 * a press elsewhere while the field has the keyboard, with the list up, takes
   the keyboard away and nothing else. **What was written stays in the field**,
   though the map goes on with the percentage as it was, until the field has the

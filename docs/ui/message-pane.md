@@ -99,9 +99,10 @@ while the field is put away. The mode arm ends by giving that field the
 keyboard whichever way the mode goes, so after **Done** — or after the envelope
 takes the pane out of the mode — these keys, the digits of the toolbar and `+`,
 `-` and `v` (`FHandleChar`) do nothing until the keyboard is taken back: by a
-button of the pane, or a click on the map, the summary or a command tile. A
-click on the toolbar, on the pane's title bar or on its text leaves the
-keyboard where it is; the same holds while a letter is written, so the toolbar
+button of the pane, or a click on the map or a command tile. A click on the
+toolbar, on the summary, on the pane's title bar or on its text leaves the
+keyboard where it is (`SetFocus` stands in `ScanWndProc`, `PlanetWndProc` and the
+buttons' arms alone); the same holds while a letter is written, so the toolbar
 can be used without leaving the field. The keys of the menu work throughout.
 
 ## What the text says

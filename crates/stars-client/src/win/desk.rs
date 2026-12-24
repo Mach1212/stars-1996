@@ -631,6 +631,7 @@ impl Desk {
         if self.windows.is_empty() {
             return;
         }
+        let opened = self.opened;
         let mut at = self.hears();
         let pointed = matches!(
             input.event,
@@ -682,6 +683,10 @@ impl Desk {
         // that closed a list and that the list passes on.
         if goes_on && self.windows.len() < count {
             self.handle(input, world);
+        } else if pressed && self.opened != opened {
+            // Windows tells what opens under the pointer of it at once: a menu takes that line.
+            let event = Event::Move;
+            self.handle(&Input { event, ..*input }, world);
         }
     }
 
@@ -1588,6 +1593,14 @@ mod tests {
         let right = Event::Press(Button::Right);
         let heard = tell(&mut desk, &mut world, right, in_sheet);
         assert_eq!(heard, "left panic sheet main");
+    }
+
+    #[test]
+    fn a_window_that_opens_under_the_pointer_hears_of_it_at_once() {
+        let (mut desk, mut world, mut tell) = desk_with_sheet();
+        let middle = Point::new(SCREEN.width / 2, SCREEN.height / 2);
+        let heard = tell(&mut desk, &mut world, Event::Double(Button::Left), middle);
+        assert_eq!(heard, "main left main panic");
     }
 
     #[test]

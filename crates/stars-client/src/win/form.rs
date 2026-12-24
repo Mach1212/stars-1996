@@ -462,17 +462,21 @@ impl Form {
         self.focus.is_none_or(|at| self.controls[at].enabled)
     }
 
-    /// The controls that belong together, from one that starts a group to the next that does.
-    fn group(&self, at: usize) -> std::ops::Range<usize> {
-        let start = (0..=at).rev().find(|i| self.controls[*i].starts_group);
-        let mut after = at + 1..self.controls.len();
-        let end = after.find(|i| self.controls[*i].starts_group);
-        start.unwrap_or(0)..end.unwrap_or(self.controls.len())
+    /// The controls that belong together, in their order: from one that starts a group to the next
+    /// that does. Those before the first such control go with the last ones of the dialog.
+    fn group(&self, at: usize) -> Vec<usize> {
+        let count = self.controls.len();
+        let starts = |i: &usize| self.controls[*i].starts_group;
+        let mut before = (0..count).map(|step| (at + count - step) % count);
+        let start = before.find(starts).unwrap_or(0);
+        let after = (1..count).map(|step| (start + step) % count);
+        let rest = after.take_while(|i| !starts(i));
+        std::iter::once(start).chain(rest).collect()
     }
 
     fn has_choice(&self, at: usize) -> bool {
-        let mut group = self.controls[self.group(at)].iter();
-        group.any(|c| c.kind == Kind::Radio(true))
+        let mut group = self.group(at).into_iter();
+        group.any(|i| self.controls[i].kind == Kind::Radio(true))
     }
 
     fn choose(&mut self, at: usize) {
@@ -845,27 +849,39 @@ impl Form {
                 combo.moved |= changed;
                 changed
             }
-            Kind::Radio(_) => return self.next_choice(at, key),
+            Kind::Push { .. } | Kind::Check(_) | Kind::Radio(_) => {
+                return self.go_beside(at, key);
+            }
             _ => false,
         };
         let what = What::Changed;
         changed.then_some(Act { id, what })
     }
 
-    fn next_choice(&mut self, at: usize, key: Key) -> Option<Act> {
-        let choices = self.group(at).filter(|i| {
-            let control = &self.controls[*i];
-            matches!(control.kind, Kind::Radio(_)) && control.enabled && control.visible
-        });
-        let choices: Vec<usize> = choices.collect();
-        let here = choices.iter().position(|i| *i == at)?;
-        let next = match key {
-            Key::Down | Key::Right => (here + 1) % choices.len(),
-            Key::Up | Key::Left => (here + choices.len() - 1) % choices.len(),
+    /// The arrows go from a button to the next in its group that can be used, around the group's ends,
+    /// and choose a choice there. At a label they stay where they are.
+    fn go_beside(&mut self, at: usize, key: Key) -> Option<Act> {
+        let mut around = self.group(at);
+        let here = around.iter().position(|i| *i == at)?;
+        around.rotate_left(here);
+        match key {
+            Key::Down | Key::Right => {}
+            Key::Up | Key::Left => around[1..].reverse(),
             _ => return None,
-        };
-        self.focus_on(choices[next]);
-        self.click(choices[next])
+        }
+        let mut others = around.into_iter().skip(1);
+        let next = others.find(|i| self.controls[*i].enabled && self.controls[*i].visible)?;
+        match self.controls[next].kind {
+            Kind::Label(_) | Kind::Group => None,
+            Kind::Radio(_) => {
+                self.focus_on(next);
+                self.click(next)
+            }
+            _ => {
+                self.focus_on(next);
+                None
+            }
+        }
     }
 
     fn marked(&mut self, letter: char) -> Option<Act> {
@@ -1617,6 +1633,46 @@ mod tests {
             form.handle(&input(Event::Key(Key::Escape), 0, 0)),
             clicked(CANCEL)
         );
+    }
+
+    #[test]
+    fn the_arrows_go_from_a_button_to_what_stands_beside_it_in_its_group() {
+        let mut form = Form::new(&template(&[
+            (Class::Edit, GROUP, 20, ""),
+            (Class::Button, 3, 21, "Check"),
+            (Class::Button, GROUP, OK, "OK"),
+            (Class::Button, 0, CANCEL, "Cancel"),
+        ]));
+        form.focus(21);
+        for (key, focused) in [(Key::Left, 20), (Key::Tab, 21), (Key::Down, 20)] {
+            form.handle(&input(Event::Key(key), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
+        form.focus(OK);
+        for focused in [CANCEL, OK] {
+            form.handle(&input(Event::Key(Key::Right), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
+        form.enable(CANCEL, false);
+        form.handle(&input(Event::Key(Key::Right), 0, 0));
+        assert_eq!(form.focused(), Some(OK));
+    }
+
+    #[test]
+    fn the_first_controls_of_a_dialog_are_in_one_group_with_the_last() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, OK, "OK"),
+            (Class::Button, 0, CANCEL, "Cancel"),
+            (Class::Static, GROUP, 30, "Label"),
+            (Class::Button, 3, 21, "Check"),
+        ]));
+        form.enable(OK, false);
+        form.focus(CANCEL);
+        let steps = [(Key::Right, CANCEL), (Key::Left, 21), (Key::Right, CANCEL)];
+        for (key, focused) in steps {
+            form.handle(&input(Event::Key(key), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
     }
 
     #[test]

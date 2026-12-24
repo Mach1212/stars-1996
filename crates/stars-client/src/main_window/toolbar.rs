@@ -277,6 +277,19 @@ impl Toolbar {
         Answer::Open(Box::new(list))
     }
 
+    /// Whether a press at a place has just closed the list, and not on the list's own button.
+    pub fn lost_list(&self, at: Point) -> bool {
+        self.list_gone && !field_places().1.contains(at)
+    }
+
+    /// Drops the list again, for a mouse that is relative to the bar.
+    pub fn drop_again(&mut self, input: &Input, world: &World) -> Answer {
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
+        self.open_list(input, &session.view, false)
+    }
+
     /// What a button does when the mouse is let go on it.
     fn push(tool: Tool, view: &mut View) {
         let turn = |flag: &mut bool| *flag = !*flag;

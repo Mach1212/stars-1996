@@ -294,6 +294,15 @@ The map is on no menu: Escape closes the report that covers it.
 generate. The menus are read from the original's resource, so they have its items,
 separators and marks.
 
+The menus answer as Windows 3.1's do (`win/menu.rs`), seen in a pod:
+
+* A title and a line answer to the mouse from the pixel after their first to the one after their
+  last, to the right and down. A line takes no notice of the frame below it or at its left.
+* Only the left button is for a menu. While one is open, or a title is lit, the right button does
+  nothing at all, and neither does a letter with Ctrl.
+* A second click on the title closes the menu, a double click leaves it open.
+* A pop-up menu takes the line under the pointer as it opens, before the mouse moves.
+
 What is gray follows the table above (`gray_menu`). What differs:
 
 * **Generate** hands the turn in and generates the year in a single-player game. In a

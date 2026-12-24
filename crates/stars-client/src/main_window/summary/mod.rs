@@ -515,6 +515,10 @@ impl Pane for SummaryPane {
         })
     }
 
+    fn took_keyboard(&self) -> bool {
+        self.box_focused
+    }
+
     fn blur(&mut self) {
         self.box_focused = false;
     }
