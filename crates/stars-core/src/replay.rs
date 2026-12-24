@@ -433,7 +433,7 @@ fn apply(
             };
             match state.players.get_mut(player) {
                 Some(record) => {
-                    record.default_queue = queue;
+                    record.default_queue = queue.over(&record.default_queue);
                     report.default_queues += 1;
                 }
                 None => report.rejected += 1,
@@ -1447,6 +1447,7 @@ mod tests {
                     count: 1,
                 },
             ],
+            ..DefaultQueue::default()
         };
         log.records
             .push(LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode()));
@@ -1454,6 +1455,15 @@ mod tests {
         let report = replay(&mut state, 0, &log, &mut orders);
         assert_eq!(report.default_queues, 1);
         assert_eq!(state.players[0].default_queue, queue);
+
+        // A shorter one takes the place of its own length, and the block keeps the rest.
+        let mut shorter = state.clone();
+        let none = LogRecord::raw(LogRecordType::PlayerZpq1, vec![0, 0]);
+        log.records = vec![none];
+        replay(&mut shorter, 0, &log, &mut orders);
+        let left = &shorter.players[0].default_queue;
+        assert!(left.items.is_empty());
+        assert_eq!(left.encode_fixed()[2..], queue.encode_fixed()[2..]);
 
         // A planet that becomes theirs gets it.
         let mut planet = Planet::unowned(11);
@@ -1498,6 +1508,7 @@ mod tests {
                 count: 1,
             })
             .collect(),
+            ..DefaultQueue::default()
         };
 
         // Alternate Reality builds no planetary installation at all.

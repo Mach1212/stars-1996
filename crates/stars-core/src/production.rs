@@ -1488,6 +1488,7 @@ pub fn import_template(queue: &[QueueItem], no_research: bool) -> stars_formats:
                 count: u16::try_from(entry.count).unwrap_or(0) & 0x03ff,
             })
             .collect(),
+        ..stars_formats::DefaultQueue::default()
     }
 }
 

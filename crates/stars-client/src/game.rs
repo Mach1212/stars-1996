@@ -231,8 +231,10 @@ impl Game {
     }
 
     fn carry_out(&mut self, order: &LogRecord) -> bool {
-        // The turn stays under its password. Only the host changes that, for the next one.
-        if order.record_type == LogRecordType::ChangePassword {
+        // The turn stays under its password, with what the host has new planets build. Only the host
+        // changes those, for the next one.
+        use LogRecordType::{ChangePassword, PlayerZpq1};
+        if matches!(order.record_type, ChangePassword | PlayerZpq1) {
             return true;
         }
         let mut single = OrderLog::new(0, [0; 11]);
@@ -274,8 +276,10 @@ impl Game {
         // The original leaves the computer's players what they build.
         let human = self.player().control == stars_core::ai::Control::Human;
         let wanted = self.default_queue.as_ref().filter(|_| human);
-        if let Some(queue) = wanted.filter(|queue| **queue != self.player().default_queue) {
-            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+        let wanted = wanted.map(DefaultQueue::encode);
+        let has = self.player().default_queue.encode();
+        if let Some(queue) = wanted.filter(|queue| *queue != has) {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue);
             self.log.push(record);
         }
         let file = self.orders_file(submitted)?;
@@ -507,11 +511,12 @@ mod tests {
         let kinds: Vec<_> = game.log.iter().map(|record| record.record_type).collect();
         assert_eq!(kinds, [LogRecordType::PlayerZpq1; 2]);
 
+        // Only the host takes it up, so that a turn opened anew says it once more.
         let mut again = open(&folder, Some(&orders));
-        assert_eq!(again.player().default_queue, queue);
+        assert_eq!(again.player().default_queue, game.player().default_queue);
         again.default_queue = Some(queue);
         again.save_orders(false).unwrap();
-        assert_eq!(again.log, game.log, "the host has it now");
+        assert_eq!(again.log.len(), 3);
     }
 
     #[test]
