@@ -701,7 +701,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     };
     let send_old_home = colony_slot == 1
         && early_colony
-        && turn - state.designs[player].get(1).map_or(0, |d| d.designed) > 5;
+        && turn.cast_unsigned().wrapping_sub(
+            state.designs[player]
+                .get(1)
+                .map_or(0, |d| d.designed)
+                .cast_unsigned(),
+        ) > 5;
+    // 20:03c9 marks slot seven in the same array the final pass
+    // reads at 20:199f. A recalled ship already home can be scrapped.
+    old[7] |= send_old_home;
 
     // --- The counts and marks.
     let planet_count = state.planets.len().max(
@@ -1519,7 +1527,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
         } else if early_colony && send_old_home && count(7) != 0 {
             blow_away(state, &mut report);
-            move_to_nearest_starbase(state, me, index, false);
+            if move_to_nearest_starbase(state, me, index, false)
+                && state.fleets[index].waypoints.len() == 1
+            {
+                report.recalled_here.push(fleet.word());
+            }
         }
     }
 

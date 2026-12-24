@@ -85,6 +85,8 @@ pub struct Report {
     pub(crate) buddy_frames: Vec<(u16, u16, u16)>,
     pub(super) cyber_returns: Vec<(u16, super::cyber::ReturnFrame)>,
     pub(super) cyber_refuels: Vec<u16>,
+    /// A slot-seven recall can be followed by a task-only scrap order.
+    pub(super) recalled_here: Vec<u16>,
     pub(super) cyber_armadas: Vec<(u16, super::cyber::ReturnFrame)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
@@ -964,14 +966,15 @@ pub(super) fn turn_with_colony_count(
         }
         // The haulers (slots 8 and 9): `IdTargetFreighter`.
         if carries(8) || carries(9) {
-            // Its home: the history entry it is listed under, else the
-            // first own planet with a starbase — and with none of those
-            // the routine leaves the rest of the fleets alone.
-            let Some(first_starbase) = state
-                .planets
+            // 17:2e37 walks the shuffled list until it finds a base.
+            // If it runs out, SI still holds the last planet, not the
+            // end pointer tested at 17:2e59.
+            let Some(first_starbase) = report
+                .planet_order
                 .iter()
-                .find(|p| p.owner == Some(me) && p.starbase)
-                .map(|p| p.id)
+                .copied()
+                .find(|id| state.planets.iter().any(|p| p.id == *id && p.starbase))
+                .or_else(|| report.planet_order.last().copied())
             else {
                 break;
             };

@@ -130,15 +130,15 @@ struct FleetHeaps {
 // header and a two-byte length prefix per 124-byte fleet (12:0232).
 const FLEETS_PER_HEAP: usize = (62 * 1024 - 16) / 126;
 
-fn order_heap_top(
-    turn: &StarsFile,
-    before: &GameState,
-    merges: &[stars_formats::CargoTransfer],
-) -> usize {
+fn order_heap_offset(turn: &StarsFile, fleet: Option<u16>) -> usize {
     // 14:1060 reserves two extra queue entries; 14:252e reserves
     // one spare waypoint. DI ends just past the selected 18-byte order.
     let mut end = 16;
     for block in turn.segment_blocks(turn.latest_segment()) {
+        if block.type_id == 16 && fleet.is_some_and(|id| block.data.starts_with(&id.to_le_bytes()))
+        {
+            return end + 2;
+        }
         end += match block.type_id {
             28 => 2 + 4 + 8 + block.data.len(),
             16 => 2 + 4 + 18,
@@ -146,6 +146,15 @@ fn order_heap_top(
             _ => 0,
         };
     }
+    end
+}
+
+fn order_heap_top(
+    turn: &StarsFile,
+    before: &GameState,
+    merges: &[stars_formats::CargoTransfer],
+) -> usize {
+    let mut end = order_heap_offset(turn, None);
     // 12:0519 releases space immediately only for the top allocation.
     let mut lists = before
         .fleets
@@ -522,6 +531,35 @@ impl PlayerFiles<'_> {
                 }
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
+                for &word in &report.recalled_here {
+                    // 20:1707 calls 7:153e before returning to base.
+                    // 7:1590 saves the fleet pointer, 7:15fb DS, and
+                    // 7:1543/42 the list offset (20:11f2) and end of
+                    // the old-slot array (20:0169). 20:1a0a changes
+                    // only the task; the scrap retains all five words.
+                    let pointer = before
+                        .fleets
+                        .iter()
+                        .position(|f| f.word() == word)
+                        .and_then(|i| fleet_pointer(run.fleet_heaps, i));
+                    if let (Some((offset, page)), Ok(list)) = (
+                        pointer,
+                        u16::try_from(order_heap_offset(self.turn, Some(word))),
+                    ) {
+                        if let Some(order) = state
+                            .fleets
+                            .iter_mut()
+                            .find(|f| f.word() == word)
+                            .and_then(|f| f.waypoints.first_mut())
+                            .filter(|w| w.task == stars_formats::task::SCRAP)
+                        {
+                            order.task_data = [offset, page, 0x118, list, 0xa450]
+                                .into_iter()
+                                .flat_map(u16::to_le_bytes)
+                                .collect();
+                        }
+                    }
+                }
                 // 14:1a07 compares the file extension. 34:0520 saves
                 // DS, SI:DI (file length), BP and the return offset over
                 // the ten bytes left alone at 21:0b44. Writing a previous

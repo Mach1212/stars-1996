@@ -944,7 +944,8 @@ task at warp 6; a lone mine layer's Lay Mines for ever; and the haulers
 (slots 8 and 9) by `IdTargetFreighter(lpfl, lpplHome)` (`1090:286c`),
 `lpplHome` being the planet of the hauler's starbase-history entry (see
 *The starbase history* below), else the first own planet with a starbase
-— with none of those the fleet pass stops there. Home's **scarcity** is
+in shuffled order, or the last own planet if none has a base
+(`17:2e37`). Home's **scarcity** is
 read first: its least-stocked mineral is the *scarce* one, and the
 scarcity is 2 when that stock is under a quarter of the next-least, 1
 under a half, else 0; what a planet "has" of use is its stock of the
