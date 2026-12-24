@@ -1530,7 +1530,7 @@ At every own starbase planet — here only one whose starbase carries a
 mass driver; the original queues packets regardless and production
 never builds them:
 
-1. **Supplies**, unless more packets are owed (bit 7): a planet not in
+1. **Supplies**, unless more packets are owed (bit 7): a planet in
    the small starbase slots with over 700 kT of some mineral and `res/2
    /5 ≥ 7` finds the nearest own starbase planet, cooldown over, short
    of a mineral it has over 700 kT of, within `3.5 × min(warp)²` where
@@ -1541,7 +1541,8 @@ never builds them:
 2. **Attack**, otherwise, at skill 2 or more or at skill 1 one in three:
    the throwable — each mineral less 70 kT summed, capped at `70 × ((res
    /2 − 5)/5)` — over 150 kT finds the nearest other player's planet
-   (not Alternate Reality, cooldown over) within `2.5 × speed²` (speed =
+   (not Alternate Reality, cooldown over, any defending base fully
+   identified) within `2.5 × speed²` (speed =
    driver warp + 3) that the throwable, decayed by `pow(0.75 or 0.875
    paired, distance/speed²)`, would wipe out: a packet lands `(speed² −
    their driver²) × (100 − (defence guess + 5)) / 16000` of itself, and
