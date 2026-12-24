@@ -47,29 +47,21 @@ impl Session {
         }
     }
 
-    /// The same for a fleet. On the map the planet it is at is selected instead, and somebody else's
-    /// stands for its place: the planet, else a fleet of the player's, else the first fleet there.
+    /// The same for a fleet. On the map the first of its place is selected, whichever is commanded: the
+    /// planet, else a fleet of the player's, else any.
     pub fn show_fleet(&mut self, word: u16) {
         let (game, view) = (&self.game, &mut self.view);
         let Some(fleet) = game.fleet(word) else {
             return;
         };
         let at = fleet.position;
-        let mut shown = word;
         if fleet.owner == game.owner() {
             view.take_command(Command::Fleet(word));
-        } else {
-            let here = || {
-                game.state
-                    .fleets
-                    .iter()
-                    .filter(|other| other.position == at)
-            };
-            let ours = here().find(|other| other.owner == game.owner());
-            shown = ours
-                .or_else(|| here().next())
-                .map_or(word, |fleet| fleet.word());
         }
+        let fleets = || game.state.fleets.iter().filter(|f| f.position == at);
+        let ours = fleets().find(|other| other.owner == game.owner());
+        let first = ours.or_else(|| fleets().next());
+        let shown = first.map_or(word, |fleet| fleet.word());
         view.selected = game
             .planet_at(at)
             .map_or(Object::Fleet(shown), Object::Planet);
