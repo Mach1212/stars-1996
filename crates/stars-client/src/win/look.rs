@@ -75,7 +75,7 @@ pub fn push_button_on(canvas: &mut Canvas, area: Rect, label: &str, state: State
     draw_push_button(canvas, area, label, Font::Dialog, state, paper);
 }
 
-fn draw_push_button(
+pub(super) fn draw_push_button(
     canvas: &mut Canvas,
     area: Rect,
     label: &str,
