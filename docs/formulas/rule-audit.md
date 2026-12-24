@@ -171,5 +171,5 @@ different notification paths; simply checking the host misses the latter.
   and a planet trading with no fleets anywhere can stop at `33:1090`.
   These are not grounds for claiming complete coverage.
 
-See [the line map](turn-coverage.md) for the file counts, the calls that
+See [the coverage](turn-coverage.md) for the file counts, the calls that
 are not part of generating a turn, and the limits of the evidence.

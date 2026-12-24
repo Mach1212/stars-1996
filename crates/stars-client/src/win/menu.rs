@@ -375,7 +375,7 @@ impl Menu {
             return child.key(key);
         }
         match key {
-            Key::Escape | Key::Alt => return Outcome::Closed,
+            Key::Escape | Key::Alt | Key::F(10) => return Outcome::Closed,
             Key::Down => self.step(true),
             Key::Up => self.step(false),
             Key::Enter => return self.enter(),
@@ -558,9 +558,11 @@ impl MenuBar {
             titles.position(|(title, _)| mark(title) == Some(letter))
         };
         match (&mut self.hand, key) {
+            (Hand::Nothing, Key::F(10)) => return None,
             // Alt alone goes into the bar and out of it, and with a letter to the title that has it.
+            // F10 only goes out: outside of the menus it is a key of the game.
             (Hand::Nothing, Key::Alt) if count > 0 => self.hand = Hand::Title(0),
-            (hand, Key::Alt) => *hand = Hand::Nothing,
+            (hand, Key::Alt | Key::F(10)) => *hand = Hand::Nothing,
             (hand, Key::Char(letter)) if alt => match titled(letter) {
                 Some(i) => self.open(i, top, true),
                 None if *hand == Hand::Nothing => return None,
@@ -833,6 +835,10 @@ mod tests {
         key(&mut bar, Key::Down);
         assert_eq!(key(&mut bar, Key::Enter), Some(Outcome::Chosen(6)));
         assert_eq!(key(&mut bar, Key::Down), None);
+        alt(&mut bar, 'v');
+        assert_eq!(key(&mut bar, Key::F(10)), Some(Outcome::Open));
+        assert!(!bar.is_open());
+        assert_eq!(key(&mut bar, Key::F(10)), None);
     }
 
     #[test]

@@ -300,7 +300,8 @@ The menus answer as Windows 3.1's do (`win/menu.rs`), seen in a pod:
   last, to the right and down. A line takes no notice of the frame below it or at its left.
 * Only the left button is for a menu. While one is open, or a title is lit, the right button does
   nothing at all, and neither does a letter with Ctrl.
-* A second click on the title closes the menu, a double click leaves it open.
+* A second click on the title closes the menu, a double click leaves it open. F10 closes it as Alt
+  does.
 * A pop-up menu takes the line under the pointer as it opens, before the mouse moves. One that a
   key opened has its first line in hand, and the pointer nothing until a button goes down. The
   scale of the minerals is such a menu too: the left button opens a menu that is for the right.
