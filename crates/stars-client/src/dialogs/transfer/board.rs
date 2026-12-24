@@ -17,7 +17,7 @@ const ARROW: i32 = FONT.height() + 3;
 /// milliseconds.
 const FIRST_REPEAT: f64 = 240.0;
 const REPEAT: f64 = 80.0;
-/// Under which name the place of the dialog is kept.
+/// Under which name the place of the cargo and the ship transfer is kept.
 pub const PLACE: &str = "TransferDlg";
 
 /// The buttons of the template. The original leaves it to Windows what they stand on.
