@@ -167,6 +167,39 @@ pub fn queue_cost(queue: &[QueueItem], race: &Race) -> [i32; COST_PARTS] {
     out
 }
 
+/// The full queue at the player's prices. 18:3600 passes zero to 26:21e4:
+/// charge every copy, without credit for partially completed work.
+pub(super) fn committed(
+    state: &crate::GameState,
+    player: usize,
+    planet: &Planet,
+) -> [i32; COST_PARTS] {
+    let who = crate::parts::Builder::player(&state.players[player]).in_tutorial(state.tutorial);
+    let mut total = [0; COST_PARTS];
+    for entry in &planet.queue {
+        let cost = if entry.ship {
+            crate::production::design_cost_at(
+                planet,
+                &state.designs[player],
+                usize::from(entry.item),
+                &who,
+                &who,
+            )
+        } else {
+            crate::production::item_cost(entry.item, &who)
+        };
+        if let Some(cost) = cost {
+            for (sum, price) in total
+                .iter_mut()
+                .zip(cost.minerals.into_iter().chain([cost.resources]))
+            {
+                *sum += price * entry.count;
+            }
+        }
+    }
+    total
+}
+
 /// How many of an item `resources` will buy, guarding the zero-cost case.
 fn affordable(resources: i32, unit: i32) -> i32 {
     if unit <= 0 {
@@ -225,15 +258,32 @@ fn affordable(resources: i32, unit: i32) -> i32 {
 /// of these.
 #[must_use]
 pub fn fill_prod_mines_and_factories(planet: &Planet, race: &Race, ctx: &Context) -> Decision {
-    let mut decision = Decision::default();
+    let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race));
+    fill_queue(planet, race, ctx, left)
+}
 
+pub(super) fn remaining(
+    planet: &Planet,
+    race: &Race,
+    ctx: &Context,
+    committed: [i32; COST_PARTS],
+) -> [i32; COST_PARTS] {
     let available = resources_available(planet, race, ctx.research_pct, ctx.tech[0].into());
-    let committed = queue_cost(&planet.queue, race);
     let mut left = [0i32; COST_PARTS];
     for i in 0..COST_PARTS {
         left[i] = available[i].saturating_sub(committed[i]);
     }
 
+    left
+}
+
+pub(super) fn fill_queue(
+    planet: &Planet,
+    race: &Race,
+    ctx: &Context,
+    left: [i32; COST_PARTS],
+) -> Decision {
+    let mut decision = Decision::default();
     if left[3] <= 0 {
         return decision;
     }

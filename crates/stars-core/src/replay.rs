@@ -55,6 +55,9 @@ pub struct ReplayReport {
     /// Ships moved between two of the player's fleets, which is what a split
     /// and a manual regroup both come down to.
     pub ship_moves: usize,
+    /// Fleets told to part with ships, which the ship move that follows makes a
+    /// new fleet of.
+    pub splits: usize,
     /// Fleets merged into another.
     pub merges: usize,
     /// Fleets renamed.
@@ -92,6 +95,7 @@ impl ReplayReport {
             + self.designs
             + self.routing
             + self.ship_moves
+            + self.splits
             + self.merges
             + self.renames
             + self.fleet_settings
@@ -191,6 +195,7 @@ fn apply(
             if find_fleet(state, player, split.fleet_id).is_some() {
                 let split = crate::orders::split_fleet_id(split.fleet_id);
                 orders.regrouped.insert(split);
+                report.splits += 1;
             } else {
                 report.rejected += 1;
             }

@@ -6,8 +6,8 @@ Stars! is a turn-based space strategy game for Windows 3.1, from 1996. This is a
 that runs in the web browser as WebAssembly, without an emulator, and with multiplayer over a server
 instead of files sent by email.
 
-**It is not playable yet.** The engine generates turns, and is being corrected until they are the ones the
-original generates.
+**It is not playable yet.** The engine generates the turns the original generates, and people can meet on a
+server, but most of the main window is still being built.
 
 ## What is here
 
@@ -15,6 +15,11 @@ original generates.
 |---|---|
 | `crates/stars-core/` | the engine: a game's state, its turns and its computer players |
 | `crates/stars-formats/` | reads and writes the original's files |
+| `crates/stars-client/` | what a player sees: the windows, drawn like the original's at any size |
+| `crates/stars-web/`, `web/` | the client as WebAssembly, and the page it runs in |
+| `crates/stars-server/` | sends the game to browsers and hosts games between people |
+| `crates/stars-protocol/` | what the client and the server say to each other |
+| `deploy/` | a Helm chart for a server of your own |
 | `docs/` | how the original works: its formulas, files and screens |
 | `notes/specs/` | what the game, its multiplayer and its hosting should be |
 | `tools/reference/` | runs the original, to compare the rebuild with |
@@ -25,6 +30,20 @@ The tests read saved games that are fetched separately:
 tools/fetch-fixtures.sh
 cargo test --workspace
 ```
+
+## Running it
+
+The server needs a folder with your own copy of `STARS.exe` and `STARS!.HLP`, release 2.60i, for the
+pictures and texts:
+
+```sh
+nix develop
+tools/build-web.sh /tmp/web
+ORIGINAL_DIR=<folder> WEB_DIR=/tmp/web DATA_DIR=/tmp/data cargo run --release --package stars-server
+```
+
+Then open <http://localhost:8080>. [docs/hosting.md](docs/hosting.md) says how to host it for others, with
+Docker or Helm, and [docs/extensions.md](docs/extensions.md) how to extend it.
 
 ## Comparing with the original
 
@@ -51,6 +70,14 @@ export STARS_REFERENCE=<folder>
 tools/reference/original.sh start <game folder> 'S:\GAME.M1'
 tools/reference/original.sh shot screen.png
 tools/reference/original.sh stop
+```
+
+`pod.sh` does the same in a pod on a Kubernetes cluster, in a namespace of its own:
+
+```sh
+tools/reference/pod.sh up one <game folder> 'S:\GAME.M1'
+tools/reference/pod.sh do one key:F4 shot:screen.png
+tools/reference/pod.sh down
 ```
 
 ## License
