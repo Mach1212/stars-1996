@@ -199,6 +199,21 @@ impl Canvas {
         }
     }
 
+    /// A line as Windows draws it with a pen a pixel wide: from one pixel up to another, which is
+    /// left out.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn line_up_to(&mut self, from: Point, to: Point, color: Color) {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let steps = dx.abs().max(dy.abs());
+        if steps == 0 {
+            return;
+        }
+        let short = (steps - 1) as f32 / steps as f32;
+        let start = (from.x as f32 + 0.5, from.y as f32 + 0.5);
+        let end = (start.0 + dx as f32 * short, start.1 + dy as f32 * short);
+        self.stroke(start, end, color);
+    }
+
     /// A line a pixel wide from one spot to another, with square ends half a pixel beyond them. It
     /// takes as long as it is, and not as much as the area it spans.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]

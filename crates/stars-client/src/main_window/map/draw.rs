@@ -408,7 +408,7 @@ impl<'a> Painter<'a, '_> {
                 let corners = [(0, -far), (-far, 0), (0, far), (far, 0), (0, -far)];
                 let corners = corners.map(|(dx, dy)| Point::new(at.x + dx, at.y + dy));
                 for ends in corners.windows(2) {
-                    line(self.canvas, ends[0], ends[1], Color::YELLOW);
+                    self.canvas.line_up_to(ends[0], ends[1], Color::YELLOW);
                 }
                 continue;
             }
@@ -434,7 +434,7 @@ impl<'a> Painter<'a, '_> {
             let other = others.find(|w| WORMHOLE << 13 | w.id == hole.partner);
             if let Some(other) = other.filter(|_| own < hole.partner && been) {
                 let end = self.at(other.position);
-                line(self.canvas, at, end, Color::PURPLE);
+                self.canvas.line_up_to(at, end, Color::PURPLE);
                 self.canvas
                     .fill(Rect::at(end.x, end.y, 1, 1), Color::PURPLE);
             }
@@ -466,7 +466,7 @@ impl<'a> Painter<'a, '_> {
             }
             for leg in fleet.waypoints.windows(2) {
                 let (from, to) = (self.at(leg[0].position), self.at(leg[1].position));
-                line(self.canvas, from, to, Color::BLUE);
+                self.canvas.line_up_to(from, to, Color::BLUE);
             }
         }
     }
@@ -943,18 +943,4 @@ fn digits(canvas: &mut Canvas, marks: &Marks, x: i32, y: i32, count: (i32, Optio
             Some(color),
         );
     }
-}
-
-/// A line as Windows draws it with a pen a pixel wide: from one pixel up to another, which is left out.
-#[allow(clippy::cast_precision_loss)]
-pub fn line(canvas: &mut Canvas, from: Point, to: Point, color: Color) {
-    let (dx, dy) = (to.x - from.x, to.y - from.y);
-    let steps = dx.abs().max(dy.abs());
-    if steps == 0 {
-        return;
-    }
-    let short = (steps - 1) as f32 / steps as f32;
-    let start = (from.x as f32 + 0.5, from.y as f32 + 0.5);
-    let end = (start.0 + dx as f32 * short, start.1 + dy as f32 * short);
-    canvas.stroke(start, end, color);
 }

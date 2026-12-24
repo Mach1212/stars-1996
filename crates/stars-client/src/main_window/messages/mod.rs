@@ -5,7 +5,6 @@ pub(super) mod marks;
 mod news;
 mod steps;
 mod target;
-mod watermark;
 mod wording;
 
 use std::collections::VecDeque;
@@ -23,6 +22,7 @@ use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
+use crate::win::slant;
 use crate::win::text::lines;
 use crate::win::Answer;
 use crate::world::{Session, World};
@@ -32,6 +32,8 @@ pub use self::steps::first;
 /// The texts shown in place of a message of a filtered kind, and of all when all are filtered.
 const KIND_FILTERED: u16 = 0x21;
 const ALL_FILTERED: u16 = 0x22;
+/// The word across a message of a filtered kind.
+const FILTERED: &str = "FILTERED";
 const TITLE: u16 = 0x228;
 const TITLE_NONE: u16 = 0x229;
 /// What stands before a letter of another player: who wrote it, and to whom.
@@ -484,7 +486,7 @@ impl MessagesPane {
         let (ours, _) = counts(game);
         let filtered = shown(session).is_some_and(|at| is_filtered(game, at));
         if filtered || (view.message.is_none() && ours > 0) {
-            watermark::draw(canvas, area);
+            slant::draw(canvas, area, FILTERED, HILITE);
         }
         for (at, line) in (0..).zip(lines(&text(world, session), FONT, area.width())) {
             row(canvas, at, &line);
