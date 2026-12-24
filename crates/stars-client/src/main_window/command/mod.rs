@@ -615,7 +615,9 @@ impl Pane for CommandPane {
             Event::Release(_) => self.release(input, world),
             Event::Key(key) => self.key(key, input.mods, world),
             Event::Text(letter) => self.write(letter, world),
-            Event::Wheel(_) => Answer::Nothing,
+            Event::Press(Button::Middle) | Event::Double(Button::Middle) | Event::Wheel(_) => {
+                Answer::Nothing
+            }
         }
     }
 

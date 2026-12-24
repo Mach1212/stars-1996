@@ -839,6 +839,7 @@ impl CommandPane {
         };
         match button {
             MouseButton::Left => self.press(&input, world),
+            MouseButton::Middle => Answer::Nothing,
             MouseButton::Right => self.menu(&input, world),
         }
     }
