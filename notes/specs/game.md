@@ -8,11 +8,6 @@ Stars! (1996), rebuilt in Rust and compiled to WASM. It runs in the web browser,
 - an existing Rust port may be the base, but it is not trusted: verify that it is feature-complete and functional
 - incomplete features get built too, such as Find+ in the Player's Guide: the USER wants a complete game
 
-## computer players and new games
-
-- For the same starting files and seed, all six computer personalities at every skill level write the same order records and make the same random draws as 2.60i.
-- For the same settings and seed, new games match the original `.xy`, `.hst` and `.m` files. This includes size, density, clumping, start distances, maximum minerals, random races and leftover points.
-
 ## look
 
 - the UI emulates the DOSBox experience, in a 4:3 frame: the aged UI is part of the fun

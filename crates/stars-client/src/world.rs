@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use crate::art::Art;
 use crate::game::Game;
+use crate::guide::Guide;
 use crate::online::Online;
+use crate::tutorial::Tutorial;
 use crate::view::View;
 
 /// A game that is open, and what the player looks at in it.
@@ -67,6 +69,9 @@ pub struct World {
     pub settings: Settings,
     pub wishes: Vec<Wish>,
     pub online: Online,
+    /// The Player's Guide: what its window shows, so that a Help button finds the window that is open.
+    pub guide: Guide,
+    pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
 }
@@ -80,6 +85,8 @@ impl World {
             settings: Settings::default(),
             wishes: Vec::new(),
             online: Online::default(),
+            guide: Guide::default(),
+            tutorial: Tutorial::default(),
             now: 0.0,
         }
     }

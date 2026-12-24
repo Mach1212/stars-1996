@@ -10,6 +10,7 @@ pub mod main_window;
 pub mod multiplayer;
 pub mod names;
 pub mod online;
+pub mod tutorial;
 pub mod view;
 pub mod win;
 pub mod world;
