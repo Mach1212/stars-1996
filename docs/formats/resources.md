@@ -1,29 +1,18 @@
-# The pictures, in the executable's resource table
+# The pictures, windows and texts, in the executable
 
-Status: **decoded & verified** — implemented in `stars_formats::resources`,
-tested against a real `stars.exe` by `crates/stars-formats/tests/resources.rs`.
+Read by `stars_formats::resources` and tested against a copy of `STARS.exe` 2.60i by
+`crates/stars-formats/tests/resources.rs`.
 
-Everything the game draws — planets, ships, race emblems, component pictures,
-the toolbar — is a Windows bitmap in `stars.exe`. There are **thirty-eight** of
-them and they are most of the file: 2.37 MB of the 4.2 MB executable.
+Everything the game draws (planets, ships, race emblems, component pictures, the toolbar) is a Windows
+bitmap in `STARS.exe`. There are **thirty-eight** of them. Its dialogs, menus, pointers and texts are in
+there too.
 
 ## Nothing is extracted into this repository
 
-The pictures are read out of a copy of the original **at run time**, from
-whatever the player already has. This project transcribes *data* — tables,
-offsets, formulas, component names — and does not copy the game's authored
-content, which is the same rule that governs its message text and the
-Technology Browser's component notes. Artwork is as authored as content gets.
-
-So `stars-desktop` looks for a copy of the original and, finding one, draws
-with it; finding none, it draws exactly as it did before. **The pictures are an
-improvement and never a requirement**, and every test that uses them has a twin
-that runs without them.
-
-Where it looks, in order: `STARS_EXE`; the directory the save was opened from,
-and its parent; the working directory; and `binary/` under it, which is where a
-checkout of this project keeps its own copy. File > *Use the original's
-pictures…* points it at one by hand.
+This project transcribes *data* (tables, offsets, formulas, component names) and does not copy the
+game's authored content. Whoever runs a server gives it a copy of the original, and it takes from it
+what the client needs into one file, the **pack** (`stars_formats::resources::pack`): the bitmaps, icons,
+pointers, dialogs, menus, the three tables of texts, the files the tutorial starts from and the help file.
 
 ## The resource table
 
@@ -210,6 +199,27 @@ used, so this does not guess: the crop fails and the caller draws nothing.
   sprite goes on a background. `Art::sprite_masked_at` folds the pair into one
   texture — a Windows AND-mask is white where the background shows through, so
   that is where the alpha goes to zero. See `../ui/scanner.md`.
+
+## The texts
+
+Three tables, each in one segment, one part after the other:
+
+| Table | Segment | Characters | Blocks | Lengths | Texts |
+|-------|---------|-----------:|-------:|--------:|------:|
+| strings | 8 | `0x38` | `0x8c` | `0xb6` | 1313 |
+| messages, by their number | 6 | `0xff5` | `0x103d` | `0x104b` | 385 |
+| the tutorial, eight paragraphs a page | 31 | `0x20a` | `0x256` | `0x26a` | 640 |
+
+The data follow the lengths. A text is a run of nibbles, the high one of a byte first. Each adds to a
+running sum, and one that is not `0xf` takes the character at that sum and clears it. A block is a word
+that says where the nibbles of sixty-four texts start in the data, and a length is how many nibbles a text
+has.
+
+## Dialogs and menus
+
+`RT_DIALOG` and `RT_MENU` in the 16-bit layout (`stars_formats::resources::window`). Places are in dialog
+units: with the font of the dialogs, bold MS Sans Serif of 8 points, four of them are 7 pixels across and
+eight are 13 pixels down.
 
 ## Source
 

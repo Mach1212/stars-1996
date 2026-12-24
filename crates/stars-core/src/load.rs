@@ -42,6 +42,11 @@ pub struct LoadReport {
     pub designs_loaded: usize,
     /// Fleets loaded.
     pub fleets_loaded: usize,
+    /// What the file says of designs its player has only seen: whose they are
+    /// and their slots, starbases from [`crate::startup::FIRST_STARBASE_SLOT`].
+    pub designs_seen: Vec<(usize, usize, DesignRecord)>,
+    /// How heavy the fleets of others looked, by [`Fleet::word`].
+    pub masses_seen: Vec<(u16, u32)>,
 }
 
 /// Convert a decoded race record into the simulation's race.
@@ -707,15 +712,15 @@ impl GameState {
             // that count handed the next player's first design to whoever the
             // foreign one belonged to, which quietly moved a design between
             // players and lost the ships built to it.
-            if !record.full_design {
-                continue;
-            }
-
             let slot = if record.starbase {
                 usize::from(crate::startup::FIRST_STARBASE_SLOT) + usize::from(record.design_number)
             } else {
                 usize::from(record.design_number)
             };
+            if !record.full_design {
+                report.designs_seen.push((owner, slot, record));
+                continue;
+            }
             if state.designs.len() <= owner {
                 state.designs.resize_with(owner + 1, Vec::new);
             }
@@ -738,9 +743,11 @@ impl GameState {
                         state.fleets.push(fleet);
                         report.fleets_loaded += 1;
                     }
-                    pending = stars_formats::FleetRecord::decode(&block.data, block.type_id)
-                        .as_ref()
-                        .and_then(fleet_from_record);
+                    let record = stars_formats::FleetRecord::decode(&block.data, block.type_id);
+                    pending = record.as_ref().and_then(fleet_from_record);
+                    if let (Some(fleet), Some(mass)) = (&pending, record.and_then(|r| r.mass)) {
+                        report.masses_seen.push((fleet.word(), mass));
+                    }
                 }
                 // The name a player gave the fleet above, written after its
                 // waypoints. See `stars_formats::FLEET_NAME_BLOCK`.

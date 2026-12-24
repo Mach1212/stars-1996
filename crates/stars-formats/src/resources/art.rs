@@ -73,7 +73,7 @@ pub fn component(ibmp: u16) -> Option<Cell> {
 /// face when it reads the system colours (`FGetSystemColors`, `1018:08d2`):
 /// entry 253 of the toolbar (id 178), which is the magenta its background
 /// is keyed with, and entry 249 of the designer's plaque (id 449). Each is
-/// `(bitmap id, colour-table entry)`; see [`super::read_bitmap_recoloured`].
+/// `(bitmap id, colour-table entry)`; see [`super::read_dib_recoloured`].
 pub const SYSTEM_COLOURED: [(u16, usize); 2] = [(178, 253), (449, 249)];
 
 /// The seven icons the battle VCR animates with (`rghiconVCR`, loaded by

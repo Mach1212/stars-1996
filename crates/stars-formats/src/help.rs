@@ -39,6 +39,7 @@
 //! over fourteen and a byte offset within the block below.
 
 use crate::resources::{read_dib, Image};
+use crate::strings::windows_1252;
 use crate::{FormatError, Result};
 
 /// The file's magic number.
@@ -168,42 +169,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Windows-1252 to text: Latin-1 with the printable characters Microsoft
-/// put in the `0x80`–`0x9f` gap.
 fn decode_1252(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|&b| match b {
-            0x80 => '€',
-            0x82 => '‚',
-            0x83 => 'ƒ',
-            0x84 => '„',
-            0x85 => '…',
-            0x86 => '†',
-            0x87 => '‡',
-            0x88 => 'ˆ',
-            0x89 => '‰',
-            0x8a => 'Š',
-            0x8b => '‹',
-            0x8c => 'Œ',
-            0x8e => 'Ž',
-            0x91 => '‘',
-            0x92 => '’',
-            0x93 => '“',
-            0x94 => '”',
-            0x95 => '•',
-            0x96 => '–',
-            0x97 => '—',
-            0x98 => '˜',
-            0x99 => '™',
-            0x9a => 'š',
-            0x9b => '›',
-            0x9c => 'œ',
-            0x9e => 'ž',
-            0x9f => 'Ÿ',
-            b => char::from(b),
-        })
-        .collect()
+    bytes.iter().map(|b| windows_1252(*b)).collect()
 }
 
 /// The internal file header: reserved size, used size, a flag byte.
