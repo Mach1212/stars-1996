@@ -89,8 +89,20 @@ impl Menu {
         let width = |text: &str| Font::System.width(&without_mark(text));
         let labels = self.items.iter().map(|item| width(item.label()));
         let shortcuts = self.items.iter().map(|item| width(item.shortcut()));
-        let left = INDENT + labels.max().unwrap_or(0) + 8;
-        (left, left + shortcuts.max().unwrap_or(0))
+        let shortcuts = shortcuts.max().unwrap_or(0);
+        let opens = self
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Menu { .. }));
+        // Shortcuts have a gap before them; without any, a menu that opens others leaves room
+        // for their arrows.
+        let gap = match (shortcuts > 0, opens) {
+            (true, _) => 8,
+            (false, true) => 11,
+            (false, false) => 0,
+        };
+        let left = INDENT + labels.max().unwrap_or(0) + gap;
+        (left, left + shortcuts)
     }
 
     #[must_use]
@@ -163,6 +175,14 @@ impl Menu {
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
+                // A button on the line that opened the child leaves it open.
+                let button = matches!(
+                    input.event,
+                    Event::Press(_) | Event::Double(_) | Event::Release(_)
+                );
+                if own.is_some() && button {
+                    return Outcome::Open;
+                }
                 let back = Event::Key(Key::Left);
                 if input.event == back && child.child.is_none() {
                     self.child = None;
@@ -212,7 +232,13 @@ impl Menu {
                 .map(|(_, place)| place);
             let place = place.unwrap_or_default();
             let corner = Point::new(self.area().right - 3, place.top - 1);
-            self.child = Some(Box::new(Self::open(items.clone(), corner)));
+            let mut child = Self::open(items.clone(), corner);
+            // Where there is no room at the right, the child opens at the left instead.
+            let width = child.area().width();
+            if corner.x + width > SCREEN.width {
+                child.corner.x = (self.area().left + 1 - width).max(0);
+            }
+            self.child = Some(Box::new(child));
         }
     }
 

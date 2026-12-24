@@ -117,6 +117,93 @@ pub fn is_safe_leg(
     })
 }
 
+/// What a leg ordered at [`WARP`] comes to, as the player's screens foretell it
+/// (`FCanFleetUseStargates`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateLeg {
+    /// There are no gates to go through: the fleet never arrives.
+    Never,
+    /// The gate at the far end is somebody else's, whose limits the player cannot see.
+    Uncertain,
+    /// Through the gates: with `danger` when some design would be damaged, and `unload` when the
+    /// hold has to be emptied first.
+    Jump { danger: bool, unload: bool },
+}
+
+/// One end of a leg: the planet there, and whether its report is of this very year, which is when
+/// another's lack of a gate is known for sure.
+#[derive(Debug, Clone, Copy)]
+pub struct GateEnd<'a> {
+    pub planet: &'a Planet,
+    pub current: bool,
+}
+
+/// What a leg from `src` to `dst` through the gates comes to for `fleet`, whose owner is an
+/// Interstellar Traveler when `interstellar_traveler`.
+#[must_use]
+pub fn gate_leg(
+    fleet: &Fleet,
+    designs: &[ShipDesign],
+    interstellar_traveler: bool,
+    src: Option<GateEnd<'_>>,
+    dst: Option<GateEnd<'_>>,
+) -> GateLeg {
+    let Some(dst) = dst else {
+        return GateLeg::Never;
+    };
+    let own = |end: GateEnd<'_>| end.planet.owner == Some(fleet.owner);
+    let known_bare = |end: GateEnd<'_>| end.planet.owner.is_none() && end.current;
+    let uncertain = !own(dst);
+    if uncertain && known_bare(dst) {
+        return GateLeg::Never;
+    }
+    let to = if uncertain {
+        None
+    } else {
+        match gate_of(dst.planet, designs) {
+            Some(gate) => Some(gate),
+            None => return GateLeg::Never,
+        }
+    };
+    let own_gate = src
+        .filter(|end| own(*end))
+        .and_then(|end| gate_of(end.planet, designs));
+    let from = match own_gate {
+        Some(gate) => Some(gate),
+        None if can_jumpgate(fleet, designs) => to,
+        None => {
+            let unsure = src.is_some_and(|end| !known_bare(end) && !own(end));
+            return if unsure {
+                GateLeg::Uncertain
+            } else {
+                GateLeg::Never
+            };
+        }
+    };
+    let (Some(from), Some(to)) = (from, to) else {
+        return GateLeg::Uncertain;
+    };
+    let held = fleet.cargo.minerals.iter().any(|m| *m > 0) || fleet.cargo.colonists > 0;
+    let unload = !interstellar_traveler && held;
+    let (Some(a), Some(b)) = (src.and_then(|end| end.planet.position), dst.planet.position) else {
+        return GateLeg::Never;
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let span = crate::movement::distance(a, b) as i32;
+    let mut danger = false;
+    for stack in fleet.stacks.iter().filter(|s| s.count != 0) {
+        let mass = designs
+            .get(usize::from(stack.design))
+            .and_then(ShipDesign::mass)
+            .unwrap_or(0);
+        match verdict(from, to, span, mass) {
+            Verdict::Damage(damage) => danger |= damage > 0,
+            Verdict::TooFar | Verdict::TooMassive | Verdict::Lost => return GateLeg::Never,
+        }
+    }
+    GateLeg::Jump { danger, unload }
+}
+
 /// What a jump does to ships of one mass (`MdCalcStargateDamage`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {

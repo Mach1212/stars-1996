@@ -55,6 +55,17 @@ pub trait Window {
         true
     }
 
+    /// The smallest its frame may be made.
+    fn least(&self) -> Size {
+        Size::new(120, 80)
+    }
+
+    /// A name shared by windows of which only one may be open: opening another closes the one
+    /// before.
+    fn only_one(&self) -> Option<&'static str> {
+        None
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World);
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer;
@@ -101,8 +112,9 @@ enum Held {
     Inside,
     /// By its title, this far from its corner.
     Title(Point),
-    /// By an edge or a corner: which sides follow the pointer, left, top, right, bottom.
-    Edge([bool; 4]),
+    /// By an edge or a corner: which sides follow the pointer, left, top, right, bottom, and how
+    /// far from them it was taken hold of.
+    Edge([bool; 4], Point),
     Button(FrameButton),
 }
 
@@ -270,8 +282,12 @@ fn title_button(canvas: &mut Canvas, place: Rect, arrow: Arrow, down: bool) {
 }
 
 impl Desk {
-    /// Puts a window on top.
+    /// Puts a window on top, in place of one that may not be open beside it.
     pub fn open(&mut self, window: Box<dyn Window>, world: &World) {
+        if let Some(name) = window.only_one() {
+            self.windows
+                .retain(|open| open.window.only_one() != Some(name));
+        }
         let place = window.place(world);
         let mut open = Open {
             window,
@@ -366,7 +382,15 @@ impl Desk {
             if pressed {
                 self.held = Some(Held::Inside);
             }
-            self.tell(at, input, world);
+            // A key a window has no use for goes on down to the ones it lies on.
+            let key = matches!(input.event, Event::Key(_) | Event::Text(_));
+            let mut at = at;
+            while !self.tell(at, input, world) && key && at > 0 {
+                if self.windows[at].window.is_modal() {
+                    break;
+                }
+                at -= 1;
+            }
         } else if input.pressed() {
             self.press_frame(at, input, world);
         }
@@ -416,12 +440,25 @@ impl Desk {
             ];
             // Near a corner both of its sides move.
             let (across, down) = (on[0] || on[2], on[1] || on[3]);
-            self.held = Some(Held::Edge([
+            let moving = [
                 on[0] || (down && sides[0]),
                 on[1] || (across && sides[1]),
                 on[2] || (down && sides[2]),
                 on[3] || (across && sides[3]),
-            ]));
+            ];
+            let grab = Point::new(
+                if moving[0] {
+                    area.left - input.at.x
+                } else {
+                    area.right - input.at.x
+                },
+                if moving[1] {
+                    area.top - input.at.y
+                } else {
+                    area.bottom - input.at.y
+                },
+            );
+            self.held = Some(Held::Edge(moving, grab));
         }
     }
 
@@ -455,27 +492,28 @@ impl Desk {
                     open.window.moved(corner, world);
                 }
             }
-            Held::Edge([left, top, right, bottom]) => {
+            Held::Edge([left, top, right, bottom], grab) => {
                 let area = open.area();
-                let least = Size::new(120, 80);
+                let least = open.window.least();
+                let (x, y) = (input.at.x + grab.x, input.at.y + grab.y);
                 let moved = Rect::new(
                     if left {
-                        input.at.x.min(area.right - least.width)
+                        x.min(area.right - least.width)
                     } else {
                         area.left
                     },
                     if top {
-                        input.at.y.min(area.bottom - least.height)
+                        y.min(area.bottom - least.height)
                     } else {
                         area.top
                     },
                     if right {
-                        input.at.x.max(area.left + least.width)
+                        x.max(area.left + least.width)
                     } else {
                         area.right
                     },
                     if bottom {
-                        input.at.y.max(area.top + least.height)
+                        y.max(area.top + least.height)
                     } else {
                         area.bottom
                     },
@@ -497,7 +535,11 @@ impl Desk {
                         }
                         (FrameButton::Larger, None) => {
                             open.before = Some((open.corner, open.window.size()));
-                            open.fit(Rect::at(0, 0, SCREEN.width, SCREEN.height));
+                            // As large as it gets, the frame lies off the screen.
+                            let (side, _, _) = open.window.frame().margins();
+                            let all =
+                                Rect::new(-side, -side, SCREEN.width + side, SCREEN.height + side);
+                            open.fit(all);
                         }
                         (FrameButton::Smaller, None) => {}
                     }
@@ -506,12 +548,15 @@ impl Desk {
         }
     }
 
-    fn tell(&mut self, at: usize, input: &Input, world: &mut World) {
+    /// Says whether the window made anything of it.
+    fn tell(&mut self, at: usize, input: &Input, world: &mut World) -> bool {
         let open = &mut self.windows[at];
         let inside = open.inside();
         let corner = Point::new(inside.left, inside.top);
         let answer = open.window.handle(&input.relative_to(corner), world);
+        let heard = !matches!(answer, Answer::Nothing);
         self.follow(at, answer, world);
+        heard
     }
 
     fn follow(&mut self, at: usize, answer: Answer, world: &mut World) {

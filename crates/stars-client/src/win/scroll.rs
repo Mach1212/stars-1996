@@ -45,7 +45,7 @@ impl Scroll {
 
     fn thumb(&self, area: Rect) -> Rect {
         let (start, length) = along(area);
-        let room = (length - 3 * BAR + 1).max(0);
+        let room = (length - 3 * BAR + 2).max(0);
         let at = match self.furthest() {
             0 => 0,
             furthest => room * self.at / furthest,
@@ -92,7 +92,7 @@ impl Scroll {
             self.held = None;
         } else if let (Some(Held::Thumb(offset)), Event::Move) = (self.held, input.event) {
             let (start, length) = along(area);
-            let room = (length - 3 * BAR + 1).max(1);
+            let room = (length - 3 * BAR + 2).max(1);
             let at = position(area, input.at) - offset - start - BAR + 1;
             self.go((at * self.furthest() + room / 2) / room);
         } else if input.event == Event::Tick && self.held.is_some() && input.now >= self.again {

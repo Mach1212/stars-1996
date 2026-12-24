@@ -6,7 +6,8 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`.
+//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`. A file the
+//! game offers to download is written beside `out.png`, under its own name.
 
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
 use stars_client::win::Desk;
-use stars_client::world::World;
+use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
 
 type Failure = Box<dyn std::error::Error>;
@@ -36,11 +37,12 @@ fn main() -> Result<(), Failure> {
         |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
     let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
     let history = read(&format!("H{player}")).ok();
+    let orders = read(&format!("X{player}")).ok();
     let game = Game::open(&TurnFiles {
         universe: &universe,
         turn: &turn,
         history: history.as_deref(),
-        orders: None,
+        orders: orders.as_deref(),
     })?;
     world.start(format!("{base}.M{player}").to_lowercase(), game);
     let mut player = Player {
@@ -51,8 +53,10 @@ fn main() -> Result<(), Failure> {
     };
     let window = Box::new(MainWindow::new(&player.world));
     player.desk.open(window, &player.world);
+    let folder = Path::new(out).parent().unwrap_or(Path::new("."));
     for step in steps {
         player.step(step)?;
+        player.keep_downloads(folder)?;
     }
     player.shot(out)
 }
@@ -131,6 +135,14 @@ impl Player {
             now: self.world.now,
         };
         self.desk.handle(&input, &mut self.world);
+    }
+
+    fn keep_downloads(&mut self, folder: &Path) -> Result<(), Failure> {
+        for wish in self.world.wishes.drain(..) {
+            let Wish::Download { name, bytes, .. } = wish;
+            std::fs::write(folder.join(name), bytes)?;
+        }
+        Ok(())
     }
 
     fn shot(&mut self, path: &str) -> Result<(), Failure> {

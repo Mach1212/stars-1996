@@ -82,8 +82,9 @@ impl Game {
             submitted: false,
         };
         let history = files.history.map(StarsFile::decode).transpose()?;
+        let mut seen = Vec::new();
         if let Some(history) = &history {
-            game.recall(&mut state, history);
+            seen = game.recall(&mut state, history);
         }
         let told: Vec<_> = history.iter().chain([&turn]).collect();
         name_players(
@@ -92,24 +93,51 @@ impl Game {
             &told,
         );
         state.read_scores(&turn);
-        for (owner, slot, record) in report.designs_seen {
-            game.designs_seen.insert((owner, slot), record);
-        }
         state.apply_universe(&game.universe);
         state.known_planets.sort_by_key(|p| p.id);
         game.state = state;
+        for (owner, slot, record) in seen.into_iter().chain(report.designs_seen) {
+            game.see_design(owner, slot, record);
+        }
         if let Some(orders) = files.orders {
-            game.resume(&StarsFile::decode(orders)?);
+            let orders = StarsFile::decode(orders)?;
+            let of = &orders.latest_segment().header;
+            // Orders of another year, or of a year generated anew, are left alone.
+            if of.turn == now && of.generation == header.generation {
+                game.resume(&orders);
+            }
         }
         Ok(game)
     }
 
-    /// Adds what the player knew before this turn.
-    fn recall(&mut self, state: &mut GameState, history: &StarsFile) {
+    /// Adds what the player knew before this turn, and gives back the designs of others it only
+    /// saw from afar.
+    fn recall(
+        &mut self,
+        state: &mut GameState,
+        history: &StarsFile,
+    ) -> Vec<(usize, usize, DesignRecord)> {
         let (old, report) = GameState::from_file(history);
         state.read_scores(history);
-        for (owner, slot, record) in report.designs_seen {
-            self.designs_seen.insert((owner, slot), record);
+        for (owner, designs) in old
+            .designs
+            .iter()
+            .enumerate()
+            .filter(|(o, _)| *o != self.me)
+        {
+            for (slot, design) in designs.iter().enumerate().filter(|(_, d)| d.hull_id >= 0) {
+                let known = state.designs.get(owner).and_then(|d| d.get(slot));
+                if known.is_some_and(|d| d.hull_id >= 0) {
+                    continue;
+                }
+                if state.designs.len() <= owner {
+                    state.designs.resize_with(owner + 1, Vec::new);
+                }
+                if state.designs[owner].len() <= slot {
+                    state.designs[owner].resize_with(slot + 1, ShipDesign::none);
+                }
+                state.designs[owner][slot] = design.clone();
+            }
         }
         if let Some(player) = old.players.get(self.me) {
             if let Some(me) = state.players.get_mut(self.me) {
@@ -141,6 +169,26 @@ impl Game {
                 state.known_planets.push(planet);
             }
         }
+        report.designs_seen
+    }
+
+    /// Keeps what a record says of another's design: a full design known already stays unless the
+    /// record shows the slot holds another design now.
+    fn see_design(&mut self, owner: usize, slot: usize, record: DesignRecord) {
+        let full = self
+            .state
+            .designs
+            .get_mut(owner)
+            .and_then(|d| d.get_mut(slot))
+            .filter(|d| d.hull_id >= 0);
+        if let Some(full) = full {
+            let same = full.hull_id == i16::from(record.hull_id) && full.picture == record.pic;
+            if same && !record.full_design {
+                return;
+            }
+            *full = ShipDesign::none();
+        }
+        self.designs_seen.insert((owner, slot), record);
     }
 
     /// Takes up the orders given before the turn was put away.

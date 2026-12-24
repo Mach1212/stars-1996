@@ -96,6 +96,20 @@ pub struct Waypoint {
     pub task_data: Vec<u8>,
 }
 
+/// When a fleet gets to a waypoint, or why it does not: see [`Fleet::eta`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eta {
+    Years(i32),
+    /// Warp 0, or gates it cannot use.
+    Never,
+    /// A jump that would damage some of its ships.
+    Danger,
+    /// A jump it has to empty its hold for.
+    Unload,
+    /// A jump to another's gate.
+    Uncertain,
+}
+
 /// Which way a fleet was flying, and how fast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Heading {
@@ -323,6 +337,44 @@ impl Fleet {
     pub fn next_leg(&self) -> Option<(Point, u8)> {
         let next = self.waypoints.get(1)?;
         (next.warp > 0).then_some((next.position, next.warp))
+    }
+
+    /// How long the way to waypoint `waypoint` takes, as the screens foretell it (`CchGetETA`):
+    /// a leg at warp `w` covers `w²` light years a year, rounded up to whole years, and a leg
+    /// through the gates is what `gate` says of its two ends.
+    #[must_use]
+    pub fn eta(
+        &self,
+        waypoint: usize,
+        gate: impl Fn(&Waypoint, &Waypoint) -> crate::stargate::GateLeg,
+    ) -> Eta {
+        use crate::stargate::GateLeg;
+        let mut years = 0;
+        for legs in self.waypoints.windows(2).take(waypoint) {
+            let (from, to) = (&legs[0], &legs[1]);
+            #[allow(clippy::cast_possible_truncation)]
+            let distance = crate::movement::distance(from.position, to.position) as i32;
+            let speed = if to.warp < crate::stargate::WARP {
+                i32::from(to.warp).pow(2)
+            } else {
+                match gate(from, to) {
+                    GateLeg::Never => return Eta::Never,
+                    GateLeg::Uncertain => return Eta::Uncertain,
+                    GateLeg::Jump { danger: true, .. } => return Eta::Danger,
+                    GateLeg::Jump { unload: true, .. } => return Eta::Unload,
+                    GateLeg::Jump { .. } => 8000,
+                }
+            };
+            if speed == 0 {
+                return Eta::Never;
+            }
+            years += if speed >= distance {
+                1
+            } else {
+                (distance + speed - 1) / speed
+            };
+        }
+        Eta::Years(years)
     }
 
     /// Fuel the fleet burns covering `distance` light years at `warp`.
