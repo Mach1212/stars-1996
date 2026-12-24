@@ -1070,6 +1070,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                     state.players[player].research_pct,
                                     i16::from(levels[0]),
                                 );
+                                // The AR estimate adds each stationary mining fleet
+                                // separately, truncating per fleet (5:3dab–3e80).
+                                if race.is_ar() {
+                                    for f in state.fleets.iter().filter(|f| f.owner==me &&
+                                        f.orbiting==u16::try_from(id).ok() &&
+                                        matches!(&f.waypoints[..],[w] if w.task==stars_formats::task::REMOTE_MINING)) {
+                                        let mines=crate::mining::remote_mines(&designs,&f.stacks);
+                                        let ore=crate::mining::minerals_mined(&planet,&race,Some(mines),None);
+                                        for (have,more) in left.iter_mut().zip(ore) {*have+=more;}
+                                    }
+                                }
                                 let committed = crate::ai::production::committed(
                                     state,
                                     player,
@@ -1120,7 +1131,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        report.queue(&mut state.planets[index], &added, &items);
+        report.queue_groups(&mut state.planets[index], &added, &items);
     }
 
     // --- The first fleet pass.
@@ -1338,7 +1349,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if skill >= 2 {
                 if let Some(p) = orbit_index {
                     let planet = &state.planets[p];
-                    let guess = (planet.pop / 4) & 0xfff;
+                    // 20:1788 reads the scanner's packed estimate, not
+                    // the population field (absent on foreign worlds).
+                    let guess = planet.pop_guess.unwrap_or(0) / 400;
                     if planet.owner.is_none() {
                         if fleet.cargo.colonists == 0 {
                             go_home = true;
@@ -1421,6 +1434,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The haulers: every transport with no leg, on battle plan 4, by
     // `IdTargetMacFreighter`.
+    let mut weight_word = 0;
     report.fleet_passes.push(
         state
             .fleets
@@ -1434,16 +1448,44 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if fleet.owner != me || fleet.is_empty() || fleet.waypoints.len() > 1 {
             continue;
         }
+        // The transport check saves SI over the next armada's weight
+        // word (18:2e95). Fleet offsets precede the merge pass.
+        let original_index = index
+            + report
+                .ship_transfers
+                .iter()
+                .filter(|t| t.id2 < fleet.word())
+                .count();
+        weight_word = i32::from(i16::from_le_bytes(
+            super::orders::fleet_offset(original_index).to_le_bytes(),
+        ));
         if !is_transport(state, player, fleet) {
             continue;
         }
         let fleet_id = fleet.id;
         state.fleets[index].battle_plan = 4;
-        if let Some(to) = target_mac_freighter(state, player, me, index, &race, &mut bound) {
+        if let Some(to) = target_mac_freighter(
+            state,
+            player,
+            index,
+            &race,
+            &mut bound,
+            &report.planet_order,
+            &mut weight_word,
+        ) {
             report.hauling.push((fleet_id, to));
         }
     }
 
+    // 20:1971 finishes the hauler traversal before the warship walk.
+    report.fleet_passes.push(
+        state
+            .fleets
+            .iter()
+            .filter(|f| f.owner == me)
+            .cloned()
+            .collect(),
+    );
     // --- The last pass: old ships home; warships to the armada or a
     // buddy; Destroyers after the enemy.
     for index in 0..state.fleets.len() {
@@ -1473,7 +1515,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if let Some(p) = own {
                 if p.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
-                    f.waypoints.truncate(1);
                     f.waypoints[0].task = stars_formats::task::SCRAP;
                     report.scrapped.push(fleet_id);
                     continue;
@@ -1490,7 +1531,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if warship.is_some() {
             let total: i32 = (2..10u8).map(count).sum();
             let (ready, weight) = war_weight(state, player, &fleet, i32::from(potency[0]));
-            let _ = ready;
+            // 20:2d54 returns without touching the output when weak.
+            // 20:2a57 ignores the return value and uses that output.
+            if ready {
+                weight_word = weight;
+            }
             let bombers_aboard = count(8) + count(9);
             let mut buddy = false;
             if warship_fleets >= 101 || (warship_fleets >= 91 && rng.random(3) == 0) {
@@ -1510,8 +1555,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 index,
                 &potency,
                 skill,
-                weight,
+                weight_word,
                 bombers_aboard,
+                None,
                 rng,
             ) {
                 report.attacking.push((fleet_id, to));
@@ -1536,6 +1582,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
         }
+        // 18:1434 saves BP in the same word. Its signed value is negative,
+        // below every strength threshold.
+        weight_word = -1;
         if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
             report.attacking.push((fleet_id, to));
         }
@@ -1612,14 +1661,25 @@ fn retarget_miner(state: &mut GameState, me: i16, index: usize) -> Option<i16> {
 fn target_mac_freighter(
     state: &mut GameState,
     player: usize,
-    me: i16,
     index: usize,
     race: &crate::race::Race,
     bound: &mut [bool],
+    order: &[i16],
+    weight_word: &mut i32,
 ) -> Option<i16> {
     use stars_formats::{ItemAction, TransportTask, XferAction};
 
     let fleet = state.fleets[index].clone();
+    *weight_word = 0;
+    let me = fleet.owner;
+    // All three searches walk the shuffled list (20:2429, 2681, 28cc).
+    // The first candidate wins a tie.
+    let owned = || {
+        order
+            .iter()
+            .filter_map(|id| state.planets.get(usize::from(id.unsigned_abs())))
+            .filter(|p| p.owner == Some(me))
+    };
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let energy = i16::from(state.players[player].research.levels[0]);
     let here = fleet
@@ -1656,7 +1716,7 @@ fn target_mac_freighter(
                 after.pop -= take;
                 let loss = resources_at(&home) - resources_at(&after);
                 let mut best: Option<(i32, i16)> = None;
-                for other in state.planets.iter().filter(|q| q.owner == Some(me)) {
+                for other in owned() {
                     if other.id == home.id {
                         continue;
                     }
@@ -1699,7 +1759,7 @@ fn target_mac_freighter(
         if target.is_none() {
             if let Some(m) = home.surface_min.iter().position(|v| *v > 2499) {
                 let mut best: Option<(i32, i16)> = None;
-                for other in state.planets.iter().filter(|q| q.owner == Some(me)) {
+                for other in owned() {
                     if other.id == home.id {
                         continue;
                     }
@@ -1724,7 +1784,7 @@ fn target_mac_freighter(
     }
     if target.is_none() {
         let mut best: Option<(i32, i16)> = None;
-        for other in state.planets.iter().filter(|q| q.owner == Some(me)) {
+        for other in owned() {
             if here.is_some_and(|p| state.planets[p].id == other.id) {
                 continue;
             }
@@ -1745,6 +1805,8 @@ fn target_mac_freighter(
                 best = Some((score, other.id));
             }
         }
+        // 20:2969 shares this scratch word with the strength test.
+        *weight_word = best.map_or(0, |(score, _)| score);
         target = best.map(|(_, id)| id);
     }
     let target = target?;

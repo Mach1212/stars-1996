@@ -11,6 +11,7 @@ use super::layout::{Ink, Layout, Page, Symbol, Underline, MARGIN};
 use super::popup::PopupWindow;
 use super::search::SearchDialog;
 use super::{kept_corner, Guide, Loaded};
+use crate::art::pointer;
 use crate::gfx::{Canvas, Color, Font, Path, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::win::look::{mark, push_button, State, ACTIVE, BAR, HILITE, SHADOW, TEXT};
@@ -563,7 +564,7 @@ impl Window for GuideWindow {
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        self.hot_at(at).map(|_| "hand")
+        self.hot_at(at).map(|_| pointer::HAND)
     }
 
     fn resize(&mut self, size: Size) {

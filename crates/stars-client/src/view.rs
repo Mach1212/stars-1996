@@ -16,6 +16,9 @@ const COVERAGE: &str = "ScanRadar";
 const ZOOM: &str = "ScanZoom";
 const TOOLBAR: &str = "Toolbar";
 const LAYOUT: &str = "Layout";
+/// The most kT the mineral bars show, which is 5000 unless it is one the original can show.
+const MINERAL_SCALE: &str = "MineralScale";
+const SCALE: i32 = 5000;
 /// The bits of the mode above its lowest four, which are the mode itself.
 const ADD_WAYPOINTS: u16 = 0x10;
 const SHOW_COVERAGE: u16 = 0x20;
@@ -109,6 +112,8 @@ pub struct View {
     pub zoom: usize,
     /// The point in the middle of the map.
     pub center: Point,
+    /// A place the map is asked to show, moving no further than it has to. The map takes it.
+    pub reveal: Option<Point>,
     pub add_waypoints: bool,
     pub coverage: bool,
     /// How well scanners are taken to work, in percent.
@@ -161,6 +166,7 @@ impl View {
             mode: MapMode::default(),
             zoom: 4,
             center: Point::new(1400, 1400),
+            reveal: None,
             add_waypoints: false,
             coverage: true,
             coverage_percent: 100,
@@ -176,9 +182,9 @@ impl View {
             player_colors: false,
             toolbar: true,
             layout: Layout::default(),
-            message: None,
+            message: crate::main_window::first_message(game),
             filtered_messages: false,
-            mineral_scale: 5000,
+            mineral_scale: SCALE,
         };
         if let Some(at) = view.position(game, selected) {
             view.center = at;
@@ -189,12 +195,7 @@ impl View {
     /// Where something is on the map.
     #[must_use]
     pub fn position(&self, game: &Game, object: Object) -> Option<Point> {
-        match object {
-            Object::Planet(id) => game.planet(id)?.position,
-            Object::Fleet(word) => Some(game.fleet(word)?.position),
-            Object::Space(at) => Some(at),
-            Object::Thing(_) => None,
-        }
+        game.position_of(object)
     }
 
     /// Takes up what the player had the map show the last time.
@@ -231,6 +232,12 @@ impl View {
             _ => 4,
         };
         self.toolbar = number(TOOLBAR, 1) != 0;
+        let scale: i32 = settings.get(MINERAL_SCALE).unwrap_or(SCALE);
+        self.mineral_scale = if (100..=30000).contains(&scale) {
+            scale
+        } else {
+            SCALE
+        };
         self.layout = match settings.get::<i32>(LAYOUT).unwrap_or(1) {
             ..=0 => Layout::Large,
             1 => Layout::Medium,
@@ -265,11 +272,16 @@ impl View {
         settings.set(COVERAGE, self.coverage_percent);
         settings.set(ZOOM, self.zoom + 1);
         settings.set(TOOLBAR, u8::from(self.toolbar));
+        settings.set(MINERAL_SCALE, self.mineral_scale);
         settings.set(LAYOUT, self.layout as u8);
     }
 
     /// Takes command of one of the player's planets or fleets, and selects it on the map.
     pub fn take_command(&mut self, command: Command) {
+        // Waypoints are no longer added once a planet is commanded instead of a fleet.
+        if let (Command::Fleet(_), Command::Planet(_)) = (self.command, command) {
+            self.add_waypoints = false;
+        }
         self.command = command;
         self.waypoint = 0;
         self.aim = None;

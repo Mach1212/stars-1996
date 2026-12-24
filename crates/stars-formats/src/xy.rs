@@ -426,6 +426,13 @@ impl Universe {
         })
     }
 
+    /// Set the creation-time salt in both the plaintext header and the
+    /// header used to encode the game information.
+    pub fn set_salt(&mut self, salt: u16) {
+        self.header.salt = salt & 0x7ff;
+        self.header_payload = self.header.to_payload().to_vec();
+    }
+
     /// Re-encode this universe back to raw `.xy` bytes.
     ///
     /// Byte-for-byte inverse of [`Universe::decode`] for unmodified real files.

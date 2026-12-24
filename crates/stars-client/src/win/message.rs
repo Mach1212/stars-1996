@@ -2,7 +2,7 @@
 //! system font, with an icon at the left when there is one.
 
 use super::desk::{Answer, Frame, Reply, Window};
-use super::look::{draw_push_button, mark, State, HILITE, TEXT};
+use super::look::{mark, push_button_with, State, HILITE, TEXT};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
@@ -204,7 +204,7 @@ impl Window for MessageBox {
                 down: self.held == Some((i, true)),
                 disabled: false,
             };
-            draw_push_button(canvas, self.button(i), label, FONT, state, HILITE);
+            push_button_with(canvas, self.button(i), label, FONT, state, HILITE);
         }
     }
 
@@ -281,7 +281,7 @@ fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
         Icon::Question => {
             canvas.fill_ellipse(area, TEXT);
             canvas.fill_ellipse(area.grow(-1, -1), Color(0, 128, 0));
-            let font = Font::Arial10Bold;
+            let font = Font::System;
             let x = area.left + (area.width() - font.width("?")) / 2;
             canvas.text(x, area.top + 6, "?", font, HILITE);
         }

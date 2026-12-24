@@ -7,13 +7,13 @@ use stars_core::mining::{minerals_mined, remote_mines};
 use stars_formats::{task, TransportTask, XferAction, CARGO_ORDER};
 
 use super::controls::{diamond, Item, Style, BOLD, CARGO, DROP, LINE, PLAIN, PLAIN_DROP};
-use super::text::fill;
 use super::tile;
 use super::ui::{Ctx, Drop, Focus, Gauge, Info, Ui, Zone};
 use super::waypoints::warp_gauge;
 use crate::gfx::{Color, Font, Rect};
 use crate::names::MINERALS;
 use crate::win::look::{FACE, TEXT};
+use crate::win::text::fill;
 use crate::win::text::lines;
 
 pub const TITLE: u16 = 0x369;

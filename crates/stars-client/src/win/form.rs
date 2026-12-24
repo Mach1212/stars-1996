@@ -7,7 +7,8 @@ use super::look::{
     HILITE, SHADOW, TEXT,
 };
 use super::scroll::Scroll;
-use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size};
+use super::Frame;
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 
 const LINE: i32 = 13;
@@ -136,6 +137,15 @@ pub struct Form {
     own_default_too: bool,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
+}
+
+/// Where the frame of a dialog opens for its inside to begin at a point of its owner's inside, as
+/// the original puts a dialog whose template is at its owner's corner; the desk keeps the frame on
+/// the screen, as Windows does.
+#[must_use]
+pub fn owned_corner(inside: Point) -> Point {
+    let (side, top, _) = Frame::Dialog.margins();
+    Point::new(inside.x - side, inside.y - top)
 }
 
 /// A place in dialog units, in pixels.
@@ -288,7 +298,7 @@ impl Form {
         self.list(id).selected
     }
 
-    /// The list that is dropped down.
+    /// The list that is dropped down, which then takes the mouse before anything under it.
     #[must_use]
     pub fn dropped(&self) -> Option<u16> {
         let open = |kind: &Kind| matches!(kind, Kind::Combo(combo) if combo.open);
@@ -842,35 +852,37 @@ impl Control {
         let color = if state.disabled { SHADOW } else { TEXT };
         let area = self.area;
         let middle = area.top + (area.height() - LINE) / 2;
+        // Windows keeps a disabled box or circle black and grays its words; a disabled field
+        // writes in light gray.
         match &self.kind {
             Kind::Push { .. } => push_button_on(canvas, area, &self.text, state, paper),
             Kind::Check(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.frame(mark, color);
+                canvas.frame(mark, TEXT);
                 if state.down {
-                    canvas.frame(mark.grow(-1, -1), color);
+                    canvas.frame(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
                     let last = Point::new(mark.right - 1, mark.bottom - 1);
-                    canvas.line(Point::new(mark.left, mark.top), last, color);
+                    canvas.line(Point::new(mark.left, mark.top), last, TEXT);
                     canvas.line(
                         Point::new(mark.left, mark.bottom - 1),
                         Point::new(mark.right - 1, mark.top),
-                        color,
+                        TEXT,
                     );
                 }
-                self.caption(canvas, middle, state.focused, color);
+                self.caption(canvas, middle, state);
             }
             Kind::Radio(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.ellipse(mark, color);
+                canvas.ellipse(mark, TEXT);
                 if state.down {
-                    canvas.ellipse(mark.grow(-1, -1), color);
+                    canvas.ellipse(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
-                    canvas.fill_ellipse(mark.grow(-3, -3), color);
+                    canvas.fill_ellipse(mark.grow(-3, -3), TEXT);
                 }
-                self.caption(canvas, middle, state.focused, color);
+                self.caption(canvas, middle, state);
             }
             Kind::Group | Kind::Blank => {}
             Kind::Label(align) => canvas.clipped(area, |canvas| {
@@ -879,6 +891,7 @@ impl Control {
             Kind::Edit(edit) => {
                 canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
+                let color = if state.disabled { FACE } else { TEXT };
                 canvas.within(area.grow(-1, -1), |canvas| {
                     edit.draw(canvas, state.focused, color);
                 });
@@ -897,6 +910,7 @@ impl Control {
                         canvas.dotted_frame(place, Point::new(area.left, area.top), TEXT);
                     }
                     let text = combo.list.items.get(index).map_or("", String::as_str);
+                    // Windows 3.1 grays only the arrow of a disabled drop-down list.
                     item(
                         canvas,
                         &Item {
@@ -905,7 +919,7 @@ impl Control {
                             text,
                             area: Rect::at(place.left + 1, place.top + 1, place.width() - 1, LINE),
                             selected,
-                            color,
+                            color: TEXT,
                         },
                     );
                 }
@@ -914,14 +928,20 @@ impl Control {
         }
     }
 
-    fn caption(&self, canvas: &mut Canvas, y: i32, focused: bool, color: Color) {
-        // The letters of the dialogs' own font start a pixel into their places.
-        let start = 17 + i32::from(self.font == Font::Dialog);
-        let at = Point::new(self.area.left + start, y + 1);
-        let width = marked_text(canvas, at, &self.text, self.font, color);
-        if focused && width > 0 {
-            let (right, bottom) = (at.x + width + 3, at.y + self.font.height() + 2);
-            let around = Rect::new(self.area.left + 16, at.y - 1, right, bottom);
+    /// The words beside a box or circle, grayed with every other dot when disabled.
+    fn caption(&self, canvas: &mut Canvas, y: i32, state: State) {
+        let at = Point::new(self.area.left + 18, y + 1);
+        let paint = if state.disabled {
+            Paint::Pattern(Pattern::every_other(at, TEXT))
+        } else {
+            Paint::Solid(TEXT)
+        };
+        let width = marked_text(canvas, at, &self.text, self.font, paint);
+        if state.focused && width > 0 {
+            // Windows makes the font of dialogs bold itself, which makes a text a pixel wider.
+            let right = at.x + width + 2 + i32::from(self.font == Font::Dialog);
+            let bottom = at.y + self.font.height() + 2;
+            let around = Rect::new(at.x - 2, at.y - 1, right, bottom);
             let corner = Point::new(self.area.left, self.area.top);
             canvas.dotted_frame(around.intersect(self.area), corner, TEXT);
         }
@@ -1215,11 +1235,10 @@ impl List {
                 if dotted == Some(index) {
                     let corner = Point::new(inside.left, inside.top);
                     if self.owner_drawn {
-                        // The game frames its own lines with a brush of black and white dots,
-                        // which Windows lays from the corner of the screen.
+                        // The game frames the lines it draws itself with black and white dots.
                         let dots = Pattern {
                             off: Some(HILITE),
-                            ..Canvas::DOTS
+                            ..canvas.screen_dots(TEXT)
                         };
                         canvas.frame(place, dots);
                     } else {

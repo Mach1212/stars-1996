@@ -104,6 +104,10 @@ impl Font {
         self.shape().height
     }
 
+    const fn is_arial(self) -> bool {
+        !matches!(self, Self::System | Self::Dialog | Self::Tiny | Self::Small)
+    }
+
     /// How far below the top of a line its letters stand.
     #[must_use]
     pub const fn baseline(self) -> i32 {
@@ -202,6 +206,14 @@ impl Fonts {
             None => 1.0,
         };
         let margin = (font.letter_width(letter) as f32 - advance * size * stretch) / 2.0;
+        // Windows fits the letters of the small Arials to its pixels, which leaves them half a pixel
+        // further left. The font of dialogs it makes bold by drawing it again a pixel further right.
+        let moved = match font {
+            Font::Dialog => 0.35,
+            font if font.is_arial() && shape.widths.is_some() => -0.5,
+            _ => 0.0,
+        };
+        let margin = margin + moved;
         debug_assert!(units > 0.0);
         let ascent = shape.ascent as f32;
         Path::new(outline.outlines).map(|(x, y)| (x * size * stretch + margin, ascent - y * size))

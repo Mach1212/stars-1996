@@ -2,7 +2,6 @@
 //! makes a game's, saves a turn's and generates the next year's.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 use stars_core::ai::{AiPersonality, Control};
 use stars_core::host::{self, GameFiles, Resources, Standing};
@@ -36,7 +35,9 @@ pub trait Files {
 
     fn write(&mut self, name: &str, bytes: Vec<u8>);
 
-    /// The names of the files written since this was last asked.
+    fn remove(&mut self, name: &str);
+
+    /// The names of the files written or removed since this was last asked.
     fn changed(&mut self) -> Vec<String>;
 }
 
@@ -57,6 +58,12 @@ impl MemoryFiles {
     fn key(name: &str) -> String {
         name.to_ascii_lowercase()
     }
+
+    fn note(&mut self, key: &str) {
+        if !self.changed.iter().any(|known| known == key) {
+            self.changed.push(key.to_string());
+        }
+    }
 }
 
 impl Files for MemoryFiles {
@@ -70,10 +77,15 @@ impl Files for MemoryFiles {
 
     fn write(&mut self, name: &str, bytes: Vec<u8>) {
         let key = Self::key(name);
-        if !self.changed.contains(&key) {
-            self.changed.push(key.clone());
-        }
+        self.note(&key);
         self.files.insert(key, bytes);
+    }
+
+    fn remove(&mut self, name: &str) {
+        let key = Self::key(name);
+        if self.files.remove(&key).is_some() {
+            self.note(&key);
+        }
     }
 
     fn changed(&mut self) -> Vec<String> {
@@ -271,8 +283,7 @@ pub fn save_turn(world: &mut World, submit: bool) -> Result<(), String> {
     };
     let game = &mut session.game;
     let orders = game.orders_file(submit).map_err(|e| e.to_string())?;
-    let known: BTreeSet<i16> = game.planets().map(|p| p.id).collect();
-    let history = save::history_file(&game.state, game.me, &known).map_err(|e| e.to_string())?;
+    let history = game.history_file().map_err(|e| e.to_string())?;
     let player = game.me + 1;
     (game.changed, game.submitted) = (false, submit);
     world.files.write(&format!("{base}.x{player}"), orders);
@@ -343,6 +354,16 @@ pub fn next_year(
     Ok(standing)
 }
 
+/// Writes a new game's files, and removes what players of an earlier one of that name left.
+fn write_new_game(world: &mut World, base: &str, files: &GameFiles) {
+    for player in 1..=16 {
+        for kind in ['h', 'x'] {
+            world.files.remove(&format!("{base}.{kind}{player}"));
+        }
+    }
+    write_game(world, base, files);
+}
+
 fn write_game(world: &mut World, base: &str, files: &GameFiles) {
     world
         .files
@@ -374,7 +395,10 @@ pub fn create_game(
     file: &str,
 ) -> Result<Option<Box<dyn Window>>, String> {
     let (base, _) = split(file);
-    let mut rng = Rng::randomize(seed(world));
+    let mut rng = setup
+        .after_deal
+        .clone()
+        .unwrap_or_else(|| Rng::randomize(seed(world)));
     let mut emblems = Vec::new();
     let mut players = Vec::new();
     for slot in &setup.slots[..setup.players()] {
@@ -388,21 +412,22 @@ pub fn create_game(
         id: seed(world),
         size: setup.size,
         density: setup.density,
-        start_distance: start_distance(setup.positions),
+        start_distance: StartDistance::ALL[setup.positions.min(3)],
         clumping: setup.flags.clumping,
         random_events: !setup.flags.no_random_events,
         slow_tech: setup.flags.slow_tech,
         unlimited_minerals: setup.flags.max_minerals,
         public_scores: setup.flags.public_scores,
+        computer_alliances: setup.flags.computer_alliances,
         accelerated: setup.flags.accelerated_bbs,
         tutorial_game: false,
         players,
         random_names: Vec::new(),
         victory: Some(setup.victory),
     };
-    let files = host::new_game(&new, &emblems, seed(world), &resources(world)?)
+    let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
-    write_game(world, &base, &files);
+    write_new_game(world, &base, &files);
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
         let name = format!("{base}.m{}", me.unwrap_or(0) + 1);
@@ -411,16 +436,6 @@ pub fn create_game(
     }
     let dialog = HostDialog::new(world, &base)?;
     Ok(Some(Box::new(dialog)))
-}
-
-/// The engine's reading of the wizard's four positions, which it counts from one and without
-/// the third.
-fn start_distance(positions: usize) -> StartDistance {
-    match positions {
-        0 => StartDistance::Close,
-        1 => StartDistance::Moderate,
-        _ => StartDistance::Distant,
-    }
 }
 
 /// The player a seat holds, and the emblem they chose if any.
@@ -459,17 +474,12 @@ fn seat(
             (player, Some(emblem))
         }
         Slot::Computer { kind, strength } => {
-            let strength = if strength >= RANDOM_STRENGTH {
-                usize::try_from(rng.random(4)).unwrap_or(0)
-            } else {
-                strength
-            };
-            let kind = if kind >= RANDOM_KIND {
-                usize::try_from(rng.random(6)).unwrap_or(0)
-            } else {
-                kind
-            };
-            let opponent = opponents::opponent(kind, strength).ok_or("no such computer player")?;
+            let opponent = opponents::choose(
+                (kind != RANDOM_KIND).then_some(kind),
+                (strength != RANDOM_STRENGTH).then_some(strength),
+                rng,
+            )
+            .ok_or("no such computer player")?;
             (opponent.as_player(), None)
         }
     })
@@ -489,7 +499,7 @@ pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
     let (config, seed) = newgame::tutorial();
     let files =
         host::new_game(&config, &[], seed, &resources(world)?).map_err(|e| e.to_string())?;
-    write_game(world, TUTORIAL_BASE, &files);
+    write_new_game(world, TUTORIAL_BASE, &files);
     open_turn(world, TUTORIAL_BASE, 1, &format!("{TUTORIAL_BASE}.m1"))
 }
 
@@ -507,6 +517,10 @@ mod tests {
         assert_eq!(files.list(), ["game.m1", "game.xy"]);
         assert_eq!(files.changed(), ["game.xy", "game.m1"]);
         assert!(files.changed().is_empty());
+        files.remove("GAME.M1");
+        files.remove("game.m2");
+        assert_eq!(files.changed(), ["game.m1"]);
+        assert_eq!(files.list(), ["game.xy"]);
     }
 
     #[test]
@@ -519,5 +533,40 @@ mod tests {
         assert!(matches("readme", "*.*"));
         assert!(!matches("game.x1", "game.m?"));
         assert_eq!(split("Game.M1"), ("game".to_string(), "m1".to_string()));
+    }
+
+    #[test]
+    fn a_saved_turn_keeps_how_old_its_reports_are() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/games/no-random-events/2415"
+        );
+        let read = |name: &str| std::fs::read(format!("{folder}/{name}")).ok();
+        let (Some(universe), Some(turn), Some(history)) =
+            (read("Game.xy"), read("Game.m1"), read("Game.h1"))
+        else {
+            return;
+        };
+        let open = |history: &[u8]| {
+            Game::open(&TurnFiles {
+                universe: &universe,
+                turn: &turn,
+                history: Some(history),
+                orders: None,
+            })
+            .unwrap()
+        };
+        let game = open(&history);
+        let seen = game.seen.clone();
+        assert!(seen
+            .values()
+            .any(|year| *year < game.state.turn.unsigned_abs()));
+        let mut world = World::new(crate::art::Art::new(
+            stars_formats::resources::pack::Pack::default(),
+        ));
+        world.start("Game.m1".to_string(), game);
+        save_turn(&mut world, false).unwrap();
+        let saved = world.files.read("game.h1").unwrap();
+        assert_eq!(open(&saved).seen, seen);
     }
 }

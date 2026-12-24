@@ -15,6 +15,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, HILITE, TEXT};
 use crate::win::popup::Popup;
@@ -469,6 +470,22 @@ impl Window for ResearchDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::Research, &answer);
+        answer
+    }
+
+    fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
+        let game = &world.session.as_ref()?.game;
+        let on_note = self
+            .notes_top(game)
+            .is_some_and(|top| at.y >= top && at.y < top + 2 * LINE && at.x > self.left);
+        (on_note || self.benefit_at(at).is_some()).then_some(pointer::HELP)
+    }
+}
+
+impl ResearchDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         if self.track(input, world) {
             return Answer::Nothing;
         }
@@ -495,13 +512,5 @@ impl Window for ResearchDialog {
             _ => {}
         }
         Answer::Nothing
-    }
-
-    fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
-        let game = &world.session.as_ref()?.game;
-        let on_note = self
-            .notes_top(game)
-            .is_some_and(|top| at.y >= top && at.y < top + 2 * LINE && at.x > self.left);
-        (on_note || self.benefit_at(at).is_some()).then_some(pointer::HELP)
     }
 }

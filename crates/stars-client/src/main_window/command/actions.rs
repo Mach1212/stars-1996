@@ -8,7 +8,8 @@ use stars_core::Planet;
 use stars_formats::{task as tasks, TransportTask, XferAction};
 
 use super::controls::{
-    drop_rows, key_choice, list_bar, list_item_at, moved_by, Chose, Item, ListLook, Style,
+    drop_rows, key_choice, list_bar, list_item_at, list_item_level, moved_by, Chose, Item,
+    ListLook, Style,
 };
 use super::orbit::Other;
 use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
@@ -205,6 +206,18 @@ fn object(command: Command) -> Object {
     }
 }
 
+/// What the place of a fleet offers it to trade with: the planet, or space as long as no packet
+/// is there.
+fn ground(game: &Game, word: u16) -> Option<Object> {
+    let fleet = game.fleet(word)?;
+    if let Some(id) = fleet.orbiting.and_then(|id| i16::try_from(id).ok()) {
+        return Some(Object::Planet(id));
+    }
+    let mut packets = game.state.packets.iter();
+    let packet = packets.any(|packet| packet.position == fleet.position);
+    (!packet).then_some(Object::Space(fleet.position))
+}
+
 fn other_object(other: Other) -> Object {
     match other {
         Other::Fleet(word) => Object::Fleet(word),
@@ -224,7 +237,10 @@ impl CommandPane {
             return;
         };
         let before = session.view.command;
-        session.view.take_command(command);
+        match command {
+            Command::Planet(id) => session.show_planet(id),
+            Command::Fleet(word) => session.show_fleet(word),
+        }
         self.sync(world);
         let Some(session) = &world.session else {
             return;
@@ -400,13 +416,7 @@ impl CommandPane {
         }
     }
 
-    pub(super) fn press_list(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Answer {
+    pub(super) fn press_list(&mut self, list: List, area: Rect, input: &Input) {
         let (scroll, look) = self.list_parts(list);
         let bar = list_bar(area, scroll, look.always_bar);
         if let Some(bar) = bar.filter(|bar| bar.contains(input.at)) {
@@ -414,89 +424,96 @@ impl CommandPane {
                 scroll.handle(input, bar);
                 self.held = Some(Held::Scroll(list, area));
             }
-            return Answer::Nothing;
+            return;
         }
         self.focus = Some(Focus::List(list));
-        self.held = Some(Held::Items(list, area));
-        let picked = self.pick_item(list, area, input, world);
-        let (Some(design), List::Ships) = (picked, list) else {
+        // Only a press on an item is held on to. On the empty part the list just takes the
+        // keyboard.
+        if self.pick_item(list, area, input) {
+            self.held = Some(Held::Items(list, area));
+        }
+    }
+
+    /// Opens the note about the design chosen in the list of ships. The original does so when a
+    /// press in the list ends and when a key chooses in it, and leaves the note until a mouse
+    /// button is let go the next time. The list gives up the keyboard for it.
+    pub(super) fn open_ship_note(&mut self, world: &World) -> Answer {
+        let chosen = self.ctx(world).and_then(|ctx| {
+            let designs = composition::designs(ctx.fleet()?);
+            designs.get(self.state.ships.0?).copied()
+        });
+        let mut zones = self.zones(world).into_iter();
+        let list = zones.find(|(_, zone)| *zone == Zone::List(List::Ships));
+        let (Some(design), Some((area, _))) = (chosen, list) else {
             return Answer::Nothing;
         };
-        // The note hangs from a spot a little into the list, wherever the mouse is.
+        // It hangs from a spot a little into the list, wherever the mouse is.
         let corner = Point::new(
-            input.screen.x - input.at.x + area.left + 11,
-            input.screen.y - input.at.y + area.top + 11,
+            self.corner.x + area.left + 11,
+            self.corner.y + area.top + 11,
         );
-        let answer = open_design_note(world, design, corner);
+        let answer = open_design_note(world, usize::from(design), corner);
         if matches!(answer, Answer::Open(_)) {
             self.asked = Some(Asked::Note);
+            self.focus = None;
         }
         answer
     }
 
-    /// Chooses the item of a list the pointer is on. For the ships of a fleet it says which
-    /// design that is.
-    pub(super) fn pick_item(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Option<usize> {
-        let session = world.session.as_mut()?;
-        let fleet = match session.view.command {
-            Command::Fleet(word) => session.game.fleet(word),
-            Command::Planet(_) => None,
-        };
+    /// Marks the item of a list the pointer is on, and says whether there is one. While the
+    /// button is held the list follows the height of the pointer wherever that goes, as the
+    /// original's lists do.
+    pub(super) fn pick_item(&mut self, list: List, area: Rect, input: &Input) -> bool {
+        let held = matches!(self.held, Some(Held::Items(..)));
         let (scroll, look) = self.list_parts(list);
         let count = scroll.total.max(0).unsigned_abs() as usize;
-        let item = list_item_at(area, scroll, look, count, input.at)?;
-        match list {
-            List::Waypoints => {
-                session.view.waypoint = item;
-                None
-            }
-            List::Queue => {
-                self.state.queue.0 = item;
-                None
-            }
-            List::Ships => {
-                self.state.ships.0 = Some(item);
-                let design = composition::designs(fleet?).get(item).copied();
-                design.map(usize::from)
-            }
+        let item = if held {
+            list_item_level(area, scroll, look, count, input.at)
+        } else {
+            list_item_at(area, scroll, look, count, input.at)
+        };
+        if let Some(item) = item {
+            self.state.picked = Some((list, item));
         }
+        item.is_some()
     }
 
+    /// The list tells of the item it was left on, as the original's do when the button is let
+    /// go: the tiles follow only then, and a design of the fleet shows its note.
+    pub(super) fn choose_item(&mut self, list: List, world: &mut World) -> Answer {
+        let (Some((_, item)), Some(session)) = (self.state.picked.take(), &mut world.session)
+        else {
+            return Answer::Nothing;
+        };
+        match list {
+            List::Waypoints => session.view.waypoint = item,
+            List::Queue => self.state.queue.0 = Some(item),
+            List::Ships => {
+                self.state.ships.0 = Some(item);
+                return self.open_ship_note(world);
+            }
+        }
+        Answer::Nothing
+    }
+
+    /// Opens the cargo dialog between what is commanded and the other one chosen here, or else
+    /// what the place of the commanded fleet offers.
     pub(super) fn open_hold(&mut self, other: bool, world: &mut World) -> Answer {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
         let (game, view) = (&session.game, &session.view);
+        let end = match (other, view.command) {
+            (true, _) => self.chosen_other(game, view).map(other_object),
+            (false, Command::Fleet(word)) => ground(game, word),
+            (false, Command::Planet(_)) => None,
+        };
         let commanded = object(view.command);
-        if other {
-            let chosen = self.chosen_other(game, view);
-            return chosen.map_or(Answer::Nothing, |chosen| {
-                open_cargo(world, commanded, other_object(chosen))
-            });
+        let answer = end.map_or(Answer::Nothing, |end| open_cargo(world, commanded, end));
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Cargo);
         }
-        let Command::Fleet(word) = view.command else {
-            return Answer::Nothing;
-        };
-        let Some(fleet) = game.fleet(word) else {
-            return Answer::Nothing;
-        };
-        let planet = fleet.orbiting.and_then(|id| i16::try_from(id).ok());
-        let packet = game
-            .state
-            .packets
-            .iter()
-            .any(|p| p.position == fleet.position);
-        match planet {
-            Some(id) => open_cargo(world, commanded, Object::Planet(id)),
-            None if packet => Answer::Nothing,
-            None => open_cargo(world, commanded, Object::Space(fleet.position)),
-        }
+        answer
     }
 
     pub(super) fn click(&mut self, zone: Zone, shift: bool, world: &mut World) -> Answer {
@@ -548,15 +565,12 @@ impl CommandPane {
                     return open_ship_transfer(world, word, other);
                 }
             }
-            (Button::Cargo, _) => {
-                if let Some(other) = other {
-                    return open_cargo(world, object(command), other_object(other));
-                }
-            }
-            (Button::Change, Command::Planet(id)) => return open_production(world, id),
+            (Button::Cargo, _) => return self.open_hold(true, world),
+            (Button::Change, Command::Planet(id)) => return self.change_queue(world, id),
             (Button::Clear, Command::Planet(_)) => {
-                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo);
-                return self.ask(Asked::ClearQueue, Some(sure.with_icon(Icon::Question)));
+                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo)
+                    .with_icon(Icon::Question);
+                return self.ask(Asked::ClearQueue, Some(sure));
             }
             (Button::Visit, _) => {
                 let planet = fleet.and_then(|fleet| fleet.orbiting);
@@ -580,6 +594,14 @@ impl CommandPane {
             _ => {}
         }
         Answer::Nothing
+    }
+
+    fn change_queue(&mut self, world: &mut World, planet: i16) -> Answer {
+        let answer = open_production(world, planet);
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Production);
+        }
+        answer
     }
 
     fn ask<W: crate::win::Window + 'static>(&mut self, why: Asked, window: Option<W>) -> Answer {
@@ -658,7 +680,7 @@ impl CommandPane {
             // Letters reach the window only while it has the keyboard itself.
             _ if self.focus.is_some() || mods.ctrl => {}
             (Key::Char('f'), _) => self.first(world),
-            (Key::Char('q'), Some(Command::Planet(id))) => return open_production(world, id),
+            (Key::Char('q'), Some(Command::Planet(id))) => return self.change_queue(world, id),
             (Key::Char('n'), _) => self.step(world, 1, mods.shift),
             (Key::Char('p'), _) => self.step(world, -1, mods.shift),
             (Key::Char('r'), Some(Command::Fleet(_))) => {
@@ -712,8 +734,8 @@ impl CommandPane {
             Focus::List(List::Queue) => {
                 let (chosen, scroll) = &mut self.state.queue;
                 let count = usize::try_from(scroll.total).unwrap_or(0);
-                if let Some(next) = moved_by(key, Some(*chosen), count, scroll.shown) {
-                    *chosen = next;
+                if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
+                    *chosen = Some(next);
                     show_row(scroll, next);
                 }
             }
@@ -723,6 +745,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    return self.open_ship_note(world);
                 }
             }
         }
@@ -895,6 +918,7 @@ impl CommandPane {
 
     /// The menus that the right button of the mouse opens on the two diamonds.
     pub(super) fn menu(&mut self, input: &Input, world: &mut World) -> Answer {
+        self.focus = None;
         let mut zones = self.zones(world).into_iter();
         let Some((_, zone)) = zones.find(|(area, _)| area.contains(input.at)) else {
             return Answer::Nothing;
@@ -917,6 +941,21 @@ impl CommandPane {
         };
         self.asked = Some(asked);
         PopupMenu::answer(items, input.screen)
+    }
+
+    /// The original fills the list of the queue anew at several ends, and from then on no line of
+    /// it is chosen: when the queue was cleared, when the production dialog, a transfer or
+    /// research was accepted, and when the ship designer closes. The last two leave an empty
+    /// queue's line alone, which is what `even_empty` is not set for.
+    pub fn queue_refilled(&mut self, world: &World, even_empty: bool) {
+        let session = world.session.as_ref();
+        let planet = session.and_then(|session| match session.view.command {
+            Command::Planet(id) => session.game.planet(id),
+            Command::Fleet(_) => None,
+        });
+        if planet.is_some_and(|planet| even_empty || !planet.queue.is_empty()) {
+            self.state.queue.0 = None;
+        }
     }
 
     pub(super) fn answered(&mut self, reply: Reply, world: &mut World) -> Answer {
@@ -964,13 +1003,22 @@ impl CommandPane {
             }
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
+                self.queue_refilled(world, true);
+            }
+            (Some(Asked::Production), Reply::Ok, _) => self.queue_refilled(world, true),
+            (Some(Asked::Cargo), Reply::Ok, _) => {
+                self.state.ships.0 = None;
+                self.queue_refilled(world, true);
+            }
+            (Some(Asked::Ships), Reply::Ok, _) => {
+                self.state.other = 0;
+                self.state.ships.0 = None;
             }
             (Some(Asked::Plans), Reply::Number(_), Command::Fleet(word)) => {
                 if let Some(plan) = number.and_then(|plan| u8::try_from(plan).ok()) {
                     orders::battle_plan(game, word, plan);
                 }
             }
-            (Some(Asked::Ships), Reply::Ok, _) => self.state.other = 0,
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>
             {

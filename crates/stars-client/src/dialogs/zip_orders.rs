@@ -97,9 +97,17 @@ fn keep(settings: &mut Settings, orders: &[Option<ZipOrder>; SLOTS]) {
     }
 }
 
+/// A place for orders while the dialog is open. One that was emptied can still be given a name,
+/// which shows until the dialog closes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Slot {
+    name: String,
+    orders: Option<TransportTask>,
+}
+
 pub struct ZipOrdersDialog {
     form: Form,
-    orders: [Option<ZipOrder>; SLOTS],
+    slots: [Slot; SLOTS],
     selected: usize,
     /// The orders of the waypoint the dialog was opened from, which Import takes.
     now: Option<TransportTask>,
@@ -114,30 +122,46 @@ impl ZipOrdersDialog {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         form.show(QUEUE, false);
         form.check(FIRST, true);
+        form.focus(FIRST);
+        let slots = kept(&world.settings).map(|order| {
+            order.map_or_else(Slot::default, |order| Slot {
+                name: order.name,
+                orders: Some(order.orders),
+            })
+        });
         let mut dialog = Self {
             form,
-            orders: kept(&world.settings),
+            slots,
             selected: 0,
             now,
             importing: false,
             place: world.settings.place(PLACE),
         };
         dialog.name_choices(world);
+        dialog.enable_buttons();
         Some(dialog)
     }
 
     fn name_choices(&mut self, world: &World) {
-        for (slot, id) in (FIRST..).enumerate().take(SLOTS) {
-            let name = match &self.orders[slot] {
-                Some(order) => order.name.replace('&', "&&"),
-                None => world.text(UNUSED).replace("%d", &(slot + 1).to_string()),
+        for ((number, slot), id) in (1..).zip(&self.slots).zip(FIRST..) {
+            let name = if slot.name.is_empty() {
+                world.text(UNUSED).replace("%d", &number.to_string())
+            } else {
+                slot.name.replace('&', "&&")
             };
             self.form.set_text(id, &name);
         }
-        let used = self.orders[self.selected].is_some();
+    }
+
+    fn enable_buttons(&mut self) {
+        let used = self.slots[self.selected].orders.is_some();
         self.form.enable(DELETE, used);
         self.form.enable(RENAME, used);
         self.form.enable(IMPORT, self.now.is_some());
+    }
+
+    fn choice(&self) -> u16 {
+        FIRST + u16::try_from(self.selected).unwrap_or(0)
     }
 
     fn default_name(&self, world: &World) -> String {
@@ -146,9 +170,9 @@ impl ZipOrdersDialog {
 
     fn ask_name(&mut self, world: &World, importing: bool) -> Answer {
         self.importing = importing;
-        let name = match &self.orders[self.selected] {
-            Some(order) => order.name.clone(),
-            None => self.default_name(world),
+        let name = match self.slots[self.selected].name.as_str() {
+            "" => self.default_name(world),
+            name => name.to_string(),
         };
         let dialog = RenameDialog::zip_order(world, &name);
         dialog.map_or(Answer::Nothing, |dialog| Answer::Open(Box::new(dialog)))
@@ -184,13 +208,13 @@ impl Window for ZipOrdersDialog {
         group_frame(canvas, around, world.text(CUSTOM_ORDERS), font);
         self.form.draw(canvas);
         let mut y = around.bottom + 8;
-        let Some(order) = &self.orders[self.selected] else {
+        let Some(orders) = &self.slots[self.selected].orders else {
             canvas.text(12, y, world.text(EMPTY), font, TEXT);
             return;
         };
         let column = font.width(MINERALS[2]) + 8;
         let names = MINERALS.into_iter().chain(["Colonists", "Fuel"]);
-        for ((name, item), color) in names.zip(&order.orders.items).zip(COLORS) {
+        for ((name, item), color) in names.zip(&orders.items).zip(COLORS) {
             canvas.text_right(column, y, name, font, color);
             canvas.text(column + 6, y, &action_text(world, item), font, TEXT);
             y += font.height();
@@ -204,6 +228,8 @@ impl Window for ZipOrdersDialog {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        // The keyboard goes back to the choice, whether or not a name was given.
+        self.form.focus(self.choice());
         let Reply::Text(name) = reply else {
             return Answer::Nothing;
         };
@@ -212,13 +238,13 @@ impl Window for ZipOrdersDialog {
         } else {
             name
         };
-        let slot = &mut self.orders[self.selected];
-        match (slot.as_mut(), self.now.filter(|_| self.importing)) {
-            (_, Some(orders)) => *slot = Some(ZipOrder { name, orders }),
-            (Some(order), None) => order.name = name,
-            (None, None) => {}
+        let slot = &mut self.slots[self.selected];
+        slot.name = name;
+        if self.importing {
+            slot.orders = self.now;
         }
         self.name_choices(world);
+        self.enable_buttons();
         Answer::Nothing
     }
 
@@ -234,18 +260,24 @@ impl ZipOrdersDialog {
         };
         match act.id {
             OK => {
-                keep(&mut world.settings, &self.orders);
+                let kept = self.slots.clone().map(|slot| {
+                    let name = slot.name;
+                    slot.orders.map(|orders| ZipOrder { name, orders })
+                });
+                keep(&mut world.settings, &kept);
                 return Answer::Close(Reply::Ok);
             }
             CANCEL => return Answer::Close(Reply::Cancel),
             HELP => return guide::open(world, Some(TOPIC)),
             IMPORT => return self.ask_name(world, true),
             RENAME => return self.ask_name(world, false),
-            DELETE => self.orders[self.selected] = None,
+            // The original leaves Delete and Rename as they are until another choice is made.
+            DELETE => self.slots[self.selected] = Slot::default(),
             id => {
                 if let Some(slot) = (FIRST..).take(SLOTS).position(|choice| choice == id) {
                     self.selected = slot;
                 }
+                self.enable_buttons();
             }
         }
         self.name_choices(world);

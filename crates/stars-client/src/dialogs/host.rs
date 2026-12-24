@@ -19,7 +19,7 @@ use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
 
 const TEMPLATE: u16 = 115;
-const TOPIC: u32 = 1091;
+const TOPIC: u32 = 1088;
 const GAME_NAME: u16 = 1033;
 const FILE_NAME: u16 = 1034;
 const NEXT_YEAR: u16 = 2016;
@@ -409,6 +409,7 @@ impl Window for HostDialog {
         let Some(Act { id, .. }) = self.form.handle(input) else {
             return Answer::Nothing;
         };
+        let corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         match id {
             CANCEL => Answer::Close(Reply::Cancel),
             HELP => guide::open(world, Some(TOPIC)),
@@ -436,7 +437,8 @@ impl Window for HostDialog {
             PASSWORD => {
                 if self.password != 0 {
                     self.asked = Some(Asked::OldPassword);
-                    return Answer::Open(Box::new(PasswordDialog::new(world, self.password)));
+                    let asking = PasswordDialog::new(world, self.password, corner);
+                    return Answer::Open(Box::new(asking));
                 }
                 self.asked = Some(Asked::NewPassword);
                 Answer::Open(Box::new(NewPasswordDialog::new(world, true)))

@@ -60,7 +60,8 @@ export class Screen {
     const known = this.cursors.get(name);
     if (known) return known;
     const cursor = this.app.cursor(name);
-    let style = "default";
+    // A pointer the original leaves to Windows has no picture: the beam over a text is one.
+    let style = name === "text" ? "text" : "default";
     if (cursor) {
       const { width, height, pixels, hot_x, hot_y } = cursor;
       const scale = this.canvas.clientWidth / 1024;

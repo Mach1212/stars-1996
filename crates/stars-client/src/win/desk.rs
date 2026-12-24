@@ -405,8 +405,8 @@ impl Desk {
             .unwrap_or(0)
     }
 
-    /// The window whose title shows that it is in use, and that the keyboard belongs to: the one pressed
-    /// last, unless a modal one has opened above it.
+    /// The window whose title shows that it is in use: the one pressed last, unless a modal one has
+    /// opened above it that takes that look.
     fn active(&self) -> usize {
         let used = self.used.min(self.windows.len().saturating_sub(1));
         let floor = self.floor();
@@ -414,6 +414,13 @@ impl Desk {
             return floor;
         }
         used
+    }
+
+    /// The window that keys and a button let go are for: the one pressed last, unless a modal one
+    /// has opened above it. A menu or a list is such a one, whatever the window below looks like.
+    fn hears(&self) -> usize {
+        let used = self.used.min(self.windows.len().saturating_sub(1));
+        used.max(self.floor())
     }
 
     #[must_use]
@@ -485,7 +492,7 @@ impl Desk {
         if self.windows.is_empty() {
             return;
         }
-        let mut at = self.active();
+        let mut at = self.hears();
         let pointed = matches!(
             input.event,
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
@@ -769,7 +776,8 @@ mod tests {
     use crate::art::Art;
     use crate::input::Mods;
 
-    /// Writes down what it is told; closes when told Escape, and opens a modal "panic" on a double click.
+    /// Writes down what it is told; closes when told Escape, opens a modal "panic" on a double click,
+    /// and on the right button a "menu" that leaves it looking active.
     struct Note {
         name: &'static str,
         modal: bool,
@@ -807,7 +815,7 @@ mod tests {
         }
 
         fn activates(&self) -> bool {
-            !self.on_top
+            !self.on_top && self.name != "menu"
         }
 
         fn captures(&self) -> bool {
@@ -820,6 +828,12 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
+                Event::Press(Button::Right) => Answer::Open(Box::new(Note {
+                    name: "menu",
+                    modal: true,
+                    on_top: true,
+                    heard: Rc::clone(&self.heard),
+                })),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -884,6 +898,28 @@ mod tests {
         assert_eq!(desk.active(), 0, "back to where the dialog came from");
         tell(&mut desk, &mut world, Event::Press(Button::Left), middle);
         assert_eq!(desk.active(), 1);
+    }
+
+    #[test]
+    fn a_menu_gets_keys_and_releases_while_the_window_below_looks_in_use() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for (name, modal) in [("main", false), ("menu", true)] {
+            let note = Note {
+                name,
+                modal,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        assert_eq!(desk.active(), 0);
+        for event in [Event::Release(Button::Right), Event::Key(Key::Down)] {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, Point::new(5, 300)), &mut world);
+            assert_eq!(heard.borrow().join(" "), "menu");
+        }
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Button, Event, Input, Mods};
 use crate::names::MINERALS;
-use crate::view::Command;
+use crate::tutorial::{self, Deed, Dialog};
 use crate::win::form::{Item, CANCEL, HELP, OK};
 use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
@@ -657,7 +657,7 @@ impl ProductionDialog {
         let sort: i32 = world.settings.get(REPORT_SORT).unwrap_or(0);
         let ascending = sort & 0x100 != 0;
         self.planet = adjacent(&session.game, self.planet, forward, with_dock, ascending);
-        session.view.take_command(Command::Planet(self.planet));
+        session.show_planet(self.planet);
         self.load(world);
     }
 
@@ -757,6 +757,7 @@ impl ProductionDialog {
             (PREV | NEXT, _) => self.step(id == NEXT, input.mods.shift, world),
             (OK, _) => {
                 self.write(world);
+                world.tutorial.did(Deed::QueueAccepted);
                 return Answer::Close(Reply::Ok);
             }
             (CANCEL, _) => return Answer::Close(Reply::Cancel),
@@ -764,6 +765,22 @@ impl ProductionDialog {
             _ => {}
         }
         Answer::Nothing
+    }
+
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
+        if self.diamond.contains(input.at) {
+            match input.event {
+                Event::Press(Button::Left) | Event::Double(Button::Left) => {
+                    return Popup::text(input.screen, world.text(HOW_TO_APPLY), NOTE);
+                }
+                Event::Press(Button::Right) => return self.menu(world, input.screen),
+                _ => {}
+            }
+        }
+        match self.form.handle(input) {
+            Some(act) => self.act(act.id, act.what, input, world),
+            None => Answer::Nothing,
+        }
     }
 }
 
@@ -849,19 +866,9 @@ impl Window for ProductionDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        if self.diamond.contains(input.at) {
-            match input.event {
-                Event::Press(Button::Left) | Event::Double(Button::Left) => {
-                    return Popup::text(input.screen, world.text(HOW_TO_APPLY), NOTE);
-                }
-                Event::Press(Button::Right) => return self.menu(world, input.screen),
-                _ => {}
-            }
-        }
-        match self.form.handle(input) {
-            Some(act) => self.act(act.id, act.what, input, world),
-            None => Answer::Nothing,
-        }
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::Production, &answer);
+        answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {

@@ -9,6 +9,7 @@ use stars_formats::victory;
 
 use self::advanced::AdvancedWizard;
 use crate::dialogs::file::{FileDialog, UNIVERSE_FILTERS, UNIVERSE_NAME};
+use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::TUTORIAL_AGAIN;
 use crate::gfx::{Canvas, Font, Point, Rect, Size as Pixels};
 use crate::guide;
@@ -22,7 +23,7 @@ use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
 
 const TEMPLATE: u16 = 209;
-const TOPIC: u32 = 1000;
+const TOPIC: u32 = 1002;
 const EASY: u16 = 200;
 const EXPERT: u16 = 203;
 const TINY: u16 = 1000;
@@ -103,6 +104,7 @@ pub struct Setup {
     pub victory: [u8; victory::COUNT],
     pub slots: [Slot; 16],
     pub customs: Vec<CustomRace>,
+    pub after_deal: Option<Rng>,
 }
 
 impl Setup {
@@ -128,6 +130,7 @@ impl Setup {
             victory: default_victory(size),
             slots: [Slot::Nobody; 16],
             customs,
+            after_deal: None,
         };
         setup.slots[0] = first;
         let name = GAME_NAMES + u16::try_from(5 * difficulty + size as usize).unwrap_or(0);
@@ -140,6 +143,7 @@ impl Setup {
     pub fn deal(&mut self, world: &World, difficulty: usize) {
         let mut rng = Rng::randomize(seed(world));
         let opponents = simple_game_opponents(self.size, difficulty, &mut rng);
+        self.after_deal = Some(rng);
         for slot in &mut self.slots[1..] {
             *slot = Slot::Nobody;
         }
@@ -148,6 +152,26 @@ impl Setup {
                 kind: kind.unwrap_or(RANDOM_KIND),
                 strength: strength.unwrap_or(RANDOM_STRENGTH),
             };
+        }
+    }
+
+    /// Seats a player, and everybody before them who was nobody; nobody empties the seats after.
+    pub fn seat(&mut self, seat: usize, slot: Slot) {
+        if self.slots[seat] == slot {
+            return;
+        }
+        self.slots[seat] = slot;
+        if slot == Slot::Nobody {
+            for later in &mut self.slots[seat + 1..] {
+                *later = Slot::Nobody;
+            }
+        } else {
+            for earlier in self.slots[..seat].iter_mut().rev() {
+                if *earlier != Slot::Nobody {
+                    break;
+                }
+                *earlier = slot;
+            }
         }
     }
 
@@ -161,9 +185,9 @@ impl Setup {
     }
 }
 
-/// Keeps where a dialog stands under a setting, as `StickyDlgPos` does when one closes: the corner
+/// Keeps where a dialog stands under a name, as `StickyDlgPos` does when one closes: the corner
 /// of its frame, from where the input says its inside is.
-pub fn remember(world: &mut World, key: &str, input: &Input) {
+pub fn remember(world: &mut World, key: &'static str, input: &Input) {
     let (side, top, _) = crate::win::Frame::Dialog.margins();
     let corner = Point::new(
         input.screen.x - input.at.x - side,
@@ -198,10 +222,12 @@ pub fn around(first: Rect, last: Rect) -> Rect {
 }
 
 /// What the dialog is waiting for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
     Race,
     Name,
+    /// Whether to save the open turn, before the game under this name is made.
+    Saving(String),
     Tutorial,
 }
 
@@ -288,6 +314,13 @@ impl NewGameDialog {
         }
     }
 
+    fn begin(&mut self, file: &str, world: &mut World) -> Answer {
+        match self.setup.take() {
+            Some(setup) => begin(world, &setup, file),
+            None => Answer::Nothing,
+        }
+    }
+
     fn took_race(&mut self, file: &str, world: &World) {
         let Some(bytes) = world.files.read(file) else {
             return;
@@ -324,9 +357,21 @@ pub fn begin(world: &mut World, setup: &Setup, file: &str) -> Answer {
     }
 }
 
+/// The question about saving the open turn, which the original asks once the new game is named.
+pub fn ask_saving(world: &World) -> Option<Answer> {
+    let question = SaveTurnDialog::ask(world)?;
+    Some(Answer::Open(Box::new(question)))
+}
+
+/// Saves the open turn as the question was answered, before the new game takes its place.
+pub fn saved_as_answered(world: &mut World, reply: &Reply) -> Result<(), Answer> {
+    save_as_answered(world, reply).map_err(|message| MessageBox::answer(message, Buttons::Ok))
+}
+
 /// Starts the tutorial afresh; the dialog closes on its first turn.
 fn tutorial(world: &mut World) -> Answer {
-    match crate::files::begin_tutorial(world) {
+    let begun = crate::files::begin_tutorial(world).and_then(|()| crate::tutorial::start(world));
+    match begun {
         Ok(()) => Answer::Close(Reply::Ok),
         Err(message) => MessageBox::answer(message, Buttons::Ok),
     }
@@ -413,14 +458,52 @@ impl Window for NewGameDialog {
                 self.took_race(&file, world);
                 Answer::Nothing
             }
-            (Some(Asked::Name), Reply::Text(file)) => match self.setup.take() {
-                Some(setup) => begin(world, &setup, &file),
-                None => Answer::Nothing,
+            (Some(Asked::Name), Reply::Text(file)) => match ask_saving(world) {
+                Some(question) => {
+                    self.asked = Some(Asked::Saving(file));
+                    question
+                }
+                None => self.begin(&file, world),
             },
             // Giving up on the name gives up on the game.
             (Some(Asked::Name), _) => Answer::Close(Reply::Cancel),
+            (Some(Asked::Saving(file)), reply) => match saved_as_answered(world, &reply) {
+                Ok(()) => self.begin(&file, world),
+                Err(trouble) => trouble,
+            },
             (Some(Asked::Tutorial), Reply::Yes) => tutorial(world),
             _ => Answer::Nothing,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seats_fill_up_to_the_one_taken_and_empty_after_the_one_given_up() {
+        let mut setup = Setup {
+            name: String::new(),
+            size: Size::Small,
+            density: Density::Normal,
+            positions: MODERATE,
+            flags: Flags::default(),
+            victory: default_victory(Size::Small),
+            slots: [Slot::Nobody; 16],
+            customs: Vec::new(),
+            after_deal: None,
+        };
+        setup.slots[0] = Slot::Preset(0);
+        let computer = Slot::Computer {
+            kind: 1,
+            strength: 2,
+        };
+        setup.seat(3, computer);
+        assert_eq!(setup.players(), 4);
+        assert_eq!(setup.slots[1..4], [computer; 3]);
+        setup.seat(2, Slot::Nobody);
+        assert_eq!(setup.players(), 2);
+        assert_eq!(setup.slots[3], Slot::Nobody);
     }
 }

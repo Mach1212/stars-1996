@@ -1,7 +1,7 @@
 # Subsystem: New game creation (universe, homeworlds, starting fleets)
 
-- **Status:** verified against three real turn-0 games; the exceptions are
-  listed below, and none of them is a known discrepancy
+- **Reference:** release 2.60i, wizard `15:6ab2`, generation `15:1334`.
+  Addresses in the older reconstruction below refer to a different build.
 - **Ghidra routine(s):** `GenerateWorld`, `CreateStartupShip`, `CAdvantagePoints`
   (`10e0:444c`), `LInnateRaceHabitability` (`10e0:4cb2`)
 - **Manual reference:** `MANUAL.PDF` pp. 2-1..2-3 (the New Game wizard) and
@@ -14,7 +14,37 @@
 `GenerateWorld` is the routine behind the New Game wizard. It builds the
 universe, chooses homeworlds, sets each player's starting technology, stocks
 their homeworld and hands out their first ships, and finally writes the `.xy`
-and one data file per player.
+then `.hst`, then each `.m` in player order. No `.h` exists until a player
+has played. Each file header takes `Random(2000) + GetTickCount()` modulo
+2048; the game id is the tick at `15:374b`. The version word is `0x2a2a`.
+
+The single-player check initializes computer records in seat order.
+It stops at the second human (`15:36e3`). Computers after that seat
+keep the template's marker in the host and their private turns.
+
+### Comparing a seeded game
+
+Build `tools/reference/oracle.c` with `tools/reference/build-oracle.sh`.
+Use a fresh folder, an uppercase base, and the same decimal seed in both runs:
+
+```
+oracle "$STARS_EXE" folder TEST new:011000:0105 12345 original.trace
+PORT_TRACE=port.trace cargo run -p stars-core --features trace --example compare_new -- folder TEST 12345 0105
+```
+
+Export `STARS_EXE` so the port uses the same local pack. `new:` takes size,
+density, position, three hex digits of flags, then `:` and the seat bytes
+described in `oracle.c`. `VICTORY` optionally gives 12 bytes in hex to both
+commands. For `simple:SD` (size, difficulty), pass the `slots:` bytes printed
+by the oracle and append the difficulty to `compare_new`. The oracle fixes
+the tick to the seed. The advanced comparison starts the stream at the final
+seat list; the simple one includes dealing the seats.
+
+The original only writes the low five bits of the initial waypoint's last
+byte (`7:20fb`). The other three come from reused storage. In the fresh
+reference runtime this is bitmap 449, after the planet and player tables.
+The port reads those bits from the supplied pack. A different heap history
+in an interactive Windows session need not produce the same unused bits.
 
 ## The reference game
 
@@ -40,6 +70,8 @@ cPlanMax  = min(cPlanMax, 999)
 
 `iMax = min(cPlanMax + cPlanMax/7, 999)` points are drawn uniformly, x then y,
 each as `1000 + 10 + Random(dGal - 19)`; the array is sorted by ascending x.
+The runtime sort (`34:069e`) partitions around the first x; it is not stable.
+Equal-x order matters even when one of those planets is subsequently removed.
 Any point within `dGalMinDist = 12` light years of an earlier one is struck out
 (its y is set to `-100`, which also removes it from every later distance test,
 so nothing is struck twice). Points are then struck at random until only
@@ -62,9 +94,9 @@ the generated ones do too.
 ### Clumping
 
 With `fClumping` set, each planet in turn (chosen at random, `cPlanMax` times)
-is dragged toward its nearest neighbour: to one third of the way if that
-neighbour is more than 40 light years off, a half beyond 25, two thirds beyond
-18, and four fifths beyond 12. The array is re-sorted afterwards.
+is dragged toward its nearest neighbour: two thirds of the way if that
+neighbour is more than 40 light years off, a half beyond 25, one third beyond
+18, and one fifth beyond 12. The array is re-sorted afterwards.
 
 ## 2. Names
 
@@ -119,8 +151,12 @@ After the loop, **planet 0's surface minerals** are rolled — `Random(conc * 10
 + 10`, topped up by `155 + Random(150)` if that came to less than 200 — and
 every homeworld is stocked from them. Planet 0 itself is then zeroed if it ends
 up unowned, which is why the stock cannot be read back out of a save.
+If it is a homeworld, subsequent players copy its already adjusted stock.
 
 ## 4. Homeworlds
+
+The wizard subtracts the first button id (`15:5497`): Close 0, Moderate 1,
+Farther 2, Distant 3. The multiplier at `15:1bf9` uses this value directly.
 
 ```
 floor  = dGal * 6
@@ -195,6 +231,10 @@ colonists.
 
 The points buy whatever `rsUseLeftover` names:
 
+2.60i prices factories and mines even for Alternate Reality (`28:2f52`).
+Random races can roll settings 5 and 6; both fall through to surface
+minerals (`15:24ac`).
+
 | Setting | What it buys |
 |---------|--------------|
 | Surface minerals | `points * 10`, a quarter to each mineral and the remainder plus another quarter to the scarcest |
@@ -254,9 +294,8 @@ The owner's own population estimate is a quarter of the starting figure and is
 computed **before** the Expert bonus: a Robotoids Expert homeworld reads
 population 275 and guess 62, not 68. Packet Physics and Inner Tech recompute
 both guesses after the second-planet split, so theirs are a quarter of the split
-figure. `GameState` does not model the field, so a written file recomputes it
-from the population it has — a one-field difference on an Expert homeworld, and
-one the game overwrites on the next turn.
+figure. Accelerated play quadruples the estimate before the split, even when
+the actual population multiplier differs (`15:2496`).
 
 ### Starting ships
 
@@ -278,7 +317,11 @@ Templates come from the built-in design tables `rgshdefT` (22 ships) and
 | Inner Strength | Smaugarian Peeping Tom, Santa Maria |
 
 Advanced Remote Mining without Only Basic Remote Mining adds two Potato Bugs.
-Each ship is its own fleet, orbiting the homeworld with full tanks.
+Each ship is its own fleet with full tanks. Outside Tiny, Packet Physics
+and Interstellar Traveler get a second colony with ten mines, four factories,
+a base and one extra scout of design zero, before the miners are created.
+The home keeps four fifths of its people and the colony gets two fifths.
+On Tiny there is no second base design for those races.
 
 Every template is written against the cheapest components in the game, so a
 race that starts with technology has them upgraded in place. The substitution
@@ -286,24 +329,19 @@ lists, first match wins:
 
 | Component | Candidates, in order |
 |-----------|----------------------|
-| Quick Jump 5 | Radiating Hydro-Ram Scoop, Alpha Drive 8, Daddy Long Legs 7, **Long Hump 6, Fuel Mizer** |
+| Quick Jump 5 | Radiating Hydro-Ram Scoop, Daddy Long Legs 7, Fuel Mizer, Long Hump 6 |
 | Bat Scanner, Rhino Scanner | Possum, Mole, Rhino |
 | Mole-skin Shield / Tritanium | Wolverine Diffuse Shield / Carbonic Armor, then Cow Hide / Crobmnium |
 | Laser, X-Ray Laser | Yakimora Light Phaser, X-Ray Laser |
 | Alpha Torpedo | Beta Torpedo |
-| Robo Midget/Mini Miner | Robo Miner, then the original |
+| Robo Midget/Mini Miner | Robo Miner, Robo Midget Miner, then the original |
 
 **Verified**: all six of the fixture's design records are reproduced slot for
 slot, and so are the six fleets' fuel loads (50, 300, 200, 450, 530, 210 mg).
 
-Two departures from the decompiled source, both forced by that check:
-
-* The reconstructed `create.c` lists **Fuel Mizer before Long Hump 6**. The
-  fixture's Jack of All Trades starts at Propulsion 3, which reaches both, and
-  its designs carry Long Hump 6. The order above is the one the file shows.
-* The mining list falls back to the **original** part rather than the Robo
-  Midget Miner. The fixture's Cotton Picker keeps its Robo Mini Miners; the
-  decompiled list would have downgraded them.
+The lookup checks racial requirements as well as tech. Fuel Mizer needs IFE;
+Robo Midget Miner needs ARM. Hull 15 skips the radiating engine unless the
+race is radiation immune or its radiation centre is at least 85 (`15:3188`).
 
 ### Built-in computer players
 
@@ -317,6 +355,13 @@ Standard, Tough or Expert.
 field for field — same economy bytes, same habitable bands, same growth rate,
 same lesser traits, including the Cheap Factories checkbox that entry's
 `grbitAttr` bit 31 calls for.
+
+The personality is not the race name. Resolve random strength before random
+kind, then draw an unnamed player's singular from 24 names, leaving the plural
+empty. For duplicate names draw a starting index and walk to an unused name,
+adding `s` for the plural. Resolve duplicate human emblems by coin toss, then
+assign each unassigned emblem (including computers) by `Random(32)` and linear
+probing. All of this precedes the first planet draw.
 
 ## Edge cases & clamps
 
@@ -332,7 +377,7 @@ same lesser traits, including the Cheap Factories checkbox that entry's
 - `Random(99 - conc)` is called with a negative argument when a concentration
   already exceeds 99; the generator is still stepped and returns 0.
 
-## What is not reproduced
+## Seeded universes
 
 * **Seed-identical universes** — *this was listed here as impossible and is
   not.* The reasoning was that the original sorts its scratch array with
@@ -340,8 +385,7 @@ same lesser traits, including the Cheap Factories checkbox that entry's
   unspecified. True, and beside the point: the runtime is statically linked
   into `stars.exe`, so whatever it does it does the same way every time.
 
-  `crates/stars-core/tests/tutorial_seed.rs` proves it. The tutorial's
-  universe is the one real galaxy whose seed can be known —
+  `crates/stars-core/tests/tutorial_seed.rs` checks a known seed:
   `CreateTutorWorld` (`1078:5e5e`) calls `Randomize(0x499602d2)`, a constant
   compiled into the program — and generating from it reproduces
   `fixtures/games/tutorial/tutorial.xy` exactly: 24 planets, same
@@ -402,8 +446,8 @@ of them.
 ## 6a. Battle plans
 
 `GenerateWorld` gives every player the five stock plans (`InitBattlePlan`,
-one per `rgbtlplanT` entry, the player's number on each); in a single-player
-game the first — Default — attacks **everyone** rather than enemies.
+one per `rgbtlplanT` entry, the player's number on each). In a single-player
+game everyone else is marked as an enemy; the Default plan is unchanged.
 `crate::default_battle_plans`.
 
 ## 7. Victory conditions and the simple dialog's roster
@@ -428,12 +472,11 @@ to the second last. `NewGameWizard` reads a personality of 6 as `Random(6)`
 and a level past 3 as `Random(4)`. The dialog then sets normal density, a
 start distance of 1 (2 at harder and expert), AIs banding together at
 expert, and a game name from the string table by difficulty and size.
-This project's single-page wizard offers the roster as a button per
-difficulty; the density, distance and name stay the player's own.
+The same random stream continues through seat resolution and generation.
 
 ## 8. Wormholes
 
-After the battle plans, unless `fNoRandom`: `vrgWormholeMin[mdSize] +
+After the battle plans, **even with** `fNoRandom` (`15:3548`): `vrgWormholeMin[mdSize] +
 Random(vrgWormholeVar[mdSize])` pairs, with `min = {0,1,1,3,4}` (`1078:0000`)
 and `var = {3,3,5,4,5}` (`1078:0006`). Each end is a `THING` of kind wormhole
 with `iStable = Random(3)`, the second end and the first made each other's
@@ -442,33 +485,14 @@ Random(dGal) + 1000)` — the first `IValidateWormholePos` scores 0 (see
 `wanderers.md`), else the least bad seen. The first end of a pair is scored
 before its partner exists.
 
-## Open questions
+## Initial observations
 
-- **`CAdvantagePoints` has only one independent check.** It returns exactly 25
-  for the stock Humanoid, which the turn-0 fixture confirms twice over — and
-  that is the only race in the corpus whose price is *observable*, because a
-  computer player never consults the function and the only two human players in
-  a turn-0 game both play the stock Humanoid. Its values for the built-in
-  computer races are large and negative (`Robotoids, Expert` prices at −1161),
-  which is what one would expect of races deliberately built over budget, but
-  nothing in the fixtures confirms or refutes them. A saved game whose human
-  player used a custom race would settle it.
-
-  Two earlier revisions of this note got this wrong in opposite directions. The
-  first said the fixture proved the built-in opponents do not have Cheap
-  Factories; writing the file formats disproved that — the trait is stored in
-  the checkbox byte at offset 81, and the fixture's computer players carry it
-  exactly as `vrgplrComp`'s bit 31 says. The second concluded that
-  `CAdvantagePoints` must therefore be wrong by at least 111 points; the
-  disassembly disproved that too, by showing the function is not consulted for a
-  computer player at all. The lesson both times was that the observable was not
-  what it looked like.
-- **`mdStartDist`'s base.** Only the values 1 and 3 appear in the fixtures, and
-  the formula divides by 3, so 1..3 is assumed (Close, Moderate, Distant). A
-  fixture with 2 would confirm it and one with 0 would refute it.
-- **The `.xy` version word.** `FileHeader::new` writes `0x2A2B`, copied from the
-  2.7 fixtures, because the split of the sixteen-bit version into
-  major/minor/increment does not produce a sensible version number.
+The wizard writes the host before the players discover wormholes. A player's
+file includes its own discoveries and those of earlier players. Foreign
+designs and fleets have zero cached mass, and a starbase's cached visibility
+multiplier is zero. Loading the file computes those values. The loader also
+puts each design picture into its hull's group of four, preserving the low
+two bits (`14:00c7`); the starting bases use relative pictures on disk.
 
 ## Worked example (becomes a test vector)
 
