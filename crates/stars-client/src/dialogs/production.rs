@@ -10,7 +10,7 @@ use stars_core::Planet;
 use stars_formats::{LogRecord, PlanetRoutingOrder, ProductionQueueRecord, QueueClass};
 
 use super::templates::{templates, TemplatesDialog};
-use super::{place, stick, ARROW_HELP};
+use crate::art::pointer;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
@@ -18,10 +18,10 @@ use crate::input::{Button, Event, Input, Mods};
 use crate::names::MINERALS;
 use crate::view::Command;
 use crate::win::form::{Item, CANCEL, HELP, OK};
-use crate::win::look::{diamond, dotted_frame, HILITE, TEXT};
+use crate::win::look::{diamond, HILITE, TEXT};
 use crate::win::menu;
 use crate::win::popup::{Popup, PopupMenu};
-use crate::win::text::filled;
+use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, What, Window};
 use crate::world::World;
 
@@ -213,12 +213,12 @@ fn when(world: &World, eta: Eta, entry: QueueItem) -> String {
     match (eta.first, eta.last) {
         (100, _) if entry.is_auto() => text(UNKNOWN),
         (100, _) => text(NEVER),
-        (first, 100) => filled(world.text(YEARS_OR_MORE), &[&first]),
+        (first, 100) => fill(world.text(YEARS_OR_MORE), &[&first]),
         (0, 0) => text(SKIPPED),
         (-1, -1) => text(AS_NEEDED),
-        (1, 1) => filled(world.text(YEAR), &[&1]),
-        (first, last) if first == last => format!("{}s", filled(world.text(YEAR), &[&first])),
-        (first, last) => filled(world.text(YEARS), &[&first, &last]),
+        (1, 1) => fill(world.text(YEAR), &[&1]),
+        (first, last) if first == last => format!("{}s", fill(world.text(YEAR), &[&first])),
+        (first, last) => fill(world.text(YEARS), &[&first, &last]),
     }
 }
 
@@ -419,6 +419,8 @@ impl ProductionDialog {
         game.planet(planet).filter(|p| game.is_mine(p))?;
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         form.size = SIZE;
+        // The original leaves it to Windows what the buttons stand on.
+        form.paper = HILITE;
         arrange(&mut form);
         let several = game.own_planets().nth(1).is_some();
         form.enable(PREV, several);
@@ -735,7 +737,7 @@ impl ProductionDialog {
         }
         if let Some(at) = self.queue_selected().filter(|_| list == QUEUE) {
             let entry = self.lists.queue[at];
-            let done = filled(world.text(DONE), &[&entry.completion]);
+            let done = fill(world.text(DONE), &[&entry.completion]);
             let text = format!("{done}{}", when(world, self.times[at], entry));
             canvas.text(area.left, y + 3 * line / 2, &text, bold, TEXT);
         }
@@ -793,7 +795,8 @@ fn arrange(form: &mut Form) {
     let high = (lists - 2) / row * row + 2;
     for (id, left) in [(STOCK, 6), (QUEUE, middle + wide)] {
         form.get_mut(id).area = Rect::at(left, 6, middle - 12, high);
-        form.list_mut(id).line = row;
+        let list = form.list_mut(id);
+        (list.line, list.owner_drawn) = (row, true);
     }
 }
 
@@ -812,7 +815,7 @@ impl Window for ProductionDialog {
             .session
             .as_ref()
             .map(|s| s.game.planet_name(self.planet));
-        filled(world.text(TITLE), &[&name.unwrap_or("")])
+        fill(world.text(TITLE), &[&name.unwrap_or("")])
     }
 
     fn size(&self) -> Size {
@@ -820,31 +823,20 @@ impl Window for ProductionDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        place(world, PLACE)
+        world.settings.place(PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        stick(world, PLACE, corner);
+        world.settings.set_place(PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        let focused = self.form.focused();
         let (stock, queue) = (&self.stock_lines, &self.queue_lines);
         self.form
             .draw_items(canvas, &mut |canvas: &mut Canvas, item: &Item| {
                 let lines = if item.list == STOCK { stock } else { queue };
-                let Some(line) = lines.get(item.index) else {
-                    return;
-                };
-                let row = Rect::new(
-                    item.area.left - 2,
-                    item.area.top,
-                    item.area.right,
-                    item.area.bottom,
-                );
-                draw_line(canvas, row, line, item.selected, Font::Dialog);
-                if item.selected && focused == Some(item.list) {
-                    dotted_frame(canvas, row);
+                if let Some(line) = lines.get(item.index) {
+                    draw_line(canvas, item.area, line, item.selected, Font::Dialog);
                 }
             });
         if let Some(session) = &world.session {
@@ -896,7 +888,7 @@ impl Window for ProductionDialog {
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        self.diamond.contains(at).then_some(ARROW_HELP)
+        self.diamond.contains(at).then_some(pointer::HELP)
     }
 }
 

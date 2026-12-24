@@ -113,18 +113,13 @@ impl ZipOrdersDialog {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         form.show(QUEUE, false);
         form.check(FIRST, true);
-        let place: Option<String> = world.settings.get(PLACE);
-        let place = place.and_then(|text| {
-            let (x, y) = text.split_once(',')?;
-            Some(Point::new(x.parse().ok()?, y.parse().ok()?))
-        });
         let mut dialog = Self {
             form,
             orders: kept(&world.settings),
             selected: 0,
             now,
             importing: false,
-            place,
+            place: world.settings.place(PLACE),
         };
         dialog.name_choices(world);
         Some(dialog)
@@ -245,9 +240,7 @@ impl Window for ZipOrdersDialog {
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        world
-            .settings
-            .set(PLACE, format!("{},{}", corner.x, corner.y));
+        world.settings.set_place(PLACE, corner);
     }
 }
 

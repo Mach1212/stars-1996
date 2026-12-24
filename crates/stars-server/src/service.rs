@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest;
 use stars_core::host::{GameFiles, Resources};
-use stars_protocol::{Answer, Ask, Bytes, FromServer, Id, Lobby, News, Time, Turn};
+use stars_protocol::{Answer, Ask, Bytes, FromServer, Guest, Id, Lobby, News, Time, Turn};
 use tokio::sync::{mpsc, Notify, Semaphore};
 
 use crate::clerk::Clerk;
@@ -267,6 +267,16 @@ impl Service {
             ask => {
                 if let Ask::Join { race, .. } = &ask {
                     engine::check_race(&race.0)?;
+                }
+                let by_email = matches!(
+                    &ask,
+                    Ask::Invite {
+                        guest: Guest::Email(_),
+                        ..
+                    }
+                );
+                if by_email && self.mailer.is_none() {
+                    return refuse("This server sends no email. Send them the link instead.");
                 }
                 let outcome = self.hall().ask(who, ask, now())?;
                 self.carry_out(outcome.work);
@@ -613,6 +623,12 @@ mod tests {
             assert!(hosted.ask(who, join(b"nonsense".to_vec())).await.is_err());
             hosted.ask(who, join(race.clone())).await.unwrap();
         }
+        let guest = Guest::Email("cy@example.com".into());
+        let invite = Ask::Invite {
+            game: game.clone(),
+            guest,
+        };
+        assert!(hosted.ask("ada", invite).await.is_err(), "no mail server");
         let computer = Some(Computer {
             kind: Some(0),
             strength: 1,

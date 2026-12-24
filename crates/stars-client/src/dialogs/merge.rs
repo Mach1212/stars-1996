@@ -78,10 +78,14 @@ impl MergeDialog {
         })
     }
 
+    /// Selects all fleets, which leaves the keys on the last of them, or none.
     fn mark_all(&mut self, marked: bool) {
         let list = self.form.list_mut(LIST);
         list.marked = Some(vec![marked; list.items.len()]);
-        list.selected = list.items.len().checked_sub(1);
+        if marked {
+            list.selected = list.items.len().checked_sub(1);
+            list.reveal();
+        }
     }
 
     /// Merges the marked fleets into the one in command, or into the first of them when that is

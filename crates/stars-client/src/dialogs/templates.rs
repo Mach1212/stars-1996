@@ -4,13 +4,12 @@ use stars_core::production::{import_template, item, QueueItem};
 use stars_formats::{DefaultQueue, ProductionTemplate, TEMPLATE_SLOTS};
 
 use super::rename::RenameDialog;
-use super::{place, stick};
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::win::form::{from_units, CANCEL, HELP, OK};
-use crate::win::look::{group_frame, TEXT};
-use crate::win::text::filled;
+use crate::win::look::{group_frame, HILITE, TEXT};
+use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -71,6 +70,7 @@ impl TemplatesDialog {
     pub fn new(world: &World, queue: &[QueueItem], leftover: bool) -> Option<Self> {
         let template = world.art.pack().dialog(TEMPLATE).ok()?;
         let mut form = Form::new(&template);
+        form.paper = HILITE;
         // The original measures the list while it still has lines as high as the system font's.
         let list = template.controls.iter().find(|c| c.id == CONTENTS)?;
         let list = from_units(list.place).grow(1, 1);
@@ -103,7 +103,7 @@ impl TemplatesDialog {
         let text = if template.queue.is_some() {
             template.name.replace('&', "&&")
         } else {
-            filled(world.text(UNUSED), &[&(slot + 1)])
+            fill(world.text(UNUSED), &[&(slot + 1)])
         };
         self.form.set_text(Self::choice(slot), &text);
     }
@@ -129,7 +129,7 @@ impl TemplatesDialog {
                 if entry.count == 1 || u16::from(entry.item) == item::AUTO_ALCHEMY {
                     name.to_string()
                 } else {
-                    filled(world.text(WITH_COUNT), &[&name, &entry.count])
+                    fill(world.text(WITH_COUNT), &[&name, &entry.count])
                 }
             })
         });
@@ -142,7 +142,7 @@ impl TemplatesDialog {
 
     /// The name a template without one gets.
     fn custom(&self, world: &World) -> String {
-        filled(world.text(CUSTOM), &[&self.chosen])
+        fill(world.text(CUSTOM), &[&self.chosen])
     }
 
     fn import(&mut self, world: &World) {
@@ -189,11 +189,11 @@ impl Window for TemplatesDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        place(world, PLACE)
+        world.settings.place(PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        stick(world, PLACE, corner);
+        world.settings.set_place(PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {

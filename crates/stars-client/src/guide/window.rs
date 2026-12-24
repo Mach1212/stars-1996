@@ -288,7 +288,6 @@ impl GuideWindow {
                 focused: false,
                 disabled: !self.enabled(*kind, guide),
                 default: false,
-                face_behind: true,
             };
             push_button(canvas, self.button(i), label, state);
         }

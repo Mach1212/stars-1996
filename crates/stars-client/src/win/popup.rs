@@ -100,16 +100,16 @@ impl Window for PopupMenu {
         Frame::Bare
     }
 
-    fn leaves_active(&self) -> bool {
-        true
-    }
-
     fn title(&self, _world: &World) -> String {
         String::new()
     }
 
     fn size(&self) -> Size {
         SCREEN
+    }
+
+    fn activates(&self) -> bool {
+        false
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

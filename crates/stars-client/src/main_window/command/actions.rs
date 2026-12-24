@@ -16,6 +16,7 @@ use super::{
     Asked, CommandPane, Held,
 };
 use crate::dialogs::rename::RenameDialog;
+use crate::dialogs::split::split_all;
 use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
@@ -358,6 +359,7 @@ impl CommandPane {
         let look = |style, always_bar| ListLook {
             style,
             selected: None,
+            focused: false,
             always_bar,
         };
         match list {
@@ -539,9 +541,7 @@ impl CommandPane {
             }
             (Button::Transfer, _) => return self.open_hold(false, world),
             (Button::Split, Command::Fleet(word)) => return open_split(world, word),
-            (Button::SplitAll, Command::Fleet(word)) => {
-                orders::split_all(&mut session.game, word);
-            }
+            (Button::SplitAll, Command::Fleet(word)) => split_all(world, word),
             (Button::MergeAll, Command::Fleet(word)) => return open_merge(world, word),
             _ => {}
         }
@@ -576,8 +576,6 @@ impl CommandPane {
         });
     }
 
-    /// Takes the chosen waypoint out of the fleet's orders, and the one after it if the fleet
-    /// would fly to the same place twice in a row.
     fn delete_waypoint(world: &mut World) {
         let Some(session) = &mut world.session else {
             return;
@@ -586,19 +584,8 @@ impl CommandPane {
         let (Command::Fleet(word), chosen) = (view.command, view.waypoint) else {
             return;
         };
-        if chosen == 0 || !orders::delete_waypoint(game, word, chosen) {
-            return;
-        }
-        view.waypoint = chosen - 1;
-        let twice = game.fleet(word).is_some_and(|fleet| {
-            let stops = fleet
-                .waypoints
-                .get(chosen - 1)
-                .zip(fleet.waypoints.get(chosen));
-            stops.is_some_and(|(before, after)| before.position == after.position)
-        });
-        if twice {
-            orders::delete_waypoint(game, word, chosen);
+        if chosen > 0 && orders::delete_waypoint(game, word, chosen) {
+            view.waypoint = chosen - 1;
         }
     }
 
@@ -743,7 +730,7 @@ impl CommandPane {
                 }
                 if let Some(changed) = changed {
                     orders::change_waypoint(game, word, chosen, |waypoint| *waypoint = changed);
-                    self.shown = None;
+                    self.waypoint = None;
                 }
             }
             Drop::Second => {
@@ -813,8 +800,10 @@ impl CommandPane {
         };
         let (game, view) = (&mut session.game, &session.view);
         match (asked, reply, view.command) {
-            (Some(Asked::Drop(drop)), Reply::Number(_), _) => {
-                return number.map_or(Answer::Nothing, |item| self.choose(drop, item, world));
+            (Some(Asked::Drop(drop)), reply, _) => {
+                self.focus = Some(Focus::Drop(drop));
+                let chosen = number.filter(|_| matches!(reply, Reply::Number(_)));
+                return chosen.map_or(Answer::Nothing, |item| self.choose(drop, item, world));
             }
             (Some(Asked::Target(targets)), Reply::Number(_), Command::Fleet(word)) => {
                 if let Some(target) = number.and_then(|at| targets.get(at)) {
@@ -839,7 +828,7 @@ impl CommandPane {
                             menus::apply(&mut orders, *zip, &kept);
                             set_transport(waypoint, &orders);
                         });
-                        self.shown = None;
+                        self.waypoint = None;
                     }
                     None => {}
                 }

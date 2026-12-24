@@ -10,15 +10,15 @@ use stars_core::research::{
 use stars_core::resources::resources_at_planet_with_starbase;
 use stars_formats::{LogRecord, ResearchOrder};
 
-use super::{place, stick, ARROW_HELP};
+use crate::art::pointer;
 use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
-use crate::input::{Event, Input};
-use crate::win::form::{Kind, CANCEL, HELP};
-use crate::win::look::{group_frame, triangle_button, Arrow, TEXT};
+use crate::input::Input;
+use crate::win::form::{CANCEL, HELP};
+use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, HILITE, TEXT};
 use crate::win::popup::Popup;
-use crate::win::text::filled;
+use crate::win::text::fill;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -62,10 +62,6 @@ const FONT: Font = Font::Arial8Bold;
 /// How high a line of Arial 8 is, and a button or a choice.
 const LINE: i32 = 14;
 const HIGH: i32 = 3 * LINE / 2;
-/// How long an arrow is held before it goes on by itself, and how long between its steps then,
-/// in milliseconds.
-const FIRST_REPEAT: f64 = 240.0;
-const REPEAT: f64 = 80.0;
 /// How many benefits a press can show more of.
 const NOTED: usize = 8;
 const PLACE: &str = "ResDlg";
@@ -77,9 +73,7 @@ const DARK_BLUE: Color = Color::DARK_BLUE;
 struct Held {
     up: bool,
     step: i32,
-    /// Whether the pointer is still on the arrow.
-    on: bool,
-    again: f64,
+    repeat: Repeat,
 }
 
 pub struct ResearchDialog {
@@ -103,6 +97,7 @@ impl ResearchDialog {
         let game = &world.session.as_ref()?.game;
         let player = game.player();
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
+        form.paper = HILITE;
         let width = |id: u16| FONT.width(world.text(id));
         let fields = (FIELD_NAMES..).take(TECH_FIELDS);
         let radio = fields.clone().map(width).max().unwrap_or(0) + 64;
@@ -125,9 +120,6 @@ impl ResearchDialog {
         let labels = left + 16 + label;
         let list = Rect::at(labels - 60, 6 * LINE + 2, right - 24 - label + 50, 9 * LINE);
         form.place_combo(NEXT, list);
-        if let Kind::Combo(combo) = &mut form.get_mut(NEXT).kind {
-            combo.white = true;
-        }
         let choices = (NEXT_CHOICES..).take(TECH_FIELDS + 2);
         let choices = choices.map(|id| world.text(id).to_string()).collect();
         let next = match player.research.next_field.raw() {
@@ -261,8 +253,7 @@ impl ResearchDialog {
             self.held = Some(Held {
                 up: up == 0,
                 step: if input.mods.shift { 10 } else { 1 },
-                on: true,
-                again: input.now + FIRST_REPEAT,
+                repeat: Repeat::start(input.now),
             });
             self.step(world);
             return true;
@@ -270,14 +261,11 @@ impl ResearchDialog {
         let Some(held) = &mut self.held else {
             return false;
         };
-        held.on = arrows[usize::from(!held.up)].contains(input.at);
-        match input.event {
-            Event::Release(_) => self.held = None,
-            Event::Tick if held.on && input.now >= held.again => {
-                held.again = input.now + REPEAT;
-                self.step(world);
-            }
-            _ => {}
+        let on = arrows[usize::from(!held.up)].contains(input.at);
+        if input.released() {
+            self.held = None;
+        } else if held.repeat.follow(input, on) {
+            self.step(world);
         }
         true
     }
@@ -371,7 +359,7 @@ impl ResearchDialog {
                 None => world.text(NEVER).to_string(),
                 Some(years) => {
                     let more = if years == 1 { ' ' } else { 's' };
-                    filled(world.text(YEARS), &[&years, &more])
+                    fill(world.text(YEARS), &[&years, &more])
                 }
             },
         };
@@ -414,10 +402,10 @@ impl ResearchDialog {
         let [up, down] = self.arrows();
         let pressed = |is_up: bool| {
             let held = self.held.as_ref();
-            held.is_some_and(|held| held.on && held.up == is_up)
+            held.is_some_and(|held| held.repeat.down && held.up == is_up)
         };
-        triangle_button(canvas, up, Arrow::Up, pressed(true));
-        triangle_button(canvas, down, Arrow::Down, pressed(false));
+        arrow_btn(canvas, up, Arrow::Up, true, pressed(true), false);
+        arrow_btn(canvas, down, Arrow::Down, true, pressed(false), false);
     }
 
     fn draw_notes(&self, canvas: &mut Canvas, world: &World, game: &Game) {
@@ -460,11 +448,11 @@ impl Window for ResearchDialog {
     }
 
     fn place(&self, world: &World) -> Option<Point> {
-        place(world, PLACE)
+        world.settings.place(PLACE)
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
-        stick(world, PLACE, corner);
+        world.settings.set_place(PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
@@ -514,6 +502,6 @@ impl Window for ResearchDialog {
         let on_note = self
             .notes_top(game)
             .is_some_and(|top| at.y >= top && at.y < top + 2 * LINE && at.x > self.left);
-        (on_note || self.benefit_at(at).is_some()).then_some(ARROW_HELP)
+        (on_note || self.benefit_at(at).is_some()).then_some(pointer::HELP)
     }
 }

@@ -53,7 +53,7 @@ pub(super) fn control(
     }
 }
 
-pub(super) fn dialog(caption: &str, size: (i16, i16), controls: Vec<Control>) -> Dialog {
+pub(crate) fn dialog(caption: &str, size: (i16, i16), controls: Vec<Control>) -> Dialog {
     Dialog {
         style: 0,
         place: Place {

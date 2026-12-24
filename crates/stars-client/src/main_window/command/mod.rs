@@ -25,21 +25,21 @@ use stars_formats::{XferAction, CARGO_ORDER};
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
+use crate::art::pointer;
+use crate::dialogs::merge::MergeDialog;
 use crate::dialogs::production::ProductionDialog;
+use crate::dialogs::split::SplitDialog;
+use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
 use crate::view::{Command, Layout, Object};
-use crate::win::{Answer, Reply};
+use crate::win::{Answer, Reply, Window};
 use crate::world::World;
 
 /// The names the arrangement of the tiles is remembered under.
 const PLANET_TILES: &str = "PlanetTiles";
 const SHIP_TILES: &str = "ShipTiles";
-/// The pointers of the original over what explains itself and over what can be set, by their
-/// numbers among its cursors.
-const HELP_ARROW: &str = "264";
-const HAND: &str = "265";
 
 /// What the mouse holds from a press until it is let go.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,8 +84,10 @@ pub struct CommandPane {
     planet: Tiles,
     fleet: Tiles,
     state: State,
-    /// What the state belongs to: what is commanded, and which waypoint is chosen.
-    shown: Option<(Command, usize)>,
+    /// What the state belongs to: what is commanded, and which waypoint is chosen. The waypoint
+    /// is forgotten when its orders change, so that the tile shows them from their start.
+    shown: Option<Command>,
+    waypoint: Option<usize>,
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
@@ -97,23 +99,27 @@ pub fn open_production(world: &mut World, planet: i16) -> Answer {
     dialog.map_or(Answer::Nothing, |dialog| Answer::Open(Box::new(dialog)))
 }
 
-/// Cargo between two of a planet, a fleet, a packet and space.
-pub fn open_cargo(_world: &mut World, _one: Object, _other: Object) -> Answer {
-    Answer::Nothing
+fn open<W: Window + 'static>(window: Option<W>) -> Answer {
+    window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
 }
 
-pub fn open_split(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+/// Cargo between two of a planet, a fleet, a packet and space.
+pub fn open_cargo(world: &mut World, one: Object, other: Object) -> Answer {
+    open(TransferDialog::new(world, one, other))
+}
+
+pub fn open_split(world: &mut World, fleet: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, None))
 }
 
 /// The fleets where a fleet is, to merge some into one.
-pub fn open_merge(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+pub fn open_merge(world: &mut World, fleet: u16) -> Answer {
+    open(MergeDialog::new(world, fleet))
 }
 
 /// Ships between two fleets.
-pub fn open_ship_transfer(_world: &mut World, _fleet: u16, _other: u16) -> Answer {
-    Answer::Nothing
+pub fn open_ship_transfer(world: &mut World, fleet: u16, other: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, Some(other)))
 }
 
 pub fn open_battle_plans(_world: &mut World) -> Answer {
@@ -189,6 +195,7 @@ impl CommandPane {
             fleet: Tiles::new(true, &kept(SHIP_TILES)),
             state: State::default(),
             shown: None,
+            waypoint: None,
             held: None,
             focus: None,
             asked: None,
@@ -232,7 +239,9 @@ impl CommandPane {
         };
         let (game, view) = (&session.game, &session.view);
         let small = view.layout == Layout::Small;
-        if self.shown.map(|shown| shown.0) != Some(view.command) {
+        if self.shown != Some(view.command) {
+            self.shown = Some(view.command);
+            self.waypoint = None;
             self.state = State::default();
             self.focus = None;
         }
@@ -241,13 +250,14 @@ impl CommandPane {
             Command::Planet(_) => None,
         };
         let waypoint = fleet.and_then(|fleet| fleet.waypoints.get(view.waypoint));
-        if self.shown != Some((view.command, view.waypoint)) {
-            self.shown = Some((view.command, view.waypoint));
+        if self.waypoint != Some(view.waypoint) {
+            self.waypoint = Some(view.waypoint);
             let orders = waypoint.map(task::transport);
             let busy = |kind: &usize| {
                 orders.is_some_and(|orders| orders.items[*kind].action != XferAction::None)
             };
             self.state.cargo = CARGO_ORDER.iter().position(busy).unwrap_or(0);
+            self.state.quantity_of = None;
             let (chosen, scroll) = (view.waypoint, &mut self.state.waypoints);
             let keep = if small { 1 } else { 2 };
             let chosen = i32::try_from(chosen).unwrap_or(0);
@@ -279,10 +289,15 @@ impl CommandPane {
             (scroll.total, scroll.shown) = (count(designs), composition::rows(small));
             scroll.go(scroll.at);
         }
-        if let (Some(waypoint), false) = (waypoint, self.focus == Some(Focus::Quantity)) {
+        if let Some(waypoint) = waypoint {
+            // The field of an amount is written anew when it comes to stand for another order.
             let kind = CARGO_ORDER[self.state.cargo.min(CARGO_ORDER.len() - 1)];
-            let quantity = task::transport(waypoint).items[kind].quantity;
-            self.state.quantity.set(i32::from(quantity));
+            let order = task::transport(waypoint).items[kind];
+            let of = (view.waypoint, kind, waypoint.task, order.action.to_raw());
+            if self.state.quantity_of != Some(of) {
+                self.state.quantity_of = Some(of);
+                self.state.quantity.set(i32::from(order.quantity));
+            }
         }
         let others = orbit::others(game, view).len();
         self.state.other = self.state.other.min(others.saturating_sub(1));
@@ -327,7 +342,9 @@ impl CommandPane {
         };
         let place = tiles.places(small)[index];
         if input.at.y < place.top + tile::BODY {
-            self.held = Some(if input.at.x >= place.right - 16 {
+            // The button begins a pixel below the top of the title.
+            let on_button = input.at.x >= place.right - 16 && input.at.y > place.top;
+            self.held = Some(if on_button {
                 Held::Close {
                     tile: index,
                     inside: true,
@@ -410,7 +427,6 @@ impl CommandPane {
             return Answer::Nothing;
         };
         let corner = (input.screen.x - input.at.x, input.screen.y - input.at.y);
-        self.focus = Some(Focus::Drop(drop));
         self.asked = Some(Asked::Drop(drop));
         DropList::answer(area.shift(corner.0, corner.1), full, items, style, chosen)
     }
@@ -553,8 +569,8 @@ impl Pane for CommandPane {
         let mut zones = self.zones(world).into_iter();
         let (_, zone) = zones.find(|(area, _)| area.contains(at))?;
         match zone {
-            Zone::Info(_) => Some(HELP_ARROW),
-            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(HAND),
+            Zone::Info(_) => Some(pointer::HELP),
+            Zone::Gauge(_) | Zone::Hold { .. } | Zone::Aim(_) => Some(pointer::HAND),
             _ => None,
         }
     }

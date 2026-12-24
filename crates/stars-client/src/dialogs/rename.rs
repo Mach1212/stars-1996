@@ -37,12 +37,6 @@ pub struct RenameDialog {
     sticks: bool,
 }
 
-/// A place on the screen as the settings keep it.
-fn place_from(text: &str) -> Option<Point> {
-    let (x, y) = text.split_once(',')?;
-    Some(Point::new(x.parse().ok()?, y.parse().ok()?))
-}
-
 impl RenameDialog {
     fn form(world: &World, name: &str, letters: usize) -> Option<Form> {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
@@ -82,13 +76,12 @@ impl RenameDialog {
     }
 
     fn kept(world: &World, name: &str, title: u16, topic: u32) -> Option<Self> {
-        let kept: Option<String> = world.settings.get(PLACE);
         Some(Self {
             form: Self::form(world, name, ZIP_ORDER_LETTERS)?,
             title: Some(title),
             topic,
             widest: None,
-            place: kept.as_deref().and_then(place_from),
+            place: world.settings.place(PLACE),
             sticks: true,
         })
     }
@@ -161,20 +154,7 @@ impl Window for RenameDialog {
 
     fn moved(&mut self, corner: Point, world: &mut World) {
         if self.sticks {
-            world
-                .settings
-                .set(PLACE, format!("{},{}", corner.x, corner.y));
+            world.settings.set_place(PLACE, corner);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_place_is_read_as_it_is_kept() {
-        assert_eq!(place_from("70,144"), Some(Point::new(70, 144)));
-        assert_eq!(place_from("here"), None);
     }
 }

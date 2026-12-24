@@ -39,7 +39,6 @@ impl RelationsDialog {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         let names = players.iter().map(|p| game.race_name(*p, false)).collect();
         form.fill(PLAYERS, names, Some(0));
-        form.face_behind_buttons = true;
         let mut dialog = Self { form, players };
         dialog.show_choice(world);
         (!dialog.players.is_empty()).then_some(dialog)

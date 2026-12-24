@@ -11,7 +11,7 @@ use super::picture::BUTTON_TEXTS;
 use super::status::NONE;
 use super::text::fill;
 use super::tile;
-use super::ui::{Button, Ctx, Drop, List, Ui};
+use super::ui::{Button, Ctx, Drop, Focus, List, Ui};
 use crate::game::Game;
 use crate::gfx::Rect;
 
@@ -100,6 +100,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
     let look = ListLook {
         style: Style::Plain,
         selected: *selected,
+        focused: ui.focus == Some(Focus::List(List::Ships)),
         always_bar: false,
     };
     ui.list(list, List::Ships, &lines(ctx.game, fleet), scroll, look);
