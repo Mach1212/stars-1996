@@ -17,7 +17,7 @@ use self::marks::Marks;
 use self::steps::{after, any_filtered, before, counts, is_filtered, toggle_filtered};
 use self::target::Target;
 use super::pane::{Pane, Request};
-use crate::art::pointer::HAND;
+use crate::art::pointer;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
@@ -564,7 +564,7 @@ impl Pane for MessagesPane {
         let session = world.session.as_ref()?;
         let places = Places::new(size);
         if self.mark_at(at, &places, session).is_some() {
-            return Some(HAND);
+            return Some(pointer::HAND);
         }
         (self.writing.is_some() && Writing::over_field(places.text, at)).then_some(BEAM)
     }

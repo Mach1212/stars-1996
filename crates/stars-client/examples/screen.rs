@@ -8,7 +8,8 @@
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
 //! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
 //! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
-//! name), `vcr:N` to open the Battle VCR on battle `N`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! name), `vcr:N` to open the Battle VCR on battle `N`, `fleet:3` to take command of the player's fleet
+//! of that number, `orders:file.x` for the orders given so far, `set:Name=value` for a setting,
 //! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
@@ -26,11 +27,11 @@ use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
-use stars_client::main_window::MainWindow;
+use stars_client::main_window::{aim_at, MainWindow};
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
-use stars_client::view::Object;
+use stars_client::view::{Aim, Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -119,6 +120,13 @@ impl Player {
                 let session = self.world.session.as_ref().ok_or("no game is open")?;
                 std::fs::write(how, session.game.orders_file(false)?)?;
             }
+            "fleet" => {
+                let session = self.world.session.as_mut().ok_or("no game is open")?;
+                let number: u16 = how.parse()?;
+                let mut fleets = session.game.own_fleets();
+                let fleet = fleets.find(|f| f.id + 1 == number).ok_or("no such fleet")?;
+                session.view.take_command(Command::Fleet(fleet.word()));
+            }
             "set" => {
                 let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
                 self.world.settings.set(name, value);
@@ -138,6 +146,16 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
+            "aim" => {
+                let (what, planet) = how
+                    .split_once(',')
+                    .ok_or("an aim is driver,id or route,id")?;
+                let aim = match what {
+                    "driver" => Aim::MassDriver,
+                    _ => Aim::Route,
+                };
+                aim_at(&mut self.world, aim, planet.parse()?);
+            }
             "select" => self.select(how)?,
             "pointer" => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;

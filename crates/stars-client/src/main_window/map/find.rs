@@ -7,12 +7,9 @@ use super::geometry::to_light_years;
 use crate::game::Game;
 use crate::view::{Command, Object, View};
 
-/// The classes of what can be at a place, a bit each as the original's waypoints store them.
-pub const PLANET: u8 = 1;
-pub const FLEET: u8 = 2;
-/// A waypoint of the commanded fleet.
-pub const WAYPOINT: u8 = 4;
-pub const THING: u8 = 8;
+/// The classes of what can be at a place, a bit each as waypoints store them: a place in space is a
+/// waypoint of the commanded fleet here.
+pub use stars_core::fleet::grobj::{FLEET, PLANET, POSITION as WAYPOINT, THING};
 pub const ANYTHING: u8 = PLANET | FLEET | WAYPOINT | THING;
 /// Only what is at the place itself counts, or within 20 pixels of it.
 pub const HERE: u8 = 0x80;
@@ -21,12 +18,6 @@ const ALONE: u8 = 0x20;
 
 /// How near the pointer has to be to something, in pixels.
 pub const REACH: i32 = 20;
-
-/// The kinds of things, as the highest bits of their numbers tell.
-pub const MINEFIELD: u16 = 0;
-pub const PACKET: u16 = 1;
-pub const WORMHOLE: u16 = 2;
-pub const TRADER: u16 = 3;
 
 /// What was found at a place: the nearest object, and what else is exactly where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +36,7 @@ pub struct Scan {
 }
 
 impl Scan {
-    const NOTHING: Self = Self {
+    pub const NOTHING: Self = Self {
         at: Place { x: 0, y: 0 },
         class: 0,
         all: 0,
@@ -54,23 +45,31 @@ impl Scan {
         waypoint: None,
         thing: None,
     };
-}
 
-/// A minefield, packet, wormhole or trader: its number with its kind and owner, and its place.
-pub fn things(game: &Game) -> impl Iterator<Item = (u16, Place)> + '_ {
-    let state = &game.state;
-    let word = |kind: u16, owner: i16, id: u16| {
-        kind << 13 | (u16::try_from(owner).unwrap_or(0) & 0xf) << 9 | (id & 0x1ff)
-    };
-    let fields = state.minefields.iter();
-    let fields = fields.map(move |f| (word(MINEFIELD, f.owner, f.id), f.position));
-    let packets = state.packets.iter();
-    let packets = packets.map(move |p| (word(PACKET, p.owner, p.id), p.position));
-    let holes = state.wormholes.iter();
-    let holes = holes.map(move |w| (word(WORMHOLE, 0, w.id), w.position));
-    let traders = state.traders.iter();
-    let traders = traders.map(move |t| (word(TRADER, 0, t.id), t.position));
-    fields.chain(packets).chain(holes).chain(traders)
+    /// What the view calls it.
+    #[must_use]
+    pub fn object(&self, game: &Game) -> Object {
+        let fleet = self.fleet.and_then(|at| game.state.fleets.get(at));
+        match (self.class, self.planet, fleet, self.thing) {
+            (PLANET, Some(id), _, _) => Object::Planet(id),
+            (FLEET, _, Some(fleet), _) => Object::Fleet(fleet.word()),
+            (THING, _, _, Some(word)) => Object::Thing(word),
+            _ => Object::Space(self.at),
+        }
+    }
+
+    /// The number a waypoint there has for its target: the planet's, the fleet's or the thing's,
+    /// or for a place in space the waypoint's own.
+    #[must_use]
+    pub fn target(&self, game: &Game) -> Option<u16> {
+        let fleet = self.fleet.and_then(|at| game.state.fleets.get(at));
+        match self.class {
+            PLANET => self.planet.and_then(|id| u16::try_from(id).ok()),
+            FLEET => fleet.map(Fleet::word),
+            THING => self.thing,
+            _ => self.waypoint.and_then(|at| u16::try_from(at).ok()),
+        }
+    }
 }
 
 /// The fleet the player commands, with its waypoints.
@@ -184,7 +183,7 @@ impl Search<'_> {
     }
 
     fn things(&mut self) {
-        for (word, at) in things(self.game) {
+        for (word, at) in self.game.things() {
             let Some(rank) = self.rank(at, PLANET | FLEET) else {
                 continue;
             };
@@ -215,13 +214,18 @@ impl Search<'_> {
         let Some(fleet) = commanded(self.game, self.view) else {
             return;
         };
+        // Of several stops at one place the last counts, unless an earlier one is selected there.
+        let selected = self.view.position(self.game, self.view.selected);
+        let chosen = fleet.waypoints.get(self.view.waypoint);
+        let kept = chosen.filter(|stop| Some(stop.position) == selected);
+        let kept = kept.map(|_| self.view.waypoint);
         for (i, waypoint) in fleet.waypoints.iter().enumerate().rev() {
             let Some(rank) = self.rank(waypoint.position, PLANET | FLEET | THING) else {
                 continue;
             };
             let found = &mut self.found;
             if matches!(rank, Rank::Beside) {
-                if found.all & WAYPOINT != 0 && i != self.view.waypoint {
+                if found.all & WAYPOINT != 0 && Some(i) != kept {
                     continue;
                 }
                 found.waypoint = Some(i);

@@ -8,18 +8,18 @@ mod location;
 mod menus;
 mod minerals;
 mod orbit;
-mod orders;
+pub(super) mod orders;
 mod picture;
 mod popups;
 mod production;
 mod starbase;
 mod status;
 mod task;
-mod text;
 mod tile;
 mod ui;
-mod waypoints;
+pub(super) mod waypoints;
 
+use stars_core::production::mass_driver;
 use stars_formats::{XferAction, CARGO_ORDER};
 
 use self::controls::{DropList, Item, Style};
@@ -31,9 +31,10 @@ use crate::dialogs::production::ProductionDialog;
 use crate::dialogs::split::SplitDialog;
 use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
-use crate::input::{Button, Event, Input};
+use crate::hull::{design_popup_with, Damage};
+use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::pane::Pane;
-use crate::view::{Command, Layout, Object};
+use crate::view::{Aim, Command, Layout, Object};
 use crate::win::{Answer, Reply, Window};
 use crate::world::World;
 
@@ -78,6 +79,8 @@ enum Asked {
     Target(Vec<menus::Target>),
     Zip(Vec<menus::Zip>),
     ClearQueue,
+    Production,
+    Cargo,
     Rename,
     Customize,
     /// Ships to split off, to move to another fleet or to merge: the list of the others starts
@@ -134,14 +137,79 @@ pub fn open_battle_plans(_world: &mut World) -> Answer {
     Answer::Nothing
 }
 
-/// The note about a design of the player, with the corner it hangs from on the screen.
-pub fn open_design_note(_world: &World, _slot: usize, _pointer: Point) -> Answer {
-    Answer::Nothing
+/// The note about a design of the player, with the corner it hangs from on the screen. It tells
+/// of the damage the ships of the fleet in command, or the starbase of the planet, have taken.
+pub fn open_design_note(world: &World, slot: usize, pointer: Point) -> Answer {
+    let Some(session) = &world.session else {
+        return Answer::Nothing;
+    };
+    let game = &session.game;
+    let damage = match session.view.command {
+        Command::Fleet(word) => game.fleet(word).and_then(|fleet| {
+            let stack = fleet
+                .stacks
+                .iter()
+                .find(|s| usize::from(s.design) == slot)?;
+            (stack.damage_pct != 0).then(|| Damage {
+                ships: stack.count * stack.damaged_pct / 100,
+                percent: stack.damage_pct,
+            })
+        }),
+        Command::Planet(id) => game
+            .planet(id)
+            .filter(|planet| planet.starbase_damage != 0)
+            .map(|planet| Damage {
+                ships: 1,
+                percent: i32::from(planet.starbase_damage),
+            }),
+    };
+    design_popup_with(world, game.me, slot, damage, pointer)
 }
 
 /// The note about a part, by its category and number.
 pub fn open_part_note(_world: &World, _category: u16, _item: usize, _pointer: Point) -> Answer {
     Answer::Nothing
+}
+
+/// What a press on a planet of the map sets for the commanded planet instead of selecting it: what
+/// a button of the tiles waits for, or what the keys held say. Shift is for the mass driver, if
+/// the planet has one, and Ctrl for the route.
+#[must_use]
+pub fn aim_for(world: &World, mods: Mods) -> Option<Aim> {
+    let session = world.session.as_ref()?;
+    let Command::Planet(id) = session.view.command else {
+        return None;
+    };
+    let planet = session.game.planet(id)?;
+    let waits = |aim: Aim| session.view.aim == Some(aim);
+    let throws = || mass_driver(planet, session.game.designs()).warp > 0;
+    if waits(Aim::MassDriver) || (mods.shift && throws()) {
+        Some(Aim::MassDriver)
+    } else if waits(Aim::Route) || mods.ctrl {
+        Some(Aim::Route)
+    } else {
+        None
+    }
+}
+
+/// Makes a planet the one the commanded planet throws its packets at, or sends its ships to. The
+/// commanded planet itself stands for none. A button that waited for this waits no more.
+pub fn aim_at(world: &mut World, aim: Aim, target: i16) {
+    let Some(session) = &mut world.session else {
+        return;
+    };
+    let view = &mut session.view;
+    if view.aim == Some(aim) {
+        view.aim = None;
+    }
+    let Command::Planet(id) = view.command else {
+        return;
+    };
+    let target = (target != id).then_some(target);
+    orders::route(&mut session.game, id, |planet| match aim {
+        Aim::MassDriver => planet.fling_dest = target,
+        Aim::Route => planet.route_dest = target,
+    });
 }
 
 fn title(ctx: &Ctx, kind: Kind) -> Option<String> {
@@ -253,6 +321,7 @@ impl CommandPane {
             self.shown = Some(view.command);
             self.waypoint = None;
             self.state = State::default();
+            self.state.queue.0 = Some(0);
             self.focus = None;
         }
         let fleet = match view.command {
@@ -286,7 +355,7 @@ impl CommandPane {
         if let Command::Planet(id) = view.command {
             let lines = game.planet(id).map_or(0, |planet| planet.queue.len());
             let (selected, scroll) = &mut self.state.queue;
-            *selected = (*selected).min(lines.saturating_sub(1));
+            *selected = selected.map(|line| line.min(lines.saturating_sub(1)));
             (scroll.total, scroll.shown) = (count(lines.max(1)), production::rows(small));
             scroll.go(scroll.at);
         }
@@ -343,6 +412,7 @@ impl CommandPane {
 
     fn press(&mut self, input: &Input, world: &mut World) -> Answer {
         self.focus = None;
+        self.state.picked = None;
         self.corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         let small = is_small(world);
         let Some(tiles) = self.tiles(world) else {
@@ -382,7 +452,7 @@ impl CommandPane {
                 });
             }
             Zone::Drop(drop) => return self.open_drop(drop, area, None, world),
-            Zone::List(list) => return self.press_list(list, area, input, world),
+            Zone::List(list) => self.press_list(list, area, input),
             Zone::Gauge(gauge) => {
                 self.held = Some(Held::Gauge { gauge, area });
                 self.state.dragged_from = self.gauge_range(gauge, world).map_or(0, |r| r.now);
@@ -508,7 +578,7 @@ impl CommandPane {
             }
             Some(Held::Items(list, area)) => {
                 let (list, area) = (*list, *area);
-                self.pick_item(list, area, input, world);
+                self.pick_item(list, area, input);
             }
             Some(Held::Amount(area)) => self.state.quantity.drag(input.at.x - area.left),
             None => {}
@@ -537,6 +607,7 @@ impl CommandPane {
             }) => return self.click(zone, input.mods.shift, world),
             Some(Held::Gauge { gauge, .. }) => self.set_gauge(gauge, world),
             Some(Held::Scroll(list, area)) => self.scroll(list, area, input),
+            Some(Held::Items(list, _)) => return self.choose_item(list, world),
             _ => {}
         }
         Answer::Nothing

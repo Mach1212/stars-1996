@@ -107,9 +107,10 @@ pub fn push_button_with(
         raise(canvas, inner, 2, 2);
     }
     let plain = without_mark(label);
-    // Windows makes the bold font of dialogs itself, which makes a text a pixel wider than its
+    // Windows makes these bold fonts itself, which makes a text a pixel wider than its
     // letters say, and it takes two pixels more for a label than that.
-    let width = font.width(&plain) + i32::from(font == Font::Dialog);
+    let made_bold = matches!(font, Font::Dialog | Font::System);
+    let width = font.width(&plain) + i32::from(made_bold);
     let shift = i32::from(state.down);
     let x = area.left + (area.width() - width - 2) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;

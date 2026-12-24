@@ -531,11 +531,10 @@ impl Asked<'_> {
     /// `FCheckTemplate`: the default production template holds one of the two canned queues.
     fn template(&mut self, template: usize) -> bool {
         self.help = topic::PRODUCTION_TEMPLATES;
-        let queue = &self.game().player().default_queue;
         let Some(wanted) = super::pages::template(template) else {
             return false;
         };
-        *queue == wanted
+        self.game().default_queue.as_ref() == Some(&wanted)
     }
 
     /// `FCheckScanner`: the map's view and zoom.

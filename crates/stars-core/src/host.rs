@@ -21,7 +21,7 @@ use crate::{ai, generate_turn_with_orders, replay, GameState};
 pub struct Resources {
     starbases: Option<ai::starbases::Catalogue>,
     random_names: Vec<String>,
-    computer_names: Vec<String>,
+    waypoint_flags: Vec<u8>,
 }
 
 impl Resources {
@@ -29,11 +29,11 @@ impl Resources {
     /// Rebuild older packs that lack the host's name and fitting tables.
     pub fn from_pack(pack: &stars_formats::resources::pack::Pack) -> Result<Self> {
         let mut random_names = pack.race_names()?;
-        let computer_names = random_names.split_off(newgame::RANDOM_RACE_NAMES);
+        random_names.truncate(newgame::RANDOM_RACE_NAMES);
         Ok(Self {
             starbases: Some(ai::starbases::Catalogue::from_pack(pack)?),
             random_names,
-            computer_names,
+            waypoint_flags: pack.waypoint_flags()?,
         })
     }
 }
@@ -113,7 +113,22 @@ pub fn new_game(
     seed: u32,
     resources: &Resources,
 ) -> Result<GameFiles> {
-    let mut rng = Rng::randomize(seed);
+    new_game_with_rng(new, emblems, &mut Rng::randomize(seed), resources)
+}
+
+/// Continue the wizard's draws after dealing seats and resolving random opponents.
+///
+/// # Errors
+/// As for [`new_game`].
+pub fn new_game_with_rng(
+    new: &NewGame,
+    emblems: &[Option<u8>],
+    rng: &mut Rng,
+    resources: &Resources,
+) -> Result<GameFiles> {
+    if !(1..=newgame::MAX_PLAYERS).contains(&new.players.len()) {
+        return Err(newgame::NewGameError::PlayerCount(new.players.len()).into());
+    }
     let mut setup = new.clone();
     if !resources.random_names.is_empty() {
         setup.random_names.clone_from(&resources.random_names);
@@ -125,11 +140,16 @@ pub fn new_game(
         if personality.is_none() {
             *personality = ai::AiPersonality::from_mode(rng.random(6).unsigned_abs() << 13);
         }
-        if let Some(name) =
-            personality.and_then(|p| resources.computer_names.get(usize::from(p.mode())))
-        {
-            player.name = name.strip_suffix('s').unwrap_or(name).to_owned();
-            player.plural_name.clone_from(name);
+    }
+    if !setup.tutorial_game {
+        for player in &mut setup.players {
+            if player.control.is_computer() {
+                let index = usize::from(rng.random(24).unsigned_abs());
+                if let Some(name) = setup.random_names.get(index) {
+                    player.name.clone_from(name);
+                    player.plural_name.clear();
+                }
+            }
         }
     }
     for i in 1..setup.players.len() {
@@ -153,23 +173,84 @@ pub fn new_game(
             setup.players[i].plural_name = format!("{name}s");
         }
     }
-    let created = newgame::generate(&setup, &mut rng)?;
-    let mut state = created.state;
-    for (player, emblem) in state.players.iter_mut().zip(emblems) {
-        player.logo = emblem.unwrap_or(player.logo);
-    }
-    let mut game = files(&state, created.universe.encode()?)?;
-    for (i, p) in state.players.iter().enumerate() {
-        if p.control.is_computer() {
-            game.histories[i] = Some(crate::history::write(
-                &game.universe,
-                &game.turns[i],
-                None,
-                None,
-            )?);
+    let mut logos: Vec<_> = setup
+        .players
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if p.control.is_computer() {
+                None
+            } else {
+                Some(emblems.get(i).copied().flatten().unwrap_or(0))
+            }
+        })
+        .collect();
+    if !setup.tutorial_game {
+        for i in 1..logos.len() {
+            if let Some(logo) = logos[i] {
+                if let Some(j) = logos[..i].iter().position(|l| *l == Some(logo)) {
+                    logos[if rng.random(2) == 0 { j } else { i }] = None;
+                }
+            }
+        }
+        for i in 0..logos.len() {
+            if logos[i].is_none() {
+                let mut logo = u8::try_from(rng.random(32)).unwrap_or(0);
+                while logos.contains(&Some(logo)) {
+                    logo = (logo + 1) % 32;
+                }
+                logos[i] = Some(logo);
+            }
         }
     }
-    Ok(game)
+    let created = newgame::generate(&setup, rng)?;
+    let mut state = created.state;
+    state.writing_initial_files = true;
+    // 7:20fb writes just the class and valid-task bits. The first waypoint
+    // list follows the planet allocation (56 bytes each, paragraph aligned);
+    // each list takes 4 + 3*18 bytes and a two-byte allocation header.
+    // Pool 7 (DS:0xdb2) holds ten players' starting tables per block.
+    let tables = if state.players.len() > 10 { 17_472 } else { 0 };
+    let start = ((state.planets.len() * 56) & !15).max(4064) + tables;
+    for (i, fleet) in state.fleets.iter_mut().enumerate() {
+        if let Some(bits) = resources.waypoint_flags.get(start + 60 * i) {
+            fleet.waypoints[0].flags |= bits;
+        }
+    }
+    // 15:36b7 initializes computers while looking for a single human.
+    // At the second human (15:36e3) the scan ends, leaving later seats
+    // with the computer template's original marker.
+    let mut humans = 0;
+    for (player, emblem) in state.players.iter_mut().zip(logos) {
+        player.logo = emblem.unwrap_or(player.logo);
+        if player.control.is_computer() {
+            player.password = if humans < 2 { 0x094D_ABEE } else { u32::MAX };
+        } else {
+            humans += 1;
+        }
+    }
+    // WriteBOF (14:5470) adds the clock to a draw for each file, in
+    // universe, host, player order. The game id is the creation tick.
+    let mut salt =
+        || u16::try_from(state.seed & 0x7ff).unwrap_or(0) + rng.random(2000).unsigned_abs();
+    let mut universe = created.universe;
+    universe.set_salt(salt());
+    let host = crate::save::host_file_with_salt(&state, salt())?;
+    // The host is written before any player has seen a wormhole. Each
+    // player's observations are visible in their own and subsequent files.
+    let mut turns = Vec::with_capacity(state.players.len());
+    for i in 0..state.players.len() {
+        for index in crate::visibility::view(&state, i).wormholes {
+            state.wormholes[index].detected_by |= 1 << i;
+        }
+        turns.push(crate::save::player_file_with_salt(&state, i, salt())?);
+    }
+    Ok(GameFiles {
+        universe: universe.encode()?,
+        host,
+        turns,
+        histories: vec![None; state.players.len()],
+    })
 }
 
 fn files(state: &GameState, universe: Vec<u8>) -> Result<GameFiles> {

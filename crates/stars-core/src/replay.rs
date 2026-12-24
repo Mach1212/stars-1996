@@ -911,8 +911,10 @@ fn delete_waypoint(state: &mut GameState, player: usize, order: FleetOrderDelete
         return false;
     }
     fleet.waypoints.drain(at..at + count);
-    if fleet.waypoints.len() < 2 {
-        fleet.warp = None;
+    // The fleet travels at the warp of the leg it is on.
+    if at == 1 {
+        let next = fleet.waypoints.get(1).map(|next| next.warp);
+        fleet.warp = next.filter(|warp| *warp > 0);
     }
     true
 }

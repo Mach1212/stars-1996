@@ -66,7 +66,7 @@ pub fn go(session: &mut Session, message: &Message, seen: bool) -> (Vec<Request>
     match of(&session.game, message) {
         Target::Nothing => (Vec::new(), seen),
         Target::Planet(id) => {
-            show_planet(session, id);
+            session.show_planet(id);
             let about_queue = QUEUE_EMPTY.contains(&message.id) || BUILT_ALL.contains(&message.id);
             let commanded = session.view.command == Command::Planet(id);
             let open = (about_queue && seen && commanded).then_some(Request::Key(QUEUE));
@@ -74,7 +74,7 @@ pub fn go(session: &mut Session, message: &Message, seen: bool) -> (Vec<Request>
             (asked.collect(), about_queue)
         }
         Target::Fleet(word) => {
-            show_fleet(session, word);
+            session.show_fleet(word);
             (vec![Request::PointOut], seen)
         }
         Target::Thing(word) => {
@@ -96,49 +96,6 @@ pub fn go(session: &mut Session, message: &Message, seen: bool) -> (Vec<Request>
     }
 }
 
-/// Selects a planet as a click on the map does, takes command of one of the player's, and brings it
-/// to the middle of the map.
-pub fn show_planet(session: &mut Session, id: i16) {
-    let (game, view) = (&session.game, &mut session.view);
-    if game.planet(id).is_some_and(|planet| game.is_mine(planet)) {
-        view.take_command(Command::Planet(id));
-    } else {
-        view.selected = Object::Planet(id);
-    }
-    if let Some(at) = game.planet_position(id) {
-        view.center = at;
-    }
-}
-
-/// The same for a fleet. On the map the planet it is at is selected instead, and somebody else's
-/// stands for its place: the planet, else a fleet of the player's, else the first fleet there.
-pub fn show_fleet(session: &mut Session, word: u16) {
-    let (game, view) = (&session.game, &mut session.view);
-    let Some(fleet) = game.fleet(word) else {
-        return;
-    };
-    let at = fleet.position;
-    let mut shown = word;
-    if fleet.owner == game.owner() {
-        view.take_command(Command::Fleet(word));
-    } else {
-        let here = || {
-            game.state
-                .fleets
-                .iter()
-                .filter(|other| other.position == at)
-        };
-        let ours = here().find(|other| other.owner == game.owner());
-        shown = ours
-            .or_else(|| here().next())
-            .map_or(word, |fleet| fleet.word());
-    }
-    view.selected = game
-        .planet_at(at)
-        .map_or(Object::Fleet(shown), Object::Planet);
-    view.center = at;
-}
-
 /// Selects what the player has where a battle was: a fleet of theirs, else the planet, else the
 /// wreckage, else somebody else's fleet. The wreckage is shown with as little movement of the map
 /// as it takes; whether it was that.
@@ -146,7 +103,7 @@ fn show_battle(session: &mut Session, x: i16, y: i16) -> bool {
     let game = &session.game;
     let at = match (x, y) {
         (-1, fleet) if fleet < 0 => {
-            show_fleet(session, fleet.cast_unsigned() & 0x7fff);
+            session.show_fleet(fleet.cast_unsigned() & 0x7fff);
             return false;
         }
         (-1, planet) => game.planet_position(planet),
@@ -166,9 +123,9 @@ fn show_battle(session: &mut Session, x: i16, y: i16) -> bool {
         .iter()
         .find(|p| p.position == at && p.warp == 0);
     if let Some(fleet) = ours {
-        show_fleet(session, fleet.word());
+        session.show_fleet(fleet.word());
     } else if let Some(planet) = game.planet_at(at) {
-        show_planet(session, planet);
+        session.show_planet(planet);
     } else if let Some(salvage) = salvage {
         let owner = u16::try_from(salvage.owner).unwrap_or(0) & 0xf;
         let word = PACKET << 13 | owner << 9 | salvage.id & 0x1ff;
@@ -176,7 +133,7 @@ fn show_battle(session: &mut Session, x: i16, y: i16) -> bool {
         session.view.reveal = Some(at);
         return true;
     } else if let Some(fleet) = here().next() {
-        show_fleet(session, fleet.word());
+        session.show_fleet(fleet.word());
     }
     false
 }

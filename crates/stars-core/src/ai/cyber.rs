@@ -674,7 +674,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
     let attack_str = attack_strength(turn);
     let _own_potency = potency(turn);
-    let potency = state.ai_armada_potency;
     let recycle = recycle_period(turn);
 
     // `CheckAiShdefStatus`: the Destroyers, the starbase defenders and
@@ -764,7 +763,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // (10 kT for the small starbases); the other players' planets are
     // worth a point per 250 colonists, at most six, plus one for a
     // starbase.
-    let mut worth_marks: Vec<u8> = vec![0; planet_count];
+    let mut claims = BTreeSet::new();
     for planet in &state.planets {
         let Ok(id) = usize::try_from(planet.id) else {
             continue;
@@ -776,33 +775,18 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let down = (*w - 0x20) & lasting::COOLDOWN;
             *w = (*w & !lasting::COOLDOWN) | down;
         }
-        match planet.owner {
-            Some(o) if o == me => {
-                if planet.starbase {
-                    let floor = if small_starbase(planet) { 10 } else { 1000 };
-                    let bits = [
-                        yearly::SHORT_IRONIUM,
-                        yearly::SHORT_BORANIUM,
-                        yearly::SHORT_GERMANIUM,
-                    ];
-                    for (m, bit) in planet.surface_min.iter().zip(bits) {
-                        if *m < floor {
-                            yearly[id] |= bit;
-                        }
-                    }
+        if planet.owner == Some(me) && planet.starbase {
+            let floor = if small_starbase(planet) { 10 } else { 1000 };
+            let bits = [
+                yearly::SHORT_IRONIUM,
+                yearly::SHORT_BORANIUM,
+                yearly::SHORT_GERMANIUM,
+            ];
+            for (m, bit) in planet.surface_min.iter().zip(bits) {
+                if *m < floor {
+                    yearly[id] |= bit;
                 }
             }
-            Some(_) => {
-                let mut v = ((planet.pop / 4) & 0xfff) / 250 + 1;
-                if v > 6 {
-                    v = 6;
-                }
-                if planet.starbase {
-                    v += 1;
-                }
-                worth_marks[id] = u8::try_from(v).unwrap_or(7);
-            }
-            None => {}
         }
     }
 
@@ -856,10 +840,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 } else {
                     fleet.orbiting
                 };
-                if let Some(w) = dest.map(usize::from).and_then(|i| worth_marks.get_mut(i)) {
-                    if *w != 0 {
-                        *w |= 0x80;
-                    }
+                // 21:0628 marks only worlds already scored as hostile.
+                // A later retreat (21:353f) can also claim our own base.
+                if let Some(id) = dest.filter(|id| {
+                    state
+                        .planets
+                        .iter()
+                        .any(|p| p.id.unsigned_abs() == *id && p.owner.is_some_and(|o| o != me))
+                }) {
+                    claims.insert(id);
                 }
                 bound += 1;
             }
@@ -878,6 +867,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
 
     // --- The second fleet pass: the orders.
+    // 18:0a3d leaves CS here until a colony move (10:6849)
+    // or a distance check on a travelling armada (21:32e8).
+    let mut scratch = 0x90;
+    let mut frame = ReturnFrame::default();
     let first_starbase = state
         .planets
         .iter()
@@ -902,7 +895,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         let has_leg = fleet.waypoints.len() > 1;
         let scrap = |state: &mut GameState, report: &mut Report| {
             let f = &mut state.fleets[index];
-            f.waypoints.truncate(1);
             f.waypoints[0].task = stars_formats::task::SCRAP;
             f.waypoints[0].task_data = Vec::new();
             f.waypoints[0].transport = None;
@@ -921,8 +913,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     continue;
                 }
             }
-            if (has_leg && orbiting.is_none()) || move_to_nearest_starbase(state, me, index, false)
-            {
+            if has_leg && orbiting.is_none() {
+                continue;
+            }
+            if move_to_nearest_starbase(state, me, index, false) {
+                if orbiting.is_some() {
+                    report.cyber_returns.push((fleet.word(), frame));
+                }
                 continue;
             }
         }
@@ -956,14 +953,29 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if let Some(first_slot) = warship {
             if count(4) < 1 {
                 // An armada.
-                if let Some(to) =
-                    target_cyber_armada(state, player, me, index, &potency, skill, rng)
+                if has_leg {
+                    scratch = 0x32ed;
+                }
+                if let Some(to) = target_cyber_armada(state, player, me, index, skill, &claims, rng)
                 {
+                    if let Some(leg) = state.fleets[index]
+                        .waypoints
+                        .get(1)
+                        .filter(|w| w.target_class == grobj::PLANET)
+                    {
+                        claims.extend(leg.target);
+                    }
+                    if !has_leg && orbiting.is_some() {
+                        report.cyber_armadas.push((fleet.word(), frame));
+                    }
                     report.attacking.push((fleet_id, to));
                 }
                 if state.fleets[index].waypoints.len() == 1 && rng.random(100) < 75 {
                     let (lo, hi) = if first_slot < 10 { (6, 9) } else { (10, 13) };
                     if find_buddy_and_join_up(state, me, index, lo, hi, 100, 200, rng) {
+                        if let Some(id) = fleet.orbiting {
+                            report.buddy_frames.push((fleet.word(), id, scratch));
+                        }
                         report.merged.push((fleet_id, fleet_id));
                     }
                 }
@@ -993,6 +1005,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             continue;
         }
         if count(COLONY_SLOT) > 0 {
+            frame.searched = true;
             // A colony ship: the nearest colonisable planet, else the
             // planet it stands at is marked as having nowhere to send one.
             let candidates: Vec<(i16, (i32, i32), Mark)> = positions
@@ -1037,15 +1050,29 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 21:0a2f sets the claim only if a leg was added.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|w| w.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));
+                frame.colony = Some(warp);
+                frame.pickup = None;
+                scratch = 0x10;
             }
             continue;
         }
         if count(2) > 0 || count(3) > 0 {
             // A colonist freighter, on battle plan 4.
+            if fleet.battle_plan != 4 {
+                frame.lookup = Some(fleet.word());
+                frame.colony = None;
+            }
+            frame.pickup = fleet.orbiting;
             state.fleets[index].battle_plan = 4;
             if let Some(to) =
                 cyber_freighter(state, player, me, index, &mut yearly, skew, &mut report)
@@ -1085,7 +1112,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let f = &mut state.fleets[index];
             if f.waypoints[0].task != stars_formats::task::LAY_MINES {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
-                f.waypoints[0].task_data = vec![5, 0];
+                f.waypoints[0].task_data = vec![5, 0, 5, 0];
                 report.laying.push(fleet_id);
             }
         }
@@ -1248,27 +1275,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         // 21:0d2b queues terraforming first. Each group is a single
         // counted entry (21:0f2e and 21:31bf), not one per ship.
-        if !items.is_empty() || !added.is_empty() {
-            let queue = &mut state.planets[index].queue;
-            for (item, count) in items {
-                queue.push(QueueItem {
-                    item,
-                    count,
-                    ship: false,
-                    completion: 0,
-                });
-            }
-            for (slot, count) in added {
-                queue.push(QueueItem {
-                    item: u16::from(slot),
-                    count,
-                    ship: true,
-                    completion: 0,
-                });
-                report.queued.push((id, slot, count));
-            }
-            report.production.push((id, queue.clone()));
-        }
+        report.queue_groups(&mut state.planets[index], &added, &items);
     }
 
     let worth = mineral_worth(state, &explored, marks.len());
@@ -1282,9 +1289,27 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     cyber_packets(state, player, me, &mut yearly, rng, &mut report);
+    // 21:036b clears the yearly table immediately after the current map.
+    // An inherited longer type-41 block also saves its overlapping prefix.
+    for (saved, word) in state.players[player]
+        .cyber_words
+        .iter_mut()
+        .skip(planet_count)
+        .zip(yearly)
+    {
+        *saved = word;
+    }
     fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
-    let _ = BTreeSet::<i16>::new();
     report
+}
+
+/// Calls whose locals overlap the next return or armada waypoint.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ReturnFrame {
+    pub lookup: Option<u16>,
+    pub colony: Option<u8>,
+    pub pickup: Option<u16>,
+    pub searched: bool,
 }
 
 /// `FEnumDropOffStage1` (`10a8:3d00`): the nearest own planet under
@@ -1597,8 +1622,8 @@ fn target_cyber_armada(
     player: usize,
     me: i16,
     index: usize,
-    potency: &[u8; 4],
     skill: u8,
+    claims: &BTreeSet<u16>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = &state.fleets[index];
@@ -1612,8 +1637,18 @@ fn target_cyber_armada(
     };
     let weight = count(6) + count(7) + count(8) * 2 + count(10) + count(11) + count(12) * 2;
     let bombers = count(9) + count(13);
+    let potency = state.ai_armada_potency;
     target_potent_armada(
-        state, player, me, index, potency, skill, weight, bombers, rng,
+        state,
+        player,
+        me,
+        index,
+        &potency,
+        skill,
+        weight,
+        bombers,
+        Some(claims),
+        rng,
     )
 }
 
@@ -1631,6 +1666,7 @@ pub(crate) fn target_potent_armada(
     skill: u8,
     weight: i32,
     bombers: i32,
+    claims: Option<&BTreeSet<u16>>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
@@ -1708,6 +1744,9 @@ pub(crate) fn target_potent_armada(
             .filter_map(|p| p.position.map(|at| (d2(at, from), p.id, at)))
             .min_by_key(|(d, _, _)| *d)
             .map(|(_, id, at)| (id, at))
+    } else if let Some(claimed) = claims {
+        // 21:062d keeps first-pass claims even after a fleet leaves.
+        armada_dest(state, player, me, here.id, from, claimed, rng)
     } else {
         let claimed: BTreeSet<u16> = state
             .fleets
@@ -1849,6 +1888,10 @@ fn cyber_packets(
     // word at 21:18f5. Before the first scan this local overlaps the
     // fleet-class word in the blocked-queue build list (26:031a).
     let mut cooldown = (!report.blocked.is_empty()).then_some(usize::from(grobj::FLEET) << 1);
+    // A repeated scan before the first target can reuse a stack word
+    // outside the map (21:18f5). Its cooldown lasts for this pass only.
+    let mut scratch_cooldown = false;
+    let mut failed_scan = false;
     for index in order {
         let planet = state.planets[index].clone();
         let Ok(idx) = usize::try_from(planet.id) else {
@@ -1937,12 +1980,17 @@ fn cyber_packets(
                         if target.surface_min[m] < floor && planet.surface_min[m] > 700 {
                             let count = n.min(7);
                             if count > 0 {
-                                state.planets[index].queue.push(QueueItem {
-                                    count,
-                                    item: items[m],
-                                    ship: false,
-                                    completion: 0,
-                                });
+                                // 21:131c, 1371, 13c6 all pass insertion
+                                // mode zero: each mineral goes to the front.
+                                state.planets[index].queue.insert(
+                                    0,
+                                    QueueItem {
+                                        count,
+                                        item: items[m],
+                                        ship: false,
+                                        completion: 0,
+                                    },
+                                );
                                 n -= count;
                                 yearly[tidx] &= !bits[m];
                                 queued = true;
@@ -1967,7 +2015,9 @@ fn cyber_packets(
         }
         // 2. Attack.
         if word & lasting::MORE == 0 && (skill > 1 || (skill == 1 && rng.random(3) == 0)) {
-            for (have, spent) in available.iter_mut().zip(committed.iter()) {
+            // 21:14d1 subtracts the three mineral commitments only. The
+            // packet cap at 21:150f uses the whole production budget.
+            for (have, spent) in available[..3].iter_mut().zip(committed.iter()) {
                 *have -= spent;
             }
             let excess = i64::from(available[0] - 70)
@@ -2109,15 +2159,23 @@ fn cyber_packets(
                 let w = &mut state.players[player].cyber_words[idx];
                 *w = (*w & !lasting::DIRECTION) | (u16::try_from(dir).unwrap_or(0) & 7);
                 dest = best_scanner_dest(state, me, &planet, my_warp, dir, rng);
+                failed_scan = dest.is_none();
                 cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
             if more || dest.is_some() {
                 // The scanner returns the one-based routing word (21:1d71).
                 // 21:18f5 also uses it, unadjusted, as the cooldown index.
-                let cool = cooldown
-                    .and_then(|i| state.players[player].cyber_words.get(i))
-                    .is_some_and(|word| word & lasting::COOLDOWN != 0);
+                // -1 from 21:1d67 indexes the length word immediately
+                // before planet zero on the next repeat (21:18f5).
+                let cool = if failed_scan {
+                    let length = (state.players[player].cyber_words.len() + 1) * 2;
+                    length & usize::from(lasting::COOLDOWN) != 0
+                } else {
+                    cooldown
+                        .and_then(|i| state.players[player].cyber_words.get(i))
+                        .map_or(scratch_cooldown, |word| word & lasting::COOLDOWN != 0)
+                };
                 if !cool {
                     let mut left = crate::ai::production::resources_available(
                         &planet,
@@ -2156,6 +2214,8 @@ fn cyber_packets(
                             cooldown.and_then(|i| state.players[player].cyber_words.get_mut(i))
                         {
                             *word |= lasting::COOLDOWN;
+                        } else {
+                            scratch_cooldown = true;
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {

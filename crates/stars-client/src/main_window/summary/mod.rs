@@ -17,7 +17,7 @@ use self::things::Thing;
 use super::messages::fill;
 use super::messages::marks::{self, Cut};
 use super::pane::Pane;
-use crate::art::pointer::{HAND, HELP};
+use crate::art::pointer;
 use crate::gfx::{Canvas, Font, Image, Point, Rect, Size};
 use crate::hull::{design_popup, design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
@@ -493,7 +493,11 @@ impl Pane for SummaryPane {
     fn pointer(&self, at: Point, size: Size, world: &World) -> Option<&'static str> {
         let session = world.session.as_ref()?;
         let spot = Self::spot(at, size, world, session)?;
-        Some(if spot == Spot::Next { HAND } else { HELP })
+        Some(if spot == Spot::Next {
+            pointer::HAND
+        } else {
+            pointer::HELP
+        })
     }
 
     fn blur(&mut self) {

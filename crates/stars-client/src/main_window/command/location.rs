@@ -4,10 +4,10 @@ use stars_core::fleet::Fleet;
 
 use super::controls::BUTTON;
 use super::picture::BUTTON_TEXTS;
-use super::text::fill;
 use super::tile;
 use super::ui::{Button, Ctx, Ui};
 use crate::gfx::Rect;
+use crate::win::text::fill;
 
 const ORBITING: u16 = 0x354;
 const DEEP_SPACE: u16 = 0x366;

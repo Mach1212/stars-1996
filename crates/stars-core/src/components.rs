@@ -348,11 +348,11 @@ impl Hull {
 
     /// Whether the hull is made to fight (`HULDEF.imdAttack`, the four bits above the class in
     /// the word at `+0x7B`): the scouts, frigates, destroyers, privateers, cruisers and up,
-    /// bombers, rogues, galleons, Nubians and morphs. The Transport Cloaking module goes on no
-    /// such hull.
+    /// bombers, rogues, galleons, Nubians, morphs and every starbase. The Transport Cloaking
+    /// module goes on no such hull.
     #[must_use]
     pub fn can_attack(&self) -> bool {
-        matches!(self.id, 4..=13 | 16..=19 | 29..=31)
+        matches!(self.id, 4..=13 | 16..=19 | 29..=36)
     }
 }
 

@@ -33,6 +33,15 @@ pub fn write(xy: &[u8], turn: &[u8], old: Option<&[u8]>, ai: Option<&Memory>) ->
     build(&universe, &turn, history.as_ref(), ai)
 }
 
+/// Whether a history is of the player and game of a turn, and not of a later year.
+#[must_use]
+pub fn belongs(history: &StarsFile, turn: &StarsFile) -> bool {
+    let [old, now] = [history, turn].map(|file| &file.latest_segment().header);
+    old.file_type == FileType::History
+        && (old.player, old.game_id) == (now.player, now.game_id)
+        && old.turn <= now.turn
+}
+
 /// Like [`write`], with the files already decoded.
 ///
 /// # Errors
@@ -47,13 +56,7 @@ pub fn build(
     if h.file_type != FileType::Turn
         || h.game_id != universe.game()?.id
         || h.player >= 16
-        || old.is_some_and(|f| {
-            let o = &f.latest_segment().header;
-            o.file_type != FileType::History
-                || o.player != h.player
-                || o.game_id != h.game_id
-                || o.turn > h.turn
-        })
+        || old.is_some_and(|old| !belongs(old, turn))
     {
         return Err(FormatError::Malformed(
             "history and turn do not belong together".into(),

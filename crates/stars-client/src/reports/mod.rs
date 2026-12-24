@@ -18,7 +18,8 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
-use crate::view::{Command, Object, View};
+use crate::tutorial::{self, Dialog};
+use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
@@ -535,24 +536,21 @@ impl ReportWindow {
         let Some(id) = self.rows.get(row).copied() else {
             return Answer::Nothing;
         };
-        let (game, view) = (&session.game, &mut session.view);
         match self.kind {
-            Kind::Planets => {
-                view.take_command(Command::Planet(i16::try_from(id).unwrap_or(-1)));
-            }
+            Kind::Planets => session.show_planet(i16::try_from(id).unwrap_or(-1)),
             Kind::Fleets => {
                 let word = u16::try_from(id).unwrap_or(0);
-                view.take_command(Command::Fleet(word));
-                let going = game.fleet(word).is_some_and(|f| !stays(f));
-                if (3..=5).contains(&column) && going {
-                    view.waypoint = 1;
-                    let next = game.fleet(word).and_then(|f| f.waypoints.get(1));
-                    if let Some(next) = next {
-                        view.selected = waypoint_object(next);
-                    }
+                session.show_fleet(word);
+                let going = session.game.fleet(word).filter(|fleet| !stays(fleet));
+                let next = going.and_then(|fleet| fleet.waypoints.get(1));
+                if let Some(next) = next.filter(|_| (3..=5).contains(&column)) {
+                    session.view.waypoint = 1;
+                    session.view.selected = waypoint_object(next);
+                    session.view.reveal = Some(next.position);
                 }
             }
             Kind::Others => {
+                let (game, view) = (&session.game, &mut session.view);
                 let word = u16::try_from(id).unwrap_or(0);
                 view.selected = Object::Fleet(word);
                 if let Some(fleet) = game.fleet(word) {
@@ -560,6 +558,7 @@ impl ReportWindow {
                 }
             }
             Kind::Battles => {
+                let (game, view) = (&session.game, &mut session.view);
                 let Some(battle) = game.battles.get(usize::try_from(id).unwrap_or(0)) else {
                     return Answer::Nothing;
                 };
@@ -687,6 +686,50 @@ impl Window for ReportWindow {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        let sorted = Dialog::Report {
+            column: i16::try_from(self.memory.sort).unwrap_or(0),
+            ascending: self.memory.ascending,
+            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
+        };
+        tutorial::watch(world, sorted, &answer);
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        let answer = self.replied(reply, world);
+        let sorted = Dialog::Report {
+            column: i16::try_from(self.memory.sort).unwrap_or(0),
+            ascending: self.memory.ascending,
+            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
+        };
+        tutorial::watch(world, sorted, &answer);
+        answer
+    }
+
+    fn resize(&mut self, size: Size) {
+        self.size = Size::new(
+            size.width.max(LEAST.width - FRAME.width),
+            size.height.max(LEAST.height - FRAME.height),
+        );
+        self.memory.size = Size::new(
+            self.size.width + FRAME.width,
+            self.size.height + FRAME.height,
+        );
+        self.fit();
+    }
+
+    fn moved(&mut self, corner: Point, world: &mut World) {
+        self.memory.place = Point::new(
+            corner.x.clamp(0, SCREEN.width),
+            corner.y.clamp(0, SCREEN.height),
+        );
+        self.memory.save(self.kind, world);
+    }
+}
+
+impl ReportWindow {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         if let Some(bar) = self.held {
             self.scroll(bar, input);
             if input.released() {
@@ -741,31 +784,11 @@ impl Window for ReportWindow {
         Answer::Nothing
     }
 
-    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+    fn replied(&mut self, reply: Reply, world: &mut World) -> Answer {
         if let (Some(column), Reply::Number(id)) = (self.menu.take(), reply) {
             self.chose(column, id, world);
         }
         Answer::Nothing
-    }
-
-    fn resize(&mut self, size: Size) {
-        self.size = Size::new(
-            size.width.max(LEAST.width - FRAME.width),
-            size.height.max(LEAST.height - FRAME.height),
-        );
-        self.memory.size = Size::new(
-            self.size.width + FRAME.width,
-            self.size.height + FRAME.height,
-        );
-        self.fit();
-    }
-
-    fn moved(&mut self, corner: Point, world: &mut World) {
-        self.memory.place = Point::new(
-            corner.x.clamp(0, SCREEN.width),
-            corner.y.clamp(0, SCREEN.height),
-        );
-        self.memory.save(self.kind, world);
     }
 }
 

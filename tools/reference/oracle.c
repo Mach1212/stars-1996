@@ -1,6 +1,13 @@
 /* Generates turns with the machine code of the original stars26i.exe, to compare the rebuild's with.
  *
  *   oracle <stars26i.exe> <game folder> <BASE> orders|turn <seed> [trace file]
+ *   oracle <stars26i.exe> <empty folder> <BASE> simple:SD|new:SDPFFF:slots <seed> [trace file]
+ *
+ * S size, D difficulty (simple) or density (new), P position, all zero-based.
+ * FFF flags in hex. Each slot is two hex digits: 1 + 4*preset for a human,
+ * 3 + 4*kind + 32*strength for a computer. E.g. new:011000:0105.
+ * VICTORY may supply the twelve victory bytes as hex.
+ * 2 + 4*policy is a custom human with 14% growth and that leftover policy.
  *
  * A year of a game is `orders`, in which the computer players write their orders (BASE.X1 to
  * BASE.X16), and then `turn`, which reads everybody's orders. Both read the BASE.* files of the folder
@@ -51,6 +58,10 @@ static const char *folder, *base;
 static bool orders, done;
 static uint32_t seed;
 static FILE *trace;
+static bool create, simple;
+static unsigned size, density, position, flags;
+static uint8_t slots[16];
+static uint8_t victory[12];
 
 static uint8_t *read_file(const char *path, size_t *len) {
   FILE *file = fopen(path, "rb");
@@ -96,6 +107,7 @@ static void save_file(const char *name, int is_dir, uint32_t size, void *failed)
   const uint8_t *bytes;
   size_t len;
   if (is_dir || !of_this_game(name)) return;
+  if (create && !strcasecmp(name + strlen(base), ".HST")) done = true;
   snprintf(from, sizeof from, "C:\\STARS\\%s", name);
   snprintf(to, sizeof to, "%s/%s", folder, name);
   FILE *file = vfs_get(from, &bytes, &len) == 0 && len == size ? fopen(to, "wb") : NULL;
@@ -132,19 +144,76 @@ static void trace_random(uint32_t address, void *unused) {
   fputc('\n', trace);
 }
 
+static void seed_game(void) {
+  const uint16_t words[2] = {(uint16_t)seed, (uint16_t)(seed >> 16)};
+  rt_call_far(MK_FP(MEM_SEL_SEG(SEG_RANDOM), SET_RANDOM_SEED), FAR_CDECL, words, 2);
+  if (trace) {
+    const uint32_t entry = desc_base(MEM_SEL_SEG(SEG_RANDOM)) + RANDOM;
+    harness_trace(entry, entry + 1, trace_random, NULL);
+  }
+}
+
+static void dialog(HCall *c) {
+  if (hcall_word(c, 3) == 0xd1) {
+    *(uint16_t *)LINN(0x74) = size;
+    *(uint16_t *)LINN(0x76) = simple ? density : 0;
+    c->ret = simple ? 0x430 : 1;
+  } else if (hcall_word(c, 3) == 0x186) {
+    strcpy((char *)LINN(0x90), "Test");
+    c->ret = 3;
+  } else if (hcall_word(c, 3) == 0x73) {
+    c->ret = 0; /* Close the host window after creation. */
+  } else {
+    fprintf(stderr, "unexpected dialog %x\n", hcall_word(c, 3));
+    c->ret = 0;
+  }
+}
+
+static void save_as(HCall *c) {
+  uint16_t *ofn = LIN(MK_FP(hcall_word(c, 1), hcall_word(c, 0)));
+  sprintf((char *)LIN(MK_FP(ofn[13], ofn[12])), "%s.", base);
+  if (!simple) {
+    /* Replace the wizard's suggested seats before it resolves random choices. */
+    *(uint16_t *)LINN(0x76) = density;
+    *(uint16_t *)LINN(0x7c) = position;
+    *(uint16_t *)LINN(0x80) = flags;
+    memcpy(LINN(0x53a2), slots, sizeof slots);
+    for (int i = 0; i < 16; i++) {
+      if ((slots[i] & 3) != 2) continue;
+      int policy = slots[i] >> 2;
+      uint8_t *race = LINN(*(uint16_t *)LINN(0x290e) + policy * 192);
+      memcpy(race, LINN(0xde2), 192);
+      race[25] = 14;
+      race[69] = policy;
+      race[6] = (race[6] & 7) | ((20 + policy) << 3);
+      sprintf((char *)race + 128, "Custom%d", policy);
+      sprintf((char *)race + 160, "Custom%ds", policy);
+    }
+    if (getenv("VICTORY")) memcpy(LINN(0x84), victory, sizeof victory);
+    seed_game();
+  }
+  fprintf(stderr, "slots:");
+  for (int i = 0; i < 16; i++) fprintf(stderr, "%02x", *(uint8_t *)LINN(0x53a2 + i));
+  fputc('\n', stderr);
+  c->ret = 1;
+}
+
+static void ticks(HCall *c) { c->ret = seed; }
+
 /* Runs the first time the original waits for input: its start-up is done, and no game is open. */
 static bool once_started(void) {
   static bool ran;
   if (ran) return false;
   ran = true;
   strcpy((char *)LINN(GAME_NAME), base);
-  if (trace) {
-    const uint32_t entry = desc_base(MEM_SEL_SEG(SEG_RANDOM)) + RANDOM;
-    harness_trace(entry, entry + 1, trace_random, NULL);
-  }
-  const uint16_t words[2] = {(uint16_t)seed, (uint16_t)(seed >> 16)};
-  rt_call_far(MK_FP(MEM_SEL_SEG(SEG_RANDOM), SET_RANDOM_SEED), FAR_CDECL, words, 2);
-  if (orders) {
+  if (!create || simple) seed_game();
+  if (create) {
+    harness_register("USER", 87, dialog);
+    harness_register("USER", 13, ticks);
+    harness_register("COMMDLG", 2, save_as);
+    const uint16_t args[] = {*(uint16_t *)LINN(0x2806), 0};
+    rt_call_far(MK_FP(MEM_SEL_SEG(15), 0x6ab2), FAR_CDECL, args, 2);
+  } else if (orders) {
     rt_call_far(MK_FP(MEM_SEL_SEG(SEG_ORDERS), COMPUTER_ORDERS), FAR_CDECL, NULL, 0);
     done = true;
   } else {
@@ -155,8 +224,31 @@ static bool once_started(void) {
 }
 
 int main(int argc, char **argv) {
-  if ((argc != 6 && argc != 7) || (strcmp(argv[4], "orders") != 0 && strcmp(argv[4], "turn") != 0)) {
-    fprintf(stderr, "usage: oracle <stars26i.exe> <game folder> <BASE> orders|turn <seed> [trace file]\n");
+  if (argc == 6 || argc == 7) {
+    const char *mode = argv[4];
+    if (strlen(mode) == 9 && sscanf(mode, "simple:%1u%1u", &size, &density) == 2)
+      simple = create = true;
+    if (strlen(mode) >= 13 && strlen(mode) <= 43 && strlen(mode) % 2 == 1 &&
+        mode[10] == ':' && sscanf(mode, "new:%1u%1u%1u%3x", &size, &density, &position, &flags) == 4) {
+      create = true;
+      const char *vc = getenv("VICTORY");
+      if (vc) {
+        if (strlen(vc) != 24) return 2;
+        for (int i = 0; i < 12; i++)
+          if (sscanf(vc + 2*i, "%2hhx", &victory[i]) != 1) return 2;
+      }
+      for (size_t i = 11; mode[i]; i += 2) {
+        uint8_t *slot = &slots[(i - 11) / 2];
+        if (sscanf(mode + i, "%2hhx", slot) != 1 ||
+            !(((*slot & 3) == 1 && *slot <= 25) || ((*slot & 3) == 2 && *slot <= 18) ||
+              ((*slot & 3) == 3 && *slot <= 155 && ((*slot >> 2) & 7) < 7)))
+          return 2;
+      }
+    }
+  }
+  if ((argc != 6 && argc != 7) || size > 4 || density > 3 || position > 3 ||
+      (create ? strlen(argv[3]) > 8 : strcmp(argv[4], "orders") != 0 && strcmp(argv[4], "turn") != 0)) {
+    fprintf(stderr, "usage: oracle <stars26i.exe> <game folder> <BASE> orders|turn|simple:SD|new:SDPFFF:slots <seed> [trace file]\n");
     return 2;
   }
   folder = argv[2];
@@ -184,7 +276,7 @@ int main(int argc, char **argv) {
   rt_clock_set(1996, 1, 1, 12, 0, 0);
   harness_set_strict(true);
   rt_set_mode(RT_MODE_ORIGINAL);
-  if (load_game() != 0) {
+  if (!create && load_game() != 0) {
     fprintf(stderr, "oracle: no %s.* in %s\n", base, folder);
     return 1;
   }

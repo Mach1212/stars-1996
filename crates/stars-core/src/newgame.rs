@@ -33,26 +33,9 @@
 //! * **The Mystery Trader**, which sets out on its own schedule from the
 //!   turn generator rather than the generator of the world.
 //!
-//! ## Seed-identical universes: they are
-//!
-//! This module used to say they were not, on the grounds that the original
-//! sorts its scratch array with `qsort`, whose permutation of equal x
-//! coordinates the C standard leaves unspecified. That reasoning was sound
-//! and the conclusion was wrong: unspecified by the standard is not the same
-//! as undetermined, the runtime is statically linked into the program, and
-//! whatever it does it does the same way every time.
-//!
-//! `crates/stars-core/tests/tutorial_seed.rs` settles it. The tutorial's
-//! universe is the one real galaxy whose seed is knowable —
-//! `CreateTutorWorld` (`1078:5e5e`) calls `Randomize` with a constant — and
-//! generating from that seed reproduces `fixtures/games/tutorial/tutorial.xy`
-//! **exactly**: all 24 planets, the same coordinates, the same names.
-//!
-//! No other fixture can be used the same way, and not because the generator
-//! would fail on it: a `.xy` stores its settings but never its seed. An
-//! ordinary new game seeds from the clock, so its universe is unreproducible
-//! in principle. That is why the claim went untested for so long — the one
-//! oracle that exists is the tutorial's.
+//! A saved `.xy` does not record the random seed. For a seeded comparison,
+//! run the original wizard through `tools/reference/oracle.c` and check the
+//! resulting files with the `compare_new` example.
 
 use crate::advantage::advantage_points;
 use crate::ai::Control;
@@ -171,19 +154,22 @@ impl Density {
 #[repr(i16)]
 pub enum StartDistance {
     /// Neighbours are close.
-    Close = 1,
+    Close = 0,
     /// The default spacing.
     #[default]
-    Moderate = 2,
+    Moderate = 1,
+    /// Wider spacing than moderate.
+    Farther = 2,
     /// As far apart as the universe allows.
     Distant = 3,
 }
 
 impl StartDistance {
     /// Every setting, closest first.
-    pub const ALL: [StartDistance; 3] = [
+    pub const ALL: [StartDistance; 4] = [
         StartDistance::Close,
         StartDistance::Moderate,
+        StartDistance::Farther,
         StartDistance::Distant,
     ];
 
@@ -193,6 +179,7 @@ impl StartDistance {
         match self {
             StartDistance::Close => "Close",
             StartDistance::Moderate => "Moderate",
+            StartDistance::Farther => "Farther",
             StartDistance::Distant => "Distant",
         }
     }
@@ -272,7 +259,7 @@ pub struct NewGame {
     pub start_distance: StartDistance,
     /// Clump the planets rather than scattering them evenly.
     pub clumping: bool,
-    /// Allow wormholes, artifacts and the Mystery Trader (`!fNoRandom`).
+    /// Allow artifacts and the Mystery Trader (`!fNoRandom`).
     pub random_events: bool,
     /// Slower tech advances: research costs double.
     pub slow_tech: bool,
@@ -280,6 +267,8 @@ pub struct NewGame {
     pub unlimited_minerals: bool,
     /// Scores are public (`fVisScores`).
     pub public_scores: bool,
+    /// Computer players form alliances.
+    pub computer_alliances: bool,
     /// **Accelerated BBS play** (bit 5 of the flag word), which gives every
     /// player a head start. `GenerateWorld` (`1078:0136`) does three things
     /// with it: a mineral concentration under 40 gets five more, the stock
@@ -509,6 +498,7 @@ impl Default for NewGame {
             slow_tech: false,
             unlimited_minerals: false,
             public_scores: false,
+            computer_alliances: false,
             accelerated: false,
             tutorial_game: false,
             players: vec![NewPlayer::human(Race::humanoid())],
@@ -570,7 +560,7 @@ pub fn generate(config: &NewGame, rng: &mut Rng) -> Result<Created, NewGameError
     let mut planets = describe_planets(config, &positions, &names, rng);
     let homes = place_homeworlds(config, &positions, rng);
     let (state_players, homes) = settle_players(config, &mut planets, &positions, homes, rng);
-    let (fleets, designs) = starting_ships(config, &planets, &positions, &homes);
+    let (fleets, designs) = starting_ships(&state_players, &planets, &positions, &homes);
     let wormholes = place_wormholes(config, &positions, &fleets, rng);
 
     let mut state = GameState::new(config.id);
@@ -869,7 +859,7 @@ pub const WORMHOLES_VAR: [i16; 5] = [3, 3, 5, 4, 5];
 /// The wormholes a new universe starts with — `GenerateWorld` after the
 /// battle plans (`create.c`, the "wormhole creation loop").
 ///
-/// None in a game without random events. Otherwise
+/// Even without random events, 2.60i creates
 /// `min[size] + Random(var[size])` pairs, each end a `THING` of kind
 /// wormhole with a stability of `Random(3)` and the other end as its
 /// partner; each is placed by up to a hundred tries at
@@ -884,9 +874,6 @@ fn place_wormholes(
 ) -> Vec<crate::wormhole::Wormhole> {
     use crate::wormhole::{position_score, Wormhole};
 
-    if !config.random_events {
-        return Vec::new();
-    }
     let size = config.size as usize;
     let count = WORMHOLES_MIN[size] + rng.random(WORMHOLES_VAR[size]);
     let span = config.size.span();
@@ -1011,7 +998,7 @@ fn scatter_planets(config: &NewGame, rng: &mut Rng) -> Vec<(i16, i16)> {
             (x, y)
         })
         .collect();
-    points.sort_by_key(|p| p.0);
+    sort_planets(&mut points);
 
     // Thin: a planet within twelve light years of an earlier one is removed.
     // The original marks a removed planet with y = -100, which also takes it
@@ -1054,9 +1041,51 @@ fn scatter_planets(config: &NewGame, rng: &mut Rng) -> Vec<(i16, i16)> {
 
     if config.clumping {
         clump(&mut points, rng);
-        points.sort_by_key(|p| p.0);
+        sort_planets(&mut points);
     }
     points
+}
+
+/// The runtime's qsort (34:069e) compares only x. Which of two equal
+/// coordinates comes first can decide which planet survives thinning.
+fn sort_planets(points: &mut [(i16, i16)]) {
+    if points.windows(2).all(|w| w[0].0 <= w[1].0) {
+        return;
+    }
+    let mut ranges = vec![(0, points.len() - 1)];
+    while let Some((lo, hi)) = ranges.pop() {
+        if lo >= hi {
+            continue;
+        }
+        let pivot = points[lo].0;
+        let (mut left, mut right) = (lo, hi + 1);
+        let (mut less, mut greater) = (lo, hi);
+        loop {
+            left += 1;
+            while left < hi && points[left].0 <= pivot {
+                if points[left].0 < pivot {
+                    less = left;
+                }
+                left += 1;
+            }
+            right -= 1;
+            while right > lo && points[right].0 >= pivot {
+                if points[right].0 > pivot {
+                    greater = right;
+                }
+                right -= 1;
+            }
+            if right <= left {
+                points.swap(lo, right);
+                break;
+            }
+            points.swap(left, right);
+            less = left;
+            greater = right;
+        }
+        ranges.push((lo, less));
+        ranges.push((greater, hi));
+    }
 }
 
 /// Drag each planet a fraction of the way toward its nearest neighbour, the
@@ -1389,7 +1418,7 @@ fn settle_players(
         // rolled here (`GenerateWorld`, `1078:13d0`).
         if race.has_lrt(lrt::AI_PLAYER) {
             if let Some(chosen) = random_race(&mut race, rng, &name, &config.random_names) {
-                plural = format!("{chosen}s");
+                plural.clear();
                 name = chosen;
             }
         }
@@ -1397,16 +1426,12 @@ fn settle_players(
         player.control = config.players[i].control;
         player.name = name;
         player.plural_name = plural;
-        // The five stock battle plans, in the player's own number
-        // (`InitBattlePlan`, `1078:…`), the Default plan attacking
-        // everyone in a single-player game.
         player.battle_plans = crate::default_battle_plans(i);
-        if single_player {
-            if let Some(plan) = player.battle_plans.first_mut() {
-                plan.attack_who = crate::combat::attack_who::EVERYONE;
-            }
-        }
         player.relations = vec![0; count];
+        if single_player {
+            player.relations.fill(2);
+            player.relations[i] = 0;
+        }
         player.research.levels = starting_tech(&player.race);
         player.research.current_field = 0;
         player.research.next_field = NextField::Same;
@@ -1420,11 +1445,12 @@ fn settle_players(
         let owner = i16::try_from(i).unwrap_or(0);
 
         // The stock every homeworld starts with is planet 0's, with a floor
-        // under the mineral concentrations.
+        // under the mineral concentrations. If it was itself settled, later
+        // players inherit the points already spent there.
         let template_surface = planets[0].surface_min;
         let template_conc = planets[0].min_conc;
-
         let home = &mut planets[home_index];
+        player.home = Some(home.id);
         home.owner = Some(owner);
         home.homeworld = true;
         home.starbase = true;
@@ -1436,6 +1462,7 @@ fn settle_players(
         home.factories = 10;
         home.mines = 10;
         home.defenses = 10;
+        home.scanner = Some(0);
         home.pop = if race.has_lrt(lrt::LOW_STARTING_POP) {
             175
         } else {
@@ -1465,6 +1492,13 @@ fn settle_players(
         }
         home.env_orig = Some(home.env);
 
+        // The initial estimate precedes the expert bonus. Accelerated play
+        // quadruples the estimate independently of the actual growth rate.
+        let guess = u32::try_from(home.pop / 4).unwrap_or(0);
+        home.pop_guess = Some(guess * if config.accelerated { 1600 } else { 400 });
+        if race.prt() == Some(Prt::Pp) {
+            home.fling_warp = 1;
+        }
         spend_leftover_points(home, &race, config.players[i].control);
         // A computer player from Expert upward starts with a tenth more
         // colonists (`GenerateWorld` at `1078:1fbd`).
@@ -1482,6 +1516,7 @@ fn settle_players(
         // Alternate Reality lives on its starbase, so its homeworld has no
         // planetary installations at all.
         if race.prt() == Some(Prt::Ar) {
+            home.scanner = None;
             home.mines = 0;
             home.factories = 0;
             home.defenses = 0;
@@ -1489,6 +1524,9 @@ fn settle_players(
         }
     }
 
+    if planets[0].owner.is_none() {
+        planets[0].surface_min = [0; 3];
+    }
     // Packet Physics and Inner Tech get a second, already-colonised planet.
     for i in 0..count {
         let race = players[i].race.clone();
@@ -1503,8 +1541,14 @@ fn settle_players(
         planets[index].owner = Some(owner);
         planets[index].starbase = true;
         planets[index].starbase_design = Some(1);
+        planets[index].artifact = false;
+        planets[index].mines = 10;
+        planets[index].factories = 4;
+        planets[index].scanner = Some(0);
+        planets[index].fling_warp = 1;
         planets[index].pop = home_pop * 2 / 5;
         planets[homes[i]].pop = home_pop * 4 / 5;
+        planets[homes[i]].pop_guess = None;
         for j in 0..3 {
             planets[index].surface_min[j] = i32::from(rng.random(200) + 100);
         }
@@ -1633,7 +1677,9 @@ pub fn spend_points(home: &mut Planet, race: &Race, points: i16, also_concentrat
         return;
     }
     let setting = race.stat(RaceStat::UseLeftover);
-    if setting == 0 {
+    // A rolled race can also have 5 or 6. The wizard falls through to
+    // surface minerals for anything outside its other four choices.
+    if !(1..=4).contains(&setting) {
         // Surface minerals: a quarter of ten times the points to each mineral,
         // and the remainder plus another quarter to whichever is scarcest.
         let lowest = if home.surface_min[0] < home.surface_min[1] {
@@ -1754,22 +1800,22 @@ pub fn stock_race(prt: Prt) -> Race {
 
 /// Build each player's starting designs and the fleets that hold them.
 fn starting_ships(
-    config: &NewGame,
+    players: &[Player],
     planets: &[Planet],
     positions: &[(i16, i16)],
     homes: &[usize],
 ) -> (Vec<Fleet>, Vec<Vec<ShipDesign>>) {
     let mut fleets = Vec::new();
-    let mut all_designs = Vec::with_capacity(config.players.len());
+    let mut all_designs = Vec::with_capacity(players.len());
 
     for (i, home_index) in homes.iter().enumerate() {
-        let race = &config.players[i].race;
+        let race = &players[i].race;
         let prt = race.prt();
         let levels = starting_tech(race);
         let owner = i16::try_from(i).unwrap_or(0);
         let (x, y) = positions[*home_index];
         let planet_id = u16::try_from(planets[*home_index].id).unwrap_or(0);
-        let human = matches!(config.players[i].control, Control::Human);
+        let human = matches!(players[i].control, Control::Human);
 
         // Which templates, and how many ships of each.
         let mut wanted: Vec<(usize, i32)> = Vec::new();
@@ -1832,6 +1878,10 @@ fn starting_ships(
             _ => {}
         }
 
+        let second = planets
+            .iter()
+            .find(|p| p.owner == Some(owner) && !p.homeworld);
+        let scout_at = wanted.len();
         if race.has_lrt(lrt::ARM) && !race.has_lrt(lrt::OBRM) {
             push(ship::POTATO_BUG, 2, &mut wanted);
         }
@@ -1841,7 +1891,7 @@ fn starting_ships(
         let mut next_fleet = 0u16;
         for (template, ships) in wanted {
             let mut design = startup::SHIPS[template].design();
-            upgrade_slots(&mut design, &levels);
+            upgrade_slots(&mut design, &players[i]);
             let slot = u8::try_from(designs.len()).unwrap_or(0);
             designs.push(design);
 
@@ -1877,8 +1927,22 @@ fn starting_ships(
                 });
                 next_fleet += 1;
             }
+            if designs.len() == scout_at {
+                if let (Some(world), Some(mut scout)) =
+                    (second, fleets.iter().find(|f| f.owner == owner).cloned())
+                {
+                    // The extra scout uses the first design, before any miners.
+                    scout.id = next_fleet;
+                    next_fleet += 1;
+                    let (x, y) = positions[usize::from(world.id.unsigned_abs())];
+                    scout.position = Point::new(x, y);
+                    scout.orbiting = Some(world.id.unsigned_abs());
+                    scout.waypoints[0].position = scout.position;
+                    scout.waypoints[0].target = scout.orbiting;
+                    fleets.push(scout);
+                }
+            }
         }
-
         // The starbase design goes in slot 16, where the game keeps it.
         let base = match prt {
             Some(Prt::Ar) => starbase::STARTER_COLONY,
@@ -1909,7 +1973,9 @@ fn starting_ships(
                     first.item = 7;
                     first.count = 1;
                 }
-                designs.push(startup::STARBASES[starbase::ACCELERATOR_PLATFORM].design());
+                if second.is_some() {
+                    designs.push(startup::STARBASES[starbase::ACCELERATOR_PLATFORM].design());
+                }
             }
             Some(Prt::It) => {
                 if let Some(first) = designs[usize::from(startup::FIRST_STARBASE_SLOT)]
@@ -1919,7 +1985,9 @@ fn starting_ships(
                     first.item = 0;
                     first.count = 1;
                 }
-                designs.push(startup::STARBASES[starbase::PORTHOLE_TO_BEYOND].design());
+                if second.is_some() {
+                    designs.push(startup::STARBASES[starbase::PORTHOLE_TO_BEYOND].design());
+                }
             }
             Some(Prt::Ar) => {
                 designs.push(startup::STARBASES[starbase::STARBASE].design());
@@ -1927,6 +1995,16 @@ fn starting_ships(
             _ => {}
         }
 
+        for design in designs.iter_mut().filter(|d| d.hull_id >= 0) {
+            design.designed = 1;
+            if design.hull_id == 34 {
+                for slot in &mut design.slots {
+                    if slot.category == crate::components::slot::SPECIAL_E {
+                        slot.category |= crate::components::slot::SPECIAL_M;
+                    }
+                }
+            }
+        }
         // A fleet's tanks start full.
         let mut fuel_designs = designs.clone();
         fuel_designs.truncate(usize::from(startup::FIRST_STARBASE_SLOT));
@@ -1955,6 +2033,9 @@ fn build_universe(
     }
     if config.public_scores {
         flags |= game_flag::VIS_SCORES;
+    }
+    if config.computer_alliances {
+        flags |= game_flag::AIS_BAND;
     }
     if !config.random_events {
         flags |= game_flag::NO_RANDOM;
@@ -2036,7 +2117,7 @@ pub fn berserker() -> Race {
 /// | `cPlayer` | 2 |
 /// | `mdSize` | 0 — tiny, 400 light years |
 /// | `mdDensity` | 0 — sparse |
-/// | `mdStartDist` | 1 — close |
+/// | `mdStartDist` | 1 — moderate |
 /// | flags | `0xe8` |
 /// | `lid` | `0x008cef49` |
 /// | `rgvc[7]`, `rgvc[8]` | `0x80`, `0x81` |
@@ -2064,7 +2145,7 @@ pub fn tutorial() -> (NewGame, u32) {
         id: 0x008c_ef49,
         size: Size::Tiny,
         density: Density::Sparse,
-        start_distance: StartDistance::Close,
+        start_distance: StartDistance::Moderate,
         clumping: false,
         // Bit 7 of the flag word is `fNoRandom`, and it is set.
         random_events: false,
@@ -2072,6 +2153,7 @@ pub fn tutorial() -> (NewGame, u32) {
         unlimited_minerals: false,
         // Bit 6, `fVisScores`.
         public_scores: true,
+        computer_alliances: false,
         // Bit 5, accelerated BBS play.
         accelerated: true,
         tutorial_game: true,

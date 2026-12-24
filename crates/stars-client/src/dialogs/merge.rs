@@ -4,7 +4,7 @@ use stars_core::fleet::Fleet;
 use stars_formats::{FleetMerge, LogRecord};
 
 use crate::game::Game;
-use crate::gfx::{Canvas, Size};
+use crate::gfx::{Canvas, Point, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::tutorial::{self, Dialog};
@@ -19,6 +19,8 @@ const TOPIC: u32 = 1107;
 const LIST: u16 = 81;
 const SELECT_ALL: u16 = 2040;
 const UNSELECT_ALL: u16 = 2041;
+/// Under which name the place of the dialog is kept.
+const PLACE: &str = "MergeFleetsDlg";
 /// How many ships of all designs together the fleets at a place may have to be merged.
 const MOST_SHIPS: usize = 32766;
 /// How many fleets one order names.
@@ -125,6 +127,14 @@ impl Window for MergeDialog {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn place(&self, world: &World) -> Option<Point> {
+        world.settings.place(PLACE)
+    }
+
+    fn moved(&mut self, corner: Point, world: &mut World) {
+        world.settings.set_place(PLACE, corner);
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

@@ -67,6 +67,15 @@ impl Frame {
         )
     }
 
+    /// The place under a pixel of the pane, never beyond the universe's right and lower edges.
+    #[must_use]
+    pub fn in_universe(&self, at: Point) -> Place {
+        let x = to_light_years(self.zoom, at.x) + self.corner.x;
+        let y = self.turn() - (to_light_years(self.zoom, at.y) + self.corner.y);
+        let short = |length: i32| i16::try_from(length).unwrap_or(i16::MAX);
+        Place::new(short(x.min(self.universe + EDGE)), short(y.max(EDGE)))
+    }
+
     /// How far the bars can scroll a pane of some size.
     #[must_use]
     pub fn furthest(&self, pane: Size) -> Point {
@@ -160,6 +169,14 @@ mod tests {
     fn the_map_is_upside_down() {
         let frame = frame(4);
         assert_eq!(frame.in_pane(Place::new(1276, 1564)), Point::new(276, 236));
+        assert_eq!(
+            frame.in_universe(Point::new(276, 236)),
+            Place::new(1276, 1564)
+        );
+        assert_eq!(
+            frame.in_universe(Point::new(5000, 5000)),
+            Place::new(1800, 1000)
+        );
     }
 
     #[test]
@@ -174,5 +191,15 @@ mod tests {
         assert_eq!(full.corner, Point::new(1196, 1376));
         let small = frame(3).furthest(Size::new(620, 442));
         assert_eq!(small, Point::new(1000, 1212));
+    }
+
+    #[test]
+    fn a_place_in_sight_does_not_scroll() {
+        let pane = Size::new(603, 425);
+        let mut full = frame(4);
+        full.reveal(Place::new(1300, 1700), pane);
+        assert_eq!(full.corner, Point::new(EDGE, EDGE));
+        full.reveal(Place::new(1700, 1700), pane);
+        assert_eq!(full.corner, Point::new(1116, 1000));
     }
 }

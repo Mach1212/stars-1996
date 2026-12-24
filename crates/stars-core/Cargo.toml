@@ -28,3 +28,7 @@ required-features = ["trace"]
 [[example]]
 name = "compare_orders"
 required-features = ["trace"]
+
+[[example]]
+name = "compare_new"
+required-features = ["trace"]

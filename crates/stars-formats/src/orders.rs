@@ -295,6 +295,10 @@ impl WaypointOrder {
         out.extend_from_slice(&self.target_id.to_le_bytes());
         out.extend_from_slice(&flags.to_le_bytes());
         out.extend_from_slice(&self.task_data);
+        // The original cuts off the zeros a record ends with (`LogChangeFleet`).
+        while out.len() > 12 && out.last() == Some(&0) {
+            out.pop();
+        }
         out
     }
 }
@@ -306,8 +310,9 @@ pub struct FleetOrderDelete {
     pub fleet_id: u16,
     /// The index of the order to delete.
     pub order_index: u16,
-    /// Whether an *extra* trailing order is also deleted (the high bit of the
-    /// index word).
+    /// Whether the order after it is deleted too (the high bit of the index
+    /// word): the original takes both out when the fleet would otherwise fly
+    /// to the same place twice in a row.
     pub delete_extra: bool,
 }
 
@@ -1604,6 +1609,16 @@ mod tests {
         assert_eq!(del.fleet_id, 0x0a12);
         assert_eq!(del.order_index, 5);
         assert!(!del.delete_extra);
+    }
+
+    #[test]
+    fn a_waypoint_ends_with_its_last_byte_that_is_not_zero() {
+        let d = [0x12, 0, 1, 0, 0x10, 5, 0x96, 5, 1, 0, 0x80, 0x14];
+        let mut order = WaypointOrder::decode(&d).unwrap();
+        order.task_data = vec![0; 10];
+        assert_eq!(order.encode(), d);
+        order.task_data = vec![3, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(order.encode()[12..], [3, 0, 7]);
     }
 
     #[test]

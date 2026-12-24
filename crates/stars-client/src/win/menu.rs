@@ -1,6 +1,6 @@
 //! The menu bar and the menus that open from it, or anywhere else.
 
-use super::look::{mark, marked_text, without_mark, ACTIVE, HILITE, SHADOW, TEXT};
+use super::look::{mark, marked_text, without_mark, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, SCREEN};
 use crate::input::{Event, Input, Key};
 
@@ -117,6 +117,9 @@ impl Menu {
         let area = self.area();
         canvas.fill(area, HILITE);
         canvas.frame(area, TEXT);
+        // Windows lays a pale line beside the frame, to the right and below.
+        canvas.fill(Rect::at(area.right, area.top + 1, 1, area.height()), FACE);
+        canvas.fill(Rect::at(area.left + 1, area.bottom, area.width(), 1), FACE);
         let shortcuts = area.left + self.columns().0;
         for (i, place) in self.places() {
             let item = &self.items[i];
@@ -161,6 +164,14 @@ impl Menu {
     }
 
     pub fn handle(&mut self, input: &Input) -> Outcome {
+        // Letting a button go beside the menu and what hangs from it puts it away.
+        if matches!(input.event, Event::Release(_)) && !self.contains(input.at) {
+            return Outcome::Closed;
+        }
+        self.hear(input)
+    }
+
+    fn hear(&mut self, input: &Input) -> Outcome {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
@@ -175,6 +186,7 @@ impl Menu {
                 }
                 return Outcome::Open;
             }
+            let on_frame = self.area().contains(input.at);
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
                 // A button on the line that opened the child leaves it open.
@@ -190,9 +202,12 @@ impl Menu {
                     self.child = None;
                     return Outcome::Open;
                 }
-                match child.handle(input) {
+                match child.hear(input) {
                     Outcome::Closed if input.event == Event::Key(Key::Escape) => {
                         self.child = None;
+                        return Outcome::Open;
+                    }
+                    Outcome::Closed if on_frame && matches!(input.event, Event::Release(_)) => {
                         return Outcome::Open;
                     }
                     outcome => return outcome,
@@ -213,7 +228,12 @@ impl Menu {
             }
             Event::Release(_) => {
                 let hit = self.places().find(|(_, place)| place.contains(input.at));
-                hit.map_or(Outcome::Open, |(i, _)| self.choose(i))
+                match hit {
+                    Some((i, _)) => self.choose(i),
+                    None if self.area().contains(input.at) => Outcome::Open,
+                    // Away from the menu the button lets go of it.
+                    None => Outcome::Closed,
+                }
             }
             Event::Key(key) => self.key(key),
             _ => Outcome::Open,
@@ -477,6 +497,19 @@ mod tests {
         assert_eq!(
             bar.handle(&input(release, 20, 25), 0),
             Some(Outcome::Chosen(1))
+        );
+        assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn letting_go_beside_an_open_menu_closes_it() {
+        let mut bar = bar();
+        bar.handle(&input(Event::Press(Button::Left), 5, 5), 0);
+        let release = Event::Release(Button::Left);
+        assert_eq!(bar.handle(&input(release, 5, 5), 0), Some(Outcome::Open));
+        assert_eq!(
+            bar.handle(&input(release, 500, 400), 0),
+            Some(Outcome::Closed)
         );
         assert!(!bar.is_open());
     }

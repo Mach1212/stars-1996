@@ -460,15 +460,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     }
                     n += 1;
                 }
-                if n > 0 {
-                    added.push((latest, n));
+                // 19:09c1 and 19:0a85 add warships individually. Mine
+                // layers and bombers are single counted groups.
+                for _ in 0..n {
+                    added.push((latest, 1));
                 }
                 if !paid {
                     break;
                 }
             }
         }
-        report.queue(&mut state.planets[index], &added, &[]);
+        report.queue_groups(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass: `drop_pass`, with `FIsAiAttack` listing
@@ -537,7 +539,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         let out_of_fuel = scout_engine_no_scoop && fleet.cargo.fuel < 2;
         let scrap = |state: &mut GameState, report: &mut Report| {
             let f = &mut state.fleets[index];
-            f.waypoints.truncate(1);
             f.waypoints[0].task = stars_formats::task::SCRAP;
             f.waypoints[0].task_data = Vec::new();
             f.waypoints[0].transport = None;
@@ -556,7 +557,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let f = &mut state.fleets[index];
             if f.waypoints[0].task == stars_formats::task::NONE {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
-                f.waypoints[0].task_data = vec![5, 0];
+                f.waypoints[0].task_data = vec![5, 0, 5, 0];
                 report.laying.push(fleet_id);
             }
             continue;
@@ -885,6 +886,7 @@ pub(crate) fn target_scout(
             for other in state
                 .fleets
                 .iter()
+                .rev()
                 .filter(|f| f.owner != me && !f.is_empty())
             {
                 let computer = usize::try_from(other.owner)
@@ -1025,9 +1027,13 @@ pub(crate) fn target_scout(
         .collect();
     let warp = ideal_warp(&stacks, true);
     let f = &mut state.fleets[index];
-    f.waypoints.truncate(1);
-    f.waypoints[0].task = stars_formats::task::NONE;
-    f.waypoints[0].task_data = Vec::new();
+    if f.position == at {
+        f.waypoints.clear();
+    } else {
+        f.waypoints.truncate(1);
+        f.waypoints[0].task = stars_formats::task::NONE;
+        f.waypoints[0].task_data = Vec::new();
+    }
     f.waypoints.push(crate::fleet::Waypoint {
         position: at,
         target: word,

@@ -620,6 +620,96 @@ impl crate::GameState {
         i32::try_from(most).unwrap_or(i32::MAX)
     }
 
+    /// The warp the original gives a leg that the player draws on the map
+    /// (`IWarpBestForWaypoint`, `1058:7a18`), for the waypoint the leg ends at,
+    /// which is in the fleet's orders already. It starts from what the engines
+    /// hold without strain. A fleet that goes to settle, to be scrapped, or to
+    /// a planet that is the player's own or nobody's flies at warp 9 if its
+    /// fuel lasts; elsewhere it keeps the pace of the leg before, and goes one
+    /// faster only while the way takes less than a tenth of a tank that is
+    /// still seven tenths full. Then it slows down as far as it can without
+    /// arriving later, and takes the stargates where that is safe.
+    #[must_use]
+    pub fn best_warp(
+        &self,
+        fleet: &Fleet,
+        waypoint: usize,
+        known_empty: &dyn Fn(&crate::Planet) -> bool,
+    ) -> u8 {
+        use crate::components::slot;
+        use crate::movement::{distance, ideal_warp, settle_warp};
+        use crate::stargate::{gate_leg, GateLeg};
+        use stars_formats::task::{COLONIZE, SCRAP};
+        /// The Colonization Module and the Orbital Construction Module, the
+        /// first two of [`crate::components::SPECIALS_M`].
+        const SETTLERS: u8 = 1;
+
+        let designs = self.designs_of(fleet);
+        let ideal = ideal_warp(&fleet.stacks, designs, false);
+        let before = waypoint.checked_sub(1);
+        let leg = before.and_then(|before| fleet.waypoints.get(before..=waypoint));
+        let Some([from, to]) = leg else {
+            return u8::try_from(ideal).unwrap_or(0);
+        };
+        let settles = |stack: &ShipStack| {
+            let design = designs.get(usize::from(stack.design));
+            stack.count > 0
+                && design.is_some_and(|design| {
+                    let mut fitted = design.slots.iter().filter(|s| s.count > 0);
+                    fitted.any(|s| s.category == slot::SPECIAL_M && s.item <= SETTLERS)
+                })
+        };
+        let flat_out = matches!(to.task, COLONIZE | SCRAP) || fleet.stacks.iter().any(settles);
+        let fuel = fleet.cargo.fuel;
+        let mut warp = ideal;
+        let mut settled = false;
+        if ideal < 9 {
+            let mut planets = self.planets.iter().chain(&self.known_planets);
+            let planet = planets.find(|p| p.position == Some(to.position));
+            let foreign = planet.is_none_or(|p| p.owner.is_some_and(|o| o != fleet.owner));
+            if !flat_out && foreign {
+                if waypoint > 1 && i16::from(from.warp) > warp && from.warp <= 10 {
+                    warp = i16::from(from.warp);
+                }
+                let tank = fleet.fuel_capacity(designs);
+                settled =
+                    self.fuel_to_waypoint(fleet, waypoint) >= tank / 10 || fuel < tank * 7 / 10;
+                if !settled {
+                    warp += 1;
+                }
+            } else {
+                warp = 9;
+            }
+            if !settled {
+                let own = planet.filter(|p| p.owner == Some(fleet.owner));
+                let base = own.and_then(|p| crate::production::starbase_hull(p, designs));
+                let dock = base.and_then(crate::components::hull);
+                let refuels = dock.is_some_and(|hull| hull.cargo_max != 0);
+                let mut tried = fleet.clone();
+                while warp > ideal {
+                    tried.waypoints[waypoint].warp = u8::try_from(warp).unwrap_or(0);
+                    let needed = self.fuel_to_waypoint(&tried, waypoint);
+                    if needed <= fuel && (refuels || needed <= fuel / 2 || flat_out) {
+                        break;
+                    }
+                    warp -= 1;
+                }
+            }
+        }
+        if warp > 1 && to.target_class != grobj::FLEET {
+            #[allow(clippy::cast_possible_truncation)]
+            let apart = distance(to.position, from.position) as i32;
+            warp = settle_warp(warp, apart);
+        }
+        if gate_leg(self, fleet, from.position, to.position, known_empty) == GateLeg::Safe {
+            return crate::stargate::WARP;
+        }
+        match u8::try_from(warp).unwrap_or(0) {
+            12.. => 9,
+            warp => warp,
+        }
+    }
+
     /// How long a fleet takes to one of its waypoints. `known_empty` says of a
     /// planet nobody owns whether the player has seen that this year, which
     /// rules a stargate out there.

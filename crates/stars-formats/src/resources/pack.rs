@@ -183,6 +183,19 @@ impl Pack {
         self.data(HOST_DATA, &Name::Id(0))
     }
 
+    /// The fresh Win16 heap reuses bitmap 449's storage for waypoint lists.
+    /// Only the three bits left untouched by fleet creation are needed.
+    ///
+    /// # Errors
+    /// When the pack lacks the bitmap.
+    pub fn waypoint_flags(&self) -> Result<Vec<u8>> {
+        let bytes = self.data(RT_BITMAP, &Name::Id(449))?;
+        let heap = bytes
+            .get(146_285..)
+            .ok_or_else(|| malformed("short bitmap 449"))?;
+        Ok(heap.iter().take(81_920).map(|b| b & 0xe0).collect())
+    }
+
     /// The twenty-four random race names followed by the six computer names.
     ///
     /// # Errors

@@ -5,22 +5,29 @@ mod find;
 mod geometry;
 mod lines;
 mod marks;
+mod mouse;
+mod note;
 mod status;
 
 use stars_core::movement::Point as Place;
 
 use self::draw::Sight;
+use self::find::{nearest, ANYTHING, HERE, WAYPOINT};
 use self::geometry::{Frame, EDGE};
 use self::marks::Marks;
+use self::mouse::{Asked, Hold};
 use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
-use crate::input::{Event, Input};
+use crate::input::{Event, Input, Mods};
 use crate::main_window::pane::Pane;
-use crate::view::ZOOMS;
+use crate::view::{Command, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
 use crate::win::scroll::Scroll;
-use crate::win::Answer;
+use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
+
+/// How long the cross that shows where the selection is stays, in milliseconds.
+const FLASH: f64 = 150.0;
 
 /// What the map was last laid out for. When one of these changes it goes where the original puts it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,6 +55,14 @@ pub struct MapPane {
     across: Scroll,
     down: Scroll,
     marks: Option<Marks>,
+    hold: Option<Hold>,
+    asked: Option<Asked>,
+    /// The keys that were held when the mouse was last heard of.
+    mods: Mods,
+    /// The commanded fleet's chosen stop and how many it has, as the map last left them.
+    stop: Option<(Command, usize, usize)>,
+    /// When the cross at the selection was asked for.
+    flashed: Option<f64>,
 }
 
 impl Default for MapPane {
@@ -62,6 +77,11 @@ impl Default for MapPane {
             across: Scroll::default(),
             down: Scroll::default(),
             marks: None,
+            hold: None,
+            asked: None,
+            mods: Mods::default(),
+            stop: None,
+            flashed: None,
         }
     }
 }
@@ -141,11 +161,54 @@ impl MapPane {
         }
     }
 
+    /// Where the parts of the pane were when it was last laid out.
+    fn parts(&self) -> Option<Parts> {
+        self.seen.map(|seen| parts(&self.frame, seen.pane))
+    }
+
+    /// The commanded fleet's chosen stop and how many it has.
+    fn chosen_stop(session: &Session) -> (Command, usize, usize) {
+        let (game, view) = (&session.game, &session.view);
+        let stops = find::commanded(game, view).map_or(0, |fleet| fleet.waypoints.len());
+        (view.command, view.waypoint, stops)
+    }
+
+    /// Goes where the chosen stop of the commanded fleet is when something else chose another, and
+    /// selects what is there: the stop itself, or after one was taken out whatever lies there.
+    fn follow(&mut self, session: &mut Session, map: Size) {
+        let now = Self::chosen_stop(session);
+        let before = self.stop.replace(now);
+        let Some(before) = before.filter(|before| *before != now && before.0 == now.0) else {
+            return;
+        };
+        let (game, view) = (&session.game, &session.view);
+        let stop = find::commanded(game, view).and_then(|fleet| fleet.waypoints.get(now.1));
+        let Some(at) = stop.map(|stop| stop.position) else {
+            return;
+        };
+        let scan = if now.2 < before.2 {
+            nearest(game, view, at, ANYTHING | HERE)
+        } else {
+            let mut scan = nearest(game, view, at, WAYPOINT);
+            scan.waypoint = Some(now.1);
+            scan
+        };
+        self.select(session, scan, false, map);
+        self.frame.reveal(at, map);
+        self.scrolled(map, &mut session.view);
+    }
+
     /// Scrolls with a bar that the mouse is on or holds. Whether the mouse was meant for the bars.
     fn scroll(&mut self, input: &Input, parts: &Parts, world: &mut World) -> bool {
-        let pressed = |bar: Option<Rect>| bar.is_some_and(|bar| bar.contains(input.at));
+        // The line a bar shares with the map is not a part of it.
+        let pressed = |bar: Option<Rect>, dx: i32, dy: i32| {
+            let inside =
+                bar.map(|bar| Rect::new(bar.left + dx, bar.top + dy, bar.right, bar.bottom));
+            inside.is_some_and(|inside| inside.contains(input.at))
+        };
         let held = self.across.is_held() || self.down.is_held();
-        if !held && !(input.pressed() && (pressed(parts.across) || pressed(parts.down))) {
+        let on_bar = pressed(parts.across, 0, 1) || pressed(parts.down, 1, 0);
+        if !held && !(input.pressed() && on_bar) {
             return false;
         }
         let map = Size::new(parts.map.width(), parts.map.height());
@@ -160,28 +223,40 @@ impl MapPane {
                 self.frame.corner.y = (EDGE + (self.down.at & !3)).min(far.y);
             }
         }
-        self.scrolled(map, world);
+        if let Some(session) = &mut world.session {
+            self.scrolled(map, &mut session.view);
+        }
         true
     }
 
-    /// Shows a place somebody asked to see.
-    fn reveal(&mut self, parts: &Parts, world: &mut World) {
-        let session = world.session.as_mut();
-        if let Some(at) = session.and_then(|session| session.view.reveal.take()) {
-            let map = Size::new(parts.map.width(), parts.map.height());
-            self.frame.reveal(at, map);
-            self.scrolled(map, world);
-        }
-    }
-
     /// Tells the view where the map has gone by itself, so that it is not taken there again.
-    fn scrolled(&mut self, map: Size, world: &mut World) {
+    fn scrolled(&mut self, map: Size, view: &mut View) {
         let middle = self.frame.middle(map);
-        if let (Some(session), Some(seen)) = (&mut world.session, &mut self.seen) {
-            session.view.center = middle;
+        view.center = middle;
+        if let Some(seen) = &mut self.seen {
             seen.center = middle;
         }
         self.set_bars(map);
+    }
+
+    /// What the lines below the map tell: of what the mouse holds something over, or of what is
+    /// selected.
+    fn told(&self, session: &Session, world: &World) -> Told {
+        let (game, view, art) = (&session.game, &session.view, &world.art);
+        let selection = Told::of_selection(game, view, art);
+        match self.hold {
+            Some(Hold::Stop {
+                over: Some(target), ..
+            }) => match selection.distance {
+                Some(from) => Told::of_target(game, view, art, (&target.scan, target.at), from),
+                None => selection,
+            },
+            Some(Hold::Tape {
+                from,
+                over: Some(target),
+            }) => Told::of_target(game, view, art, (&target.scan, target.at), (from, None)),
+            _ => selection,
+        }
     }
 }
 
@@ -201,10 +276,16 @@ impl Pane for MapPane {
             marks,
             frame: self.frame,
             size: Size::new(parts.map.width(), parts.map.height()),
+            hold: self.hold,
         };
-        canvas.within(parts.map, |canvas| draw::draw(canvas, &sight));
-        let told = Told::of_selection(&session.game, &session.view, &world.art);
-        status::draw(canvas, parts.status, &told);
+        let flash = self.flashed.is_some_and(|since| world.now < since + FLASH);
+        canvas.within(parts.map, |canvas| {
+            draw::draw(canvas, &sight);
+            if flash {
+                lines::cross(canvas, &sight);
+            }
+        });
+        status::draw(canvas, parts.status, &self.told(session, world));
         if let Some(area) = parts.across {
             self.across.draw(canvas, area);
         }
@@ -223,24 +304,69 @@ impl Pane for MapPane {
     }
 
     fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
-        let Some(session) = &world.session else {
+        let Some(session) = &mut world.session else {
             return Answer::Nothing;
         };
         let parts = self.settle(session, size);
-        self.reveal(&parts, world);
-        if self.scroll(input, &parts, world) {
+        let map = Size::new(parts.map.width(), parts.map.height());
+        self.follow(session, map);
+        if let Some(at) = session.view.reveal.take() {
+            self.reveal(at, map, &mut session.view);
+        }
+        self.mods = input.mods;
+        if self.hold.is_none() && self.scroll(input, &parts, world) {
             return Answer::Nothing;
         }
-        if let (Event::Text(sign @ ('+' | '-')), Some(session)) = (input.event, &mut world.session)
-        {
-            let zoom = session.view.zoom;
-            session.view.zoom = if sign == '-' {
-                zoom.saturating_sub(1)
-            } else {
-                (zoom + 1).min(ZOOMS.len() - 1)
-            };
-        }
+        let answer = match input.event {
+            Event::Press(button) | Event::Double(button) => self.press(button, input, world),
+            Event::Release(button) => self.release(button, world),
+            Event::Move => {
+                self.drag(input, world);
+                Answer::Nothing
+            }
+            // The original measures on and on, so that Shift alone changes what it measures to.
+            Event::Tick if matches!(self.hold, Some(Hold::Tape { .. })) => {
+                self.drag(input, world);
+                Answer::Nothing
+            }
+            Event::Text(sign) => {
+                self.typed(sign, input.now, world);
+                Answer::Nothing
+            }
+            _ => Answer::Nothing,
+        };
+        self.stop = world.session.as_ref().map(Self::chosen_stop);
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        self.answered(&reply, world);
+        self.stop = world.session.as_ref().map(Self::chosen_stop);
         Answer::Nothing
+    }
+
+    fn pointer(&self, at: Point, _size: Size, world: &World) -> Option<&'static str> {
+        self.pointer_at(at, world.session.as_ref()?)
+    }
+}
+
+impl MapPane {
+    /// The keys of the map: the two that zoom, and the one that shows where the selection is.
+    fn typed(&mut self, sign: char, now: f64, world: &mut World) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let zoom = session.view.zoom;
+        session.view.zoom = match sign {
+            '-' => zoom.saturating_sub(1),
+            '+' => (zoom + 1).min(ZOOMS.len() - 1),
+            'v' | 'V' => {
+                self.flashed = Some(now);
+                return;
+            }
+            _ => return,
+        };
+        session.view.remember(&mut world.settings);
     }
 }
 

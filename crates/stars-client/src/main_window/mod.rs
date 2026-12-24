@@ -9,10 +9,12 @@ pub mod pane;
 mod summary;
 mod toolbar;
 
+use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
 use self::command::CommandPane;
+pub use self::command::{aim_at, aim_for};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
@@ -42,7 +44,7 @@ pub(crate) use self::messages::first as first_message;
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
-const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+pub const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
 /// The lines of the View menu, by the numbers the original gives them: the toolbar, the first of the
 /// zooms and of the layouts, and the players' colors.
 const SHOW_TOOLBAR: u16 = 179;
@@ -52,6 +54,10 @@ const PLAYER_COLORS: u16 = 2445;
 
 /// File > Print Map, and the lines of Report > Dump to Text File.
 const PRINT_MAP: u16 = 213;
+/// Research has one number in the menu and another for its key.
+const RESEARCH: u16 = 126;
+const RESEARCH_KEY: u16 = 135;
+const SHIP_DESIGN: u16 = 0x7d;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
@@ -62,7 +68,6 @@ const FIND: u16 = 4200;
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
-const TUTORIAL: u16 = 0x9c5;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -78,10 +83,23 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
-    /// Whether that window is the one that finds a planet or fleet.
-    finding: bool,
+    /// The line of the menu that opened it, when no pane did, and what the player researched then.
+    chosen: Option<(u16, Option<Researching>)>,
     play: Play,
     circle: Circle,
+}
+
+/// What the research dialog can change: the share of the resources, the field and the one after.
+type Researching = (u8, usize, NextField);
+
+fn researching(world: &World) -> Option<Researching> {
+    let player = world.session.as_ref()?.game.player();
+    let research = &player.research;
+    Some((
+        player.research_pct,
+        research.current_field,
+        research.next_field,
+    ))
 }
 
 impl MainWindow {
@@ -92,9 +110,11 @@ impl MainWindow {
             Item::Menu { text, items } => Some((text, items)),
             _ => None,
         });
+        let mut panes = Panes::default();
+        panes.recall(&world.settings);
         Self {
             menu: MenuBar::new(menus.collect()),
-            panes: Panes::default(),
+            panes,
             toolbar: Toolbar::default(),
             command: CommandPane::new(world),
             messages: MessagesPane::default(),
@@ -102,7 +122,7 @@ impl MainWindow {
             summary: SummaryPane::default(),
             held: None,
             asked: None,
-            finding: false,
+            chosen: None,
             play: Play::default(),
             circle: Circle::default(),
         }
@@ -172,6 +192,16 @@ impl MainWindow {
     }
 
     fn mouse(&mut self, input: &Input, world: &mut World) -> Answer {
+        // The bars between the panes have the mouse before the panes do.
+        if let (None, Some(session)) = (self.held, &world.session) {
+            let below = input.relative_to(Point::new(0, TOP));
+            if self
+                .panes
+                .handle(&below, &session.view, &mut world.settings)
+            {
+                return Answer::Nothing;
+            }
+        }
         let part = match (self.held, &world.session) {
             (Some((part, _)), _) => Some(part),
             (None, Some(session)) => {
@@ -221,21 +251,16 @@ impl MainWindow {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
-            126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
-            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
+            RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
+            SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
-            FIND => {
-                let dialog = FindDialog::new(world);
-                self.finding = dialog.is_some();
-                dialog.map(|w| Box::new(w) as _)
-            }
+            FIND => FindDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
             DUMP_PLANETS => return dump::planets(world),
             DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
-            TUTORIAL => return tutorial::open(world),
             command => match reports::Kind::of_command(command) {
                 // The report that is open closes; the window hears that at its next tick.
                 Some(kind) if world.report == Some(kind) => {
@@ -249,6 +274,7 @@ impl MainWindow {
                 }
             },
         };
+        self.chosen = window.is_some().then(|| (command, researching(world)));
         window.map_or(Answer::Nothing, Answer::Open)
     }
 
@@ -368,6 +394,7 @@ impl Window for MainWindow {
                     let size = Size::new(area.width(), area.height());
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
+                self.panes.draw_drag(canvas, &session.view);
             });
             self.toolbar.draw_tip(canvas, world);
         }
@@ -394,8 +421,8 @@ impl Window for MainWindow {
                     .map_or(reports::Kind::Planets, reports::Kind::next);
                 self.choose(kind.command(), world)
             }
-            Event::Key(Key::F(5)) => self.choose(135, world),
-            Event::Key(Key::F(4)) => self.choose(0x7d, world),
+            Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
+            Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Key(Key::Char('f')) if input.mods.ctrl => self.choose(FIND, world),
             Event::Tick => {
@@ -415,13 +442,17 @@ impl Window for MainWindow {
         if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
             return answer;
         }
-        if std::mem::take(&mut self.finding) {
-            return match reply {
-                Reply::Ok => self.point_out(world),
-                _ => Answer::Nothing,
-            };
-        }
         let Some(part) = self.asked.take() else {
+            // The original fills the queue's list anew when the designer closes, and after
+            // research only when that was changed.
+            match self.chosen.take() {
+                Some((FIND, _)) if reply == Reply::Ok => return self.point_out(world),
+                Some((SHIP_DESIGN, _)) => self.command.queue_refilled(world, false),
+                Some((RESEARCH | RESEARCH_KEY, before)) if before != researching(world) => {
+                    self.command.queue_refilled(world, false);
+                }
+                _ => {}
+            }
             self.play.reply(&reply, world);
             return Answer::Nothing;
         };
@@ -433,8 +464,12 @@ impl Window for MainWindow {
     }
 
     fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
-        let places = self.panes.places(&world.session.as_ref()?.view);
+        let view = &world.session.as_ref()?.view;
+        let places = self.panes.places(view);
         let place = Point::new(at.x, at.y - TOP);
+        if let Some(bar) = self.panes.pointer(place, view) {
+            return Some(bar);
+        }
         let part = places.at(place)?;
         let area = places.of(part)?;
         let pane: &dyn Pane = match part {

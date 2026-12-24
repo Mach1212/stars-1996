@@ -5,7 +5,7 @@ use stars_formats::resources::window::{Class, Control, Dialog, Place};
 use crate::files::{matches, split};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::input::Input;
-use crate::win::form::{Item, CANCEL, OK};
+use crate::win::form::{owned_corner, Item, CANCEL, OK};
 use crate::win::look::{HILITE, SHADOW, TEXT};
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::{Act, Answer, Form, Reply, What, Window};
@@ -318,11 +318,10 @@ impl Window for FileDialog {
 
     fn place(&self, _world: &World) -> Option<Point> {
         let client = crate::win::form::from_units(CLIENT);
-        let (side, top, _) = crate::win::Frame::Dialog.margins();
-        Some(Point::new(
-            self.owner.x + client.left - side,
-            self.owner.y + client.top - top,
-        ))
+        Some(owned_corner(Point::new(
+            self.owner.x + client.left,
+            self.owner.y + client.top,
+        )))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
