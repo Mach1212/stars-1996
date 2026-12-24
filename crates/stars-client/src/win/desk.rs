@@ -89,7 +89,7 @@ pub trait Window {
 
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports.
-    fn passes_keys(&self) -> bool {
+    fn passes_keys(&self, _input: &Input) -> bool {
         false
     }
 
@@ -130,6 +130,10 @@ impl Frame {
 
 struct Open {
     window: Box<dyn Window>,
+    /// Tells it from every other window there was, and the same of the one that opened it, which
+    /// hears of its end.
+    number: u32,
+    opener: Option<u32>,
     corner: Point,
     /// What a [`Frame::Sizable`] window was before it was made as large as it gets.
     before: Option<(Point, Size)>,
@@ -166,6 +170,8 @@ pub struct Desk {
     held: Option<Held>,
     /// The window pressed last, or opened last among those that are not modal.
     used: usize,
+    /// How many windows were opened so far.
+    opened: u32,
 }
 
 impl Open {
@@ -331,6 +337,8 @@ impl Desk {
     /// Opens a window for the one at `from`, which it stays on top with if that one does, in place of
     /// one that may not be open beside it.
     fn open_from(&mut self, window: Box<dyn Window>, world: &World, mut from: Option<usize>) {
+        self.opened += 1;
+        let opener = from.map(|at| self.windows[at].number);
         if let Some(name) = window.only_one() {
             let same = |open: &Open| open.window.only_one() == Some(name);
             while let Some(at) = self.windows.iter().position(same) {
@@ -344,6 +352,8 @@ impl Desk {
         let mut open = Open {
             on_top: window.stays_on_top() || opener_on_top,
             window,
+            number: self.opened,
+            opener,
             corner: Point::default(),
             before: None,
             came_from: None,
@@ -395,6 +405,15 @@ impl Desk {
             _ => self.used,
         };
         open
+    }
+
+    /// Where the window is that opened another, if it is still open: for one that the page opened
+    /// itself, the window below where that was.
+    fn opener(&self, opened: &Open, at: usize) -> Option<usize> {
+        match opened.opener {
+            Some(opener) => self.windows.iter().position(|open| open.number == opener),
+            None => at.checked_sub(1),
+        }
     }
 
     /// The lowest window that can be used: the highest modal one, or the first.
@@ -524,7 +543,7 @@ impl Desk {
             let mut at = at;
             while !self.tell(at, input, world) && key && at > 0 {
                 let open = &self.windows[at].window;
-                if open.is_modal() || !open.passes_keys() {
+                if open.is_modal() || !open.passes_keys(input) {
                     break;
                 }
                 at -= 1;
@@ -710,15 +729,16 @@ impl Desk {
             Answer::Nothing => {}
             Answer::Open(window) => self.open_from(window, world, Some(at)),
             Answer::Replace(window) => {
-                self.take(at);
-                self.open(window, world);
+                let replaced = self.take(at);
+                let from = self.opener(&replaced, at);
+                self.open_from(window, world, from);
             }
             Answer::Close(reply) => {
-                self.take(at);
+                let closed = self.take(at);
                 self.held = None;
-                if let Some(below) = at.checked_sub(1) {
-                    let answer = self.windows[below].window.reply(reply, world);
-                    self.follow(below, answer, world);
+                if let Some(at) = self.opener(&closed, at) {
+                    let answer = self.windows[at].window.reply(reply, world);
+                    self.follow(at, answer, world);
                 }
             }
         }
@@ -904,6 +924,32 @@ mod tests {
         assert_eq!(desk.active(), 0, "back to where the dialog came from");
         tell(&mut desk, &mut world, Event::Press(Button::Left), middle);
         assert_eq!(desk.active(), 1);
+    }
+
+    #[test]
+    fn a_window_answers_the_one_that_opened_it_whatever_lies_between() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for name in ["main", "report"] {
+            let note = Note {
+                name,
+                modal: false,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let corner = Point::new(5, 300);
+        for event in [
+            Event::Double(Button::Left),
+            Event::Release(Button::Left),
+            Event::Key(Key::Escape),
+        ] {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, corner), &mut world);
+        }
+        assert_eq!(heard.borrow().join(" "), "panic reply main");
     }
 
     #[test]

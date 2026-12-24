@@ -208,7 +208,7 @@ impl Window for TutorWindow {
     }
 
     /// What is typed into it goes to the game, as its dialog passes the keys on to the frame.
-    fn passes_keys(&self) -> bool {
+    fn passes_keys(&self, _input: &Input) -> bool {
         true
     }
 

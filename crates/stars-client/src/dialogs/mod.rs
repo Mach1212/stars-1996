@@ -1,6 +1,7 @@
 //! The dialogs of the game.
 
 pub mod battle_plans;
+pub mod browser;
 pub mod designer;
 pub mod file;
 pub mod find;

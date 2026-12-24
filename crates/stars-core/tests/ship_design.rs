@@ -438,6 +438,12 @@ fn bleeding_edge_technology_doubles_then_undercuts() {
         list - (list * 5 + 50) / 100
     );
 
+    // What never gets cheaper is not doubled either.
+    let viewer = part(slot::PLANETARY, 1).expect("Viewer 90");
+    let able = builder(&bet, [0, 0, 0, 0, 1, 0]);
+    let cost = true_part_cost(&viewer, &able).resources;
+    assert_eq!(cost, viewer.resource_cost);
+
     // And it bottoms out lower: 80% off rather than 75%.
     let far = builder(&bet, [0, 0, 40, 0, 0, 0]);
     assert_eq!(
@@ -481,6 +487,7 @@ fn a_starbase_is_built_for_half_what_the_table_says() {
         .expect("a hull costs something");
     assert_eq!(cheap.resources, 32); // 80 - 16, halved
     assert_eq!(cheap.minerals, [10, 0, 14]); // 24→20→10, 34→28→14
+    assert_eq!(fort.list_cost(&isb), Some(cheap));
 
     // A ship is not halved.
     let scout = ShipDesign {

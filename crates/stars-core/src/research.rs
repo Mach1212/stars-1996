@@ -407,6 +407,24 @@ mod tests {
         // The half-level of progress is still there afterwards.
         assert_eq!(research.points[0], cost / 2);
     }
+
+    /// Read off the Technology Browser of 2.60i, as a player at these levels sees it: the
+    /// Temperature Terraforming 11, the Flux Capacitor, and what is within reach.
+    #[test]
+    fn a_part_costs_every_level_on_the_way_to_it() {
+        let mut race = Race::humanoid();
+        race.attrs[8..14].copy_from_slice(&[1, 2, 1, 2, 1, 0]);
+        let research = Research {
+            levels: [9, 14, 15, 16, 10, 4],
+            points: [925, 0, 26_804, 0, 0, 0],
+            ..Research::default()
+        };
+        let cost = |need| cost_of_developing(&need, &research, &race, false);
+        assert_eq!(cost([10, 0, 0, 0, 0, 3]), Some(3525));
+        assert_eq!(cost([14, 0, 0, 0, 8, 0]), Some(54_205));
+        assert_eq!(cost([9, 14, 0, 0, 0, 0]), Some(0));
+        assert_eq!(cost([27, 0, 0, 0, 0, 0]), None);
+    }
 }
 
 /// What is still owed on the level being researched, or `None` at the top.
