@@ -308,6 +308,19 @@ pub struct Damage {
     pub percent: i32,
 }
 
+/// A stack of a battle as the recording has it at one step, for the pop-up of its design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stack {
+    /// The ships left of it. Of none, the pop-up tells nothing but the parts.
+    pub ships: i32,
+    /// The armor they have left between them, and their shields.
+    pub armor: i32,
+    pub shields: i32,
+    /// The mass of one, as it went into the battle.
+    pub mass: i32,
+    pub damage: Option<Damage>,
+}
+
 /// A design with what is known of it.
 #[derive(Debug, Clone, Copy)]
 pub struct Shown<'a> {
@@ -320,9 +333,24 @@ pub struct Shown<'a> {
 /// and mass at the left, the rest at the right. A pop-up puts a starbase's heading one line
 /// lower and calls it only its cost.
 pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, in_popup: bool) {
+    draw_properties(canvas, world, shown, None, area, in_popup);
+}
+
+/// [`properties`], or those of a stack of a battle: its own mass, armor and shields, and no fuel.
+fn draw_properties(
+    canvas: &mut Canvas,
+    world: &World,
+    shown: Shown,
+    stack: Option<Stack>,
+    area: Rect,
+    in_popup: bool,
+) {
     let Some(session) = &world.session else {
         return;
     };
+    if stack.is_some_and(|stack| stack.ships == 0) {
+        return;
+    }
     let game = &session.game;
     let design = shown.design;
     let line = Font::Arial8.height();
@@ -374,9 +402,10 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
             canvas.text(end, top, kt, plain, TEXT);
         }
     }
-    let mass = match shown.whose {
-        Whose::Theirs { known_inside: true } => 0,
-        _ => design.mass().unwrap_or(0),
+    let mass = match (stack, shown.whose) {
+        (Some(stack), _) => stack.mass,
+        (None, Whose::Theirs { known_inside: true }) => 0,
+        (None, _) => design.mass().unwrap_or(0),
     };
     top += line;
     if !starbase {
@@ -390,7 +419,7 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
         top,
         line,
     };
-    stats(canvas, world, game, shown, column);
+    stats(canvas, world, game, shown, stack, column);
 }
 
 /// Where the right column of the properties goes.
@@ -413,7 +442,14 @@ impl Column {
 
 /// What a design can do: fuel, armor, shields, rating, cloaking and jamming, initiative and
 /// moves, and its scanners' reach or the people its starbase holds.
-fn stats(canvas: &mut Canvas, world: &World, game: &Game, shown: Shown, mut column: Column) {
+fn stats(
+    canvas: &mut Canvas,
+    world: &World,
+    game: &Game,
+    shown: Shown,
+    stack: Option<Stack>,
+    mut column: Column,
+) {
     let design = shown.design;
     let starbase = design.is_starbase();
     let race = &game.player().race;
@@ -421,19 +457,20 @@ fn stats(canvas: &mut Canvas, world: &World, game: &Game, shown: Shown, mut colu
     let mut row = |canvas: &mut Canvas, label: u16, value: &str| {
         column.row(canvas, world.text(label), value, TEXT);
     };
-    if !starbase {
+    if !starbase && stack.is_none() {
         let fuel = format!("{}mg", design.fuel_capacity().unwrap_or(0));
         row(canvas, MAX_FUEL, &fuel);
     }
-    let armor = match shown.whose {
-        Whose::Theirs { known_inside: true } => i32::from(design.stored_armor),
-        _ => design.armor(regenerating).unwrap_or(0),
+    let armor = match (stack, shown.whose) {
+        (Some(stack), _) => stack.armor,
+        (None, Whose::Theirs { known_inside: true }) => i32::from(design.stored_armor),
+        (None, _) => design.armor(regenerating).unwrap_or(0),
     };
     row(canvas, ARMOR, &format!("{armor}dp"));
     if shown.whose.is_bare() {
         return;
     }
-    let shields = match design.shields(regenerating) {
+    let shields = match stack.map_or_else(|| design.shields(regenerating), |stack| stack.shields) {
         0 => world.text(NONE).to_string(),
         dp => format!("{dp}dp"),
     };
@@ -490,7 +527,7 @@ fn stats(canvas: &mut Canvas, world: &World, game: &Game, shown: Shown, mut colu
         let people = POPULATION_OF_BASE.get(hull).copied().unwrap_or(0) * 100;
         row(canvas, MAX_POPULATION, &with_commas(people));
     }
-    if let Some(damage) = shown.damage {
+    if let Some(damage) = stack.map_or(shown.damage, |stack| stack.damage) {
         let percent = (damage.percent / 5).max(1);
         let text = if starbase {
             format!("{percent}%")
@@ -574,7 +611,19 @@ pub fn known_design(game: &Game, owner: usize, slot: usize) -> Option<(ShipDesig
 /// as long as the mouse button is held.
 #[must_use]
 pub fn design_popup(world: &World, owner: usize, slot: usize, pointer: Point) -> Answer {
-    design_note(world, owner, slot, None, false, pointer)
+    design_note(world, owner, slot, (None, None), false, pointer)
+}
+
+/// The same for a stack of a battle, with what the recording has of it.
+#[must_use]
+pub fn stack_popup(
+    world: &World,
+    owner: usize,
+    slot: usize,
+    stack: Stack,
+    pointer: Point,
+) -> Answer {
+    design_note(world, owner, slot, (None, Some(stack)), true, pointer)
 }
 
 /// [`design_popup`], with the damage the ships of the design have taken, as the tile of a fleet
@@ -587,15 +636,16 @@ pub fn design_popup_with(
     damage: Option<Damage>,
     pointer: Point,
 ) -> Answer {
-    design_note(world, owner, slot, damage, true, pointer)
+    design_note(world, owner, slot, (damage, None), true, pointer)
 }
 
-/// `tells_damage` is whether the note would show damage if there were any.
+/// `tells_damage` is whether the note would show damage if there were any. The damage is that of
+/// the design's ships in a fleet, or the pop-up is about a stack of a battle.
 fn design_note(
     world: &World,
     owner: usize,
     slot: usize,
-    damage: Option<Damage>,
+    (damage, stack): (Option<Damage>, Option<Stack>),
     tells_damage: bool,
     pointer: Point,
 ) -> Answer {
@@ -612,7 +662,7 @@ fn design_note(
     // The original says in the numbers its notes share whether it tells of damage, and whether it
     // leaves out how many ships there are.
     let left = [Some(tells_damage), Some(owner != game.me)];
-    popup(design, whose, damage, counts, left, pointer)
+    popup(design, whose, (damage, stack), counts, left, pointer)
 }
 
 /// The pop-up that shows a hull with its slots empty, as the Technology Browser does.
@@ -621,7 +671,7 @@ pub fn hull_popup(hull: &Hull, pointer: Point) -> Answer {
     popup(
         bare_design(hull),
         Whose::ListedHull,
-        None,
+        (None, None),
         None,
         [Some(false), None],
         pointer,
@@ -632,7 +682,7 @@ pub fn hull_popup(hull: &Hull, pointer: Point) -> Answer {
 fn popup(
     design: ShipDesign,
     whose: Whose,
-    damage: Option<Damage>,
+    (damage, stack): (Option<Damage>, Option<Stack>),
     counts: Option<(u32, u32)>,
     left: Left,
     pointer: Point,
@@ -662,7 +712,7 @@ fn popup(
             damage,
         };
         let area = Rect::new(6, line + 306, inside, size.height - 2);
-        properties(canvas, world, shown, area, true);
+        draw_properties(canvas, world, shown, stack, area, true);
     })
 }
 

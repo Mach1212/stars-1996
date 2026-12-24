@@ -126,6 +126,12 @@ pub trait Window {
         None
     }
 
+    /// Whether time goes on for it under a window it opened that keeps the player from it, as the
+    /// recording of a battle plays on under a note.
+    fn plays_on(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World);
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer;
@@ -672,12 +678,20 @@ impl Desk {
         }
     }
 
-    /// Tells all windows that time goes by, down to one that keeps the player from those below.
+    /// Tells all windows that time goes by, down to one that keeps the player from those below,
+    /// and the one that opened that one if it [plays on](Window::plays_on).
     fn tick(&mut self, input: &Input, world: &mut World) {
         for at in (0..self.windows.len()).rev() {
             let (count, modal) = (self.windows.len(), self.windows[at].window.is_modal());
             self.tell(at, input, world);
-            if modal || self.windows.len() != count {
+            if self.windows.len() != count {
+                return;
+            }
+            if modal {
+                let owner = self.opener(&self.windows[at], at);
+                if let Some(owner) = owner.filter(|at| self.windows[*at].window.plays_on()) {
+                    self.tell(owner, input, world);
+                }
                 return;
             }
         }
@@ -1002,6 +1016,10 @@ mod tests {
 
         fn beside_dialogs(&self) -> bool {
             self.name == "browser"
+        }
+
+        fn plays_on(&self) -> bool {
+            self.name == "recording"
         }
 
         fn passes_keys(&self, _input: &Input) -> bool {
@@ -1450,6 +1468,28 @@ mod tests {
         tell(&mut desk, &mut world, Event::Key(Key::Escape), edge);
         assert_eq!(titles(&desk, &world), "main tutor");
         assert_eq!(tell(&mut desk, &mut world, key, corner), "main");
+    }
+
+    #[test]
+    fn time_goes_on_under_what_a_window_that_plays_on_opened() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for name in ["main", "recording"] {
+            let note = Note {
+                name,
+                modal: true,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let middle = Point::new(512, 384);
+        desk.handle(&input(Event::Double(Button::Left), middle), &mut world);
+        desk.handle(&input(Event::Release(Button::Left), middle), &mut world);
+        heard.borrow_mut().clear();
+        desk.handle(&input(Event::Tick, middle), &mut world);
+        assert_eq!(heard.borrow().join(" "), "panic recording");
     }
 
     #[test]
