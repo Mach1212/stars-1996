@@ -165,9 +165,7 @@ pub struct UpgradeInputs {
     /// The newest design in the orbital-fort family
     /// (`IshdefAiSBLatestOF`), used when the current base is one of those.
     pub latest_orbital_fort: u8,
-    /// The turn on which the design being upgraded to was created — the field
-    /// at offset `0x7d` of its `0x93`-byte design record. It sets how eager the
-    /// AI is: an old design is replaced more readily.
+    /// Design year of the first slot in the newest bank (18:54ef).
     pub design_turn: i32,
     /// Bit 9 at offset `0x7b` of the design record for index `isb + 2`, which
     /// must be **clear** for the sideways move at `1090:8952`. What the bit
@@ -253,7 +251,7 @@ pub fn upgrade_ai_starbase(
 
     let outdated = isb < latest || i32::from(latest) + (span - 1) * 2 < i32::from(isb);
     if outdated {
-        // The older the design being replaced, the likelier the AI is to act:
+        // The older the new bank, the likelier the AI is to act:
         // no eagerness for the first ten turns of its life, then half the
         // elapsed turns, and a flat five percent on top.
         let mut eagerness = (ctx.turn - inputs.design_turn) - 10;

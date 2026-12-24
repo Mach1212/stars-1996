@@ -1,18 +1,261 @@
-//! The map of the universe.
+//! The map of the universe, with its bars and the lines below it that tell what is selected.
 
-use crate::gfx::{Canvas, Size};
-use crate::input::Input;
+mod draw;
+mod find;
+mod geometry;
+mod lines;
+mod marks;
+mod status;
+
+use stars_core::movement::Point as Place;
+
+use self::draw::Sight;
+use self::geometry::{Frame, EDGE};
+use self::marks::Marks;
+use self::status::Told;
+use crate::gfx::{Canvas, Point, Rect, Size};
+use crate::input::{Event, Input};
 use crate::main_window::pane::Pane;
+use crate::view::ZOOMS;
+use crate::win::look::{BAR, FACE};
+use crate::win::scroll::Scroll;
 use crate::win::Answer;
-use crate::world::World;
+use crate::world::{Session, World};
 
-#[derive(Default)]
-pub struct MapPane;
+/// What the map was last laid out for. When one of these changes it goes where the original puts it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seen {
+    /// The game by its number, its year and the player.
+    game: (u32, i16, usize),
+    zoom: usize,
+    pane: Size,
+    /// The place somebody asked to have in the middle.
+    center: Place,
+}
+
+/// Where the parts of the pane are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Parts {
+    map: Rect,
+    status: Rect,
+    across: Option<Rect>,
+    down: Option<Rect>,
+}
+
+pub struct MapPane {
+    frame: Frame,
+    seen: Option<Seen>,
+    across: Scroll,
+    down: Scroll,
+    marks: Option<Marks>,
+}
+
+impl Default for MapPane {
+    fn default() -> Self {
+        Self {
+            frame: Frame {
+                zoom: 0,
+                corner: Point::new(EDGE, EDGE),
+                universe: 0,
+            },
+            seen: None,
+            across: Scroll::default(),
+            down: Scroll::default(),
+            marks: None,
+        }
+    }
+}
+
+/// The parts of a pane: a bar shows along a side where the universe does not fit, and takes room
+/// from the other side.
+fn parts(frame: &Frame, pane: Size) -> Parts {
+    let (mut across, mut down) = (false, false);
+    let map = loop {
+        let width = pane.width - if down { BAR } else { 0 };
+        let height = pane.height - status::HEIGHT - if across { BAR } else { 0 };
+        let map = Size::new(width.max(0), height.max(0));
+        let far = frame.furthest(map);
+        let needed = (across || far.x > EDGE, down || far.y > EDGE);
+        if needed == (across, down) {
+            break map;
+        }
+        (across, down) = needed;
+    };
+    let both = across && down;
+    let (right, bottom) = (pane.width, pane.height);
+    Parts {
+        map: Rect::at(0, 0, map.width, map.height),
+        status: Rect::at(0, map.height, map.width, status::HEIGHT),
+        across: across.then(|| {
+            let right = if both { right - BAR + 1 } else { right };
+            Rect::new(0, bottom - BAR, right, bottom)
+        }),
+        down: down.then(|| {
+            let bottom = if both { bottom - BAR + 1 } else { bottom };
+            Rect::new(right - BAR, 0, right, bottom)
+        }),
+    }
+}
+
+impl MapPane {
+    /// Brings the map to where it belongs after the game, the zoom, the pane's size or the place asked
+    /// for has changed, and says where its parts are.
+    fn settle(&mut self, session: &Session, pane: Size) -> Parts {
+        let (game, view) = (&session.game, &session.view);
+        let now = Seen {
+            game: (game.info.id, game.state.turn, game.me),
+            zoom: view.zoom,
+            pane,
+            center: view.center,
+        };
+        self.frame.zoom = view.zoom.min(ZOOMS.len() - 1);
+        self.frame.universe = 400 * i32::from(game.info.size) + 400;
+        let parts = parts(&self.frame, pane);
+        let map = Size::new(parts.map.width(), parts.map.height());
+        let before = self.seen.filter(|seen| seen.game == now.game);
+        let selected = view.position(game, view.selected);
+        match before {
+            Some(seen) if seen == now => {}
+            Some(seen) if (seen.zoom, seen.pane) != (now.zoom, now.pane) => {
+                let middle = selected.unwrap_or_else(|| self.frame.middle(map));
+                self.frame.center(middle, map);
+            }
+            _ => self.frame.center(view.center, map),
+        }
+        self.seen = Some(now);
+        self.set_bars(map);
+        parts
+    }
+
+    /// Sets the bars to where the map is.
+    fn set_bars(&mut self, map: Size) {
+        let (far, (line, page)) = (self.frame.furthest(map), self.frame.steps(map));
+        for (bar, at, far) in [
+            (&mut self.across, self.frame.corner.x, far.x),
+            (&mut self.down, self.frame.corner.y, far.y),
+        ] {
+            bar.at = at - EDGE;
+            bar.shown = page + 1;
+            bar.total = far - EDGE + bar.shown;
+            bar.line = line;
+        }
+    }
+
+    /// Scrolls with a bar that the mouse is on or holds. Whether the mouse was meant for the bars.
+    fn scroll(&mut self, input: &Input, parts: &Parts, world: &mut World) -> bool {
+        let pressed = |bar: Option<Rect>| bar.is_some_and(|bar| bar.contains(input.at));
+        let held = self.across.is_held() || self.down.is_held();
+        if !held && !(input.pressed() && (pressed(parts.across) || pressed(parts.down))) {
+            return false;
+        }
+        let map = Size::new(parts.map.width(), parts.map.height());
+        let far = self.frame.furthest(map);
+        if let Some(area) = parts.across {
+            if self.across.handle(input, area) {
+                self.frame.corner.x = (EDGE + (self.across.at & !3)).min(far.x);
+            }
+        }
+        if let Some(area) = parts.down {
+            if self.down.handle(input, area) {
+                self.frame.corner.y = (EDGE + (self.down.at & !3)).min(far.y);
+            }
+        }
+        self.scrolled(map, world);
+        true
+    }
+
+    /// Tells the view where the map has gone by itself, so that it is not taken there again.
+    fn scrolled(&mut self, map: Size, world: &mut World) {
+        let middle = self.frame.middle(map);
+        if let (Some(session), Some(seen)) = (&mut world.session, &mut self.seen) {
+            session.view.center = middle;
+            seen.center = middle;
+        }
+        self.set_bars(map);
+    }
+}
 
 impl Pane for MapPane {
-    fn draw(&mut self, _canvas: &mut Canvas, _size: Size, _world: &World) {}
+    fn draw(&mut self, canvas: &mut Canvas, size: Size, world: &World) {
+        let Some(session) = &world.session else {
+            return;
+        };
+        let parts = self.settle(session, size);
+        if !self.marks.as_ref().is_some_and(|marks| marks.fit(canvas)) {
+            self.marks = Marks::new(&world.art, canvas);
+        }
+        let Some(marks) = &self.marks else { return };
+        let sight = Sight {
+            game: &session.game,
+            view: &session.view,
+            marks,
+            frame: self.frame,
+            size: Size::new(parts.map.width(), parts.map.height()),
+        };
+        canvas.within(parts.map, |canvas| draw::draw(canvas, &sight));
+        let told = Told::of_selection(&session.game, &session.view, &world.art);
+        status::draw(canvas, parts.status, &told);
+        if let Some(area) = parts.across {
+            self.across.draw(canvas, area);
+        }
+        if let Some(area) = parts.down {
+            self.down.draw(canvas, area);
+        }
+        if parts.across.is_some() && parts.down.is_some() {
+            let corner = Rect::new(
+                size.width - BAR + 1,
+                size.height - BAR + 1,
+                size.width,
+                size.height,
+            );
+            canvas.fill(corner, FACE);
+        }
+    }
 
-    fn handle(&mut self, _input: &Input, _size: Size, _world: &mut World) -> Answer {
+    fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
+        let parts = self.settle(session, size);
+        if self.scroll(input, &parts, world) {
+            return Answer::Nothing;
+        }
+        if let (Event::Text(sign @ ('+' | '-')), Some(session)) = (input.event, &mut world.session)
+        {
+            let zoom = session.view.zoom;
+            session.view.zoom = if sign == '-' {
+                zoom.saturating_sub(1)
+            } else {
+                (zoom + 1).min(ZOOMS.len() - 1)
+            };
+        }
         Answer::Nothing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_show_where_the_universe_does_not_fit() {
+        let frame = |zoom| Frame {
+            zoom,
+            corner: Point::new(EDGE, EDGE),
+            universe: 800,
+        };
+        let pane = Size::new(620, 494);
+        let small = parts(&frame(2), pane);
+        assert_eq!((small.across, small.down), (None, None));
+        assert_eq!(small.status, Rect::at(0, 442, 620, 52));
+        let high = parts(&frame(3), pane);
+        assert_eq!(
+            (high.across, high.down),
+            (None, Some(Rect::new(603, 0, 620, 494)))
+        );
+        let full = parts(&frame(4), pane);
+        assert_eq!(full.map, Rect::at(0, 0, 603, 425));
+        assert_eq!(full.across, Some(Rect::new(0, 477, 604, 494)));
+        assert_eq!(full.down, Some(Rect::new(603, 0, 620, 478)));
     }
 }

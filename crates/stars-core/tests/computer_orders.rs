@@ -1,0 +1,311 @@
+//! Order records from 2.60i with the oracle's deterministic seed.
+use stars_core::ai::orders::PlayerFiles;
+use stars_core::{rng::Rng, GameState};
+use stars_formats::{OrderLog, StarsFile, Universe};
+use std::path::Path;
+
+fn opening(game: &str, players: usize) -> Option<OrderLog> {
+    orders(game, "2401", players)
+}
+
+fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/games")
+        .join(game)
+        .join(year);
+    if !folder.exists() {
+        return None;
+    }
+    let read = |ext: &str| std::fs::read(folder.join(format!("Game.{ext}"))).unwrap();
+    let universe = Universe::decode(&read("xy")).unwrap();
+    let starbases = std::env::var_os("STARS_EXE").map(|path| {
+        stars_core::ai::starbases::Catalogue::read(&std::fs::read(path).unwrap()).unwrap()
+    });
+    let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
+    let mut run = stars_core::ai::orders::OrderRun::new(Rng::DETERMINISTIC_TURN_SEED);
+    let mut log = None;
+    for n in 1..=players {
+        log = Some(
+            PlayerFiles {
+                starbases: starbases.as_ref(),
+                universe: &universe,
+                turn: &StarsFile::decode(&read(&format!("m{n}"))).unwrap(),
+                history: Some(&StarsFile::decode(&read(&format!("h{n}"))).unwrap()),
+                control: host.players[n - 1].control,
+            }
+            .orders(&mut run)
+            .unwrap(),
+        );
+    }
+    log
+}
+
+#[test]
+fn macinti_diverts_the_colonizer_and_loads_a_separate_hauler() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2425", 15) else {
+        return;
+    };
+    let leg = log.records[14].as_waypoint().unwrap();
+    assert_eq!(
+        (leg.grobj, leg.target_id, leg.valid_task),
+        (8, 0x4008, false)
+    );
+    let transfer = log.records[16].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id1, transfer.id2, transfer.quantities),
+        (7175, 254, vec![260])
+    );
+    let delivery = log.records[17].as_waypoint().unwrap();
+    assert_eq!((delivery.target_id, delivery.task_data.len()), (298, 8));
+}
+
+#[test]
+fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 4) else {
+        return;
+    };
+    let lay = log.records[12].as_waypoint().unwrap();
+    assert_eq!(lay.task_data, [5, 0, 5]);
+}
+
+#[test]
+fn a_hauler_logs_each_salvaged_mineral_before_departing() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 5) else {
+        return;
+    };
+    for (index, mask, amount) in [(10, 1, 45), (11, 2, 104)] {
+        let load = log.records[index].as_cargo_transfer().unwrap();
+        assert_eq!(
+            (load.id1, load.id2, load.items_mask, load.quantities),
+            (2051, 0x2802, mask, vec![amount])
+        );
+    }
+    assert_eq!(log.records[12].as_waypoint().unwrap().target_id, 36);
+}
+
+#[test]
+fn a_reassigned_hauler_targets_salvage_and_interceptors_can_stay_put() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 4) else {
+        return;
+    };
+    let salvage = log.records[17].as_waypoint().unwrap();
+    assert_eq!(
+        (salvage.fleet_id, salvage.target_id, salvage.valid_task),
+        (1585, 0x2200, false)
+    );
+    assert_eq!(salvage.task_data, [0, 16, 0, 16, 0, 16]);
+    let intercept = log.records[19].as_waypoint().unwrap();
+    assert_eq!(
+        (
+            intercept.fleet_id,
+            intercept.waypoint_index,
+            intercept.target_id
+        ),
+        (1579, 0, 1044)
+    );
+    assert_eq!(log.records[26].as_waypoint().unwrap().target_id, 3079);
+    // Planet 58 can staff seven more mines after next year's growth.
+    assert_eq!(&log.records[60].data[..6], &[58, 0, 7, 32, 2, 0]);
+}
+
+#[test]
+fn salvage_selection_does_not_respeed_the_previous_hauler() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 1) else {
+        return;
+    };
+    let updates: Vec<_> = log
+        .records
+        .iter()
+        .filter(|r| r.record_type == stars_formats::LogRecordType::FleetOrderUpdate)
+        .map(|r| r.data[0])
+        .collect();
+    assert_eq!(updates, [23]);
+    assert_eq!(log.records.len(), 12);
+}
+
+#[test]
+fn turindrone_turns_off_research_at_a_small_colony() {
+    let Some(log) = orders("all-computer-players", "2425", 1) else {
+        return;
+    };
+    let route = log
+        .records
+        .iter()
+        .find_map(|r| r.as_planet_routing())
+        .unwrap();
+    assert_eq!((route.planet_id, route.no_research), (165, true));
+}
+
+#[test]
+fn a_new_owner_overrides_an_older_unoccupied_survey() {
+    let Some(log) = orders("no-random-events", "2425", 7) else {
+        return;
+    };
+    let drop = log.records[1].as_waypoint().unwrap();
+    assert_eq!(
+        (drop.target_id, drop.waypoint_index, drop.warp),
+        (115, 0, 0)
+    );
+    assert_eq!(drop.task_data, [0, 0, 0, 0, 0, 0, 0, 32]);
+    assert_eq!(log.records[3].as_waypoint().unwrap().target_id, 126);
+}
+
+#[test]
+fn robotoid_assigns_a_hauler_after_colony_dispatch() {
+    let Some(log) = orders("no-random-events", "2425", 2) else {
+        return;
+    };
+    let plan = log.records[10].as_fleet_plan().unwrap();
+    assert_eq!((plan.fleet_id, plan.plan), (534, 4));
+    let transfer = log.records[11].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id1, transfer.id2, transfer.quantities),
+        (534, 59, vec![250])
+    );
+    let leg = log.records[12].as_waypoint().unwrap();
+    assert_eq!((leg.fleet_id, leg.target_id, leg.warp), (534, 67, 4));
+}
+
+#[test]
+fn robotoid_resubmits_its_queue_after_dispatching_colonizers() {
+    let Some(log) = orders("no-random-events", "2405", 1) else {
+        return;
+    };
+    let queues: Vec<_> = log
+        .records
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            r.as_production_queue()
+                .map(|q| (i, q.planet_id, q.items[0].item))
+        })
+        .collect();
+    assert_eq!(queues, [(1, Some(48), 1), (10, Some(48), 8)]);
+}
+
+#[test]
+fn adjacent_updates_to_the_same_queue_are_coalesced() {
+    let Some(log) = orders("no-random-events", "2410", 5) else {
+        return;
+    };
+    let queues: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_production_queue())
+        .collect();
+    assert_eq!(queues.len(), 2);
+    assert_eq!(queues[1].items.len(), 7);
+}
+
+#[test]
+fn macinti_replaces_unused_stations_in_three_strengths() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = opening("no-random-events", 16) else {
+        return;
+    };
+    let changes: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_ship_design_change())
+        .collect();
+    assert_eq!(changes.len(), 14);
+    assert_eq!(changes[0].header_high, 3);
+    let armor: Vec<_> = changes
+        .iter()
+        .filter_map(|c| c.design.as_ref()?.armor)
+        .collect();
+    assert_eq!(armor, [900, 900, 1300, 2100, 900, 1300, 2100]);
+    assert_eq!(
+        log.records
+            .last()
+            .unwrap()
+            .as_production_queue()
+            .unwrap()
+            .planet_id,
+        Some(22)
+    );
+}
+
+#[test]
+fn turindrone_scout_starts_at_quick_jump_speed() {
+    let Some(log) = opening("all-computer-players", 1) else {
+        return;
+    };
+    let scout = log.records[1].as_waypoint().unwrap();
+    assert_eq!((scout.target_id, scout.warp), (202, 5));
+    assert_eq!(
+        log.records.len(),
+        3,
+        "the queued scouts consume this year's resources"
+    );
+}
+
+#[test]
+fn cyber_loads_the_colony_ship_before_departure() {
+    let Some(log) = opening("no-random-events", 11) else {
+        return;
+    };
+    let transfer = log.records[1].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id2, transfer.items_mask, transfer.quantities),
+        (39, 8, vec![25])
+    );
+    let colony = log.records[2].as_waypoint().unwrap();
+    assert_eq!(
+        (colony.fleet_id, colony.task, colony.warp),
+        (transfer.id1, stars_formats::task::COLONIZE, 6)
+    );
+    assert_eq!(log.records.len(), 4);
+}
+
+#[test]
+fn automitron_creation_and_deletion_use_different_header_words() {
+    let Some(log) = opening("all-computer-players", 14) else {
+        return;
+    };
+    let headers: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_ship_design_change())
+        .map(|d| (d.mode, d.header_high))
+        .collect();
+    assert_eq!(headers, [(0, 0), (1, 3)]);
+}
+
+#[test]
+fn automitron_replaces_the_colony_design_before_sending_the_scout() {
+    let Some(log) = opening("no-random-events", 10) else {
+        return;
+    };
+    let delete = log.records[1].as_ship_design_change().unwrap();
+    assert_eq!((delete.design_index, delete.design), (1, None));
+    let replacement = log.records[2].as_ship_design_change().unwrap();
+    assert_eq!(
+        (replacement.design_index, replacement.design.unwrap().armor),
+        (1, Some(50))
+    );
+    let legs: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_waypoint())
+        .map(|w| (w.target_id, w.warp))
+        .collect();
+    assert_eq!(legs, [(62, 6), (62, 5)]);
+}

@@ -829,14 +829,9 @@ fn cross_minefields(
 }
 
 /// What a fleet's ramscoops gather over `travelled` light years at `warp`
-/// (`LCalcFuelGainFromRamScoops`, `1038:56b8`), into the tank as far as it
-/// has room (`ChgCargo`), and the player told the whole figure, capped at
-/// 32,500 (`10b0:484b`–`494e`).
-///
-/// Per ship whose engine burns nothing at this warp: the engine count,
-/// plus twice it when the next warp is free too, three times for the one
-/// after and four for the one after that — the more headroom the scoop
-/// has, the more it gathers. Nothing above warp 8.
+/// ([`Fleet::ramscoop_rate`]), into the tank as far as it has room
+/// (`ChgCargo`), and the player told the whole figure, capped at 32,500
+/// (`10b0:484b`–`494e`).
 fn ramscoop_gain(
     state: &mut GameState,
     index: usize,
@@ -852,44 +847,7 @@ fn ramscoop_gain(
     if room <= 0 {
         return;
     }
-    let mut per_ly: i64 = 0;
-    for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
-        let Some(design) = designs.get(usize::from(stack.design)) else {
-            continue;
-        };
-        let Some(slot) = design
-            .slots
-            .iter()
-            .find(|s| s.is(crate::components::slot::ENGINE))
-        else {
-            continue;
-        };
-        let Some(engine) = crate::components::ENGINES.get(usize::from(slot.item)) else {
-            continue;
-        };
-        let free = |w: u8| {
-            engine
-                .fuel_used
-                .get(usize::from(w))
-                .is_some_and(|f| *f == 0)
-        };
-        let engines = i64::from(slot.count);
-        let mut share = 0i64;
-        if free(warp) {
-            share += engines;
-            if free(warp + 1) {
-                share += engines * 2;
-                if free(warp + 2) {
-                    share += engines * 3;
-                    if warp < 8 && free(warp + 3) {
-                        share += engines * 4;
-                    }
-                }
-            }
-        }
-        per_ly += share * i64::from(stack.count);
-    }
-    let gain = per_ly * i64::from(travelled);
+    let gain = fleet.ramscoop_rate(designs, warp) * i64::from(travelled);
     if gain <= 0 {
         return;
     }

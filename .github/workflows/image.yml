@@ -1,0 +1,63 @@
+name: Image
+
+# Publishes the server as ghcr.io/mach1212/stars-1996, for amd64 and arm64 under one name: for a tag
+# `v1.2.3` as `1.2.3` and `latest`, and when it is run by hand under its commit.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+
+env:
+  IMAGE: ghcr.io/mach1212/stars-1996
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+
+jobs:
+  build:
+    name: Build for ${{ matrix.system }}
+    strategy:
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - run: nix build .#image --print-build-logs
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          skopeo copy docker-archive:result "docker://$IMAGE:${VERSION#v}-${SYSTEM%-linux}"
+
+  publish:
+    name: Join both under one name
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          name="$IMAGE:${VERSION#v}"
+          docker buildx imagetools create --tag "$name" "$name-x86_64" "$name-aarch64"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            docker buildx imagetools create --tag "$IMAGE:latest" "$name"
+          fi

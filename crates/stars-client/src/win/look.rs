@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -131,6 +131,37 @@ pub fn game_button_blank(canvas: &mut Canvas, area: Rect, down: bool) {
     }
 }
 
+/// A button of the game's own windows with an arrow to the left or the right on it.
+pub fn game_arrow(canvas: &mut Canvas, area: Rect, arrow: Arrow, state: State) {
+    // How high the arrow is in each of its seven columns, from its shaft to its point.
+    const COLUMNS: [i32; 7] = [3, 3, 3, 7, 5, 3, 1];
+    game_button_blank(canvas, area, state.down);
+    if state.down {
+        // The shadow of a button the game draws itself ends a pixel before the far edges.
+        let inner = area.grow(-1, -1);
+        canvas.fill(Rect::at(inner.right - 1, inner.top, 1, 1), FACE);
+        canvas.fill(Rect::at(inner.left, inner.bottom - 1, 1, 1), FACE);
+    }
+    let shift = i32::from(state.down);
+    let corner = Point::new(
+        area.left + (area.width() - 6) / 2 + shift,
+        area.top + (area.height() - 6) / 2 + shift,
+    );
+    let mut draw = |by: i32, color: Color| {
+        for (i, high) in (0..).zip(COLUMNS) {
+            let column = if arrow == Arrow::Left { 6 - i } else { i };
+            let from = Point::new(corner.x + column + by, corner.y + (7 - high) / 2 + by);
+            canvas.fill(Rect::at(from.x, from.y, 1, high), color);
+        }
+    };
+    if state.disabled {
+        draw(0, HILITE);
+        draw(-1, SHADOW);
+    } else {
+        draw(0, TEXT);
+    }
+}
+
 /// A frame raised or sunk by one pixel, on the game's own windows. The lines at the right and below
 /// lie outside `area`.
 pub fn thin_frame(canvas: &mut Canvas, area: Rect, sunk: bool) {
@@ -200,9 +231,18 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
         area.left + 4 + shift,
         area.top + (area.height() - high) / 2 - 1 + shift,
     );
+    if disabled {
+        // One that cannot be used is carved in: the dark arrow stands a pixel up and left of a light one.
+        draw_arrow(canvas, Point::new(x, y), arrow, HILITE);
+        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW);
+    } else {
+        draw_arrow(canvas, Point::new(x, y), arrow, TEXT);
+    }
+}
+
+fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: Color) {
     // Widths of the arrow's rows from its point on, in a square of 7 pixels.
     let rows: &[i32] = &[1, 3, 5, 7, 3, 3, 3];
-    let color = if disabled { SHADOW } else { TEXT };
     for (i, width) in rows.iter().enumerate() {
         let i = i32::try_from(i).unwrap_or(0);
         let from = (7 - width) / 2;
@@ -270,6 +310,230 @@ pub fn triangle_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool
     }
 }
 
+/// The frame and face of one of the game's own small buttons (`DrawBtn`): a second line of shadow
+/// when it is 16 pixels or more each way, unless it is a spin button.
+fn small_button(canvas: &mut Canvas, area: Rect, down: bool, spin: bool) {
+    canvas.frame(area, TEXT);
+    let inner = area.grow(-1, -1);
+    let (light, dark) = if down {
+        (SHADOW, FACE)
+    } else {
+        (HILITE, SHADOW)
+    };
+    canvas.fill(inner, FACE);
+    canvas.fill(
+        Rect::new(inner.left, inner.top, inner.right - 1, inner.top + 1),
+        light,
+    );
+    canvas.fill(
+        Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom - 1),
+        light,
+    );
+    canvas.fill(
+        Rect::new(inner.left, inner.bottom - 1, inner.right, inner.bottom),
+        dark,
+    );
+    canvas.fill(
+        Rect::new(inner.right - 1, inner.top, inner.right, inner.bottom),
+        dark,
+    );
+    if !spin && inner.width() >= 15 && inner.height() >= 15 {
+        canvas.fill(
+            Rect::new(
+                inner.left + 1,
+                inner.bottom - 2,
+                inner.right - 1,
+                inner.bottom - 1,
+            ),
+            dark,
+        );
+        canvas.fill(
+            Rect::new(
+                inner.right - 2,
+                inner.top + 1,
+                inner.right - 1,
+                inner.bottom - 1,
+            ),
+            dark,
+        );
+    }
+}
+
+/// One of the game's own arrow buttons (`DrawBtn`): a triangle, with a shaft unless `spin`, scaled to
+/// the button's width, which the shift and width buttons of the race wizard and the spin buttons of
+/// its numbers are.
+pub fn arrow_btn(
+    canvas: &mut Canvas,
+    area: Rect,
+    arrow: Arrow,
+    spin: bool,
+    down: bool,
+    disabled: bool,
+) {
+    small_button(canvas, area, down, spin);
+    // Points of an arrow pointing up, in elevenths of the face: the tip, the two ends of the head, and
+    // the two corners of the shaft.
+    let shape: &[(i32, i32)] = if spin {
+        &[(4, 0), (0, 4), (8, 4)]
+    } else {
+        &[(3, 0), (0, 3), (6, 3), (2, 3), (4, 6)]
+    };
+    let (width, height) = if spin { (8, 4) } else { (6, 6) };
+    let face = area.width() - 5;
+    let scale = |n: i32| n * face / 11;
+    let mut points: Vec<Point> = shape
+        .iter()
+        .map(|(x, y)| Point::new(scale(*x), scale(*y)))
+        .collect();
+    let (width, height) = (scale(width), scale(height));
+    let shift = i32::from(down);
+    let (mut dx, mut dy) = (
+        (area.width() - width) / 2 + shift,
+        (area.height() - height) / 2 + shift,
+    );
+    let sideways = matches!(arrow, Arrow::Left | Arrow::Right);
+    if sideways {
+        std::mem::swap(&mut dx, &mut dy);
+    }
+    for point in &mut points {
+        match arrow {
+            Arrow::Down | Arrow::Drop => point.y = height - point.y,
+            Arrow::Left | Arrow::Right => {
+                let turned = width - point.x;
+                point.x = point.y;
+                point.y = turned;
+                if arrow == Arrow::Right {
+                    point.x = height - point.x;
+                }
+            }
+            Arrow::Up => {}
+        }
+        *point = Point::new(point.x + area.left + dx, point.y + area.top + dy);
+    }
+    let color = if disabled { HILITE } else { TEXT };
+    let draw = |canvas: &mut Canvas, points: &[Point], color: Color| {
+        if sideways {
+            let step = if arrow == Arrow::Left { -1 } else { 1 };
+            let (mut x, mut y) = (points[1].x, points[2].y);
+            let mut length = points[1].y - y + 1;
+            while length > 0 {
+                canvas.fill(Rect::at(x, y, 1, length), color);
+                y += 1;
+                length -= 2;
+                x += step;
+            }
+        } else {
+            let step = if arrow == Arrow::Up { -1 } else { 1 };
+            let (mut x, mut y) = (points[1].x, points[1].y);
+            let mut length = points[2].x - x + 1;
+            while length > 0 {
+                canvas.fill(Rect::at(x, y, length, 1), color);
+                x += 1;
+                length -= 2;
+                y += step;
+            }
+        }
+        if let [.., a, b] = points {
+            if !spin {
+                let shaft = Rect::new(
+                    a.x.min(b.x),
+                    a.y.min(b.y),
+                    a.x.max(b.x) + 1,
+                    a.y.max(b.y) + 1,
+                );
+                canvas.fill(shaft, color);
+            }
+        }
+    };
+    draw(canvas, &points, color);
+    if disabled {
+        let moved: Vec<Point> = points
+            .iter()
+            .map(|p| Point::new(p.x - 1, p.y - 1))
+            .collect();
+        draw(canvas, &moved, SHADOW);
+    }
+}
+
+/// One of the game's own buttons with words on it, the game's small kind.
+pub fn word_button(canvas: &mut Canvas, area: Rect, label: &str, down: bool, disabled: bool) {
+    small_button(canvas, area, down, false);
+    let shift = i32::from(down);
+    let place = area.shift(shift, shift);
+    if disabled {
+        canvas.text_in(place, label, Font::Arial8Bold, HILITE);
+        canvas.text_in(place.shift(-1, -1), label, Font::Arial8Bold, SHADOW);
+    } else {
+        canvas.text_in(place, label, Font::Arial8Bold, TEXT);
+    }
+}
+
+/// The small diamond the game marks a line of a list with (`DrawDiamond`), lit from the upper left.
+pub fn diamond(canvas: &mut Canvas, area: Rect, color: Color) {
+    let center = area.left + area.width() / 2;
+    let (mut top, mut bottom, mut x) = (area.top + 1, area.bottom - 2, center - 1);
+    while top <= bottom {
+        canvas.fill(Rect::at(x, top, 2, 1), HILITE);
+        canvas.fill(Rect::at(x, bottom, 2, 1), HILITE);
+        top += 1;
+        bottom -= 1;
+        x -= 1;
+    }
+    canvas.fill(Rect::at(center, area.top, 1, 1), SHADOW);
+    canvas.fill(Rect::at(center, area.bottom - 1, 1, 1), SHADOW);
+    (top, bottom, x) = (area.top + 1, area.bottom - 2, center);
+    while top <= bottom {
+        canvas.fill(Rect::at(x, top, 2, 1), SHADOW);
+        canvas.fill(Rect::at(x, bottom, 2, 1), SHADOW);
+        top += 1;
+        bottom -= 1;
+        x += 1;
+    }
+    (top, bottom, x) = (area.top + 4, area.bottom - 5, center);
+    let mut width = 1;
+    while top <= bottom {
+        canvas.fill(Rect::at(x, top, width, 1), color);
+        canvas.fill(Rect::at(x, bottom, width, 1), color);
+        top += 1;
+        bottom -= 1;
+        x -= 1;
+        width += 2;
+    }
+}
+
+/// One of the game's own buttons while it is held down (`FTrackBtn`): it acts at once, again after
+/// 240 milliseconds, and then every 80 while the pointer stays on it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Repeat {
+    pub down: bool,
+    again: f64,
+}
+
+impl Repeat {
+    #[must_use]
+    pub fn start(now: f64) -> Self {
+        Self {
+            down: true,
+            again: now + 240.0,
+        }
+    }
+
+    /// Whether to act once more.
+    pub fn follow(&mut self, input: &crate::input::Input, inside: bool) -> bool {
+        match input.event {
+            crate::input::Event::Move => {
+                self.down = inside;
+                false
+            }
+            crate::input::Event::Tick if self.down && input.now >= self.again => {
+                self.again = input.now + 80.0;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The raised part of a scroll bar that shows how far it is.
 pub fn thumb(canvas: &mut Canvas, area: Rect) {
     canvas.frame(area, TEXT);
@@ -306,7 +570,14 @@ pub fn without_mark(label: &str) -> String {
 }
 
 /// Writes a label with the letter underlined that `&` marks, and says how wide it is.
-pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, color: Color) -> i32 {
+pub fn marked_text(
+    canvas: &mut Canvas,
+    at: Point,
+    label: &str,
+    font: Font,
+    paint: impl Into<Paint>,
+) -> i32 {
+    let color = paint.into();
     let mut x = at.x;
     let mut letters = label.chars();
     while let Some(letter) = letters.next() {

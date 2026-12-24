@@ -26,7 +26,6 @@ use crate::ai::turindrone::{
 };
 use crate::ai::AiPersonality;
 use crate::movement::Point;
-use crate::production::QueueItem;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -49,7 +48,7 @@ pub const QUEUE_MIN_POP: i32 = 999;
 /// The Rototill's turn.
 #[allow(clippy::too_many_lines)]
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    let mut report = Report::start(state, player, rng);
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -64,8 +63,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // `IroEnsureAi(0, 0, 0, pct)`: no plan, so the lowest field.
     // `EnsureCAShdefs` does nothing.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
 
     // The planets we could settle (`1098:1ea6`): unowned, scanned, with a
     // positive opt value.
@@ -119,7 +121,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if planet.queue.iter().any(|q| q.ship && q.item < 0x11) {
             continue;
         }
-        let id = planet.id;
         let mut added: Vec<(u8, i32)> = Vec::new();
         if turn == 0 {
             added.push((SCOUT_SLOT, 2));
@@ -127,17 +128,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             colony_queued = true;
             added.push((COLONY_SLOT, 1));
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass: `drop_pass` with `FIsTurinDroneAiAttack`
@@ -351,15 +342,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 state.planets[p].pop -= take;
                 state.fleets[index].cargo.colonists += take;
             }
-            // With nowhere to go the routine would try a wormhole
-            // (`FGotoWormholeAiFleet`), which is not kept.
+            if super::colonise::divert(state, profile.colony_holes, index, target, rng) {
+                continue;
+            }
             if let Some((target, at)) = target.and_then(|t| position_of(t).map(|at| (t, at))) {
                 let stacks: Vec<(&crate::design::ShipDesign, i32)> = state.fleets[index]
                     .stacks
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -383,7 +375,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 .iter()
                 .find(|e| e.fleets.contains(&fleet_id))
                 .map_or(first_starbase, |e| e.planet);
-            if let Some(to) = target_freighter(state, player, me, index, &worth, home, &valued, rng)
+            if let Some(to) =
+                target_freighter(state, player, me, index, &worth, home, &valued, &mut report)
             {
                 report.hauling.push((fleet_id, to));
             }
@@ -415,6 +408,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
 
+    // 18:2923 sets the local share even when 18:2a59 skips logging it.
+    // Only the logged value survives in the host's copy.
+    let submitted = state.players[player].research_pct;
+    if state.players[player]
+        .research
+        .levels
+        .iter()
+        .any(|&level| level < 24)
+    {
+        state.players[player].research_pct = profile.research_pct(turn);
+    }
     basic_tasks(
         state,
         player,
@@ -424,6 +428,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, AiPersonality::Rototill, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Rototill, &mut report);
+    state.players[player].research_pct = submitted;
     report
 }

@@ -14,6 +14,58 @@ use crate::planet::Planet;
 
 use super::AiPersonality;
 
+/// Only the colony searches that pass a wormhole output pointer can
+/// divert, and only from an owned planet before turn 120 (18:0bda).
+pub(super) fn divert(
+    state: &mut crate::GameState,
+    holes: &[crate::wormhole::Wormhole],
+    index: usize,
+    target: Option<i16>,
+    rng: &mut crate::rng::Rng,
+) -> bool {
+    let fleet = &state.fleets[index];
+    if state.turn >= 120
+        || !fleet.orbiting.is_some_and(|id| {
+            state
+                .planets
+                .iter()
+                .any(|p| p.id.unsigned_abs() == id && p.owner == Some(fleet.owner))
+        })
+    {
+        return false;
+    }
+    let distance = target
+        .and_then(|id| state.planets.iter().find(|p| p.id == id)?.position)
+        .map_or(99_999_999, |at| {
+            let dx = i64::from(at.x) - i64::from(fleet.position.x);
+            let dy = i64::from(at.y) - i64::from(fleet.position.y);
+            dx * dx + dy * dy
+        });
+    let Some(hole) = super::automitron::wormhole(holes, fleet, distance, rng) else {
+        return false;
+    };
+    let (at, id) = (hole.position, hole.id | 0x4000);
+    let Some(designs) = usize::try_from(fleet.owner)
+        .ok()
+        .and_then(|i| state.designs.get(i))
+    else {
+        return false;
+    };
+    let stacks: Vec<_> = fleet
+        .stacks
+        .iter()
+        .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
+        .collect();
+    let warp = super::dispatch::ideal_warp(&stacks, true);
+    let fleet = &mut state.fleets[index];
+    super::turindrone::lay_leg(fleet, at, 0, stars_formats::task::NONE, warp);
+    let leg = &mut fleet.waypoints[1];
+    leg.target = Some(id);
+    leg.target_class = crate::fleet::grobj::THING;
+    leg.flags = 0;
+    true
+}
+
 /// What a planet is to the AI doing the marking.
 ///
 /// The values are the bytes `IdNearestColonizablePlanet` writes into

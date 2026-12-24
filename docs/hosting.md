@@ -1,0 +1,54 @@
+# Hosting a server of your own
+
+One program, `stars-server`, sends the game to browsers and hosts the games people play against each
+other. It needs very little: a folder, a copy of the original game, and for multiplayer a free account at
+[Clerk](https://clerk.com), which keeps the players' accounts.
+
+The original is not part of this project. The server takes the pictures, dialogs, texts and help from your
+own copy of `STARS.exe` and `STARS!.HLP`, release 2.60i (the SHA-256 of `STARS.exe` is
+`5770dade2db0e11918631d5c128c0bf7ab48e371f7b2267a4ff02531bb8e198e`).
+
+## With Docker
+
+```sh
+docker run --publish 8080:8080 \
+  --volume "$PWD/original:/original:ro" --volume stars-data:/data \
+  --env DATA_DIR=/data --env PUBLIC_URL=http://localhost:8080 \
+  ghcr.io/mach1212/stars-1996:latest
+```
+
+The program runs as user 65532, who has to be able to write to `/data`.
+
+## With Helm
+
+```sh
+deploy/upload-original.sh <folder with the two files> stars
+kubectl create secret generic stars --namespace stars --from-literal=CLERK_SECRET_KEY=... --from-literal=SMTP_PASSWORD=...
+helm install stars deploy/chart --namespace stars \
+  --set url=https://stars.example.com --set existingSecret=stars \
+  --set clerk.publishableKey=pk_live_... --set ingress.enabled=true
+```
+
+`deploy/chart/values.yaml` explains every value. There is one server and never a second beside it: it is
+the one who knows who is online.
+
+## Settings
+
+| Variable | What it is |
+|---|---|
+| `ORIGINAL_DIR` | the folder with the two files of the original. `/original` in the image |
+| `WEB_DIR` | the page and the client, as `tools/build-web.sh` builds them. Set in the image |
+| `LISTEN` | where the server listens, `0.0.0.0:8080` if it is not set |
+| `PUBLIC_URL` | where people open the game. Links in emails lead there, and sign-ins for any other address are refused |
+| `DATA_DIR` | the folder for people, games and turns |
+| `SURREAL_ENDPOINT`, `SURREAL_USER`, `SURREAL_PASS`, `SURREAL_NAMESPACE`, `SURREAL_DATABASE` | a [SurrealDB](https://surrealdb.com) to keep them in instead |
+| `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | the keys of your application at Clerk. Without them people can only play alone |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | your mail server, for invitations, new years, starts and ends. Port 465 speaks TLS from the start, any other switches to it. Without a host nobody gets email |
+| `DISCORD_URL` | an invitation to your Discord server |
+| `EXTENSIONS_DIR` | a folder of [extensions](extensions.md) |
+| `STATS_KEY` | lets another program read `/api/stats` with `Authorization: Bearer <key>`: how many people and games there are |
+
+## Backups
+
+Everything is in `DATA_DIR`, or in the tables `person`, `game`, `bond` and `file` of the database. The
+turns are files as the original wrote them, so a game can also be taken out and played on with `STARS.exe`.

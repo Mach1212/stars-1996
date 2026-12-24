@@ -749,7 +749,7 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
 }
 
 /// Build a planet's production queue record.
-fn queue_record(planet: &Planet) -> ProductionQueueRecord {
+pub(crate) fn queue_record(planet: &Planet) -> ProductionQueueRecord {
     use stars_formats::production::{QueueClass, QueueItem};
     ProductionQueueRecord {
         planet_id: None,
@@ -1581,6 +1581,22 @@ pub fn record_from_race(
 /// [`FormatError::Malformed`] if a name is too long for its length byte or the
 /// record does not fit its block.
 pub fn race_file(race: &crate::Race, singular: &str, plural: &str, logo: u8) -> Result<Vec<u8>> {
+    race_file_with_password(race, singular, plural, logo, 0)
+}
+
+/// [`race_file`] for a race under a password: `password` is what the password folds to
+/// ([`stars_formats::password::salt`]), which the wizard writes at offset 12 of the player block,
+/// or 0 for none.
+///
+/// # Errors
+/// As [`race_file`].
+pub fn race_file_with_password(
+    race: &crate::Race,
+    singular: &str,
+    plural: &str,
+    logo: u8,
+    password: u32,
+) -> Result<Vec<u8>> {
     const RACE_TURN: u16 = 1;
     let game_id = name_seed(singular, plural);
     let header = FileHeader::new(
@@ -1591,7 +1607,11 @@ pub fn race_file(race: &crate::Race, singular: &str, plural: &str, logo: u8) -> 
         salt_for(game_id, HOST_PLAYER, RACE_TURN as i16),
     );
     let record = record_from_race(race, singular, plural);
-    race_file_with_header(&header, &record, logo)
+    let player = PlayerRecord {
+        password: (password != 0).then_some(password),
+        ..player_of_race(&record, logo)
+    };
+    StarsFile::build(&header, &[block(6, player.encode()?)?], Vec::new())
 }
 
 /// Write a race record out as a `.rN` file under a header of the caller's own.
@@ -1607,7 +1627,13 @@ pub fn race_file_with_header(
     record: &stars_formats::RaceRecord,
     logo: u8,
 ) -> Result<Vec<u8>> {
-    let player = PlayerRecord {
+    let player = player_of_race(record, logo);
+    StarsFile::build(header, &[block(6, player.encode()?)?], Vec::new())
+}
+
+/// The player block a race file holds: the race, its names and emblem, and nothing of a game.
+fn player_of_race(record: &stars_formats::RaceRecord, logo: u8) -> PlayerRecord {
+    PlayerRecord {
         player_number: record.player_id,
         ship_design_count: 0,
         starbase_design_count: 0,
@@ -1628,8 +1654,7 @@ pub fn race_file_with_header(
         trader_parts: None,
         fixed: Vec::new(),
         trailing: Vec::new(),
-    };
-    StarsFile::build(header, &[block(6, player.encode()?)?], Vec::new())
+    }
 }
 
 /// A stable game id for a race file, folded from its two names.

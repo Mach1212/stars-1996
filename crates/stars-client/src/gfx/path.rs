@@ -8,6 +8,14 @@ type Spot = (f32, f32);
 #[derive(Debug, Clone, Default)]
 pub struct Path(Vec<Vec<Spot>>);
 
+impl std::hash::Hash for Path {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for (x, y) in self.0.iter().flatten() {
+            (x.to_bits(), y.to_bits()).hash(state);
+        }
+    }
+}
+
 impl Path {
     #[must_use]
     pub fn new(outlines: Vec<Vec<Spot>>) -> Self {

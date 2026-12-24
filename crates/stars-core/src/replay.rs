@@ -55,6 +55,9 @@ pub struct ReplayReport {
     /// Ships moved between two of the player's fleets, which is what a split
     /// and a manual regroup both come down to.
     pub ship_moves: usize,
+    /// Fleets told to part with ships, which the ship move that follows makes a
+    /// new fleet of.
+    pub splits: usize,
     /// Fleets merged into another.
     pub merges: usize,
     /// Fleets renamed.
@@ -92,6 +95,7 @@ impl ReplayReport {
             + self.designs
             + self.routing
             + self.ship_moves
+            + self.splits
             + self.merges
             + self.renames
             + self.fleet_settings
@@ -191,6 +195,7 @@ fn apply(
             if find_fleet(state, player, split.fleet_id).is_some() {
                 let split = crate::orders::split_fleet_id(split.fleet_id);
                 orders.regrouped.insert(split);
+                report.splits += 1;
             } else {
                 report.rejected += 1;
             }
@@ -877,11 +882,13 @@ fn delete_waypoint(state: &mut GameState, player: usize, order: FleetOrderDelete
     if at == 0 || at >= fleet.waypoints.len() {
         return false;
     }
-    if order.delete_extra {
-        fleet.waypoints.truncate(at);
-    } else {
-        fleet.waypoints.remove(at);
+    // With the flag the one after it goes too (`FRunLogRecord`: the client sets it when a fleet
+    // would otherwise fly to the same place twice in a row).
+    let count = 1 + usize::from(order.delete_extra);
+    if at + count > fleet.waypoints.len() {
+        return false;
     }
+    fleet.waypoints.drain(at..at + count);
     if fleet.waypoints.len() < 2 {
         fleet.warp = None;
     }
@@ -1160,6 +1167,52 @@ mod tests {
         replay(&mut state, 0, &log, &mut orders);
         assert_eq!(state.fleets[0].waypoints.len(), 1);
         assert_eq!(state.fleets[0].warp, None);
+    }
+
+    /// The flag of a delete takes out the waypoint after it as well, and no more than that.
+    #[test]
+    fn a_delete_can_take_the_next_waypoint_too() {
+        let mut state = a_game();
+        let mut orders = TurnOrders::default();
+        let order = |index: u16| WaypointOrder {
+            fleet_id: fleet_word(0, 3),
+            waypoint_index: index,
+            x: 1300 + 10 * i16::try_from(index).unwrap_or(0),
+            y: 1400,
+            target_id: -1,
+            task: 0,
+            warp: 7,
+            grobj: 4,
+            valid_task: false,
+            flags_high: 0,
+            task_data: Vec::new(),
+        };
+        let mut log = OrderLog::new(0, [0; 11]);
+        for index in 1..=4 {
+            log.records.push(LogRecord::waypoint(&order(index), true));
+        }
+        let both = |order_index| {
+            LogRecord::delete_waypoint(FleetOrderDelete {
+                fleet_id: fleet_word(0, 3),
+                order_index,
+                delete_extra: true,
+            })
+        };
+        log.records.push(both(1));
+        replay(&mut state, 0, &log, &mut orders);
+        let left: Vec<i16> = state.fleets[0]
+            .waypoints
+            .iter()
+            .map(|w| w.position.x)
+            .collect();
+        assert_eq!(left[1..], [1330, 1340]);
+
+        // The last waypoint has none after it to go with it.
+        let mut log = OrderLog::new(0, [0; 11]);
+        log.records.push(both(2));
+        let report = replay(&mut state, 0, &log, &mut orders);
+        assert_eq!(report.rejected, 1);
+        assert_eq!(state.fleets[0].waypoints.len(), 3);
     }
 
     /// Waypoint zero is where the fleet is, not an order, and cannot be deleted.
