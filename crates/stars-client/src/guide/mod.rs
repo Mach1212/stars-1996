@@ -1,6 +1,10 @@
 //! The Player's Guide: `STARS!.HLP`, shown as Windows 3.1's WinHelp shows it.
 
+mod about;
+mod annotate;
+mod bookmark;
 pub mod check;
+mod copy;
 mod find;
 mod history;
 mod index;
@@ -12,14 +16,16 @@ mod window;
 use std::rc::Rc;
 
 use stars_formats::help::{self, HelpFile, Picture};
+use stars_formats::resources::window::Place;
 
 use self::find::Find;
 use self::layout::{Look, Source};
 use self::window::GuideWindow;
 use crate::art::{convert, Art};
-use crate::gfx::{Image, Point};
+use crate::gfx::{Image, Point, Size};
+use crate::win::form::from_units;
 use crate::win::message::MessageBox;
-use crate::win::Answer;
+use crate::win::{Answer, Frame};
 use crate::world::World;
 
 /// What WinHelp says of a number the file does not know.
@@ -204,11 +210,38 @@ pub(crate) fn dialog_corner(world: &World) -> Point {
     Point::new(window.x + 36, window.y + 46)
 }
 
+/// Where a dialog of WinHelp's opens: Windows puts the inner corner of its title bar as far from the
+/// corner of the help window's inside as its template says; a title bar lies as far from the top of
+/// its frame as from the side.
+pub(crate) fn opens_at(world: &World, place: Place, frame: Frame) -> Point {
+    let window = kept_corner(world, window::SETTING).unwrap_or_default();
+    let (own_side, own_top, _) = Frame::Sizable.margins();
+    let at = from_units(place);
+    let (side, _, _) = frame.margins();
+    Point::new(
+        window.x + own_side + at.left - side,
+        window.y + own_top + at.top - side,
+    )
+}
+
 /// A window's corner as the settings keep it: `x,y`, with more after for those that keep more.
 fn kept_corner(world: &World, name: &str) -> Option<Point> {
     let kept = world.settings.get::<String>(name)?;
     let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
     Some(Point::new(parts.next()?, parts.next()?))
+}
+
+/// The frame's size a window was left with, after its corner.
+fn kept_size(world: &World, name: &str) -> Option<Size> {
+    let kept = world.settings.get::<String>(name)?;
+    let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
+    Some(Size::new(parts.nth(2)?, parts.next()?))
+}
+
+/// Keeps a window's corner and its frame's size as WinHelp does in `WIN.INI`.
+fn keep_window(world: &mut World, name: &str, corner: Point, frame: Size) {
+    let kept = format!("{},{},{},{}", corner.x, corner.y, frame.width, frame.height);
+    world.settings.set(name, kept);
 }
 
 /// Opens the guide at the topic of a dialog or a part of the main window, by the number the original's

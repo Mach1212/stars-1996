@@ -103,6 +103,8 @@ pub enum Wish {
     Visit(String),
     /// Puts a text on the clipboard.
     Copy(String),
+    /// Asks for the clipboard's text, to be written into the window in use as if typed.
+    Paste,
     /// The same with an address of this server, by its path.
     CopyLink(String),
 }

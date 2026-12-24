@@ -135,9 +135,61 @@ Find+ and Index have buttons of their own beside WinHelp's six. The file is read
 from the pack that is made of a copy of the original. The place and size of the
 window are kept in the settings, as WinHelp keeps them in `WIN.INI`.
 
-**File > Print Topic** gives the topic as a text file. These lines of the menus are
-there and gray: **Open**, **Print Setup**, **Copy**, **Annotate**, **Define** (a
-bookmark) and **How to Use Help**.
+| `copy.rs`, `annotate.rs` | **Edit > Copy** and **Annotate**, over the multi-line field of `win/memo.rs` |
+| `bookmark.rs` | **Bookmark > Define**, the bookmarks in the menu, and **More...** |
+| `about.rs` | **Help > About Help** |
+
+## The menus
+
+WinHelp 3.11's menus, seen in a pod of Windows for Workgroups 3.11, are **File**: Open...,
+Print Topic, Print Setup..., Find+ (added by the file's `[CONFIG]`), Exit; **Edit**: Copy...,
+Annotate...; **Bookmark**: Define..., then the bookmarks; **Help**: How to Use Help,
+Always on Top, About Help.... All are enabled there. In the client:
+
+- **Edit > Copy...** opens WinHelp's *Copy* dialog: *Select text to copy to the Clipboard*
+  over the topic's words in a field with bars both ways, **Copy** (the default button) and
+  **Cancel**. The words are the lines of each text record as the window lays them out, one
+  to a line, a picture ending a line; the paragraphs of a table's row run together on one
+  line; an empty line after every record; and the file's copyright (`|SYSTEM` record 2) last,
+  which is what WinHelp 3.1 makes of a topic. Copy puts what is selected on the clipboard, or
+  everything when nothing is; Escape closes the dialog. It can be made larger; its place and
+  size are kept as `C_WindowPosition`, as WinHelp keeps them in `WIN.INI`.
+- **Edit > Annotate...** opens *Annotate*: a field for the note, **Save**, **Cancel**,
+  **Delete**, **Copy** and **Paste**. Save and Copy are gray while the note is empty, Delete
+  while the topic has no note kept; Paste is never gray, as the clipboard cannot be read until
+  it is asked for (`Wish::Paste`, which the page answers by typing the clipboard's text).
+  Enter breaks the line twice in the field, as WinHelp's does, and Escape does nothing there.
+  The note is kept per topic (`Annotation<topic>`), and a topic with one shows WinHelp's
+  green paper clip before its first line, which moves along by the clip's width; a click on it
+  opens the dialog. The place and size are kept as `A_WindowPosition`.
+- **Bookmark > Define...** opens *Bookmark Define*, the name filled in with the topic's title
+  and selected, the bookmarks listed by name, **OK**, **Cancel** and **Delete**. OK names
+  the place on show, topic and scroll position (`Bookmark1` and on, in the order made), and
+  says *Bookmark with this name already exists* for a name taken. A line of the list puts its
+  name in the field; Delete removes the bookmark of that name. The menu lists the first nine
+  bookmarks as numbered lines, and **More...** when there are more, which opens *Bookmark*:
+  *Go To Bookmark* over all of them by name. A bookmark goes to its topic at its scroll
+  position.
+- **Help > Always on Top** has a check mark, and the window lies above every other, the
+  main window included, until it is chosen again; WinHelp forgets it as it closes, and so
+  does the client.
+- **Help > About Help...** is the box Windows for Workgroups 3.11 shows for WinHelp: *Help*,
+  *Microsoft Windows for Workgroups Version 3.11*, Microsoft's copyright, *Help Version
+  3.10.425*, the file's copyright, who the product is licensed to (the template's *Unknown
+  User* and *Unknown Organization*, as there is no Windows to ask), the product number,
+  and the memory and system resources free, which in the browser are what is left of the four
+  gigabytes a WebAssembly program may have, in kilobytes and in percent. The icon is the
+  question mark of the message boxes, not WinHelp's own.
+
+Three lines stay gray, as there is nothing behind them here:
+
+- **File > Open...** opens another help file; the game has one, and it is in the pack, not in
+  a folder the file dialog could list.
+- **File > Print Setup...** sets up a printer; the browser has none. In the pod, where no
+  printer is installed, it says *No default printer* and *Unable to setup printer*. **Print
+  Topic** gives the topic as a text file instead.
+- **Help > How to Use Help** opens `WINHELP.HLP`, Windows' help on help, which is not
+  here; the pod, which lacks it too, says *Cannot open Help file*.
 
 `guide_check`, an example of `stars-client`, lays every titled topic out and lists
 what the guide would not show as the file means it:

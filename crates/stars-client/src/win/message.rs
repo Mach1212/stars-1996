@@ -258,7 +258,7 @@ impl Window for MessageBox {
 }
 
 /// The system's icons, drawn: the stop sign, and the marks on their disks.
-fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
+pub(crate) fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
     match icon {
         Icon::Hand => {
             let Rect {
