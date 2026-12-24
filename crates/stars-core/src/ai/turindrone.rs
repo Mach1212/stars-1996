@@ -141,6 +141,7 @@ pub struct Report {
     /// Planets fortified by `FixPlanetsUnderAttack`, as
     /// `(planet, defences, alchemy)` put at the front of the queue.
     pub fortified: Vec<(i16, i32, i32)>,
+    pub(super) before_defence: Vec<(i16, Vec<QueueItem>)>,
     /// Fleets split by `SplitOutShdefs`, as `(fleet, new fleet)`.
     pub split: Vec<(u16, u16)>,
     /// Split-off fleets before the orders pass modifies their copied routes.
@@ -3085,7 +3086,11 @@ fn fix_planets_under_attack(state: &mut GameState, player: usize, me: i16, repor
     } else {
         100
     };
-    for id in attacked {
+    // 18:41aa walks the shuffled planet list, not the bomber list.
+    for &id in &report.planet_order {
+        if !attacked.contains(&id) {
+            continue;
+        }
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -3122,6 +3127,9 @@ fn fix_planets_under_attack(state: &mut GameState, player: usize, me: i16, repor
             (by_resources, 0)
         };
         let queue = &mut state.planets[index].queue;
+        if defenses > 0 || alchemy > 0 {
+            report.before_defence.push((id, queue.clone()));
+        }
         if defenses > 0 {
             queue.insert(
                 0,

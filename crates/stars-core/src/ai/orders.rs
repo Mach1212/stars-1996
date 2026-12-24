@@ -329,6 +329,20 @@ fn history_entries(bytes: &[u8]) -> Vec<StarbaseHistoryEntry> {
 impl PlayerFiles<'_> {
     fn load(&self, player: usize) -> Result<(GameState, Vec<i16>), FormatError> {
         let (mut state, current) = GameState::from_file(self.turn);
+        // The short type-6 records have no race, but still carry the
+        // control bit tested by 17:2279 and 18:3cd1 in alliance games.
+        let mut controls = self
+            .history
+            .map(stars_formats::player_records)
+            .transpose()?
+            .unwrap_or_default();
+        controls.extend(stars_formats::player_records(self.turn)?);
+        for record in controls {
+            let owner = usize::from(record.player_number);
+            if let Some(other) = state.players.get_mut(owner) {
+                other.control = Control::from_flags(record.flags_byte);
+            }
+        }
         let me = state.players.get_mut(player).ok_or_else(|| {
             FormatError::Malformed(format!("missing player {player} in turn file"))
         })?;
@@ -1363,6 +1377,15 @@ impl PlayerFiles<'_> {
                         planet.queue = previous;
                     }
                 }
+                // 18:41de rushes defences after the regular station pass.
+                // Only adjacent edits to the same queue coalesce.
+                let mut rushed = Vec::new();
+                for (id, previous) in report.before_defence {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
+                        rushed.push(queue(planet));
+                        planet.queue = previous;
+                    }
+                }
                 for id in report.planet_order {
                     let Some(i) = state.planets.iter().position(|p| p.id == id) else {
                         continue;
@@ -1376,7 +1399,12 @@ impl PlayerFiles<'_> {
                         write_queue(&mut log, queue(planet));
                     }
                 }
-                for record in blocked.into_iter().chain(packets).chain(final_queues) {
+                for record in rushed
+                    .into_iter()
+                    .chain(blocked)
+                    .chain(packets)
+                    .chain(final_queues)
+                {
                     write_queue(&mut log, record);
                 }
             }

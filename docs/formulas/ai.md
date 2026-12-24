@@ -44,6 +44,11 @@ alchemy entry (`26:0734`). The replacement appears when the queue is saved.
 
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
+When computers form an alliance, a short player record still tells
+the target searches which seats are human (`17:2279`, `18:3cd1`).
+This year's record takes precedence over the one in history.
+Emergency defences are submitted after station upgrades (`18:41de`).
+Only consecutive edits to the same queue replace each other.
 
 Cyber creates designs before merging, then retires obsolete groups.
 Splitting off old designs copies the fleet’s route and logs the split

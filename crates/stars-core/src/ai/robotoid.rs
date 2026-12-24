@@ -1334,7 +1334,13 @@ fn run(
             if !(ready || skill > 1 && sortie(weight, i32::from(potency[0]), base, rng)) {
                 if !base {
                     state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
-                    move_to_nearest_starbase(state, me, index, false);
+                    // 17:2036 returns through the same target and order
+                    // frame as an attack (17:206c), retaining 18:1fb6.
+                    if move_to_nearest_starbase(state, me, index, false) {
+                        if let Some(leg) = state.fleets[index].waypoints.last_mut() {
+                            leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
+                        }
+                    }
                 }
                 continue;
             }
