@@ -113,10 +113,56 @@ from the mouse being held. So a latched button and a pressed one look
 
 ## The coverage combo
 
-An **editable** combo, not a plain list. It reads its text, takes the leading
-digits, insists that what follows is either nothing or a `%`, and clamps the
-result to `2..=100`; anything else reads as zero and clamps up to 2. The list
-it snaps to is `(100 - pct) / 10`, so it runs from 100% down in tens.
+An **editable** combo box of Windows 3.1 (`CBS_DROPDOWN`), not a plain list. The
+game reads its text, takes the leading digits, insists that what follows is
+either nothing or a `%`, and clamps the result to `2..=100`; anything else reads
+as zero and clamps up to 2. The line of the list that goes with a percentage is
+`(100 - pct) / 10`: the list runs from 100% down in tens, and is a line higher
+than its ten lines.
+
+The game itself does three things with it (`TerminateToolbarFocus`):
+
+* **Enter** in the field takes the percentage that is written, writes it with its
+  sign, and gives the keyboard back to the frame;
+* **Escape** there gives up what is written for the percentage in force;
+* **whenever the list closes** (`CBN_CLOSEUP`), however it closes, the game takes
+  what is written, as Enter does. Escape closes the list too, and gives up.
+
+A percentage other than the one in force turns the coverage on.
+
+All else is the combo box's own. This is what 2.60i was seen to do:
+
+* the press that gives the field the keyboard **selects all** of it and does no
+  more. Further presses put the caret, dragging selects, and a double press
+  selects a word with the spaces after it. The right button does nothing;
+* **Up and Down work without the list**: they write the line above or below into
+  the field, all of it selected. Page Up and Page Down write the first and the
+  last line. Alt with Up or Down drops the list, and closes it again;
+* after something was **written**, the first Up or Down takes the line that
+  begins with it, so `5` gives 50%, or the first line when none does;
+* as the **list drops**, by its button or by the keys, it shows the line that
+  begins with what is written, and the field takes that line in full: `3`
+  becomes 30%. When no line does, the list shows its first line as chosen and
+  the field keeps its text;
+* with the list dropped the arrows and the page keys do the same, and the field
+  follows at once. Home, End, Left, Right and what is typed stay the field's,
+  and so does a press there. Writing takes the bar off the list;
+* a **press on a line** moves the bar with the pointer for as long as the button
+  is held, and nowhere while the pointer is beside the lines. Letting go on a
+  line takes it. Letting go beside them closes the list with the line it had
+  before. The press that drops the list counts as well, once the pointer has
+  been on the list: press the button, go to a line, let go. Letting go without
+  that leaves the list open. The pointer alone, with no button down, moves
+  nothing;
+* a press of either button **beside the list** closes it, and the left one is
+  for what lies there as well: a planet clicked on the map is selected. A press
+  on the list's own button only closes it;
+* a press elsewhere while the field has the keyboard, with the list up, takes
+  the keyboard away and nothing else. **What was written stays in the field**,
+  though the map goes on with the percentage as it was, until the field has the
+  keyboard again and Enter takes what stands there or Escape gives it up;
+* a text too long for the field moves **by whole letters**, as far as it takes to
+  show the caret.
 
 The manual explains what it is for (p. 5-13): the overlay is drawn as though
 every scanner were only that effective, so a player can see how close a ship
@@ -124,23 +170,23 @@ with matching cloaking would get.
 
 ## The tooltips
 
-`TbWndProc`'s `WM_MOUSEMOVE` arm calls `ShowTooltip(itb + 0x16a, &rc)` with the
-button's rectangle in screen coordinates, and `-3` — the combo — uses `0x17c`.
+`TbWndProc`'s `WM_MOUSEMOVE` arm calls `ShowTooltip(itb + 0x166, &rc)` with the
+button's rectangle in screen coordinates, and `-3` — the combo — uses `0x178`.
 So the nineteen strings are one **contiguous block in button order**, which is
 an independent confirmation of the order the layout table gives:
 
 | id | | id | |
 |---|---|---|---|
-| `0x16a` | Normal View | `0x174` | Idle Fleets Filter |
-| `0x16b` | Surface Mineral View | `0x175` | Planet Names Overlay |
-| `0x16c` | Mineral Concentration View | `0x176` | Ship Design Filter |
-| `0x16d` | Planet Value View | `0x177` | Design Filter Menu |
-| `0x16e` | Population View | `0x178` | Enemy Ship Class Filter |
-| `0x16f` | No Player Info View | `0x179` | Enemy Class Filter Menu |
-| `0x170` | Add Way Points Mode | `0x17a` | Zoom Menu |
-| `0x171` | Scanner Coverage Overlay | `0x17b` | Ship Counts Overlay |
-| `0x172` | Mine Fields Overlay | `0x17c` | Scanner Effective % |
-| `0x173` | Fleet Paths Overlay | | |
+| `0x166` | Normal View | `0x170` | Idle Fleets Filter |
+| `0x167` | Surface Mineral View | `0x171` | Planet Names Overlay |
+| `0x168` | Mineral Concentration View | `0x172` | Ship Design Filter |
+| `0x169` | Planet Value View | `0x173` | Design Filter Menu |
+| `0x16a` | Population View | `0x174` | Enemy Ship Class Filter |
+| `0x16b` | No Player Info View | `0x175` | Enemy Class Filter Menu |
+| `0x16c` | Add Way Points Mode | `0x176` | Zoom Menu |
+| `0x16d` | Scanner Coverage Overlay | `0x177` | Ship Counts Overlay |
+| `0x16e` | Mine Fields Overlay | `0x178` | Scanner Effective % |
+| `0x16f` | Fleet Paths Overlay | | |
 
 Note that they are **not** the names the manual uses — "Normal View" rather
 than "Normal", "Mine Fields Overlay" rather than "Mine Fields" — so a button
@@ -245,7 +291,8 @@ command does not either — the original only ever switches it on.
 
 ## What this project does
 
-`crates/stars-client/src/main_window/toolbar.rs`, and `win/menu.rs` for the menus.
+`crates/stars-client/src/main_window/toolbar.rs`, `toolbar/percent.rs` for the
+coverage combo, and `win/menu.rs` for the menus.
 
 Reproduced: everything above, compared with 2.60i: the row and its pictures, the
 buttons up, latched and held, the list of percentages and what can be written
