@@ -883,12 +883,18 @@ fn delete_waypoint(state: &mut GameState, player: usize, order: FleetOrderDelete
         return false;
     }
     if order.delete_extra {
-        fleet.waypoints.truncate(at);
+        // The one after it goes with it, and has to be there.
+        if at + 1 >= fleet.waypoints.len() {
+            return false;
+        }
+        fleet.waypoints.drain(at..=at + 1);
     } else {
         fleet.waypoints.remove(at);
     }
-    if fleet.waypoints.len() < 2 {
-        fleet.warp = None;
+    // The fleet travels at the warp of the leg it is on.
+    if at == 1 {
+        let next = fleet.waypoints.get(1).map(|next| next.warp);
+        fleet.warp = next.filter(|warp| *warp > 0);
     }
     true
 }
@@ -1165,6 +1171,36 @@ mod tests {
         replay(&mut state, 0, &log, &mut orders);
         assert_eq!(state.fleets[0].waypoints.len(), 1);
         assert_eq!(state.fleets[0].warp, None);
+    }
+
+    /// A delete can take the order after it along, which has to be there.
+    #[test]
+    fn a_delete_takes_two_orders_at_most() {
+        let mut state = a_game();
+        let home = state.fleets[0].waypoints[0].clone();
+        let stops = (1..=3).map(|x| Waypoint {
+            position: Point::new(1100 + x, 1200),
+            ..home.clone()
+        });
+        state.fleets[0].waypoints.extend(stops);
+        let delete = |state: &mut GameState, order_index| {
+            let mut log = OrderLog::new(0, [0; 11]);
+            log.records
+                .push(LogRecord::delete_waypoint(FleetOrderDelete {
+                    fleet_id: fleet_word(0, 3),
+                    order_index,
+                    delete_extra: true,
+                }));
+            replay(state, 0, &log, &mut TurnOrders::default()).rejected
+        };
+        assert_eq!(delete(&mut state, 3), 1, "nothing follows the last one");
+        assert_eq!(delete(&mut state, 1), 0);
+        let left: Vec<i16> = state.fleets[0]
+            .waypoints
+            .iter()
+            .map(|w| w.position.x)
+            .collect();
+        assert_eq!(left, [1100, 1103]);
     }
 
     /// Waypoint zero is where the fleet is, not an order, and cannot be deleted.
