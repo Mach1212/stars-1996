@@ -99,6 +99,10 @@ something is still waited for — a "Wait For" not met, a refused load before
 pass 4, fuel short — when the fleet stays put for it. Tests:
 `crates/stars-core/tests/transport.rs`.
 
+A fleet that was scrapped, given away or destroyed this year (`fDead`) keeps its
+ships and hold until the files are written, and the far side is looked up by
+number alone (`LpflFromId`): an order aimed at it still finds what it had.
+
 ## What the corpus contains
 
 Counting every waypoint block in `fixtures/`:
@@ -178,7 +182,8 @@ the last pass a fleet that cannot be routed on is given work instead
 (`AutoFleetOrder`, `ship2.c`): at a planet nobody owns — or the owner's own,
 for an Alternate Reality race — a fleet with mining robots merges into
 another of the owner's fleets on the spot that mines under 4,000 kT a year,
-or, failing one, is set to Remote Mining where it is.
+or, failing one, is set to Remote Mining where it is. Work or none, it has the
+default battle plan from then on (`16:1934` in 2.60i).
 
 The current waypoint keeps Route even when the next leg is added, or there
 is no work to replace it. Only a lone waypoint in orbit can add a leg. The

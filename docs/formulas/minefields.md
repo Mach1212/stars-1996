@@ -159,9 +159,13 @@ before shields, is what the messages report, capped at `0x7ff8`.
 **What the dead take with them.** The destroyed ships are made into a fleet
 of their own and `FleetTransferCargoBalance` (`10b0:5d3a`) moves them their
 share of the cargo — the part the survivors' holds can no longer carry —
-which `DropSalvage` (`10b0:5f2c`) leaves as a stationary packet where the
-fleet was stopped, or adds to one that lies there already, whosever it is. A
-detonation leaves no salvage. A fleet left with nothing is gone.
+which is lost. What `DropSalvage` (`10b0:5f2c`, `22:39a1` in 2.60i) leaves as
+a stationary packet where the fleet was stopped, or adds to one that lies
+there already, whosever it is, are the minerals the **survivors** still have:
+their hold has none afterwards. In 2.60i a Small and six Medium Freighters
+with 300, 200 and 100 kT lost the small one: the others kept 38 of their 40
+units of colonists and no minerals, and the salvage held 284, 190 and 95 kT. A
+fleet with no survivors leaves all it carried. A detonation leaves no salvage.
 
 **Detonation** (`ThingDecay`, `10b8:70c6`) runs the same routine with no roll
 over **every** fleet inside the field — the owner's own included, all but its
