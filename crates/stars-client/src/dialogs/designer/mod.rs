@@ -1113,8 +1113,10 @@ impl Designer {
             return Answer::Nothing;
         }
         if let Event::Press(button) | Event::Double(button) = input.event {
-            if let Some(answer) = self.press(input, button, world) {
-                return answer;
+            if !self.form.dropped_down() {
+                if let Some(answer) = self.press(input, button, world) {
+                    return answer;
+                }
             }
         }
         if input.event == Event::Key(Key::Enter) && self.editing.is_none() {

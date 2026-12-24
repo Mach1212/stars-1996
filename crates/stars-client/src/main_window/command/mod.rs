@@ -31,6 +31,7 @@ use crate::dialogs::production::ProductionDialog;
 use crate::dialogs::split::SplitDialog;
 use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
+use crate::hull::{design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
 use crate::view::{Command, Layout, Object};
@@ -134,9 +135,33 @@ pub fn open_battle_plans(_world: &mut World) -> Answer {
     Answer::Nothing
 }
 
-/// The note about a design of the player, with the corner it hangs from on the screen.
-pub fn open_design_note(_world: &World, _slot: usize, _pointer: Point) -> Answer {
-    Answer::Nothing
+/// The note about a design of the player, with the corner it hangs from on the screen. It tells
+/// of the damage the ships of the fleet in command, or the starbase of the planet, have taken.
+pub fn open_design_note(world: &World, slot: usize, pointer: Point) -> Answer {
+    let Some(session) = &world.session else {
+        return Answer::Nothing;
+    };
+    let game = &session.game;
+    let damage = match session.view.command {
+        Command::Fleet(word) => game.fleet(word).and_then(|fleet| {
+            let stack = fleet
+                .stacks
+                .iter()
+                .find(|s| usize::from(s.design) == slot)?;
+            (stack.damage_pct != 0).then(|| Damage {
+                ships: stack.count * stack.damaged_pct / 100,
+                percent: stack.damage_pct,
+            })
+        }),
+        Command::Planet(id) => game
+            .planet(id)
+            .filter(|planet| planet.starbase_damage != 0)
+            .map(|planet| Damage {
+                ships: 1,
+                percent: i32::from(planet.starbase_damage),
+            }),
+    };
+    design_popup_with(world, game.me, slot, damage, pointer)
 }
 
 /// The note about a part, by its category and number.

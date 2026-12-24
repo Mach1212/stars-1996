@@ -13,7 +13,7 @@ use stars_formats::resources::Name;
 
 use crate::art::Art;
 use crate::game::Game;
-use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size};
+use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size, Tile};
 use crate::names::MINERALS;
 use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
 use crate::win::popup::Popup;
@@ -233,26 +233,20 @@ fn text_in(canvas: &mut Canvas, area: Rect, text: &str, font: Font) {
     canvas.text(x, y, text, font, TEXT);
 }
 
-/// One of the original's eight by eight brushes, from its two colors.
-fn brush(art: &Art, name: &str) -> Pattern {
+/// One of the original's eight by eight brushes.
+fn brush(art: &Art, name: &str) -> Tile {
     let picture = art.pack().bitmap(&Name::Text(name.to_string())).ok();
-    let pixel = |x: u32, y: u32| {
-        let (r, g, b, _) = picture.as_ref()?.pixel(x, y)?;
-        Some(Color(r, g, b))
-    };
-    let on = pixel(0, 0).unwrap_or(HILITE);
-    let mut off = None;
-    let mut rows = [0u8; 8];
-    for (y, row) in (0..8).zip(&mut rows) {
-        for x in 0..8 {
-            match pixel(x, y) {
-                Some(color) if color == on => *row |= 0x80 >> x,
-                Some(color) => off = Some(color),
-                None => {}
-            }
+    let mut tile = Tile([HILITE; 64]);
+    for (i, color) in tile.0.iter_mut().enumerate() {
+        let (x, y) = (
+            u32::try_from(i % 8).unwrap_or(0),
+            u32::try_from(i / 8).unwrap_or(0),
+        );
+        if let Some((r, g, b, _)) = picture.as_ref().and_then(|p| p.pixel(x, y)) {
+            *color = Color(r, g, b);
         }
     }
-    Pattern { rows, on, off }
+    tile
 }
 
 /// A ship's or starbase's picture, 64 pixels square, with the sunken frame around it or not.
@@ -326,7 +320,7 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
     let kt = world.text(KT);
     let (bold, plain) = (Font::Arial8Bold, Font::Arial8);
     let (width_kt, width_mineral) = (plain.width(kt), bold.width(MINERALS[2]) + 6);
-    let width_amount = plain.width("88888888kT");
+    let width_amount = plain.width("888888kT");
     let starbase = design.is_starbase();
     let mut top = area.top;
     let heading = if in_popup && starbase {
@@ -374,14 +368,14 @@ pub fn properties(canvas: &mut Canvas, world: &World, shown: Shown, area: Rect, 
         Whose::Theirs { known_inside: true } => 0,
         _ => design.mass().unwrap_or(0),
     };
+    top += line;
     if !starbase {
-        top += line;
         let text = fill(world.text(MASS), &[&mass]);
         canvas.text(area.left, top, &text, bold, TEXT);
     }
     top -= line * 4;
     let column = Column {
-        left: area.left + width_mineral + width_amount - width_kt + 24,
+        left: area.left + width_mineral + width_amount + 24,
         right: right - 8,
         top,
         line,

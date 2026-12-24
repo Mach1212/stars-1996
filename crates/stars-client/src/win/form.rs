@@ -350,6 +350,13 @@ impl Form {
         }
     }
 
+    /// Whether a list is dropped down, which then takes the mouse before anything under it.
+    #[must_use]
+    pub fn dropped_down(&self) -> bool {
+        let open = |c: &Control| matches!(&c.kind, Kind::Combo(combo) if combo.open);
+        self.controls.iter().any(open)
+    }
+
     pub fn draw(&self, canvas: &mut Canvas) {
         self.draw_items(canvas, &mut plain_item);
     }
@@ -545,8 +552,7 @@ impl Form {
                 return (control.enabled && control.visible).then(|| self.click(at))?;
             }
             Key::Escape => {
-                let was_open = |c: &Control| matches!(&c.kind, Kind::Combo(c) if c.open);
-                if self.controls.iter().any(was_open) {
+                if self.dropped_down() {
                     self.close_combos();
                     return None;
                 }
