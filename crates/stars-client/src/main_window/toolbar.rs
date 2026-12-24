@@ -17,7 +17,7 @@ use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Reply};
-use crate::world::World;
+use crate::world::{Wish, World};
 
 /// What is on the bar, from left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,8 +260,10 @@ impl Toolbar {
             self.asked = Some(tool);
             return PopupMenu::answer(menu_lines(tool, art, &session.game, view), input.screen);
         }
-        // The mode that is on cannot be pressed again.
-        if !(matches!(tool, Tool::Mode(_)) && tool.is_down(view)) {
+        // The mode that is on cannot be pressed again: the original beeps.
+        if matches!(tool, Tool::Mode(_)) && tool.is_down(view) {
+            world.wishes.push(Wish::Beep);
+        } else {
             self.held = Some((tool, true));
         }
         Answer::Nothing

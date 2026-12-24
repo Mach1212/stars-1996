@@ -19,7 +19,7 @@ use crate::win::menu::Item;
 use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Reply};
-use crate::world::{Session, World};
+use crate::world::{Session, Wish, World};
 
 /// The most stops a fleet's orders hold, with the place it is at.
 const MOST_STOPS: usize = 87;
@@ -244,6 +244,7 @@ impl MapPane {
             return Answer::Nothing;
         };
         if fleet.waypoints.len() >= MOST_STOPS {
+            world.wishes.push(Wish::Beep);
             let text = world.art.string(TOO_MANY);
             let text = text.replace("%d", &(MOST_STOPS - 1).to_string());
             return MessageBox::stop(text);

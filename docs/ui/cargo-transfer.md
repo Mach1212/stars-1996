@@ -232,5 +232,5 @@ the fleet that stays and then the others, in the order of the list
 (`LogMergeFleet`). The dialog opens where it was left
 (`ptStickyMergeFleetsDlg`).
 
-Not reproduced: the beep a click in the location tile gives while salvage
-forbids a jettison.
+A press on the dead Jettison button beeps (`Wish::Beep`), as the click in the tile
+does in the original.
