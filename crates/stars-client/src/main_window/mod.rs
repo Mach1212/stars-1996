@@ -25,6 +25,7 @@ use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
+use crate::print::PrintMapDialog;
 use crate::reports;
 use crate::tutorial;
 use crate::view::Layout;
@@ -42,6 +43,9 @@ const SHOW_TOOLBAR: u16 = 179;
 const FIRST_ZOOM: u16 = 3901;
 const FIRST_LAYOUT: u16 = 130;
 const PLAYER_COLORS: u16 = 2445;
+
+/// File > Print Map.
+const PRINT_MAP: u16 = 213;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -169,6 +173,7 @@ impl MainWindow {
         let window: Option<Box<dyn Window>> = match command {
             0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
             TUTORIAL => return tutorial::open(world),
