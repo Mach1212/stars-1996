@@ -662,40 +662,18 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
         minerals: part.ore_cost,
     };
 
-    // Terraforming modules never get cheaper with technology, nor do planetary
-    // scanners and defences: of the planetary items only the Genesis Device does.
-    let discountable = part.category & slot::TERRA == 0
-        && (part.category & slot::PLANETARY == 0 || part.item > LAST_DEFENCE);
-
-    let bet = who.race.has_lrt(lrt::BLEEDING_EDGE_TECH);
-    let mut excess = 0;
-
-    if discountable {
-        // The tightest margin over a field the part asks for.
-        excess = 100;
-        for field in 0..crate::components::TECH_FIELDS {
-            let want = i32::from(part.tech[field]);
-            if want > 0 {
-                excess = excess.min(i32::from(who.levels[field]) - want);
-            }
-        }
-        // A part that asks for nothing is measured against the weakest field.
-        if excess == 100 {
-            excess = who.levels.iter().map(|l| i32::from(*l)).min().unwrap_or(0);
-        }
-
-        if excess > 0 {
-            let pct = if bet {
-                (excess.min(19) * 5).min(80)
-            } else {
-                (excess.min(19) * 4).min(75)
-            };
-            for value in cost.iter_mut() {
-                if *value != 0 {
-                    // MulDiv rounds to nearest, and nothing ever falls to free.
-                    *value -= (*value * pct + 50) / 100;
-                    *value = (*value).max(1);
-                }
+    let excess = levels_past(part, who);
+    if excess > 0 {
+        let pct = if who.race.has_lrt(lrt::BLEEDING_EDGE_TECH) {
+            (excess.min(19) * 5).min(80)
+        } else {
+            (excess.min(19) * 4).min(75)
+        };
+        for value in cost.iter_mut() {
+            if *value != 0 {
+                // MulDiv rounds to nearest, and nothing ever falls to free.
+                *value -= (*value * pct + 50) / 100;
+                *value = (*value).max(1);
             }
         }
     }
@@ -718,15 +696,50 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
         cost.resources /= 2;
     }
 
-    // Bleeding Edge Technology's price for that: until you are past *every*
-    // requirement, a part that requires anything costs twice as much.
-    if excess < 1 && bet && !who.recycling && part.tech.iter().any(|t| *t >= 1) {
+    if costs_double(part, who) {
         for value in cost.iter_mut() {
             *value *= 2;
         }
     }
 
     cost
+}
+
+/// How many levels the player is past what a part asks for, by which it gets cheaper: the
+/// tightest margin over the fields it asks of, or over all six when it asks for nothing.
+///
+/// Terraforming modules never get cheaper with technology, nor do planetary scanners and
+/// defences: of the planetary items only the Genesis Device does. For those it is nothing.
+fn levels_past(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> i32 {
+    use crate::components::slot;
+
+    let discountable = part.category & slot::TERRA == 0
+        && (part.category & slot::PLANETARY == 0 || part.item > LAST_DEFENCE);
+    if !discountable {
+        return 0;
+    }
+    let mut excess = 100;
+    for field in 0..crate::components::TECH_FIELDS {
+        let want = i32::from(part.tech[field]);
+        if want > 0 {
+            excess = excess.min(i32::from(who.levels[field]) - want);
+        }
+    }
+    if excess == 100 {
+        excess = who.levels.iter().map(|l| i32::from(*l)).min().unwrap_or(0);
+    }
+    excess
+}
+
+/// Whether Bleeding Edge Technology makes a part cost twice as much: the race has the trait, the
+/// part asks for some level, and the race is not past every level it asks for. The Technology
+/// Browser writes the trait's name across such a part.
+#[must_use]
+pub fn costs_double(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> bool {
+    who.race.has_lrt(crate::race::lrt::BLEEDING_EDGE_TECH)
+        && !who.recycling
+        && levels_past(part, who) < 1
+        && part.tech.iter().any(|level| *level >= 1)
 }
 
 impl Cost {

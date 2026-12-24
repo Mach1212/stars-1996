@@ -411,6 +411,45 @@ pub fn remaining_cost(
     Some((cost - research.points[field]).max(0))
 }
 
+/// What it still costs to reach every level a part asks for, or `None` when it asks for a level
+/// there is not.
+///
+/// Each level gained on the way makes the next dearer, in whatever field, so the fields are
+/// taken in their order with the levels before them already counted. What a field has banked is
+/// taken off its own share, twice over with slow advances, and never makes a share less than
+/// nothing.
+///
+/// Source: `CostOfDevelopingItem` (`research.c`), which the Technology Browser's `Cost:` line
+/// shows.
+#[must_use]
+pub fn cost_of_developing(
+    need: &[i8; TECH_FIELDS],
+    research: &Research,
+    race: &Race,
+    slow_tech: bool,
+) -> Option<i32> {
+    if need.iter().any(|level| *level > 26) {
+        return None;
+    }
+    let mut reached = research.clone();
+    let mut total = 0;
+    for (field, level) in need.iter().enumerate() {
+        let wanted = u8::try_from(*level).unwrap_or(0);
+        if wanted <= reached.levels[field] {
+            continue;
+        }
+        let banked = research.points[field];
+        let mut owed = if slow_tech { -banked * 2 } else { -banked };
+        while reached.levels[field] < wanted {
+            let next = reached.levels[field] + 1;
+            owed += tech_level_cost(field, next, &reached, race, slow_tech);
+            reached.levels[field] = next;
+        }
+        total += owed.max(0);
+    }
+    Some(total)
+}
+
 /// How long the level being researched will take, in years.
 ///
 /// `None` is the dialog's **Never**: nothing is being put aside for research,
