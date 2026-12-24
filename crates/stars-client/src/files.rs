@@ -336,9 +336,16 @@ pub fn next_year(
 ) -> Result<Standing, String> {
     let before = game_files(world, base)?;
     let orders = orders_in(world, base, &before.turns);
-    let (after, standing) =
-        host::next_year(&before, &orders, controls, seed(world), &resources(world)?)
-            .map_err(|e| e.to_string())?;
+    let tutorial = world.tutorial.is_running();
+    let (after, standing) = host::next_year(
+        &before,
+        &orders,
+        controls,
+        seed(world),
+        &resources(world)?,
+        tutorial,
+    )
+    .map_err(|e| e.to_string())?;
     write_game(world, base, &after);
     Ok(standing)
 }

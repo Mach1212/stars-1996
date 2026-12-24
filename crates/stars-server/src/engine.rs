@@ -90,7 +90,7 @@ pub fn generate(
             _ => None,
         })
         .collect();
-    let next = host::next_year(before, orders, &controls, rand::random(), resources);
+    let next = host::next_year(before, orders, &controls, rand::random(), resources, false);
     let (files, standing) = next.map_err(|error| broken(&error))?;
     let Standing {
         turn,

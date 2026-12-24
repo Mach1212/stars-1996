@@ -1436,6 +1436,8 @@ fn settle_players(
         home.factories = 10;
         home.mines = 10;
         home.defenses = 10;
+        // A homeworld scans from the start, with the best scanner its owner can build.
+        home.scanner = Some(0);
         home.pop = if race.has_lrt(lrt::LOW_STARTING_POP) {
             175
         } else {
@@ -1485,6 +1487,7 @@ fn settle_players(
             home.mines = 0;
             home.factories = 0;
             home.defenses = 0;
+            home.scanner = None;
             home.starbase_design = Some(1);
         }
     }
@@ -1501,6 +1504,7 @@ fn settle_players(
         let owner = i16::try_from(i).unwrap_or(0);
         let home_pop = planets[homes[i]].pop;
         planets[index].owner = Some(owner);
+        planets[index].scanner = Some(0);
         planets[index].starbase = true;
         planets[index].starbase_design = Some(1);
         planets[index].pop = home_pop * 2 / 5;
@@ -2201,6 +2205,27 @@ mod tests {
             .expect("a homeworld");
         assert_eq!(home.env, [30, 70, 50]);
         assert_eq!(home.env_orig, Some([30, 70, 50]));
+    }
+
+    /// `CreateGame` gives every homeworld a scanner, except Alternate Reality's, which never
+    /// builds one.
+    #[test]
+    fn a_homeworld_scans_from_the_start_unless_it_is_alternate_reality() {
+        for (prt, scanner) in [(Prt::Is, Some(0)), (Prt::Ar, None)] {
+            let config = NewGame {
+                players: vec![NewPlayer::human(stock_race(prt))],
+                ..NewGame::default()
+            };
+            let mut rng = Rng::randomize(config.id);
+            let made = generate(&config, &mut rng).expect("generates");
+            let home = made
+                .state
+                .planets
+                .iter()
+                .find(|p| p.homeworld)
+                .expect("a homeworld");
+            assert_eq!(home.scanner, scanner, "{prt:?}");
+        }
     }
 
     /// Every player is given a different homeworld, however many there are.
