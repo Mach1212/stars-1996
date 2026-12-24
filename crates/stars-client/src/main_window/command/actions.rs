@@ -544,6 +544,7 @@ impl CommandPane {
             }
             (Button::Merge, Command::Fleet(word)) => {
                 if let Some(Other::Fleet(other)) = other {
+                    self.asked = Some(Asked::Ships);
                     return open_ship_transfer(world, word, other);
                 }
             }
@@ -564,9 +565,18 @@ impl CommandPane {
                 }
             }
             (Button::Transfer, _) => return self.open_hold(false, world),
-            (Button::Split, Command::Fleet(word)) => return open_split(world, word),
-            (Button::SplitAll, Command::Fleet(word)) => split_all(world, word),
-            (Button::MergeAll, Command::Fleet(word)) => return open_merge(world, word),
+            (Button::Split, Command::Fleet(word)) => {
+                self.asked = Some(Asked::Ships);
+                return open_split(world, word);
+            }
+            (Button::SplitAll, Command::Fleet(word)) => {
+                split_all(world, word);
+                self.state.other = 0;
+            }
+            (Button::MergeAll, Command::Fleet(word)) => {
+                self.asked = Some(Asked::Ships);
+                return open_merge(world, word);
+            }
             _ => {}
         }
         Answer::Nothing
@@ -916,6 +926,7 @@ impl CommandPane {
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
             }
+            (Some(Asked::Ships), Reply::Ok, _) => self.state.other = 0,
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>
             {
