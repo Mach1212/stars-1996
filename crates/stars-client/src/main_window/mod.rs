@@ -55,7 +55,7 @@ impl MainWindow {
         Self {
             menu: MenuBar::new(menus.collect()),
             panes: Panes::default(),
-            toolbar: Toolbar,
+            toolbar: Toolbar::default(),
             command: CommandPane,
             messages: MessagesPane,
             map: MapPane::default(),
@@ -80,7 +80,9 @@ impl MainWindow {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
-        let Some(area) = self.panes.places(&session.view).of(part) else {
+        // A key is for the toolbar even while that is hidden.
+        let hidden = matches!(input.event, Event::Key(_)).then(Rect::default);
+        let Some(area) = self.panes.places(&session.view).of(part).or(hidden) else {
             return Answer::Nothing;
         };
         let input = input.relative_to(Point::new(area.left, TOP + area.top));
@@ -105,6 +107,9 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
+                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                    self.pane(other).blur();
+                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
@@ -116,6 +121,13 @@ impl MainWindow {
 
     /// Hands a key or the time to one pane after the other, until one answers.
     fn everyone(&mut self, input: &Input, world: &mut World) -> Answer {
+        let typing = matches!(input.event, Event::Key(_) | Event::Text(_));
+        let writer = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).has_keyboard());
+        if let (true, Some(part)) = (typing, writer) {
+            return self.tell(part, input, world);
+        }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);
             if !matches!(answer, Answer::Nothing) {
@@ -190,6 +202,7 @@ impl Window for MainWindow {
                     canvas.within(area, |canvas| self.pane(part).draw(canvas, size, world));
                 }
             });
+            self.toolbar.draw_tip(canvas, world);
         }
         self.menu.draw_open(canvas);
     }
