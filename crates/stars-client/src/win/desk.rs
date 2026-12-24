@@ -1,7 +1,11 @@
 //! The windows on the screen, one above the other.
 
+use stars_formats::resources::Name;
+
 use super::look::{raise, ACTIVE, FACE, HILITE, SHADOW, TEXT};
-use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
+use super::menu::{Item, Menu, Outcome};
+use super::text::lines;
+use crate::gfx::{Canvas, Color, Font, Mix, Paint, Pattern, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key, Mods};
 use crate::world::World;
 
@@ -97,6 +101,27 @@ pub trait Window {
         true
     }
 
+    /// Whether its system menu has Close, and a double click on its box closes it: a message box
+    /// with no Cancel has neither, as Windows has it.
+    fn closes(&self) -> bool {
+        true
+    }
+
+    /// What Close of the system menu does: what Escape does in the window, unless it says otherwise.
+    fn shut(&mut self, input: &Input, world: &mut World) -> Answer {
+        let escape = Input {
+            event: Event::Key(Key::Escape),
+            ..*input
+        };
+        self.handle(&escape, world)
+    }
+
+    /// Draws its icon, 32 pixels square, when it is made one.
+    fn draw_icon(&self, canvas: &mut Canvas, area: Rect, world: &World) {
+        let icon = world.art.image(&Name::Text("StarsIco".to_string()));
+        canvas.image(&icon, Rect::at(0, 0, ICON, ICON), area);
+    }
+
     /// A name shared by windows of which only one may be open: opening another closes the one
     /// before.
     fn only_one(&self) -> Option<&'static str> {
@@ -154,6 +179,29 @@ pub trait Window {
 }
 
 const TITLE: i32 = 18;
+/// An icon's picture is this wide and high; Windows lays icons out in cells this wide along the foot of
+/// the screen, the picture this far above it, its title under the picture and no wider than the cell
+/// less its margins.
+const ICON: i32 = 32;
+const CELL: i32 = 75;
+const ICON_ABOVE_FOOT: i32 = 72;
+const TITLE_WIDTH: i32 = 71;
+/// Windows writes icon titles in Helv 8, regular, thirteen pixels a line.
+const TITLE_FONT: Font = Font::Arial8;
+const TITLE_LINE: i32 = 13;
+/// How far an arrow key moves or sizes a window.
+const STEP: i32 = 9;
+/// The colour of the desktop of the original's Windows, which the title of an icon stands on.
+const DESKTOP: Color = Color(162, 162, 166);
+
+/// The lines of the system menu, numbered as only the desk sees them.
+const RESTORE: u16 = 1;
+const MOVE: u16 = 2;
+const SIZE: u16 = 3;
+const MINIMIZE: u16 = 4;
+const MAXIMIZE: u16 = 5;
+const CLOSE: u16 = 6;
+const SWITCH_TO: u16 = 7;
 
 impl Frame {
     /// How much it adds at the left and right, at the top, and below.
@@ -181,6 +229,25 @@ struct Open {
     /// Lies above the windows that do not stay on top: it stays on top itself, or was opened for one
     /// that does, and goes on lying over it when it is raised again.
     on_top: bool,
+    /// Which cell along the foot of the screen it stands in as an icon, while it is one.
+    icon: Option<i32>,
+}
+
+/// The system menu of a window, by its number. After Escape the box stays in hand, pressed, until
+/// another key or a press, as Windows leaves the title of a menu.
+struct SystemMenu {
+    number: u32,
+    menu: Option<Menu>,
+}
+
+/// A window being moved or sized by the keys: its frame's outline as it would be, and which of its
+/// sides the keys move when it is sized, left, top, right, bottom, once a key has chosen them.
+struct Moving {
+    number: u32,
+    outline: Rect,
+    sizing: Option<[bool; 4]>,
+    /// Where the pointer was last seen, as the outline follows it too.
+    pointer: Option<Point>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,6 +288,8 @@ pub struct Desk {
     used: usize,
     /// How many windows were opened so far.
     opened: u32,
+    system: Option<SystemMenu>,
+    moving: Option<Moving>,
 }
 
 impl Open {
@@ -252,10 +321,81 @@ impl Open {
         Rect::new(inside.left, top, inside.right, top + TITLE)
     }
 
+    /// Where its picture stands as an icon.
+    fn icon_area(&self) -> Option<Rect> {
+        let cell = self.icon?;
+        let left = cell * CELL + (CELL - ICON) / 2;
+        Some(Rect::at(left, SCREEN.height - ICON_ABOVE_FOOT, ICON, ICON))
+    }
+
+    /// The lines of its title under the icon, as Windows breaks them.
+    fn icon_title(&self, world: &World) -> Vec<String> {
+        lines(&self.window.title(world), TITLE_FONT, TITLE_WIDTH)
+    }
+
+    /// The box its title stands in under the icon, as wide as the widest line and a little more.
+    fn icon_title_area(&self, world: &World) -> Option<Rect> {
+        let picture = self.icon_area()?;
+        let lines = self.icon_title(world);
+        let widest = lines.iter().map(|line| TITLE_FONT.width(line)).max();
+        let count = i32::try_from(lines.len()).unwrap_or(1);
+        let middle = picture.left + picture.width() / 2 + 1;
+        let top = picture.bottom + 1;
+        let widest = widest.unwrap_or(0);
+        Some(Rect::new(
+            middle - widest / 2 - 2,
+            top,
+            middle + (widest + 1) / 2 + 2,
+            top + count * TITLE_LINE + 4,
+        ))
+    }
+
+    /// What of the screen is its own: its frame, or its icon with the title under it.
+    fn footprint(&self, world: &World) -> Rect {
+        match (self.icon_area(), self.icon_title_area(world)) {
+            (Some(picture), Some(title)) => picture.around(title),
+            _ => self.area(),
+        }
+    }
+
+    /// The lines of its system menu, grayed as Windows grays them for a window as it stands.
+    fn system_items(&self) -> Vec<Item> {
+        let line = |id, text: &str, enabled| Item::Command {
+            id,
+            text: text.to_string(),
+            enabled,
+            checked: false,
+        };
+        let frame = self.window.frame();
+        if matches!(frame, Frame::Dialog) {
+            let mut items = vec![line(MOVE, "&Move", true)];
+            if self.window.closes() {
+                items.push(line(CLOSE, "&Close\tAlt+F4", true));
+            }
+            return items;
+        }
+        let (iconic, zoomed) = (self.icon.is_some(), self.before.is_some());
+        let main = frame == Frame::Main;
+        // The main window fills the screen as the original's does, so it is as large as it gets.
+        let largest = main || zoomed;
+        vec![
+            line(RESTORE, "&Restore", largest || iconic),
+            line(MOVE, "&Move", !largest),
+            line(SIZE, "&Size", !largest && !iconic),
+            line(MINIMIZE, "Mi&nimize", !iconic),
+            line(MAXIMIZE, "Ma&ximize", !largest),
+            Item::Separator,
+            line(CLOSE, "&Close\tAlt+F4", true),
+            Item::Separator,
+            line(SWITCH_TO, "Switch &To...\tCtrl+Esc", false),
+        ]
+    }
+
     fn button(&self, button: FrameButton) -> Option<Rect> {
         let title = self.title();
         let (left, right) = (title.left, title.right);
         match (button, self.window.frame()) {
+            (FrameButton::System, Frame::Main) => Some(Rect::at(0, 0, TITLE, TITLE)),
             (_, Frame::Bare | Frame::Main | Frame::Fixed) => None,
             (FrameButton::System, Frame::Dialog) => {
                 Some(Rect::at(left + 1, title.top, TITLE, TITLE))
@@ -277,7 +417,10 @@ impl Open {
         let (area, inside, title) = (self.area(), self.inside(), self.title());
         match self.window.frame() {
             Frame::Bare => return,
-            Frame::Main => return main_title(canvas, &self.window.title(world), active),
+            Frame::Main => {
+                let in_hand = held == Some(Held::Button(FrameButton::System, true));
+                return main_title(canvas, &self.window.title(world), active, in_hand);
+            }
             Frame::Dialog | Frame::Fixed => {
                 canvas.fill(area, bar);
                 canvas.frame(area, TEXT);
@@ -320,13 +463,10 @@ impl Open {
         canvas.fill(inside, FACE);
         let mut writing = title;
         if let Some(system) = self.button(FrameButton::System) {
-            canvas.fill(system, FACE);
+            let in_hand = held == Some(Held::Button(FrameButton::System, true));
+            system_box(canvas, system, in_hand);
             let right = Rect::at(system.right, title.top, 1, TITLE);
             canvas.fill(right, TEXT);
-            let dash = Rect::at(system.left + 2, system.top + 7, 13, 3);
-            canvas.fill(dash.shift(1, 1), SHADOW);
-            canvas.fill(dash, HILITE);
-            canvas.frame(dash, TEXT);
             writing.left = right.right;
         }
         let larger = if self.before.is_some() {
@@ -417,6 +557,7 @@ impl Desk {
             corner: Point::default(),
             before: None,
             came_from: None,
+            icon: None,
         };
         let area = open.area();
         let middle = Point::new(
@@ -565,8 +706,16 @@ impl Desk {
     pub fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         let top = self.windows.len().saturating_sub(1);
         let active = self.active();
+        let in_hand = self.system.as_ref().map(|s| s.number);
         for (i, open) in self.windows.iter_mut().enumerate() {
-            let held = self.held.filter(|_| i == top);
+            if open.icon.is_some() {
+                open.draw_icon(canvas, world, i == active);
+                continue;
+            }
+            let mut held = self.held.filter(|_| i == top);
+            if in_hand == Some(open.number) {
+                held = Some(Held::Button(FrameButton::System, true));
+            }
             open.draw_frame(canvas, world, i == active, held);
             let mut inside = open.inside();
             if open.window.captures() {
@@ -578,24 +727,127 @@ impl Desk {
                 canvas.within(inside, |canvas| open.window.draw(canvas, world));
             });
         }
+        if let Some(menu) = self.system.as_ref().and_then(|s| s.menu.as_ref()) {
+            menu.draw(canvas);
+        }
+        if let Some(moving) = &self.moving {
+            // Windows draws the outline of a window being sized as thick as a sizable frame's border.
+            let thick = if moving.sizing.is_some() { 3 } else { 1 };
+            draw_outline(canvas, moving.outline, thick);
+        }
     }
 
     #[must_use]
     pub fn pointer(&self, at: Point, world: &World) -> Option<&'static str> {
-        let over = self.under(at)?;
+        if let Some(moving) = &self.moving {
+            return Some(match moving.sizing {
+                None | Some([false, false, false, false]) => "move",
+                Some([_, true, false, false] | [_, false, false, true]) => "ns-resize",
+                Some([true, false, _, false] | [false, false, true, false]) => "ew-resize",
+                Some([true, true, _, _] | [_, _, true, true]) => "nwse-resize",
+                Some(_) => "nesw-resize",
+            });
+        }
+        if self.system.is_some() {
+            return None;
+        }
+        let over = self.under(at, world)?;
         let open = &self.windows[over];
         let inside = open.inside();
-        if inside.contains(at) {
+        if open.icon.is_none() && inside.contains(at) {
             return open.window.pointer(inside.relative(at), world);
         }
         None
     }
 
     /// The window under a place, if it can be used.
-    fn under(&self, at: Point) -> Option<usize> {
+    fn under(&self, at: Point, world: &World) -> Option<usize> {
         let mut windows = self.windows.iter();
-        let over = windows.rposition(|open| open.area().contains(at))?;
+        let over = windows.rposition(|open| open.footprint(world).contains(at))?;
         self.blocker(over).is_none().then_some(over)
+    }
+
+    /// The first cell along the foot of the screen with no icon in it.
+    fn free_cell(&self) -> i32 {
+        (0..)
+            .find(|cell| !self.windows.iter().any(|open| open.icon == Some(*cell)))
+            .unwrap_or(0)
+    }
+
+    /// Opens the system menu of a window, under its box or above its icon, by the mouse or by a key.
+    fn open_system(&mut self, at: usize, by_key: bool) {
+        let open = &self.windows[at];
+        let items = open.system_items();
+        let corner = match (open.icon_area(), open.button(FrameButton::System)) {
+            // Windows puts an icon's menu four pixels in from the picture's left edge.
+            (Some(picture), _) => {
+                let height = Menu::open(items.clone(), Point::default()).area().height();
+                Point::new(picture.left + 4, picture.top - height)
+            }
+            (None, Some(system)) => Point::new(system.left, system.bottom),
+            (None, None) => return,
+        };
+        let mut menu = Menu::open(items, corner);
+        if by_key {
+            menu.rest();
+        }
+        self.system = Some(SystemMenu {
+            number: open.number,
+            menu: Some(menu),
+        });
+    }
+
+    /// Does what a line of the system menu says for the window it belongs to.
+    fn act(&mut self, number: u32, line: u16, input: &Input, world: &mut World) {
+        let Some(at) = self.windows.iter().position(|open| open.number == number) else {
+            return;
+        };
+        let open = &mut self.windows[at];
+        match line {
+            RESTORE if open.icon.is_some() => self.restore(at),
+            RESTORE if open.before.is_some() => open.zoom(),
+            MOVE | SIZE if open.icon.is_none() => {
+                self.moving = Some(Moving {
+                    number,
+                    outline: open.area(),
+                    sizing: (line == SIZE).then_some([false; 4]),
+                    pointer: None,
+                });
+            }
+            MINIMIZE if open.window.frame() == Frame::Sizable => self.minimize(at),
+            MAXIMIZE if open.icon.is_some() => {
+                self.restore(at);
+                if self.windows[at].before.is_none() {
+                    self.windows[at].zoom();
+                }
+            }
+            MAXIMIZE if open.window.frame() == Frame::Sizable && open.before.is_none() => {
+                open.zoom();
+            }
+            CLOSE => {
+                let answer = open.window.shut(input, world);
+                self.follow(at, answer, world);
+            }
+            _ => {}
+        }
+    }
+
+    /// Makes a window an icon, which leaves the window that opened it in use, as Windows does.
+    fn minimize(&mut self, at: usize) {
+        let cell = self.free_cell();
+        let open = &mut self.windows[at];
+        open.icon = Some(cell);
+        self.held = None;
+        if self.used == at {
+            self.used = self.opener(&self.windows[at], at).unwrap_or(0);
+        }
+    }
+
+    /// Opens an icon's window again, in front.
+    fn restore(&mut self, at: usize) {
+        let mut open = self.take(at);
+        open.icon = None;
+        self.used = self.put(open);
     }
 
     /// A key went down that writes `letter`, if it writes anything. When a window opens or closes for
@@ -618,6 +870,69 @@ impl Desk {
             self.go_on(held, input, world);
             return;
         }
+        if self.moving.is_some() && input.event != Event::Tick {
+            self.move_by(input, world);
+            return;
+        }
+        if let Some(system) = &mut self.system {
+            // The button coming up on the box or the icon that opened the menu leaves it open for the
+            // keys; a press there puts it away.
+            let owner = self
+                .windows
+                .iter()
+                .find(|open| open.number == system.number);
+            let box_or_icon = owner.and_then(|open| {
+                open.icon_area()
+                    .map(|picture| picture.around(open.icon_title_area(world).unwrap_or(picture)))
+                    .or_else(|| open.button(FrameButton::System))
+            });
+            let on_box = box_or_icon.is_some_and(|area| area.contains(input.at));
+            let outcome = match (&mut system.menu, input.event) {
+                (Some(menu), Event::Release(_)) if on_box => {
+                    menu.rest();
+                    Outcome::Open
+                }
+                (Some(_), Event::Press(_) | Event::Double(_)) if on_box => Outcome::Closed,
+                (Some(menu), Event::Key(Key::Escape)) => {
+                    if menu.handle(input) == Outcome::Closed {
+                        system.menu = None;
+                    }
+                    Outcome::Open
+                }
+                (Some(menu), _) => menu.handle(input),
+                // The box in hand: a key lets go of it, and Enter or an arrow opens the menu again.
+                (None, Event::Key(key)) => {
+                    if matches!(key, Key::Enter | Key::Down | Key::Up) {
+                        let number = system.number;
+                        self.system = None;
+                        let at = self.windows.iter().position(|o| o.number == number);
+                        if let Some(at) = at {
+                            self.open_system(at, true);
+                        }
+                        return;
+                    }
+                    Outcome::Closed
+                }
+                // With the box in hand and the menu away, a press is a new one: it is heard below.
+                (None, Event::Press(_) | Event::Double(_)) => {
+                    self.system = None;
+                    return self.handle(input, world);
+                }
+                (None, _) => Outcome::Open,
+            };
+            match outcome {
+                Outcome::Open => return,
+                Outcome::Closed => self.system = None,
+                Outcome::Chosen(line) => {
+                    let number = system.number;
+                    self.system = None;
+                    self.act(number, line, input, world);
+                }
+            }
+            if input.event != Event::Tick {
+                return;
+            }
+        }
         if input.event == Event::Tick {
             self.tick(input, world);
             return;
@@ -626,6 +941,16 @@ impl Desk {
             return;
         }
         let mut at = self.hears();
+        if input.mods.alt {
+            match input.event {
+                Event::Key(Key::Char(' ')) => return self.open_system(at, true),
+                Event::Key(Key::F(4)) if self.windows[at].window.closes() => {
+                    let answer = self.windows[at].window.shut(input, world);
+                    return self.follow(at, answer, world);
+                }
+                _ => {}
+            }
+        }
         let pointed = matches!(
             input.event,
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
@@ -633,7 +958,27 @@ impl Desk {
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
         let captured = self.windows[at].window.captures();
         if pointed && !captured {
-            at = self.under(input.at).unwrap_or(at);
+            at = self.under(input.at, world).unwrap_or(at);
+        }
+        // An icon's press opens its menu and makes it the window in use; a second click opens the
+        // window again. An icon has no keyboard: the keys go to the window below it.
+        if self.windows[at].icon.is_some() && !pointed {
+            if let Some(below) = (0..at).rev().find(|i| self.windows[*i].icon.is_none()) {
+                self.tell(below, input, world);
+            }
+            return;
+        }
+        if self.windows[at].icon.is_some() {
+            if pressed {
+                let before = self.windows.get(self.used).map(|open| open.number);
+                self.turn_to(at, before);
+                if input.event == Event::Double(Button::Left) {
+                    self.restore(at);
+                } else {
+                    self.open_system(at, false);
+                }
+            }
+            return;
         }
         // What fills the screen stays below the windows that lie on it.
         let frame = self.windows[at].window.frame();
@@ -651,7 +996,13 @@ impl Desk {
         let menu = open.window.is_modal() && !open.window.activates();
         let count = self.windows.len();
         let goes_on = menu && (pressed || open.window.passes_keys(input));
-        if !pointed || captured || inside.contains(input.at) {
+        let main_box = open.window.frame() == Frame::Main
+            && open
+                .button(FrameButton::System)
+                .is_some_and(|b| b.contains(input.at));
+        if pressed && main_box {
+            self.press_frame(at, input, world);
+        } else if !pointed || captured || inside.contains(input.at) {
             if pressed {
                 self.held = Some(Held::Inside(at));
             }
@@ -699,18 +1050,15 @@ impl Desk {
         ];
         let hit = |b: &FrameButton| open.button(*b).is_some_and(|p| p.contains(input.at));
         if let Some(button) = all.into_iter().find(hit) {
-            if button == FrameButton::System && input.event == Event::Double(Button::Left) {
-                let key = Event::Key(Key::Escape);
-                self.tell(
-                    at,
-                    &Input {
-                        event: key,
-                        ..*input
-                    },
-                    world,
-                );
-            } else {
-                self.held = Some(Held::Button(button, true));
+            match button {
+                FrameButton::System if input.event == Event::Double(Button::Left) => {
+                    if open.window.closes() {
+                        let answer = self.windows[at].window.shut(input, world);
+                        self.follow(at, answer, world);
+                    }
+                }
+                FrameButton::System => self.open_system(at, false),
+                _ => self.held = Some(Held::Button(button, true)),
             }
             return;
         }
@@ -825,10 +1173,86 @@ impl Desk {
                 } else if on {
                     match (button, open.before.is_some()) {
                         (FrameButton::Larger, _) | (FrameButton::Smaller, true) => open.zoom(),
-                        (FrameButton::System, _) | (FrameButton::Smaller, false) => {}
+                        (FrameButton::Smaller, false) => self.minimize(at),
+                        (FrameButton::System, _) => {}
                     }
                 }
             }
+        }
+    }
+
+    /// Moves or sizes the window the keys took hold of: an arrow moves the outline a step, or picks
+    /// the side it sizes by the first time; the pointer moves it too; Enter settles it and Escape
+    /// leaves the window as it was.
+    fn move_by(&mut self, input: &Input, world: &mut World) {
+        let Some(moving) = &mut self.moving else {
+            return;
+        };
+        let Some(at) = self.windows.iter().position(|o| o.number == moving.number) else {
+            self.moving = None;
+            return;
+        };
+        let least = self.windows[at].window.least();
+        let (mut dx, mut dy) = (0, 0);
+        let mut settles = false;
+        match input.event {
+            Event::Key(Key::Escape) => {
+                self.moving = None;
+                return;
+            }
+            Event::Key(Key::Enter) | Event::Press(_) => settles = true,
+            Event::Key(Key::Left) => dx = -STEP,
+            Event::Key(Key::Right) => dx = STEP,
+            Event::Key(Key::Up) => dy = -STEP,
+            Event::Key(Key::Down) => dy = STEP,
+            Event::Move => {
+                if let Some(last) = moving.pointer {
+                    (dx, dy) = (input.at.x - last.x, input.at.y - last.y);
+                }
+                moving.pointer = Some(input.at);
+            }
+            _ => return,
+        }
+        let outline = &mut moving.outline;
+        match &mut moving.sizing {
+            None => {
+                let y = (outline.top + dy).clamp(0, SCREEN.height - TITLE);
+                *outline = Rect::at(outline.left + dx, y, outline.width(), outline.height());
+            }
+            Some(sides) => {
+                if dx != 0 && !sides[0] && !sides[2] {
+                    sides[usize::from(dx > 0) * 2] = true;
+                    dx = 0;
+                }
+                if dy != 0 && !sides[1] && !sides[3] {
+                    sides[1 + usize::from(dy > 0) * 2] = true;
+                    dy = 0;
+                }
+                if sides[0] {
+                    outline.left = (outline.left + dx).min(outline.right - least.width);
+                }
+                if sides[2] {
+                    outline.right = (outline.right + dx).max(outline.left + least.width);
+                }
+                if sides[1] {
+                    outline.top = (outline.top + dy).min(outline.bottom - least.height);
+                }
+                if sides[3] {
+                    outline.bottom = (outline.bottom + dy).max(outline.top + least.height);
+                }
+            }
+        }
+        if settles {
+            let (outline, sizing) = (*outline, moving.sizing.is_some());
+            self.moving = None;
+            let open = &mut self.windows[at];
+            if sizing {
+                open.fit(outline);
+            } else {
+                open.corner = Point::new(outline.left, outline.top);
+            }
+            let corner = open.corner;
+            open.window.moved(corner, world);
         }
     }
 
@@ -889,8 +1313,7 @@ impl Desk {
             Answer::Front(name) => {
                 let named = |open: &Open| open.window.only_one() == Some(name);
                 if let Some(at) = self.windows.iter().position(named) {
-                    let open = self.take(at);
-                    self.used = self.put(open);
+                    self.restore(at);
                     self.held = None;
                 }
             }
@@ -918,7 +1341,46 @@ impl Desk {
     }
 }
 
+/// The frame a window would have, as Windows shows it while it is moved or sized: a line of every
+/// other dot, `thick` pixels wide, inverting what it lies on.
+fn draw_outline(canvas: &mut Canvas, outline: Rect, thick: i32) {
+    let Rect {
+        left,
+        top,
+        right,
+        bottom,
+    } = outline;
+    let edges = [
+        Rect::new(left, top, right, top + thick),
+        Rect::new(left, bottom - thick, right, bottom),
+        Rect::new(left, top + thick, left + thick, bottom - thick),
+        Rect::new(right - thick, top + thick, right, bottom - thick),
+    ];
+    canvas.mixing(Mix::Xor, |canvas| {
+        for edge in edges {
+            // Windows' lattice here has its dots where x + y is odd.
+            let dots = canvas.from_screen(Pattern::every_other(Point::new(1, 0), HILITE));
+            canvas.fill(edge, Paint::Pattern(dots));
+        }
+    });
+}
+
 impl Open {
+    /// Draws the window as an icon: its picture over the foot of the screen and its title under it,
+    /// on the ground of the screen, or lit when it is the window in use.
+    fn draw_icon(&mut self, canvas: &mut Canvas, world: &World, active: bool) {
+        let (Some(picture), Some(title)) = (self.icon_area(), self.icon_title_area(world)) else {
+            return;
+        };
+        self.window.draw_icon(canvas, picture, world);
+        canvas.fill(title, if active { ACTIVE } else { DESKTOP });
+        let middle = picture.left + picture.width() / 2 + 1;
+        for (i, line) in (0..).zip(self.icon_title(world)) {
+            let x = middle - TITLE_FONT.width(&line) / 2;
+            canvas.text(x, title.top + 2 + i * TITLE_LINE, &line, TITLE_FONT, TEXT);
+        }
+    }
+
     /// Makes the window as large as it gets, or puts it back as it was before.
     fn zoom(&mut self) {
         if let Some((corner, size)) = self.before.take() {
@@ -947,18 +1409,28 @@ impl Open {
     }
 }
 
+/// The box at the left of a title, with its dash; inverted while its menu is in hand, as Windows
+/// shows it.
+fn system_box(canvas: &mut Canvas, system: Rect, in_hand: bool) {
+    let (ground, light, dark) = if in_hand {
+        (SHADOW, HILITE, HILITE)
+    } else {
+        (FACE, HILITE, SHADOW)
+    };
+    canvas.fill(system, ground);
+    let dash = Rect::at(system.left + 2, system.top + 7, 13, 3);
+    canvas.fill(dash.shift(1, 1), dark);
+    canvas.fill(dash, light);
+    canvas.frame(dash, TEXT);
+}
+
 /// The bar of a window that fills the screen, with its title and the buttons beside it.
-fn main_title(canvas: &mut Canvas, text: &str, active: bool) {
+fn main_title(canvas: &mut Canvas, text: &str, active: bool, box_in_hand: bool) {
     let bar = Rect::at(0, 0, SCREEN.width, TITLE);
     canvas.fill(bar, if active { ACTIVE } else { HILITE });
     canvas.fill(Rect::at(0, TITLE, SCREEN.width, 1), TEXT);
-    let system = Rect::at(0, 0, TITLE, TITLE);
-    canvas.fill(system, FACE);
+    system_box(canvas, Rect::at(0, 0, TITLE, TITLE), box_in_hand);
     canvas.fill(Rect::at(TITLE, 0, 1, TITLE), TEXT);
-    let dash = Rect::at(2, 7, 13, 3);
-    canvas.fill(dash.shift(1, 1), SHADOW);
-    canvas.fill(dash, HILITE);
-    canvas.frame(dash, TEXT);
     let [smaller, larger] =
         [2 * TITLE + 1, TITLE].map(|x| Rect::at(SCREEN.width - x, 0, TITLE, TITLE));
     for place in [smaller, larger] {
@@ -1001,6 +1473,7 @@ mod tests {
             match self.name {
                 "main" => Frame::Main,
                 "menu" | "list" => Frame::Bare,
+                "report" => Frame::Sizable,
                 _ => Frame::Dialog,
             }
         }
@@ -1573,5 +2046,167 @@ mod tests {
         assert_eq!(desk.windows[1].area(), all, "it is not moved by its title");
         tell(&mut desk, &mut world, again, top);
         assert_eq!(desk.windows[1].area(), before);
+    }
+
+    /// A desk with a main window and a window of the name over it.
+    fn desk_with(name: &'static str, modal: bool) -> (Desk, World, Rc<RefCell<Vec<&'static str>>>) {
+        let world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for (name, modal) in [("main", false), (name, modal)] {
+            let heard = Rc::clone(&heard);
+            let note = Note {
+                name,
+                modal,
+                on_top: false,
+                heard,
+            };
+            desk.open(Box::new(note), &world);
+        }
+        (desk, world, heard)
+    }
+
+    fn click(desk: &mut Desk, world: &mut World, at: Point) {
+        desk.handle(&input(Event::Press(Button::Left), at), world);
+        desk.handle(&input(Event::Release(Button::Left), at), world);
+    }
+
+    #[test]
+    fn the_box_of_a_dialog_opens_its_menu_whose_close_closes_it() {
+        let (mut desk, mut world, _) = desk_with("dialog", true);
+        let open = &desk.windows[1];
+        let system = open
+            .button(FrameButton::System)
+            .expect("a dialog has a box");
+        let middle = Point::new(system.left + 9, system.top + 9);
+        click(&mut desk, &mut world, middle);
+        let in_hand = desk
+            .system
+            .as_ref()
+            .expect("the box is in hand after the button comes up");
+        let menu = in_hand.menu.as_ref().expect("and its menu is open");
+        assert_eq!(menu.area().left, system.left);
+        assert_eq!(menu.area().top, system.bottom);
+        desk.handle(&input(Event::Key(Key::Escape), middle), &mut world);
+        let in_hand = desk.system.as_ref().expect("Escape leaves the box in hand");
+        assert!(in_hand.menu.is_none(), "with the menu put away");
+        assert_eq!(desk.len(), 2);
+        desk.handle(&input(Event::Key(Key::Enter), middle), &mut world);
+        assert!(
+            desk.system.as_ref().is_some_and(|s| s.menu.is_some()),
+            "Enter opens it again"
+        );
+        desk.handle(&input(Event::Key(Key::Char('c')), middle), &mut world);
+        assert!(desk.system.is_none());
+        assert_eq!(desk.len(), 1, "Close did what Escape does in the dialog");
+    }
+
+    #[test]
+    fn the_arrow_down_makes_an_icon_that_a_second_click_opens_again() {
+        let (mut desk, mut world, _) = desk_with("report", false);
+        let smaller = desk.windows[1]
+            .button(FrameButton::Smaller)
+            .expect("a sizable window has the button");
+        let on_it = Point::new(smaller.left + 5, smaller.top + 5);
+        click(&mut desk, &mut world, on_it);
+        assert_eq!(desk.windows[1].icon, Some(0));
+        assert_eq!(desk.used, 0, "the main window is in use again");
+        let picture = desk.windows[1].icon_area().expect("an icon has a place");
+        assert_eq!(
+            (picture.left, picture.bottom),
+            (21, SCREEN.height - ICON_ABOVE_FOOT + ICON)
+        );
+        let on_icon = Point::new(picture.left + 10, picture.top + 10);
+        assert_eq!(desk.under(on_icon, &world), Some(1));
+        click(&mut desk, &mut world, on_icon);
+        assert!(desk.system.is_some(), "a click on the icon opens its menu");
+        desk.handle(&input(Event::Key(Key::Escape), on_icon), &mut world);
+        desk.handle(&input(Event::Double(Button::Left), on_icon), &mut world);
+        desk.handle(&input(Event::Release(Button::Left), on_icon), &mut world);
+        assert_eq!(desk.windows[1].icon, None);
+        assert_eq!(desk.used, 1);
+    }
+
+    #[test]
+    fn the_keys_move_a_window_nine_pixels_a_step_until_enter_and_not_at_all_after_escape() {
+        let (mut desk, mut world, _) = desk_with("dialog", true);
+        let before = desk.windows[1].corner;
+        let anywhere = Point::new(10, 10);
+        let key = |desk: &mut Desk, world: &mut World, key, alt| {
+            let mut input = input(Event::Key(key), anywhere);
+            input.mods.alt = alt;
+            desk.handle(&input, world);
+        };
+        key(&mut desk, &mut world, Key::Char(' '), true);
+        assert!(desk.system.is_some(), "Alt+Space opens the menu");
+        key(&mut desk, &mut world, Key::Char('m'), false);
+        assert!(desk.moving.is_some());
+        for k in [Key::Right, Key::Right, Key::Down] {
+            key(&mut desk, &mut world, k, false);
+        }
+        key(&mut desk, &mut world, Key::Enter, false);
+        assert_eq!(
+            desk.windows[1].corner,
+            Point::new(before.x + 18, before.y + 9)
+        );
+        key(&mut desk, &mut world, Key::Char(' '), true);
+        key(&mut desk, &mut world, Key::Char('m'), false);
+        key(&mut desk, &mut world, Key::Left, false);
+        key(&mut desk, &mut world, Key::Escape, false);
+        assert!(desk.moving.is_none());
+        assert_eq!(
+            desk.windows[1].corner,
+            Point::new(before.x + 18, before.y + 9)
+        );
+    }
+
+    #[test]
+    fn escape_over_a_note_closes_the_dialog_under_it_too() {
+        let (mut desk, mut world, _) = desk_with("dialog", true);
+        let Answer::Open(note) =
+            super::super::popup::Popup::text(Point::new(400, 400), "a note", 100)
+        else {
+            panic!("a note opens");
+        };
+        desk.open(note, &world);
+        assert_eq!(desk.len(), 3);
+        let anywhere = Point::new(10, 10);
+        desk.handle(&input(Event::Tick, anywhere), &mut world);
+        desk.handle(&input(Event::Key(Key::Escape), anywhere), &mut world);
+        assert_eq!(desk.len(), 1, "the note and the dialog are gone");
+    }
+
+    #[test]
+    fn a_message_box_without_cancel_minds_neither_escape_nor_a_double_click_on_its_box() {
+        use super::super::message::{Buttons, Icon, MessageBox};
+        let (mut desk, mut world, _) = desk_with("dialog", true);
+        let anywhere = Point::new(10, 10);
+        for (buttons, closes) in [(Buttons::Ok, false), (Buttons::OkCancel, true)] {
+            let Answer::Open(message) = MessageBox::new(Icon::Information, "Said.", buttons).open()
+            else {
+                panic!("a box opens");
+            };
+            desk.open(message, &world);
+            assert_eq!(
+                desk.windows[2].system_items().len(),
+                1 + usize::from(closes)
+            );
+            desk.handle(&input(Event::Key(Key::Escape), anywhere), &mut world);
+            assert_eq!(
+                desk.len() == 2,
+                closes,
+                "Escape closes only with a Cancel button"
+            );
+            if closes {
+                continue;
+            }
+            let system = desk.windows[2].button(FrameButton::System).expect("a box");
+            let on_it = Point::new(system.left + 9, system.top + 9);
+            desk.handle(&input(Event::Double(Button::Left), on_it), &mut world);
+            desk.handle(&input(Event::Release(Button::Left), on_it), &mut world);
+            assert_eq!(desk.len(), 3, "a double click on the box closes nothing");
+            desk.handle(&input(Event::Key(Key::Enter), anywhere), &mut world);
+            assert_eq!(desk.len(), 2);
+        }
     }
 }

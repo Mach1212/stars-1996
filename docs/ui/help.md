@@ -21,7 +21,10 @@ window as Windows 3.1 shipped it:
   same section registers a Find+ button from a `hyprfind.dll`, which did not come
   with the game.)
 - the window opens at 710 by 909 thousandths of the screen (`|SYSTEM`
-  record 6), not maximised;
+  record 6), not maximised; its system menu and its button with the arrow down are
+  Windows' (`reports.md`, The frame); as an icon it shows a book with a question mark
+  drawn here, not WinHelp's own picture, which is not ours to ship, and F1 opens it
+  again;
 - a topic's **non-scrolling region** across the top — the title and, on
   most pages, a green link to the section it belongs to — on white (the
   record's `RgbNsr`), with a rule under it; then the **scrolling region**;

@@ -298,6 +298,23 @@ the pointer is on it: flat, dark along its top and left, with what it shows a pi
 further right and two lower. The button with the arrow down makes an icon of the
 window at the lower left of the screen, which a second click opens again.
 
+The icon is what Stars! paints for it: the report's first header cell, 35 by 24
+pixels, raised, with the column's name cut off at its edge (*Planet*, *Fleet*, *Locati*).
+Windows puts the first icon 21 pixels in from the left and 72 above the foot of the
+screen, the next one 75 further right, and writes the window's title under it in Helv 8,
+wrapped to 71 pixels, on the desktop's gray, or on the colour of an active title while
+the icon is the window in use. A press on the icon opens its system menu (Restore, Move,
+Maximize and Close enabled; Size and Minimize gray); a double click opens the window.
+F3 opens it too, turned to the next report.
+
+The system menu behind the box at the left of the title, by a click or Alt+Space, is
+Windows': Restore (gray until the window is as large as it gets), Move, Size, Minimize,
+Maximize, Close (Alt+F4) and Switch To... (Ctrl+Esc). Move and Size take the arrow keys,
+nine pixels a step, with a dotted outline of the frame, Enter to settle and Escape to
+leave it; the first arrow of Size picks the side. A double click on the box closes the
+window. The client has all of this but Switch To..., which stays gray as there is no
+other program.
+
 The client keeps the same settings under the same names. It also keeps what the
 original forgets, under names of its own: the mineral of the sort, the first column
 and the first row shown (`ReportPlanSub`, `ReportPlanFirst`, `ReportPlanRow`), and the sort before
@@ -446,12 +463,12 @@ and the report's pop-up of a mineral marks a home world by that.
 
 What differs from 2.60i:
 
-* Nothing beeps where the original only beeps.
 * The queue's dialog writes to the planet in its title, whatever was pressed since.
 * When the upper of two dialogs closes, the main window stays out of use until the
   lower one closes too.
-* The frame (`win/desk.rs`, which the Player's Guide has too) has no system menu,
-  and its button with the arrow down does nothing.
+* Switch To... of the system menu is gray: there is no other program.
+* The pointer does not change to Windows' arrows while a window is moved or sized by
+  the keys.
 
 ## What the tutorial asks of it
 

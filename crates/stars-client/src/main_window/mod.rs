@@ -445,6 +445,11 @@ impl Window for MainWindow {
         Frame::Main
     }
 
+    /// Close of the system menu is File > Exit.
+    fn shut(&mut self, _input: &Input, world: &mut World) -> Answer {
+        self.choose(circle::EXIT, world)
+    }
+
     fn title(&self, world: &World) -> String {
         let Some(session) = &world.session else {
             return "Stars!".to_string();

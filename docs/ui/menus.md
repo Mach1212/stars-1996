@@ -302,7 +302,10 @@ What is gray follows the table above (`gray_menu`). What differs:
 * The gauge of **Stars! Progress** goes by the years of a run, not by the steps of each
   year, which take a moment. It fills for a quarter of a second at least, to be seen.
 * **Close** and **Exit** both ask whether to save, and then go to the title screen,
-  as there is nothing to quit to in a browser.
+  as there is nothing to quit to in a browser. Close of the main window's system menu,
+  Alt+F4 and a double click on its box are Exit. Restore and Minimize of that menu are
+  enabled, as in the original, and do nothing: the main window fills the screen and
+  there is no desktop behind it.
 * **Print Map** gives a PDF (`print-map.md`), and **Dump to Text File** gives the
   three text files (`dump.md`), as downloads.
 
