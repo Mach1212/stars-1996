@@ -111,6 +111,22 @@ impl Game {
         for (owner, slot, record) in report.designs_seen {
             self.designs_seen.insert((owner, slot), record);
         }
+        // Designs of others that the player knows in full are in the history alone.
+        let others = old.designs.iter().enumerate();
+        for (owner, known) in others.filter(|(owner, _)| *owner != self.me) {
+            if state.designs.len() <= owner {
+                state.designs.resize_with(owner + 1, Vec::new);
+            }
+            let designs = &mut state.designs[owner];
+            if designs.len() < known.len() {
+                designs.resize_with(known.len(), ShipDesign::none);
+            }
+            for (design, known) in designs.iter_mut().zip(known) {
+                if design.hull_id < 0 && known.hull_id >= 0 {
+                    design.clone_from(known);
+                }
+            }
+        }
         if let Some(player) = old.players.get(self.me) {
             if let Some(me) = state.players.get_mut(self.me) {
                 me.message_filter = player.message_filter;
@@ -133,6 +149,7 @@ impl Game {
                     newer.env = planet.env;
                     newer.env_orig = planet.env_orig;
                     newer.min_conc = planet.min_conc;
+                    newer.surface_min = planet.surface_min;
                 }
             } else if state.planets.iter().all(|p| p.id != planet.id) {
                 let last = record.trailing.first_chunk::<2>();

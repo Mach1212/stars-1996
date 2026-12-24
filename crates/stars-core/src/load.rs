@@ -261,7 +261,15 @@ pub fn partial_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
             planet.env = environment(env);
             planet.min_conc = [conc.ironium, conc.boranium, conc.germanium];
             planet.env_orig = Some(environment(record.original_environment.unwrap_or(env)));
-            Detail::Scanned
+            if let Some(surface) = record.surface_minerals {
+                let kt = |amount: u32| i32::try_from(amount).unwrap_or(i32::MAX);
+                planet.surface_min = [surface.ironium, surface.boranium, surface.germanium].map(kt);
+            }
+            if record.detail >= 4 {
+                Detail::Surveyed
+            } else {
+                Detail::Scanned
+            }
         }
         _ => Detail::Minimal,
     };
