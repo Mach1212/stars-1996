@@ -327,6 +327,8 @@ impl PlayerFiles<'_> {
             };
             if world.detail != crate::planet::Detail::Minimal {
                 me.explored.insert(world.id);
+            } else {
+                me.minimal_sightings.insert(world.id);
             }
             if world.detail >= slot.detail {
                 *slot = world;
