@@ -1,19 +1,20 @@
-//! What the mouse does on the map: selecting, taking command, the menu of what is at a place, and
-//! giving and dragging waypoints.
+//! What the mouse does on the map: selecting, taking command, the menu of what is at a place, giving
+//! and dragging waypoints, measuring, and aiming a planet's mass driver or its route.
 
 use stars_core::fleet::Fleet;
 use stars_core::movement::Point as Place;
+use stars_core::production::mass_driver_warp;
 use stars_formats::task;
 
 use super::find::{self, nearest, Scan, ANYTHING, FLEET, HERE, NEAR, PLANET, THING, WAYPOINT};
 use super::geometry::to_light_years;
-use super::MapPane;
+use super::{note, MapPane};
 use crate::game::Game;
-use crate::gfx::{Point, Size};
+use crate::gfx::{Point, Rect, Size};
 use crate::input::{Button, Input, Mods};
 use crate::main_window::command::orders;
 use crate::main_window::command::waypoints::known_empty;
-use crate::view::{Command, View};
+use crate::view::{Aim, Command, View};
 use crate::win::menu::Item;
 use crate::win::message::{Buttons, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -27,6 +28,8 @@ const DELETE_STOP: u16 = 0x61;
 /// How many lines the menu of a place has at most, and how many before the things there.
 const MOST_LINES: usize = 100;
 const MOST_FLEETS: usize = 98;
+/// How far from where it starts a distance is first measured, in light years.
+const SLACK: i16 = 3;
 /// The task's own number for laying mines until other orders come.
 const WITHOUT_END: [u8; 2] = [5, 0];
 /// The pointers of the map, by their names in the original.
@@ -53,6 +56,8 @@ pub(super) enum Hold {
         /// was is a click.
         pressed: (Scan, bool),
     },
+    /// A distance is measured from a place. Nothing shows before the pointer has gone some way.
+    Tape { from: Place, over: Option<Target> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,8 +90,8 @@ fn near_stop(game: &Game, view: &View, at: Place) -> bool {
         && (scan.at != fleet.position || back().any(|stop| stop.position == scan.at))
 }
 
-/// What a waypoint is dropped on: the nearest thing within reach, with Shift only what is at the
-/// very place, and otherwise the place in space.
+/// What a waypoint is dropped on or a distance measured to: the nearest thing within reach, with
+/// Shift only what is at the very place, and otherwise the place in space.
 fn target(game: &Game, view: &View, at: Place, mods: Mods) -> Target {
     let how = if mods.shift { HERE } else { NEAR };
     let scan = nearest(game, view, at, ANYTHING | how);
@@ -198,6 +203,33 @@ impl MapPane {
             }
         }
         self.command(session, scan, map);
+    }
+
+    /// Aims the commanded planet's mass driver or its route at the planet that was found, or at
+    /// nothing if that is the planet itself. Whether the press was meant for that.
+    fn aim(session: &mut Session, scan: &Scan, mods: Mods) -> bool {
+        let (game, view) = (&mut session.game, &mut session.view);
+        let Command::Planet(id) = view.command else {
+            return false;
+        };
+        let driver = game.planet(id);
+        let driver = driver.is_some_and(|planet| mass_driver_warp(planet, game.designs()) > 0);
+        let aim = if view.aim == Some(Aim::MassDriver) || mods.shift && driver {
+            Aim::MassDriver
+        } else if view.aim == Some(Aim::Route) || mods.ctrl {
+            Aim::Route
+        } else {
+            return false;
+        };
+        let to = scan.planet.filter(|to| *to != id);
+        orders::route(game, id, |planet| match aim {
+            Aim::MassDriver => planet.fling_dest = to,
+            Aim::Route => planet.route_dest = to,
+        });
+        if view.aim == Some(aim) {
+            view.aim = None;
+        }
+        true
     }
 
     /// Gives the commanded fleet a stop after the chosen one: at what was found if that is within
@@ -404,6 +436,14 @@ impl MapPane {
             return Answer::Nothing;
         };
         let map = Size::new(parts.map.width(), parts.map.height());
+        if parts.status.contains(input.at) {
+            // The line with the name tells more of a planet or a fleet while it is pressed.
+            let upper = input.at.y < parts.status.top + parts.status.height() / 2;
+            if button == Button::Left && upper {
+                return note::open(world, input.screen);
+            }
+            return Answer::Nothing;
+        }
         let Some(session) = world
             .session
             .as_mut()
@@ -412,9 +452,24 @@ impl MapPane {
             return Answer::Nothing;
         };
         let at = self.frame.in_universe(input.at);
+        let classes = match session.view.aim {
+            Some(_) => PLANET,
+            None => ANYTHING,
+        };
+        let scan = nearest(&session.game, &session.view, at, classes);
+        if button == Button::Left && Self::aim(session, &scan, input.mods) {
+            return Answer::Nothing;
+        }
         let (game, view) = (&session.game, &session.view);
-        let scan = nearest(game, view, at, ANYTHING);
         match button {
+            Button::Right if input.mods.shift => {
+                self.hold = Some(Hold::Tape {
+                    from: scan.at,
+                    over: None,
+                });
+                self.measure(session, input, parts.map);
+                Answer::Nothing
+            }
             Button::Right => {
                 let corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
                 let session = world.session.as_ref();
@@ -459,12 +514,30 @@ impl MapPane {
         self.select(session, scan, false, map);
     }
 
+    fn measure(&mut self, session: &Session, input: &Input, map: Rect) {
+        let Some(Hold::Tape { from, over }) = &mut self.hold else {
+            return;
+        };
+        let at = Point::new(
+            input.at.x.clamp(0, map.right),
+            input.at.y.clamp(0, map.bottom),
+        );
+        let at = self.frame.in_universe(at);
+        let to = target(&session.game, &session.view, at, input.mods);
+        let near = |a: i16, b: i16| (a - b).abs() < SLACK;
+        if over.is_none() && near(to.at.x, from.x) && near(to.at.y, from.y) {
+            return;
+        }
+        *over = Some(to);
+    }
+
     pub(super) fn drag(&mut self, input: &Input, world: &World) {
         let (Some(parts), Some(session)) = (self.parts(), &world.session) else {
             return;
         };
         let frame = self.frame;
         match &mut self.hold {
+            Some(Hold::Tape { .. }) => self.measure(session, input, parts.map),
             Some(Hold::Stop { at, over, .. }) => {
                 let now = Point::new(
                     input.at.x.clamp(0, parts.map.right),
@@ -489,19 +562,22 @@ impl MapPane {
             return Answer::Nothing;
         };
         let map = Size::new(parts.map.width(), parts.map.height());
-        let (Button::Left, Some(Hold::Stop { over, pressed, .. })) = (button, self.hold) else {
-            return Answer::Nothing;
-        };
-        let answer = self.drop_stop(world, over, map);
-        // While the player is asked about the stop, it stays where it was dropped.
-        if self.asked.is_none() {
-            self.hold = None;
-        }
-        if let Some(answer) = answer {
-            return answer;
-        }
-        if let (Some(session), (scan, true)) = (&mut world.session, pressed) {
-            self.again(session, scan, map);
+        match (button, self.hold) {
+            (Button::Right, Some(Hold::Tape { .. })) => self.hold = None,
+            (Button::Left, Some(Hold::Stop { over, pressed, .. })) => {
+                let answer = self.drop_stop(world, over, map);
+                // While the player is asked about the stop, it stays where it was dropped.
+                if self.asked.is_none() {
+                    self.hold = None;
+                }
+                if let Some(answer) = answer {
+                    return answer;
+                }
+                if let (Some(session), (scan, true)) = (&mut world.session, pressed) {
+                    self.again(session, scan, map);
+                }
+            }
+            _ => {}
         }
         Answer::Nothing
     }
@@ -540,6 +616,14 @@ impl MapPane {
         if near_stop(game, view, self.frame.in_universe(at)) {
             return Some(OPEN_HAND);
         }
-        Some(POINTER)
+        let aiming = match view.command {
+            Command::Planet(id) => {
+                let planet = game.planet(id);
+                let driver = planet.is_some_and(|p| mass_driver_warp(p, game.designs()) > 0);
+                view.aim.is_some() || mods.shift && driver || mods.ctrl
+            }
+            Command::Fleet(_) => false,
+        };
+        Some(if aiming { ADDING } else { POINTER })
     }
 }

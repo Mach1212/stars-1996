@@ -24,11 +24,19 @@ pub fn draw(canvas: &mut Canvas, sight: &Sight, selected: Option<&Scan>) {
         Command::Planet(id) => targets(canvas, sight, id),
         Command::Fleet(_) => path(canvas, sight),
     }
-    if let Some(Hold::Stop {
-        over: Some(target), ..
-    }) = sight.hold
-    {
-        rubber(canvas, sight, target.at);
+    match sight.hold {
+        Some(Hold::Stop {
+            over: Some(target), ..
+        }) => rubber(canvas, sight, target.at),
+        // The line along which a distance is measured.
+        Some(Hold::Tape {
+            from,
+            over: Some(target),
+        }) => {
+            let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(target.at));
+            canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, Color::GREEN));
+        }
+        _ => {}
     }
 }
 
@@ -149,6 +157,23 @@ fn years(canvas: &mut Canvas, sight: &Sight, at: Place, (dx, dy): (i32, i32), wa
                 );
                 line(canvas, end, Point::new(end.x, end.y - 1), color);
             }
+        }
+    });
+}
+
+/// Two lines across the selection that show where it is.
+pub fn cross(canvas: &mut Canvas, sight: &Sight) {
+    /// How far the lines reach from the selection, in pixels.
+    const REACH: i32 = 300;
+    let Some(scan) = find::selected(sight.game, sight.view) else {
+        return;
+    };
+    let at = sight.frame.in_pane(scan.at);
+    canvas.mixing(Mix::Xor, |canvas| {
+        for rise in [REACH, -REACH] {
+            let from = Point::new(at.x - REACH, at.y - rise);
+            let to = Point::new(at.x + REACH, at.y + rise);
+            line(canvas, from, to, Color::YELLOW);
         }
     });
 }

@@ -80,6 +80,24 @@ impl Game {
         own.or_else(|| Some(self.designs_seen.get(&(owner, slot))?.name.as_str()))
     }
 
+    /// A design as lists of ships call it. Those of another player that share a name are told apart
+    /// by a Roman number, in the order of their places.
+    #[must_use]
+    pub fn design_label(&self, owner: usize, slot: u8) -> String {
+        let name = self.design_name(owner, slot).unwrap_or_default();
+        let ships = (0..FIRST_STARBASE_SLOT).filter(|other| *other != slot);
+        let same = ships.filter(|other| self.design_name(owner, *other) == Some(name));
+        let (others, before) = same.fold((0, 0), |(others, before), other| {
+            (others + 1, before + usize::from(other < slot))
+        });
+        if owner == self.me || others == 0 {
+            return name.to_string();
+        }
+        let tens = "X".repeat((before + 1) / 10);
+        const ONES: [&str; 10] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+        format!("{name} ({tens}{})", ONES[(before + 1) % 10])
+    }
+
     /// A fleet by [`Fleet::word`], with its owner's race before it when that is somebody else.
     #[must_use]
     pub fn fleet_name(&self, word: u16, art: &Art) -> String {
