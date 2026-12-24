@@ -72,7 +72,7 @@ pub fn part(ctx: &Ctx, info: Info, planet: &Planet) -> Option<(u16, usize)> {
             Some((slot::PLANETARY, number(best)?))
         }
         Info::Defense => {
-            let best = best_defence_part(levels)?;
+            let best = best_defence_part(&player.race, levels)?;
             Some((slot::PLANETARY, number(best).unwrap_or(FIRST_DEFENSE)))
         }
         Info::Driver => {

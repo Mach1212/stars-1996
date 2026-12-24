@@ -105,7 +105,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
         let most = max_operable_defenses(planet, race);
         fill(ctx.text(OF), &[&planet.defenses, &most])
     };
-    let part = best_defence_part(levels).filter(|_| planet.defenses > 0);
+    let part = best_defence_part(race, levels).filter(|_| planet.defenses > 0);
     let coverage = part.map_or_else(no, |_| coverage_text(pct_survive(planet, race, levels).0));
     let rows = [
         (
