@@ -1199,7 +1199,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if !has_leg {
                 if (layer_fleets_at_start > 55
                     || (layer_fleets_at_start > 40 && rng.random(3) != 0))
-                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng)
+                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
                 {
                     report.merged.push((fleet_id, fleet_id));
                     continue;
@@ -1302,7 +1302,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
             if (miner_fleets > 58 || (miner_fleets > 48 && rng.random(3) != 0))
-                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng)
+                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1553,7 +1553,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 let r = i32::from(rng.random(100));
                 buddy = total - 10 < r || rng.random(20) == 0;
             }
-            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng) {
+            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng).joined {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1602,7 +1602,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if join {
             let big = destroyers.latest.is_some_and(|l| count(l) > 19);
             if !(big && rng.random(20) != 0)
-                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng)
+                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;

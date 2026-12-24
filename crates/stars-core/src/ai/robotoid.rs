@@ -1394,7 +1394,7 @@ fn run(
                     .any(|s| s.design == latest && s.count > 19)
             });
             if !(big && rng.random(20) != 0)
-                && find_buddy_and_join_up(state, me, index, 14, 15, 36, 72, rng)
+                && find_buddy_and_join_up(state, me, index, 14, 15, 36, 72, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1420,6 +1420,11 @@ fn run(
     report
 }
 
+pub(crate) struct BuddySearch {
+    pub joined: bool,
+    pub distance_squared: i64,
+}
+
 /// `FFindBuddyAndJoinUp(fleet, ishLo, ishHi, dist1, dist2)` (`1090:9d18`):
 /// the nearest other fleet of ours with ships in the slots named; joined
 /// — a leg to where it stands at warp 6, the merge being `MergeAllShdefs`'
@@ -1435,7 +1440,7 @@ pub(crate) fn find_buddy_and_join_up(
     dist1: i64,
     dist2: i64,
     rng: &mut Rng,
-) -> bool {
+) -> BuddySearch {
     let from = state.fleets[index].position;
     let mut best: Option<(i64, usize)> = None;
     // 18:5ed4 ends the scan at this fleet, so two ships cannot
@@ -1454,15 +1459,21 @@ pub(crate) fn find_buddy_and_join_up(
         let dx = i64::from(other.position.x) - i64::from(from.x);
         let dy = i64::from(other.position.y) - i64::from(from.y);
         let d2 = dx * dx + dy * dy;
-        if best.is_none_or(|(b, _)| d2 < b) {
+        if d2 < best.map_or(9_999_999, |(b, _)| b) {
             best = Some((d2, i));
         }
     }
     let Some((d2, buddy)) = best else {
-        return false;
+        return BuddySearch {
+            joined: false,
+            distance_squared: 9_999_999,
+        };
     };
     if d2 > dist1 * dist1 && (d2 > dist2 * dist2 || rng.random(2) == 0) {
-        return false;
+        return BuddySearch {
+            joined: false,
+            distance_squared: d2,
+        };
     }
     let (at, word) = {
         let b = &state.fleets[buddy];
@@ -1489,7 +1500,10 @@ pub(crate) fn find_buddy_and_join_up(
         fleet.waypoints.push(rendezvous);
         fleet.warp = Some(6);
     }
-    true
+    BuddySearch {
+        joined: true,
+        distance_squared: d2,
+    }
 }
 
 fn d2(a: Point, b: Point) -> i64 {

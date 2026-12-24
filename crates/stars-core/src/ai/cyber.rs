@@ -888,6 +888,7 @@ pub(super) fn turn_with_yearly(
     let mut scratch = 0x90;
     let mut frame = ReturnFrame::default();
     let mut attack_return_flags = 0;
+    let mut armada_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -926,6 +927,10 @@ pub(super) fn turn_with_yearly(
         if all_old {
             if let Some(p) = orbit_index.filter(|&p| state.planets[p].owner == Some(me)) {
                 if state.planets[p].starbase || rng.random(5) == 0 {
+                    if fleet.waypoints[0].task != stars_formats::task::SCRAP {
+                        // 21:07a3 logs the scrap and 9:59d2 saves BP.
+                        armada_flags = 0xa0;
+                    }
                     scrap(state, &mut report);
                     continue;
                 }
@@ -972,9 +977,15 @@ pub(super) fn turn_with_yearly(
                 // An armada.
                 if has_leg {
                     scratch = 0x32ed;
+                    armada_flags = fleet.waypoints[1].flags & 0xe0;
                 }
                 if let Some(to) = target_cyber_armada(state, player, me, index, skill, &claims, rng)
                 {
+                    if orbiting.is_some() {
+                        if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                            leg.flags |= armada_flags;
+                        }
+                    }
                     if let Some(leg) = state.fleets[index]
                         .waypoints
                         .get(1)
@@ -989,7 +1000,11 @@ pub(super) fn turn_with_yearly(
                 }
                 if state.fleets[index].waypoints.len() == 1 && rng.random(100) < 75 {
                     let (lo, hi) = if first_slot < 10 { (6, 9) } else { (10, 13) };
-                    if find_buddy_and_join_up(state, me, index, lo, hi, 100, 200, rng) {
+                    let search = find_buddy_and_join_up(state, me, index, lo, hi, 100, 200, rng);
+                    // The low distance word at 18:5f43 overlaps the
+                    // header read by the next armada at 21:354d.
+                    armada_flags = search.distance_squared.to_le_bytes()[1] & 0xe0;
+                    if search.joined {
                         if let Some(id) = fleet.orbiting {
                             report.buddy_frames.push((fleet.word(), id, scratch));
                         }
@@ -1018,11 +1033,12 @@ pub(super) fn turn_with_yearly(
                         None => {}
                     }
                 }
-                if state.fleets[index].waypoints.len() == 1
-                    && rng.random(100) < 75
-                    && find_buddy_and_join_up(state, me, index, 4, 5, 100, 200, rng)
-                {
-                    report.merged.push((fleet_id, fleet_id));
+                if state.fleets[index].waypoints.len() == 1 && rng.random(100) < 75 {
+                    let search = find_buddy_and_join_up(state, me, index, 4, 5, 100, 200, rng);
+                    armada_flags = search.distance_squared.to_le_bytes()[1] & 0xe0;
+                    if search.joined {
+                        report.merged.push((fleet_id, fleet_id));
+                    }
                 }
             }
             continue;
@@ -1036,6 +1052,8 @@ pub(super) fn turn_with_yearly(
             continue;
         }
         if count(COLONY_SLOT) > 0 {
+            // 18:0b21 stores the planet-mark selector here.
+            armada_flags = 0;
             frame.searched = true;
             // A colony ship: the nearest colonisable planet, else the
             // planet it stands at is marked as having nowhere to send one.
@@ -1116,7 +1134,7 @@ pub(super) fn turn_with_yearly(
         // Mine layers, from turn 41.
         if count(LAYER_SLOT) > 0 && turn > 40 {
             if (layer_fleets > 55 || (layer_fleets > 40 && rng.random(3) != 0))
-                && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng)
+                && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
