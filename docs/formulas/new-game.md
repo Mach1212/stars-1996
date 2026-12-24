@@ -18,6 +18,10 @@ then `.hst`, then each `.m` in player order. No `.h` exists until a player
 has played. Each file header takes `Random(2000) + GetTickCount()` modulo
 2048; the game id is the tick at `15:374b`. The version word is `0x2a2a`.
 
+The single-player check initializes computer records in seat order.
+It stops at the second human (`15:36e3`). Computers after that seat
+keep the template's marker in the host and their private turns.
+
 ### Comparing a seeded game
 
 Build `tools/reference/oracle.c` with `tools/reference/build-oracle.sh`.

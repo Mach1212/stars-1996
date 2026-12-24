@@ -94,6 +94,17 @@ fn a_pack_supplies_the_host_without_the_executable() {
 }
 
 #[test]
+fn initial_computer_marker_scan_stops_at_the_second_human() {
+    let mut setup = game();
+    setup.players.insert(1, setup.players[2].clone());
+    let files = new_game(&setup, &[], SEED, &Resources::default()).unwrap();
+    let (state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+    assert_ne!(state.players[1].password, u32::MAX);
+    assert_ne!(state.players[1].password, 0);
+    assert_eq!(state.players[3].password, u32::MAX);
+}
+
+#[test]
 fn years_go_by() {
     let resources = Resources::default();
     let mut files = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();

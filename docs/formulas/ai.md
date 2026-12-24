@@ -22,6 +22,15 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+A full enemy design seen in a previous year stays known until a
+replacement is seen. Cyber checks the remembered driver before firing.
+Freighters ignore zero-score salvage, including when their hold is full.
+
+Macinti searches the shuffled home planets for hauler destinations.
+The first equal score wins. A failed warship strength test leaves its
+output untouched (`20:2d54`). The next launch decision can use the
+last pickup score or the saved fleet offset instead.
+
 Cyber reads the last armada thresholds set by another personality
 (`21:33d0`). Opening its turn file does not reset them. Two repeat
 scanner launches share a cooldown even before the first new target.
@@ -806,14 +815,13 @@ tutorial's Berserkers have. `ai::parts` holds the tables, `pick_part` and
 | 123 | Miner | engine, mechanical, mining ×4 |
 
 `PickANameAndBmp` names the design from one of nine lists of the game's
-(strings `0x03d4`–`0x0431`: Easter Bunny, Lying Bastard, Pidgeon, Ground
+(strings `0x03c3`–`0x0420`: Easter Bunny, Lying Bastard, Pidgeon, Ground
 Hog, Egg, Glovebox, Prickly Pear, Zombie, Scrapper), choosing a name no
-live design carries and, after twenty misses, a name with a number; which
-list a hull takes is read from a word of the hull's not yet pinned down,
-so `ai::parts::name_group` goes by the hull's role — which agrees with the
-tutorial, whose Berserker mine layers are *Saguaros*, a Prickly Pear
-name. The picture is the hull's, the first of its four variants not in
-use.
+live design carries and, after twenty misses, a name with a number.
+The hull ID selects the list (`18:0104`). Destroyers use Scrapper,
+hulls 7–10 use Lying Bastard, and hulls 11–13 use Prickly Pear.
+Hulls 25–31 use Zombie regardless of fitting. The first unused picture
+wins; when all four are taken the computer rolls for one.
 
 A design slot is **free** when its retired bit (`det` bit 9) is set,
 which is also how an empty slot reads; `ShipDesign::obsolete` is that bit,
@@ -1567,7 +1575,8 @@ never builds them:
    the warps are the two drivers' (`IWarpMAFromLppl` `1090:5d5e`, plus
    one for a pair) — `FEnumNeedMinerals` (`10a8:3f5e`); for each such
    mineral up to seven packets (of the `res/2/5`) are queued and the
-   driver aimed at the lesser of the two drivers' warps.
+   driver aimed at the lesser of the two drivers' warps. Each batch
+   goes to the front, so germanium precedes boranium and ironium.
 2. **Attack**, otherwise, at skill 2 or more or at skill 1 one in three:
    the throwable — each mineral less 70 kT summed, capped at `70 × ((res
    /2 − 5)/5)` — over 150 kT finds the nearest other player's planet

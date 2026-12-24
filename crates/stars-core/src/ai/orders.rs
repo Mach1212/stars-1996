@@ -98,11 +98,14 @@ fn order_heap_top(
 }
 
 /// Reconstruct the Win16 address, never an actual Rust pointer.
+pub(super) fn fleet_offset(index: usize) -> u16 {
+    u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).expect("fleet fits a 62 KiB heap")
+}
+
 fn fleet_pointer(heaps: usize, index: usize) -> Option<(u16, u16)> {
     let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
     let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
-    let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
-    Some((fleet, selector))
+    Some((fleet_offset(index), selector))
 }
 
 /// A return leg writes the task but not its ten data bytes. They overlap
@@ -234,7 +237,7 @@ fn history_entries(bytes: &[u8]) -> Vec<StarbaseHistoryEntry> {
 
 impl PlayerFiles<'_> {
     fn load(&self, player: usize) -> Result<(GameState, Vec<i16>), FormatError> {
-        let (mut state, _) = GameState::from_file(self.turn);
+        let (mut state, current) = GameState::from_file(self.turn);
         let me = state.players.get_mut(player).ok_or_else(|| {
             FormatError::Malformed(format!("missing player {player} in turn file"))
         })?;
@@ -248,6 +251,32 @@ impl PlayerFiles<'_> {
         let mut known = Vec::new();
         if let Some(history) = self.history {
             let (past, _) = GameState::from_file(history);
+            // A previous full report still supplies the defending driver
+            // at 21:2a6e, unless this turn shows a replacement hull.
+            for (owner, designs) in past.designs.into_iter().enumerate() {
+                if owner == player {
+                    continue;
+                }
+                for (slot, design) in designs.into_iter().enumerate() {
+                    if design.hull_id < 0
+                        || current.designs_seen.iter().any(|(o, s, d)| {
+                            *o == owner && *s == slot && i16::from(d.hull_id) != design.hull_id
+                        })
+                    {
+                        continue;
+                    }
+                    if state.designs.len() <= owner {
+                        state.designs.resize_with(owner + 1, Vec::new);
+                    }
+                    let known = &mut state.designs[owner];
+                    if known.len() <= slot {
+                        known.resize_with(slot + 1, crate::design::ShipDesign::none);
+                    }
+                    if known[slot].hull_id < 0 {
+                        known[slot] = design;
+                    }
+                }
+            }
             for mut planet in past.known_planets.into_iter().chain(past.planets) {
                 // Only the current turn file can establish that we still own it.
                 if planet.owner.and_then(|id| usize::try_from(id).ok()) == Some(player) {
@@ -612,17 +641,26 @@ impl PlayerFiles<'_> {
                     log.records.insert(early, research);
                 }
                 let mut production = Vec::new();
-                for (a, b) in before.planets.iter().zip(&state.planets) {
-                    if a.no_research != b.no_research {
-                        production.push(routing(b));
-                    }
-                }
+                // 17:2e17 logs each routing change during the ascending
+                // planet walk, interleaved with the ship queues.
+                let routing_changes: Vec<_> = before
+                    .planets
+                    .iter()
+                    .zip(&state.planets)
+                    .filter(|(a, b)| a.no_research != b.no_research)
+                    .map(|(_, b)| b)
+                    .collect();
+                let mut routes = routing_changes.into_iter().peekable();
                 for (id, items) in report.production {
+                    while let Some(p) = routes.next_if(|p| p.id < id) {
+                        production.push(routing(p));
+                    }
                     if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
                         planet.queue = items;
                         production.push(queue(planet));
                     }
                 }
+                production.extend(routes.map(routing));
                 let mut speed_orders = Vec::new();
                 for (id, previous) in report.speed_changes {
                     if let Some(fleet) = state

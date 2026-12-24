@@ -380,12 +380,7 @@ pub fn create_design(hull: i16, fitting: &[u8], who: &Builder<'_>) -> Option<Shi
     })
 }
 
-/// The name groups `PickANameAndBmp` draws a class name from — the game's
-/// own lists, strings `0x03d4` to `0x0431`, each a short label. Which group
-/// a hull takes is decided by a word of the hull's the reader has not yet
-/// pinned down; [`name_group`] chooses by the hull's role instead, which
-/// agrees with what the tutorial calls the Berserkers' ships — their mine
-/// layers are Saguaros, from the Prickly Pear group.
+/// The nine name groups selected by the hull masks at 18:0104.
 pub mod names {
     /// Ten, for scouts.
     pub const EASTER_BUNNY: &[&str] = &[
@@ -503,28 +498,22 @@ pub mod names {
     ];
 }
 
-/// The name group for a hull, by its role.
+/// The name group for a hull ID, independent of its fitted role.
 #[must_use]
 pub fn name_group(hull: i16) -> &'static [&'static str] {
     match hull {
         // Scout and Frigate.
         4 | 5 => names::EASTER_BUNNY,
-        // Destroyer to Dreadnought, Nubian, the Morphs.
-        6..=10 | 29..=31 => names::LYING_BASTARD,
-        // Privateer.
-        11 => names::PRICKLY_PEAR,
-        // Rogue and Galleon.
-        12 | 13 => names::SCRAPPER,
+        6 => names::SCRAPPER,
+        7..=10 => names::LYING_BASTARD,
+        11..=13 => names::PRICKLY_PEAR,
         // The colony ships.
         14 | 15 => names::EGG,
         // The bombers.
         16..=19 => names::PIDGEON,
         // The miners.
         20..=24 => names::GROUND_HOG,
-        // The freighters and fuel transports.
-        0..=3 | 25 | 26 => names::GLOVEBOX,
-        // The mine layers on their own hulls.
-        27 | 28 => names::PRICKLY_PEAR,
+        0..=3 => names::GLOVEBOX,
         _ => names::ZOMBIE,
     }
 }

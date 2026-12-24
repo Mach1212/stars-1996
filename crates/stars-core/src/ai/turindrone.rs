@@ -839,6 +839,15 @@ pub fn turn_as(
         if !is_scout {
             continue;
         }
+        // 17:32ca retires the original Scout hull, not its Frigate replacement.
+        if carries(SCOUT_SLOT)
+            && levels[3] >= 6
+            && scout_design.as_ref().is_some_and(|d| d.hull_id == 4)
+        {
+            state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+            report.scrapped.push(fleet_id);
+            continue;
+        }
         if let Some(id) =
             super::automitron::target_scout(state, player, me, index, &attackers, &mut marks, rng)
         {
@@ -993,7 +1002,7 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
             task_data: Vec::new(),
         });
     }
-    fleet.waypoints.push(Waypoint {
+    let order = Waypoint {
         position: at,
         target: u16::try_from(planet).ok(),
         target_class: grobj::PLANET,
@@ -1002,8 +1011,16 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
         task,
         transport: None,
         task_data: Vec::new(),
-    });
-    fleet.warp = Some(warp);
+    };
+    // 18:26c3 compares coordinates, not planet IDs. Colonizing in
+    // place updates waypoint zero and never reaches the speed pass.
+    if task == stars_formats::task::COLONIZE && fleet.waypoints[0].position == at {
+        fleet.waypoints[0] = order;
+        fleet.warp = None;
+    } else {
+        fleet.waypoints.push(order);
+        fleet.warp = Some(warp);
+    }
 }
 
 /// `EnsureTurinDroneShdefs` (`1088:58ba`): fill the slots the personality
@@ -2096,7 +2113,9 @@ pub(crate) fn target_freighter(
         }
         let share = (have * 100 / i64::from(capacity)).min(i64::from(100 - fill));
         let score = share * 100 / distance(at);
-        if best.is_none_or(|(b, _, _)| score > b) {
+        // 18:2634 compares against an initial best of zero. A full
+        // hauler gains nothing from salvage, even with no planet chosen.
+        if score > best.map_or(0, |(b, _, _)| b) {
             best = Some((score, -1, at));
             salvage = Some((packet, at));
         }
@@ -2333,12 +2352,13 @@ pub(crate) fn armada_dest(
     rng: &mut Rng,
 ) -> Option<(i16, Point)> {
     let explored = &state.players[player].explored;
-    let robot = matches!(
-        state.players[player].control,
-        super::Control::Computer {
-            personality: Some(AiPersonality::Robotoid),
-            ..
-        }
+    let kind = match state.players[player].control {
+        super::Control::Computer { personality, .. } => personality,
+        super::Control::Human => None,
+    };
+    let population_score = matches!(
+        kind,
+        Some(AiPersonality::Robotoid | AiPersonality::Cyber | AiPersonality::Macinti)
     );
     let human = |owner: i16| {
         usize::try_from(owner)
@@ -2352,16 +2372,25 @@ pub(crate) fn armada_dest(
             let (Some(owner), Some(at)) = (planet.owner, planet.position) else {
                 continue;
             };
-            if owner == me || planet.id == base || (!robot && !explored.contains(&planet.id)) {
+            // A retreat sets bit 7 even when the original mark was zero
+            // (21:353f). The scorer at 17:2196 tests the whole byte.
+            let reserved = claimed.contains(&planet.id.unsigned_abs());
+            if (owner == me && !(reserved && kind == Some(AiPersonality::Cyber)))
+                || planet.id == base
+                || (!population_score && !explored.contains(&planet.id))
+            {
                 continue;
             }
             if only_humans && !human(owner) {
                 continue;
             }
             let mut score: u8 = if planet.starbase { 2 } else { 1 };
-            if robot {
+            if population_score {
                 score +=
                     u8::try_from((planet.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(5);
+            }
+            if owner == me {
+                score = 0;
             }
             let dx = i64::from(at.x) - i64::from(from.x);
             let dy = i64::from(at.y) - i64::from(from.y);
@@ -2375,7 +2404,7 @@ pub(crate) fn armada_dest(
                 d if d < 250_000 => 1,
                 _ => 0,
             };
-            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
+            if reserved {
                 if rng.random(4) != 0 {
                     continue;
                 }
