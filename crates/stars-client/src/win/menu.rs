@@ -161,6 +161,12 @@ impl Menu {
         if self.child.is_some() {
             let own = self.places().find(|(_, place)| place.contains(input.at));
             let outside = own.is_none_or(|(i, _)| self.selected == Some(i));
+            let on_line = own.is_some_and(|(i, _)| self.selected == Some(i));
+            let below = self.child.as_ref().is_some_and(|c| c.contains(input.at));
+            let by_mouse = !matches!(input.event, Event::Key(_));
+            if on_line && !below && by_mouse {
+                return Outcome::Open;
+            }
             let child = self.child.as_mut().filter(|_| outside);
             if let Some(child) = child {
                 let back = Event::Key(Key::Left);

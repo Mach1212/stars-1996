@@ -6,7 +6,8 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`.
+//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms`, `shot:file.png`, or
+//! `lobby:file.json`, which opens the Multiplayer window as if the server had sent that.
 
 use std::path::Path;
 
@@ -15,6 +16,8 @@ use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
+use stars_client::multiplayer::MultiplayerWindow;
+use stars_client::online::Line;
 use stars_client::win::Desk;
 use stars_client::world::World;
 use stars_formats::resources::pack::Pack;
@@ -71,6 +74,13 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "lobby" => {
+                let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
+                self.world.online.lobby = Some(lobby);
+                self.world.online.line = Line::Open;
+                let window = Box::new(MultiplayerWindow::new(&self.world));
+                self.desk.open(window, &self.world);
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {

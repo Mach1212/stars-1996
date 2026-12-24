@@ -1,0 +1,30 @@
+[package]
+name = "stars-server"
+description = "Serves the game to browsers, and hosts games between people"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+base64 = "0.23.1"
+brotli = "9.1.6"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json.workspace = true
+stars-core.workspace = true
+stars-formats.workspace = true
+stars-protocol.workspace = true
+surrealdb = { version = "4.1.5", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
+thiserror.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }

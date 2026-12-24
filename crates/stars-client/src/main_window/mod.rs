@@ -20,6 +20,7 @@ use self::toolbar::Toolbar;
 use crate::dialogs::relations::RelationsDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
+use crate::multiplayer::play::Play;
 use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
@@ -42,6 +43,7 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    play: Play,
 }
 
 impl MainWindow {
@@ -62,6 +64,7 @@ impl MainWindow {
             summary: SummaryPane,
             held: None,
             asked: None,
+            play: Play::default(),
         }
     }
 
@@ -202,13 +205,22 @@ impl Window for MainWindow {
         }
         match input.event {
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
-            Event::Key(_) | Event::Text(_) | Event::Tick => self.everyone(input, world),
+            Event::Tick => {
+                let answer = self.play.tick(world);
+                if matches!(answer, Answer::Nothing) {
+                    self.everyone(input, world)
+                } else {
+                    answer
+                }
+            }
+            Event::Key(_) | Event::Text(_) => self.everyone(input, world),
             _ => self.mouse(input, world),
         }
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         let Some(part) = self.asked.take() else {
+            self.play.reply(&reply, world);
             return Answer::Nothing;
         };
         let answer = self.pane(part).reply(reply, world);
