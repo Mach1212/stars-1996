@@ -11,7 +11,7 @@ use super::geometry::to_light_years;
 use super::{note, MapPane};
 use crate::game::Game;
 use crate::gfx::{Point, Rect, Size};
-use crate::input::{Button, Input, Mods};
+use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::command::orders;
 use crate::main_window::command::waypoints::known_empty;
 use crate::view::{Aim, Command, View};
@@ -436,10 +436,12 @@ impl MapPane {
             return Answer::Nothing;
         };
         let map = Size::new(parts.map.width(), parts.map.height());
+        // The second click of a double one neither aims nor tells more, but selects like the first.
+        let single = input.event == Event::Press(Button::Left);
         if parts.status.contains(input.at) {
             // The line with the name tells more of a planet or a fleet while it is pressed.
             let upper = input.at.y < parts.status.top + parts.status.height() / 2;
-            if button == Button::Left && upper {
+            if single && upper {
                 return note::open(world, input.screen);
             }
             return Answer::Nothing;
@@ -457,7 +459,7 @@ impl MapPane {
             None => ANYTHING,
         };
         let scan = nearest(&session.game, &session.view, at, classes);
-        if button == Button::Left && Self::aim(session, &scan, input.mods) {
+        if single && Self::aim(session, &scan, input.mods) {
             return Answer::Nothing;
         }
         let (game, view) = (&session.game, &session.view);
