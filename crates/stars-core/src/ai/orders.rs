@@ -606,10 +606,14 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 let mut retirement = if matches!(
                     kind,
-                    super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                    super::AiPersonality::TurinDrone
+                        | super::AiPersonality::Automitron
+                        | super::AiPersonality::Robotoid
                 ) && merged
                 {
                     // The merge leaves BP here (32:5308 or 10:795f).
+                    // Robotoid's status scan uses it at 18:5dd4 even
+                    // when the retired slot is fitted again this turn.
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
                     turin_direct
