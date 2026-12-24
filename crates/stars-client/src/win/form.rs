@@ -120,6 +120,12 @@ pub struct Form {
     /// that to Windows.
     pub paper: Color,
     focus: Option<usize>,
+    /// Whether the player moved the focus yet: the focus a dialog opens with leaves the default
+    /// button as the template has it, one the player moves to a push button takes it along.
+    focus_moved: bool,
+    /// Whether its window is the one in use: the focus shows, and a push button holding it looks
+    /// like the default, only then.
+    active: bool,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
 }
@@ -143,6 +149,8 @@ impl Form {
             controls,
             paper: FACE,
             focus: None,
+            focus_moved: false,
+            active: true,
             held: None,
         };
         form.focus_next(false);
@@ -365,7 +373,7 @@ impl Form {
         for (at, control) in self.controls.iter().enumerate() {
             if control.visible {
                 let state = State {
-                    focused: self.focus == Some(at),
+                    focused: self.active && self.focus == Some(at),
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
                     default: default == Some(at),
@@ -393,21 +401,37 @@ impl Form {
         }
     }
 
+    /// The button that Enter presses, and that is drawn with the thick border: a push button the
+    /// player moved the focus to, else the template's. A push button loses the look with the
+    /// focus when the window stops being the one in use, and the template's is not restored until
+    /// the focus moves again.
     fn default_button(&self) -> Option<usize> {
         let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
         let default = |c: &Control| c.kind == Kind::Push { default: true };
         let focused = self.focus.filter(push);
+        if !self.active && focused.is_some() {
+            return None;
+        }
+        let focused = focused.filter(|_| self.focus_moved);
         focused.or_else(|| self.controls.iter().position(default))
     }
 
+    /// Tells the form whether its window is the one in use.
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
     pub fn handle(&mut self, input: &Input) -> Option<Act> {
-        match input.event {
+        let before = self.focus;
+        let act = match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input),
             Event::Key(key) => self.key(key, input),
             Event::Text(letter) => self.write(letter),
             Event::Release(_) | Event::Move | Event::Tick | Event::Wheel(_) => self.follow(input),
             Event::Press(_) | Event::Double(_) => None,
-        }
+        };
+        self.focus_moved |= self.focus != before;
+        act
     }
 
     fn press(&mut self, input: &Input) -> Option<Act> {
@@ -1245,6 +1269,36 @@ mod tests {
             form.handle(&input(Event::Key(Key::Escape), 0, 0)),
             clicked(CANCEL)
         );
+    }
+
+    #[test]
+    fn the_default_button_follows_the_focus_once_the_player_moves_it() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 10, "Redo"),
+            (Class::Button, 1, CANCEL, "Never Mind"),
+        ]));
+        assert_eq!(form.focused(), Some(10));
+        assert_eq!(
+            form.default_button(),
+            Some(1),
+            "the template's default stays"
+        );
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        assert_eq!(form.focused(), Some(10));
+        assert_eq!(
+            form.default_button(),
+            Some(0),
+            "the focused button is the default"
+        );
+        form.set_active(false);
+        assert_eq!(
+            form.default_button(),
+            None,
+            "no default while another window is in use"
+        );
+        form.set_active(true);
+        assert_eq!(form.default_button(), Some(0));
     }
 
     #[test]
