@@ -6,6 +6,7 @@ use super::menu::{Item, Menu, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input};
+use crate::tutorial::Deed;
 use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
@@ -77,9 +78,12 @@ impl Window for Popup {
         canvas.within(area.grow(-1, -1), |canvas| (self.draw)(canvas, world));
     }
 
-    fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
+    fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         match input.event {
-            Event::Release(_) => Answer::Close(Reply::Ok),
+            Event::Release(_) => {
+                world.tutorial.did(Deed::PopupClosed);
+                Answer::Close(Reply::Ok)
+            }
             _ => Answer::Nothing,
         }
     }

@@ -7,6 +7,7 @@ use super::rename::RenameDialog;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
+use crate::tutorial::{self, Dialog};
 use crate::win::form::{from_units, CANCEL, HELP, OK};
 use crate::win::look::{group_frame, HILITE, TEXT};
 use crate::win::text::fill;
@@ -209,6 +210,33 @@ impl Window for TemplatesDialog {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        tutorial::watch(world, Dialog::Templates, &answer);
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        self.form.focus_first();
+        let Reply::Text(name) = reply else {
+            return Answer::Nothing;
+        };
+        let name = if name.is_empty() {
+            self.custom(world)
+        } else {
+            name
+        };
+        self.all[self.chosen].name = name;
+        self.label(world, self.chosen);
+        if self.importing {
+            self.import(world);
+        }
+        self.enable();
+        Answer::Nothing
+    }
+}
+
+impl TemplatesDialog {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         let Some(act) = self.form.handle(input) else {
             return Answer::Nothing;
         };
@@ -233,25 +261,6 @@ impl Window for TemplatesDialog {
             id @ FIRST..=LAST => self.choose(world, usize::from(id - FIRST)),
             _ => {}
         }
-        Answer::Nothing
-    }
-
-    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        self.form.focus_first();
-        let Reply::Text(name) = reply else {
-            return Answer::Nothing;
-        };
-        let name = if name.is_empty() {
-            self.custom(world)
-        } else {
-            name
-        };
-        self.all[self.chosen].name = name;
-        self.label(world, self.chosen);
-        if self.importing {
-            self.import(world);
-        }
-        self.enable();
         Answer::Nothing
     }
 }

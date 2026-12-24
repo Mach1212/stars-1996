@@ -18,7 +18,7 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
-use crate::tutorial::{self, Dialog};
+use crate::tutorial::{self, Deed, Dialog};
 use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
@@ -638,6 +638,19 @@ fn waypoint_object(waypoint: &stars_core::fleet::Waypoint) -> Object {
     }
 }
 
+impl ReportWindow {
+    fn tell_tutorial(&self, world: &mut World, answer: &Answer) {
+        let number = |at: usize| i16::try_from(at).unwrap_or(0);
+        let memory = &self.memory;
+        world.tutorial.did(Deed::ReportSorted(
+            number(memory.sort),
+            memory.ascending,
+            number(memory.mineral),
+        ));
+        tutorial::watch(world, Dialog::Report, answer);
+    }
+}
+
 impl Window for ReportWindow {
     fn frame(&self) -> Frame {
         Frame::Sizable
@@ -687,23 +700,13 @@ impl Window for ReportWindow {
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         let answer = self.answer(input, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         let answer = self.replied(reply, world);
-        let sorted = Dialog::Report {
-            column: i16::try_from(self.memory.sort).unwrap_or(0),
-            ascending: self.memory.ascending,
-            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
-        };
-        tutorial::watch(world, sorted, &answer);
+        self.tell_tutorial(world, &answer);
         answer
     }
 

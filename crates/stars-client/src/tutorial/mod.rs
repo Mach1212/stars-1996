@@ -5,19 +5,23 @@ pub mod game;
 mod pages;
 mod window;
 
-use stars_formats::tutorial::{PAGES, PARAGRAPHS_PER_PAGE};
-use stars_formats::ProductionTemplate;
-
-use self::window::TutorWindow;
 use stars_core::ShipDesign;
+use stars_formats::tutorial::{PAGES, PARAGRAPHS_PER_PAGE};
+use stars_formats::{LogRecord, ProductionTemplate};
 
+use self::checks::Asking;
+use self::pages::{Check, Then};
+use self::window::TutorWindow;
 use crate::art::Art;
-use crate::view::{Layout, ZOOMS};
-use crate::win::message::{Buttons, MessageBox};
+use crate::dialogs::zip_orders;
+use crate::main_window::read_all;
+use crate::view::{Command, Layout, MapMode, Object, ZOOMS};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::Answer;
-use crate::world::World;
+use crate::world::{Session, Settings, World};
 
 pub use self::game::Year;
+pub use self::pages::{DesignerList, Dialog};
 
 /// The texts of the tutorial, by their numbers in the original.
 const TURN_NOT_DONE: u16 = 0x1e6;
@@ -49,105 +53,88 @@ const WAITING_TOPIC: u16 = 0xdb6;
 /// Past this year the tutorial lets the player leave without asking.
 const FREE_TO_LEAVE: i16 = 30;
 
-/// A dialog the pages ask about, which the windows report opening and closing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialog {
-    Research,
-    Production,
-    /// The ship designer, editing a design or not.
-    Designer {
-        editing: bool,
-    },
-    TechnologyBrowser,
-    BattleVcr,
-    MergeFleets,
-    ZipOrders,
-    CargoTransfer,
-    /// One of the reports, with the column it is sorted by, the direction and the mineral.
-    Report {
-        column: i16,
-        ascending: bool,
-        subsort: i16,
-    },
-}
-
 /// Something the player just did that the game's state does not show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deed {
     Opened(Dialog),
     Closed(Dialog),
-    /// A pop-up of the summary pane was shown.
-    PopupShown,
-    /// The production dialog's queue was taken with OK.
-    QueueAccepted,
-    /// The designer shows this design, or a starbase one.
-    DesignerShows {
-        starbase: bool,
-        design: usize,
-    },
-    /// A part was put in a slot of the design being edited.
-    SlotFilled {
-        slot: usize,
-        item: u16,
-        count: u8,
-    },
+    /// The open report is sorted by this column, upwards or not, and by which mineral.
+    ReportSorted(i16, bool, i16),
+    DesignerShows(DesignerView),
+    /// A pop-up was let go.
+    PopupClosed,
+    /// A line of a planet's queue was picked in its tile.
+    QueueLinePicked,
+    /// The task tile shows a transport's orders for this cargo, ironium first and fuel last.
+    CargoOffered(usize),
 }
 
-/// What the player did, as far as the pages care.
+/// What the ship designer shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignerView {
+    pub list: DesignerList,
+    pub starbase: bool,
+    /// The line of the dropdown that is chosen.
+    pub chosen: usize,
+    /// The slots of the design being made: the category, the part and how many.
+    pub slots: Vec<Part>,
+}
+
+/// A part in a slot: the category's bit, its place in the category, and how many.
+type Part = (u16, u8, u8);
+
+/// What the windows told of, as far as the pages care.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Deeds {
-    pub open: Vec<Dialog>,
-    pub popup_shown: bool,
-    pub queue_accepted: bool,
-    pub designer: Option<(bool, usize)>,
-    pub slots: Vec<(usize, u16, u8)>,
+struct Deeds {
+    open: Vec<Dialog>,
+    report: Option<(i16, bool, i16)>,
+    designer: Option<DesignerView>,
+    cargo: usize,
 }
 
 impl Deeds {
-    fn is_open(&self, dialog: &Dialog) -> bool {
-        self.open
-            .iter()
-            .any(|d| std::mem::discriminant(d) == std::mem::discriminant(dialog))
+    fn is_open(&self, dialog: Dialog) -> bool {
+        self.open.contains(&dialog)
     }
 
-    fn report(&self) -> Option<(i16, bool, i16)> {
-        self.open.iter().find_map(|d| match d {
-            Dialog::Report {
-                column,
-                ascending,
-                subsort,
-            } => Some((*column, *ascending, *subsort)),
-            _ => None,
-        })
+    /// What is in a slot of the design being made.
+    fn slot(&self, slot: usize) -> Part {
+        let slots = self.designer.as_ref().map(|d| d.slots.as_slice());
+        slots.and_then(|s| s.get(slot)).copied().unwrap_or_default()
     }
 
     fn did(&mut self, deed: Deed) {
         match deed {
             Deed::Opened(dialog) => {
-                self.open
-                    .retain(|d| std::mem::discriminant(d) != std::mem::discriminant(&dialog));
-                self.open.push(dialog);
-            }
-            Deed::Closed(dialog) => {
-                self.open
-                    .retain(|d| std::mem::discriminant(d) != std::mem::discriminant(&dialog));
-                if matches!(dialog, Dialog::Designer { .. }) {
-                    self.designer = None;
-                    self.slots.clear();
+                if !self.is_open(dialog) {
+                    self.open.push(dialog);
                 }
             }
-            Deed::PopupShown => self.popup_shown = true,
-            Deed::QueueAccepted => self.queue_accepted = true,
-            Deed::DesignerShows { starbase, design } => {
-                self.designer = Some((starbase, design));
-                self.slots.clear();
+            Deed::Closed(dialog) => {
+                self.open.retain(|open| *open != dialog);
+                if dialog == Dialog::Designer {
+                    self.designer = None;
+                }
             }
-            Deed::SlotFilled { slot, item, count } => {
-                self.slots.retain(|(s, _, _)| *s != slot);
-                self.slots.push((slot, item, count));
+            Deed::ReportSorted(column, ascending, subsort) => {
+                self.report = Some((column, ascending, subsort));
             }
+            Deed::DesignerShows(view) => self.designer = Some(view),
+            Deed::CargoOffered(cargo) => self.cargo = cargo,
+            Deed::PopupClosed | Deed::QueueLinePicked => {}
         }
     }
+}
+
+/// What the player has done and looks at. When it changes the original asks the page again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Moment {
+    orders: (usize, Option<LogRecord>),
+    command: Command,
+    selected: Object,
+    message: Option<usize>,
+    mode: MapMode,
+    deeds: Deeds,
 }
 
 /// What the view was before the tutorial set it its own way.
@@ -170,26 +157,106 @@ struct Run {
     bold: usize,
     /// The topic of the guide the Hint button opens.
     help: u16,
-    /// The page's task is done and the page stays until the year is generated.
-    waiting: bool,
     /// The year the page belongs to.
     turn: i16,
-    /// A rung that stays passed once it passed.
-    seen: bool,
+    /// The year's tasks are done, and the page stays until the next is generated.
+    waiting: bool,
+    /// See [`pages::Check::Remembered`].
+    remembered: bool,
+    /// See [`pages::Check::Completed`].
+    completed: bool,
     hidden: bool,
     told_how_to_return: bool,
     /// The window has to be opened, anew or again.
     wants_window: bool,
-    /// The last complaint shown, so the same is not shown again at once.
-    complained: Option<u16>,
+    /// The last complaint, and what the player did since it was made.
+    complained: Option<(u16, u8)>,
     /// A complaint not yet shown.
     complaint: Option<u16>,
     finished: bool,
-    /// Complete Turn did the year's tasks: what the player would have to look at counts as looked at.
-    auto: bool,
+    moment: Option<Moment>,
     deeds: Deeds,
     saved: Saved,
     years: Vec<Year>,
+}
+
+impl Run {
+    fn new(saved: Saved, years: Vec<Year>) -> Self {
+        Self {
+            idt: 0,
+            bold: 0,
+            help: WAITING_TOPIC,
+            turn: 0,
+            waiting: false,
+            remembered: false,
+            completed: false,
+            hidden: false,
+            told_how_to_return: false,
+            wants_window: true,
+            complained: None,
+            complaint: None,
+            finished: false,
+            moment: None,
+            deeds: Deeds::default(),
+            saved,
+            years,
+        }
+    }
+
+    /// Goes by the page's rules (`FTutorTaskDone`): takes over what they say, and returns whether the
+    /// page is done, with the complaint about a wrong order if there is one.
+    fn ask(&mut self, session: &Session, settings: &Settings, art: &Art) -> (bool, Option<u16>) {
+        // A page of a year gone by has nothing more to ask.
+        let Some(step) = pages::step(self.idt).filter(|step| step.turn >= self.turn) else {
+            return (true, None);
+        };
+        let mut asking = Asking {
+            session,
+            settings,
+            art,
+            deeds: &self.deeds,
+            remembered: self.remembered,
+            completed: self.completed,
+            help: None,
+            complaint: None,
+        };
+        let rule = step.decide(&mut asking);
+        let (help, complaint) = (rule.help.or(asking.help), asking.complaint);
+        self.remembered = rule.remember.unwrap_or(self.remembered);
+        match rule.then {
+            Then::Say(paragraph) => self.bold = paragraph,
+            Then::Rest(paragraph) => {
+                (self.bold, self.waiting, self.help) = (paragraph, true, WAITING_TOPIC);
+                return (true, None);
+            }
+            Then::Turn => return (true, None),
+            Then::Same | Then::By(_) => {}
+        }
+        self.help = help.unwrap_or(self.help);
+        (false, complaint)
+    }
+
+    fn turn_page(&mut self) {
+        self.idt += PARAGRAPHS_PER_PAGE;
+        self.bold = self.idt;
+        self.remembered = false;
+        self.complained = None;
+        self.finished = self.idt >= PAGES * PARAGRAPHS_PER_PAGE;
+    }
+
+    /// `TutorError`: tells the player off, and for the same thing again only after three more things
+    /// that did not put it right.
+    fn complain(&mut self, text: u16, acted: bool) {
+        self.complained = match self.complained {
+            Some((last, since)) if last == text && (since < 3 || !acted) => {
+                Some((text, since + u8::from(acted)))
+            }
+            _ => {
+                self.complaint = Some(text);
+                Some((text, 0))
+            }
+        };
+    }
 }
 
 /// Where the tutorial has got to, if it runs.
@@ -206,9 +273,16 @@ impl Tutorial {
 
     /// A window tells what the player just did.
     pub fn did(&mut self, deed: Deed) {
-        if let Some(run) = &mut self.run {
-            run.deeds.did(deed);
-        }
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        run.remembered |= matches!(
+            deed,
+            Deed::PopupClosed
+                | Deed::QueueLinePicked
+                | Deed::Closed(Dialog::Production | Dialog::Battle)
+        );
+        run.deeds.did(deed);
     }
 
     /// The page on show, from 1, and the paragraph of it that is emphasized.
@@ -404,14 +478,11 @@ const MERGES: [(i16, [usize; 2]); 2] = [(23, [0, 1]), (27, [2, 3])];
 /// The page on which the first design is finished: "The ship design name and image are just fine."
 const DESIGN_DONE_PAGE: usize = 336;
 
-/// A part in a slot, as the pages want it: the category's bit, the item, how many.
-type Wanted = (u16, u16, u8);
-
 /// What a design must have on each page a design is accepted on, with the text that says what is wrong.
 struct Recipe {
     turn: i16,
     page: Option<usize>,
-    parts: &'static [(usize, Wanted)],
+    parts: &'static [(usize, Part)],
     wrong_parts: u16,
     name: Option<(u16, u16)>,
     picture: Option<u8>,
@@ -515,17 +586,11 @@ impl Tutorial {
         if recipe.page.is_some_and(|page| page != run.idt) {
             return Err(DESIGN_NOT_ASKED_YET);
         }
-        let fitted = |slot: usize, (category, item, count): Wanted| {
-            design.slots.get(slot).is_some_and(|s| {
-                s.count == count
-                    && (count == 0 || (s.category == category && u16::from(s.item) == item))
-            })
+        let fitted = |(slot, wanted): &(usize, Part)| {
+            let slot = design.slots.get(*slot);
+            slot.is_some_and(|s| (s.category, s.item, s.count) == *wanted)
         };
-        if !recipe
-            .parts
-            .iter()
-            .all(|(slot, wanted)| fitted(*slot, *wanted))
-        {
+        if !recipe.parts.iter().all(fitted) {
             return Err(recipe.wrong_parts);
         }
         if let Some((wanted, complaint)) = recipe.name {
@@ -543,48 +608,75 @@ impl Tutorial {
     }
 }
 
-/// What Complete Turn does for the player besides giving the year's orders: `FCheckTemplate` and
-/// `FCheckMessages` with a filter, asked with bit 9 set, set the player's default template to the
-/// page's and filter the message kind the page filters.
-pub fn complete_for_player(world: &mut World, turn: i16) {
-    let (mut templates, mut kinds) = (Vec::new(), Vec::new());
-    for step in pages::STEPS.iter().filter(|step| step.turn == turn) {
-        let checks = step.stages.iter().filter_map(|stage| stage.check.as_ref());
-        for check in checks.chain(step.escape.iter()) {
-            check.done_for_the_player(&mut templates, &mut kinds);
-        }
+/// The Panic! dialog's Redo Turn, and Complete Turn when it is to `complete` it: the year starts again
+/// from the program's file of it.
+///
+/// # Errors
+/// When the program has no file of the year, or it cannot be opened.
+fn redo_turn(world: &mut World, complete: bool) -> Result<(), String> {
+    let turn = world.session.as_ref().map(|s| s.game.state.turn);
+    let years = world.tutorial.run.iter().flat_map(|run| &run.years);
+    let mut same = years.filter(|year| i16::try_from(year.turn).ok() == turn);
+    let Some(year) = same.next().cloned() else {
+        return Ok(());
+    };
+    game::restart(world, &year)?;
+    if complete {
+        complete_turn(world, year.orders);
     }
+    if let Some(run) = &mut world.tutorial.run {
+        (run.idt, run.bold, run.turn) = (0, 0, turn.unwrap_or(0));
+        (run.waiting, run.remembered, run.completed) = (false, false, complete);
+        run.complained = None;
+    }
+    advance(world);
+    Ok(())
+}
+
+/// Gives the year's orders, reads the messages to the last, and does what the original does in the
+/// player's place as its pages ask for it: the default template is set, the kinds of message are
+/// filtered, and the zip order is kept.
+fn complete_turn(world: &mut World, orders: Vec<LogRecord>) {
     let Some(session) = &mut world.session else {
         return;
     };
-    if let Some(queue) = templates.last().and_then(|at| pages::template(*at)) {
-        let key = ProductionTemplate::ini_key(0);
-        let kept: Option<String> = world.settings.get(&key);
-        let mut template = kept
-            .and_then(|text| ProductionTemplate::decode_ini(&text))
-            .unwrap_or_default();
-        template.queue = Some(queue.clone());
-        world.settings.set(&key, template.encode_ini());
-        session.game.default_queue = Some(queue);
+    for order in orders {
+        session.game.give(order);
     }
-    for kind in kinds {
-        session.game.state.players[session.game.me]
-            .message_filter
-            .set(kind, true);
+    let turn = session.game.state.turn;
+    let steps = pages::STEPS.iter().filter(|step| step.turn == turn);
+    for check in steps.flat_map(pages::Step::checks) {
+        match check {
+            Check::Template(index) => {
+                let key = ProductionTemplate::ini_key(0);
+                let kept: Option<String> = world.settings.get(&key);
+                let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
+                let queue = pages::template(*index);
+                let template = ProductionTemplate {
+                    queue: queue.clone(),
+                    ..kept.unwrap_or_default()
+                };
+                world.settings.set(&key, template.encode_ini());
+                session.game.default_queue = queue;
+            }
+            Check::Filtered(kind) => session.game.filter(*kind, true),
+            Check::Zip { slot, goal, name } => {
+                zip_orders::set(&mut world.settings, *slot, goal, world.art.string(*name));
+            }
+            _ => {}
+        }
     }
+    read_all(session);
 }
 
 /// A dialog tells the tutorial that it is up, or that it closes with this answer.
 pub fn watch(world: &mut World, dialog: Dialog, answer: &Answer) {
-    if !world.tutorial.is_running() {
-        return;
-    }
-    let deed = if matches!(answer, Answer::Close(_) | Answer::Replace(_)) {
+    let closes = matches!(answer, Answer::Close(_) | Answer::Replace(_));
+    world.tutorial.did(if closes {
         Deed::Closed(dialog)
     } else {
         Deed::Opened(dialog)
-    };
-    world.tutorial.did(deed);
+    });
 }
 
 /// Help > Tutorial while the tutorial runs: shows its window again.
@@ -628,25 +720,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
     view.zoom = ZOOMS.iter().position(|z| *z == 150).unwrap_or(view.zoom);
     view.toolbar = true;
     view.layout = Layout::default();
-    world.tutorial.run = Some(Run {
-        idt: 0,
-        bold: 0,
-        help: WAITING_TOPIC,
-        waiting: false,
-        turn: 0,
-        seen: false,
-        hidden: false,
-        told_how_to_return: false,
-        wants_window: true,
-        complained: None,
-        complaint: None,
-        finished: false,
-        auto: false,
-        deeds: Deeds::default(),
-        saved,
-        years,
-    });
-    skip_done_pages(world);
+    world.tutorial.run = Some(Run::new(saved, years));
+    advance(world);
     Ok(())
 }
 
@@ -661,12 +736,23 @@ pub fn tick(world: &mut World) -> Answer {
     let Some(run) = &mut world.tutorial.run else {
         return Answer::Nothing;
     };
+    let objection = |world: &World, text| {
+        MessageBox::new(world.text(text), Buttons::Ok)
+            .with_icon(Icon::Hand)
+            .open()
+    };
     if run.finished {
         world.tutorial.run = None;
-        return MessageBox::answer(world.text(FINISHED), Buttons::Ok);
+        if let Some(session) = &mut world.session {
+            (
+                session.game.state.tutorial,
+                session.game.state.tutorial_game,
+            ) = (false, false);
+        }
+        return objection(world, FINISHED);
     }
     if let Some(text) = run.complaint.take() {
-        return MessageBox::answer(world.text(text), Buttons::Ok);
+        return objection(world, text);
     }
     if run.wants_window {
         run.wants_window = false;
@@ -676,80 +762,40 @@ pub fn tick(world: &mut World) -> Answer {
     Answer::Nothing
 }
 
-/// `AdvanceTutor`: emphasizes the right paragraph, and turns the page when its task is done.
+/// `AdvanceTutor`: goes by the page's rules and turns the pages whose tasks are done. A hidden tutor
+/// shows itself when it has something new to say.
 fn advance(world: &mut World) {
-    let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
-    let Some(run) = &mut world.tutorial.run else {
+    let (Some(run), Some(session)) = (&mut world.tutorial.run, &world.session) else {
         return;
     };
-    if run.waiting && turn != run.turn {
-        run.waiting = false;
-        run.turn = turn;
+    let turn = session.game.state.turn;
+    if turn != run.turn {
+        (run.turn, run.waiting, run.completed) = (turn, false, false);
     }
-    if run.waiting {
-        return;
+    let before = (run.idt, run.bold);
+    let (game, view) = (&session.game, &session.view);
+    let moment = Some(Moment {
+        orders: (game.log.len(), game.log.last().cloned()),
+        command: view.command,
+        selected: view.selected,
+        message: view.message,
+        mode: view.mode,
+        deeds: run.deeds.clone(),
+    });
+    let acted = moment != run.moment;
+    run.moment = moment;
+    let (mut done, complaint) = run.ask(session, &world.settings, &world.art);
+    if let Some(text) = complaint {
+        run.complain(text, acted);
     }
-    let Some(session) = &world.session else {
-        return;
-    };
-    let outcome = checks::task_done(session, &world.settings, &world.art, run, turn);
-    let before = (run.bold, run.help);
-    run.bold = outcome.bold;
-    run.help = outcome.help;
-    if let Some(text) = outcome.complaint {
-        if run.complained != Some(text) {
-            run.complained = Some(text);
-            run.complaint = Some(text);
-        }
-    }
-    if !outcome.done {
-        return;
-    }
-    if outcome.wait {
-        run.waiting = true;
-        run.help = WAITING_TOPIC;
-        if before.0 != run.bold && run.hidden {
-            run.wants_window = true;
-        }
-        return;
-    }
-    run.idt += PARAGRAPHS_PER_PAGE;
-    run.seen = false;
-    run.auto = false;
-    run.deeds.popup_shown = false;
-    run.deeds.queue_accepted = false;
-    run.complained = None;
-    skip_done_pages(world);
-    if let Some(run) = &mut world.tutorial.run {
-        run.wants_window |= run.hidden && !run.finished;
-    }
-}
-
-/// Turns past the pages whose task is already done, as `StartTutor` and `AdvanceTutor` do.
-fn skip_done_pages(world: &mut World) {
-    let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
-    let Some(session) = &world.session else {
-        return;
-    };
-    let Some(run) = &mut world.tutorial.run else {
-        return;
-    };
-    loop {
-        if run.idt >= PAGES * PARAGRAPHS_PER_PAGE {
-            run.finished = true;
+    while done && !run.waiting {
+        run.turn_page();
+        if run.finished {
             return;
         }
-        let outcome = checks::task_done(session, &world.settings, &world.art, run, turn);
-        run.bold = outcome.bold;
-        run.help = outcome.help;
-        if !outcome.done || outcome.wait {
-            run.waiting = outcome.done && outcome.wait;
-            run.turn = turn;
-            return;
-        }
-        run.idt += PARAGRAPHS_PER_PAGE;
-        run.seen = false;
+        done = run.ask(session, &world.settings, &world.art).0;
     }
+    run.wants_window |= run.hidden && (run.idt, run.bold) != before;
 }
 
 #[cfg(test)]
@@ -837,30 +883,18 @@ mod tests {
         };
         let (copy, delete) = (DesignerAction::Copy, DesignerAction::Delete);
         assert_eq!(tutorial.designer_allows(13, delete, &hulls), Ok(()));
+        let saved = Saved {
+            coverage: true,
+            minefields: 0xf,
+            fleet_paths: true,
+            planet_names: false,
+            zoom: 4,
+            toolbar: true,
+        };
         tutorial.run = Some(Run {
             idt: 328,
-            bold: 328,
-            help: 0,
-            waiting: false,
             turn: 13,
-            seen: false,
-            hidden: false,
-            told_how_to_return: false,
-            wants_window: false,
-            complained: None,
-            complaint: None,
-            finished: false,
-            auto: false,
-            deeds: Deeds::default(),
-            saved: Saved {
-                coverage: true,
-                minefields: 0xf,
-                fleet_paths: true,
-                planet_names: false,
-                zoom: 4,
-                toolbar: true,
-            },
-            years: Vec::new(),
+            ..Run::new(saved, Vec::new())
         });
         assert_eq!(
             tutorial.designer_allows(13, delete, &hulls),
@@ -889,16 +923,6 @@ mod tests {
         assert_eq!(tutorial.merge_allows(24, &[0, 1]), Err(NO_MERGE_THIS_YEAR));
         assert_eq!(tutorial.asks_before_leaving(29), Some(ASK_TO_LEAVE));
         assert_eq!(tutorial.asks_before_leaving(30), None);
-        tutorial.did(Deed::Opened(Dialog::Research));
-        assert!(tutorial
-            .run
-            .as_ref()
-            .is_some_and(|r| r.deeds.is_open(&Dialog::Research)));
-        tutorial.did(Deed::Closed(Dialog::Research));
-        assert!(tutorial
-            .run
-            .as_ref()
-            .is_some_and(|r| !r.deeds.is_open(&Dialog::Research)));
     }
 
     /// Page 5 waits while the remote miner or the next fleet is in hand, then follows the
@@ -934,7 +958,7 @@ mod tests {
         game::restart(&mut world, &years[1]).expect("the second year");
         let run = world.tutorial.run.as_mut().expect("a running tutorial");
         run.idt = 40;
-        run.seen = false;
+        run.remembered = false;
         let _ = tick(&mut world);
         assert_eq!(page(&world), (6, Some(2)), "press Change");
         world.tutorial.did(Deed::Opened(Dialog::Production));
@@ -947,7 +971,7 @@ mod tests {
         game::restart(&mut world, &years[2]).expect("the third year");
         let run = world.tutorial.run.as_mut().expect("a running tutorial");
         run.idt = 48;
-        run.seen = false;
+        run.remembered = false;
         let _ = tick(&mut world);
         assert_eq!(
             page(&world),
@@ -956,5 +980,92 @@ mod tests {
         );
         select(&mut world, 0);
         assert_eq!(page(&world), (7, Some(2)), "shift-click on Hiho");
+    }
+
+    /// The program's own orders for a year satisfy every page of it, whatever the player would have
+    /// had to look at.
+    #[test]
+    fn complete_turn_finishes_every_year() {
+        let Some(mut world) = world() else { return };
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        let years = game::years(&world.art).expect("the years");
+        for year in years.iter().filter(|year| year.start.is_some()) {
+            game::restart(&mut world, year).expect("the year opens");
+            redo_turn(&mut world, true).expect("the year is done again");
+            let turn = i16::try_from(year.turn).unwrap();
+            let last = pages::STEPS.iter().rfind(|step| step.turn == turn).unwrap();
+            let run = world.tutorial.run.as_ref().expect("a running tutorial");
+            assert_eq!((run.idt, run.waiting), (last.idt, true), "year {turn}");
+            assert_eq!(run.complaint, None, "year {turn}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_order_is_told_again_after_three_more_deeds() {
+        let Some(mut world) = world() else { return };
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        let _ = tick(&mut world);
+        read_all(world.session.as_mut().expect("a game"));
+        let _ = tick(&mut world);
+        // Armed Probe #1 is sent to 90210, not where page 2 wants it.
+        let years = game::years(&world.art).expect("the years");
+        let mut order = years[0].orders[1].clone();
+        order.data[0] = 0;
+        let session = world.session.as_mut().expect("a game");
+        session.view.take_command(Command::Fleet(0));
+        assert!(session.game.give(order));
+        let mut told = Vec::new();
+        for deed in 0..9 {
+            for _ in 0..3 {
+                let complains = matches!(tick(&mut world), Answer::Open(_));
+                if complains {
+                    told.push(deed);
+                }
+            }
+            let session = world.session.as_mut().expect("a game");
+            session.view.message = Some(deed % 2);
+        }
+        assert_eq!(told, [0, 4, 8]);
+    }
+
+    #[test]
+    fn the_parts_are_where_the_pages_look_for_them() {
+        use pages::parts::*;
+        use stars_core::components::{
+            ARMORS, BEAMS, BOMBS, ENGINES, MINE_LAYERS, MINING, SCANNERS, SPECIALS_E, SPECIALS_M,
+            SPECIALS_SB,
+        };
+        let at = usize::from;
+        let names = [
+            ENGINES[at(LONG_HUMP_6)].name,
+            ENGINES[at(DADDY_LONG_LEGS_7)].name,
+            ENGINES[at(RADIATING_HYDRO_RAM_SCOOP)].name,
+            SCANNERS[at(RHINO_SCANNER)].name,
+            MINING[at(ROBO_MINER)].name,
+            SPECIALS_SB[at(STARGATE_100_250)].name,
+            MINE_LAYERS[at(MINE_DISPENSER_50)].name,
+            SPECIALS_M[at(COLONIZATION_MODULE)].name,
+            SPECIALS_M[at(FUEL_TANK)].name,
+            SPECIALS_E[at(BATTLE_COMPUTER)].name,
+            BEAMS[at(YAKIMORA_LIGHT_PHASER)].name,
+            ARMORS[at(CARBONIC_ARMOR)].name,
+            BOMBS[at(BLACK_CAT_BOMB)].name,
+        ];
+        let wanted = [
+            "Long Hump 6",
+            "Daddy Long Legs 7",
+            "Radiating Hydro-Ram Scoop",
+            "Rhino Scanner",
+            "Robo-Miner",
+            "Stargate 100/250",
+            "Mine Dispenser 50",
+            "Colonization Module",
+            "Fuel Tank",
+            "Battle Computer",
+            "Yakimora Light Phaser",
+            "Carbonic Armor",
+            "Black Cat Bomb",
+        ];
+        assert_eq!(names, wanted);
     }
 }

@@ -21,6 +21,7 @@ use crate::art::pointer;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
+use crate::view::Object;
 use crate::win::look::{push_button_with, thin_frame, State, BAR, FACE, HILITE, SHADOW, TEXT};
 use crate::win::scroll::Scroll;
 use crate::win::text::lines;
@@ -178,6 +179,32 @@ fn has_others(game: &Game) -> bool {
 fn shown(session: &Session) -> Option<usize> {
     let (ours, _) = counts(&session.game);
     session.view.message.filter(|at| *at < ours)
+}
+
+/// Whether there is no message left to go on to.
+#[must_use]
+pub fn all_read(session: &Session) -> bool {
+    let (game, view) = (&session.game, &session.view);
+    after(game, view.filtered_messages, view.message, false).is_none()
+}
+
+/// Goes to the last message. With every message filtered the original still lands on the last one.
+pub fn read_all(session: &mut Session) {
+    let (game, view) = (&session.game, &mut session.view);
+    let (_, count) = counts(game);
+    let last = before(game, view.filtered_messages, Some(count), false);
+    view.message = last.or(view.message).or(count.checked_sub(1));
+}
+
+/// The planet or fleet the message that is shown points at.
+#[must_use]
+pub fn pointed_at(session: &Session) -> Option<Object> {
+    let message = session.game.state.messages.get(shown(session)?)?;
+    match target::of(&session.game, message) {
+        Target::Planet(id) => Some(Object::Planet(id)),
+        Target::Fleet(word) => Some(Object::Fleet(word)),
+        _ => None,
+    }
 }
 
 impl MessagesPane {
@@ -352,12 +379,8 @@ impl MessagesPane {
             Key::Enter => self.press(Choice::Middle, false, session),
             Key::Home if reading => self.step(session, false, true),
             Key::End if reading => {
-                self.step(session, true, true);
-                let (_, count) = counts(&session.game);
-                // With every message filtered the original still lands on the last one.
-                if session.view.message.is_none() {
-                    session.view.message = count.checked_sub(1);
-                }
+                read_all(session);
+                self.seen = false;
             }
             Key::Home | Key::End => {}
             _ => return false,

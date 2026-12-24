@@ -24,6 +24,7 @@ use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::tutorial::Deed;
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
@@ -487,7 +488,10 @@ impl CommandPane {
         };
         match list {
             List::Waypoints => session.view.waypoint = item,
-            List::Queue => self.state.queue.0 = Some(item),
+            List::Queue => {
+                self.state.queue.0 = Some(item);
+                world.tutorial.did(Deed::QueueLinePicked);
+            }
             List::Ships => {
                 self.state.ships.0 = Some(item);
                 return self.open_ship_note(world);
@@ -737,6 +741,7 @@ impl CommandPane {
                 if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
                     *chosen = Some(next);
                     show_row(scroll, next);
+                    world.tutorial.did(Deed::QueueLinePicked);
                 }
             }
             Focus::List(List::Ships) => {

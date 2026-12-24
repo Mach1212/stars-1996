@@ -370,8 +370,7 @@ pub fn saved_as_answered(world: &mut World, reply: &Reply) -> Result<(), Answer>
 
 /// Starts the tutorial afresh; the dialog closes on its first turn.
 fn tutorial(world: &mut World) -> Answer {
-    let begun = crate::files::begin_tutorial(world).and_then(|()| crate::tutorial::start(world));
-    match begun {
+    match crate::files::begin_tutorial(world) {
         Ok(()) => Answer::Close(Reply::Ok),
         Err(message) => MessageBox::answer(message, Buttons::Ok),
     }
