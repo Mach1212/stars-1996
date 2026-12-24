@@ -387,16 +387,26 @@ impl Canvas {
             on: color,
             off: None,
         };
+        self.on_edge(area, |canvas| canvas.fill(area, dots));
+    }
+
+    /// Draws four times, each time only on one side of the edge of `area`, which is a pixel wide
+    /// and has no corners.
+    pub fn on_edge(&mut self, area: Rect, draw: impl Fn(&mut Self)) {
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left + 1, top, right - 1, top + 1), dots);
-        self.fill(Rect::new(left + 1, bottom - 1, right - 1, bottom), dots);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+        for side in [
+            Rect::new(left + 1, top, right - 1, top + 1),
+            Rect::new(left + 1, bottom - 1, right - 1, bottom),
+            Rect::new(left, top + 1, left + 1, bottom - 1),
+            Rect::new(right - 1, top + 1, right, bottom - 1),
+        ] {
+            self.clipped(side, &draw);
+        }
     }
 
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.

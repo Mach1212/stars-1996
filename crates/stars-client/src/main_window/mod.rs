@@ -21,6 +21,7 @@ use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
+use crate::dialogs::research::ResearchDialog;
 use crate::dump;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
@@ -174,6 +175,7 @@ impl MainWindow {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
+            126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
@@ -340,6 +342,7 @@ impl Window for MainWindow {
                     .map_or(reports::Kind::Planets, reports::Kind::next);
                 self.choose(kind.command(), world)
             }
+            Event::Key(Key::F(5)) => self.choose(135, world),
             Event::Key(Key::F(4)) => self.choose(0x7d, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {

@@ -17,8 +17,9 @@ use stars_formats::{LogRecord, ShipDesignChange};
 use self::catalog::Listed;
 use self::drop::{Carried, Outcome, Source, Target};
 use self::panel::Choice;
+use crate::art::pointer;
 use crate::game::Game;
-use crate::gfx::{Canvas, Font, Pattern, Point, Rect, Size};
+use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::hull::{
     draw_slots, picture, plaque, plaque_corner, properties, slot_areas, Shown, SlotLook, Whose,
@@ -1017,13 +1018,6 @@ impl Window for Designer {
             let y = inner.top + PART_PICTURE / 2 - Font::Arial8.height() / 2;
             let color = if dark { HILITE } else { TEXT };
             canvas.text(inner.left + 66, y, item.text, Font::Dialog, color);
-            if item.selected && focused {
-                let dots = Pattern {
-                    on: HILITE,
-                    ..Canvas::DOTS
-                };
-                canvas.frame(item.area, dots);
-            }
         });
         self.draw_drag(canvas, world);
     }
@@ -1048,9 +1042,9 @@ impl Window for Designer {
             return match self.outcome(drag, at)? {
                 Outcome::Placed | Outcome::Same => None,
                 Outcome::Removed if matches!(drag.carried.from, Source::Slot(_)) => {
-                    Some("trash-can")
+                    Some(pointer::TRASH_CAN)
                 }
-                Outcome::Removed | Outcome::Refused | Outcome::Nothing => Some("no-way"),
+                Outcome::Removed | Outcome::Refused | Outcome::Nothing => Some(pointer::NO_WAY),
             };
         }
         self.pointer_over(at)
@@ -1141,10 +1135,10 @@ impl Designer {
     /// The pointer over the parts and the picture's arrows, when nothing is carried.
     fn pointer_over(&self, at: Point) -> Option<&'static str> {
         if self.editing.is_some() && SPIN.iter().any(|area| area.contains(at)) {
-            return Some("hand");
+            return Some(pointer::HAND);
         }
         match self.part_at(at) {
-            Some((_, true)) => Some("hand"),
+            Some((_, true)) => Some(pointer::HAND),
             _ => None,
         }
     }

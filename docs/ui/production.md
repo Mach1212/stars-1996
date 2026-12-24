@@ -13,8 +13,9 @@ and the planet's **queue**. `MANUAL.PDF` chapter 7 describes the same screen.
 
 ## The controls
 
-The dialog is **resource 93**, `Planet Production`, 294 by 191 dialog units in
-MS Sans Serif 8pt, with thirteen controls — so its layout is data, not code:
+The dialog is **resource 93**, `Planet Production`, with thirteen controls. The
+resource only names them; `WM_INITDIALOG` gives the window its size and puts
+every control in its place (below):
 
 | id | class | x, y | w x h | caption |
 |----|-------|------|-------|---------|
@@ -32,21 +33,36 @@ MS Sans Serif 8pt, with thirteen controls — so its layout is data, not code:
 | `1` | BUTTON | 198, 168 | 40x14 | `OK` |
 | `2` | BUTTON | 245, 168 | 40x14 | `Cancel` |
 
-`ChangeProduction` puts it up with `DialogBox(..., 0x5d, ...)` and nothing
-moves afterwards. `0x816` — apply a production template — is not a control at
-all: it comes from the diamond's menu.
+`0x816` — apply a production template — is not a control at all: it comes from
+the diamond's menu. The places in the resource are never seen (two pairs of its
+buttons even overlap): `ProductionDlg` makes the window 760 by 580 pixels, or
+610 by `24 * dyArial8 + 24` when the screen is smaller than 1024 by 768, and
+lays the controls out from the size of what is inside the frame, `w` by `h`
+(750 by 551), with `dy = dyArial8 = 14` and buttons `3 * dy / 2 = 21` high:
 
-**Two pairs of buttons overlap in the resource as shipped.** Every button is
-fourteen units tall, so `Item Up` at `y = 0` runs into `Add ->` at `y = 10`,
-and `Clear` at `y = 60` runs into `Help` at `y = 70` — four units each. That is
-what is in the file: thirteen controls, no extra data on any of them, verified
-by hand off the raw bytes. This project reproduces the table unchanged and then
-opens the two overlaps out before drawing, because two buttons on top of each
-other leave one of them unclickable.
+```
+foot    = h - (21 + 6)                      the row along the bottom
+right   = 11 * w / 20 + 16                  where Prev starts
+step    = (w - right) / 4                   Prev, Next, OK, Cancel: step - 6 wide
+box     = 6, foot, right - 12 wide          Contribute only leftover resources
+wide    = step + 24                         the six buttons between the lists: wide - 6
+middle  = w / 2 - (wide - 6) / 2
+lists   = h - 17 * dy / 2 - 24              their height before whole lines are fitted
+gap     = (lists - 9 * dy) / 5 + 21 - 3     at most 50; what is more goes above, times 5/2
+          Add, Remove, Item Up, Item Down, Clear, Help from y = 8 (+ that), gap apart
+stock   = 6, 6, middle - 12 wide            lines are dy + 2 = 16 high
+queue   = middle + wide, 6, the same size
+```
 
-Everything between the lists (which end at `y = 96`) and the row along the foot
-(`y = 168`) is **drawn rather than placed**: the cost panel under each list,
-and the blue diamond.
+Both lists are drawn by the game itself (`DrawProductionItem`, which the planet
+pane's own queue uses too): the bold font of dialogs, slanted Arial 8 bold for
+auto-build items, and the line that has the keyboard framed with white and
+black dots. In the list of what can be built ships are dark green, starbases
+dark blue and the rest black; in the queue the color says when the item is
+done (below), and the selected line has that color behind white letters.
+
+Everything between the lists and the row along the foot is **drawn rather than
+placed**: the cost panel under each list, and the blue diamond.
 
 ### The cost panel
 
@@ -67,6 +83,13 @@ rewrites the index as `5` on the last pass, skipping colonists and fuel. Each
 label is bold in its own `rgcrMin` colour and its figure is right-aligned in
 plain Arial 8 in `crWindowText`, printed with `"%ld"`; `kT` (`idsKt`) follows
 the first three and nothing follows resources.
+
+The figures are for **one** of the item selected in the list of what can be
+built, and for **all** of the selected item of the queue (the cost of one times
+its count, with nothing taken off for what is already paid). The line at the top
+of the queue has no cost. When nothing is selected in the list of what can be
+built — after the last of an item was added — the original repaints only the
+part to the right of the names, so the names stay and the figures go.
 
 Under the **queue's** panel only, a line and a half further down, goes
 `"%d%% Done,   Completion "` (`idsDDoneCompletion`) with `PszProductionETA`'s
@@ -135,19 +158,44 @@ which is the manual's account on p. 7-3, and 1020 is what "as many as possible"
 turns out to mean: three short of the ten-bit field's 1023.
 
 **Add** puts the item **under** the selected queue row, so selecting
-`— Top of the Queue —` puts it first. If the row above is the same item, the
-counts merge rather than making a second entry. Removing everything from a row
-takes the row out and gives the count back to the inventory.
+`— Top of the Queue —` puts it first; with no row selected it goes to the end.
+If the selected row is the same item, or else the row under it, the counts merge
+rather than making a second entry, up to 1020; auto alchemy stays at one. A
+queue takes forty entries. The new or merged row is selected. Removing
+everything from a row takes the row out, gives the count back to the inventory
+and selects the row that follows, or the one before when it was the last; auto
+alchemy is always removed whole. When the last of an item is added, or the first
+returns, the list of what can be built is filled anew and has nothing selected.
 
 **Item Up** and **Item Down** swap a row with its neighbour. **Clear** empties
-the queue and returns everything to the inventory.
+the queue and returns everything to the inventory. An empty queue's first line
+reads `--- Queue is Empty ---` instead of `--- Top of the Queue ---`.
+
+The keyboard is the dialog manager's: Tab goes from control to control, the
+arrow keys move the selection of the list that has the keyboard, Enter is OK
+and Escape Cancel. A letter typed into a list is the list's own (it looks for a
+line that starts with it, and the lines start with their marks), so the marked
+letters of the buttons need Alt there; pressing a button by its letter leaves
+the keyboard where it was.
+
+**OK**, **Prev** and **Next** write the queue to the planet: an
+`rtLogPlanetProdQ` order when it differs from what the planet had (the planet's
+number alone when it is empty now), and an `rtLogPlanetRouting` order after it
+when the *leftover resources* box changed. **Cancel** writes nothing.
 
 ## When will it be done?
 
 `EstimateItemProdSched` (`10d0:4f40`) answers that, and it does not estimate —
 it **simulates**. It takes a copy of the planet and runs up to ninety-nine
 years of the whole queue over it: mining, resources, the research skim, the
-queue's own stopping rules, and population growth between years. Nothing
+queue's own stopping rules, and population growth between years. The mining is
+the turn's own without its chance of a kT more (`EstMineralsMined` with
+`fApply`), so it **wears the concentrations down** as the years go by: a huge
+order that the minerals in the ground will never pay for reads `Never`, not a
+number of years. Mines and factories built in the estimate count for the years
+after; defenses do not. What a year leaves begun of an auto-build item, or of
+the alchemy that helped one, is `prodPartial`: an item of its own that is built
+before the queue the year after. Nothing
 cheaper would do, because an item's date depends on everything ahead of it in
 the queue and on how the planet grows underneath it while it waits.
 
@@ -333,7 +381,10 @@ contents listed below (`FillZipProdLB`, `10d0:5e58`); and **Import** (`0x816`),
 * **Import** takes the current planet's queue, keeps the auto-build entries in
   order, up to twelve, and makes them the template — which is why the manual
   tells you to arrange the queue and set the research checkbox *before*
-  importing (p. 7-5).
+  importing (p. 7-5). For any slot but the first it asks for the name first, in
+  the small rename dialog (`IDD_RENAME`, titled `Rename Production Template`,
+  twelve letters, `Custom #n` offered for an unused slot), and imports nothing
+  when that is cancelled. Afterwards the chosen radio button has the keyboard.
 * **Delete** and **Rename** are greyed for slot 0 and for an empty slot
   (`EnableZipProdBtns`): the default cannot be renamed, and the only way to
   empty it is to import an empty queue over it.
@@ -346,28 +397,30 @@ but the dialog's radio buttons only reach the first four, so the fifth
 round-trips through `stars.ini` without ever being usable. The manual's count
 of "three other templates" is the dialog's, not the array's.
 
+The dialog makes itself as high as its list's lower edge plus a line and six
+pixels, and writes whether research gets its share two pixels below that edge —
+measured while the list still has lines as high as the system font's, so both
+end up five pixels lower than the list that is seen.
+
+The first template reaches the host when the orders are written
+(`FWriteLogFile`): an `rtLogPlayerZpq1` order goes out whenever it is not what
+the player's record in the game holds. A computer player's is left alone.
+
 ## What is reproduced
 
-The **template**, in `crates/stars-ui/src/dialog.rs`: the dialog's size, every
-control's class, position and caption, and the two overlaps opened out. Both
-lists and everything that moves items between them: the inventory in the
-original's own order with its counts, the queue with its `— Top of the Queue —`
-first line, **Add** and **Remove** with all four modifier steps and with
-double-click doing the same as the button, the merge with a neighbouring row,
+In `crates/stars-client/src/dialogs/`: `production.rs` is the dialog, compared
+with 2.60i picture by picture and order by order — its size and every control's
+place, both lists with their colors and marks, **Add** and **Remove** with all
+four modifier steps and with double-click, the merge with a neighbouring row,
 **Item Up** / **Item Down**, **Clear**, **Prev** / **Next** with Shift for the
 next starbase, the *Contribute only leftover resources to research* checkbox,
-the **cost panel** under each list in the game's own four colours with `kT`
-after the three minerals and the completion line under the queue's, and a working copy
-that **Cancel** throws away and **OK** — or stepping to another planet — writes
-back. All four production templates, reached from the blue diamond exactly as
-the original reaches them, with `<Customize>`'s Import, Delete, Rename and its
-restoring Cancel, and the `stars.ini` encoding they persist in. Every queue row carries
-its year and its colour, in the dialog and in the
-planet pane's Production tile alike — the original fills both from the same
-routine, so an item that will practically never be built is red in both.
-
-The queue is written to the save through the same path a queue edited on the
-Planets screen takes, so it reaches the `.xN` as an `rtLogPlanetProdQ` order.
+the **cost panel** under each list, the completion line, the blue diamond with
+its note and its menu, and a working copy that **Cancel** throws away and **OK**
+— or stepping to another planet — writes back. `templates.rs` is `<Customize>`
+with Import, Delete, Rename and its restoring Cancel; the templates are kept in
+the settings under the names `stars.ini` has for them. `rename.rs` is the small
+dialog that asks for a name. The queue's lines are drawn by `draw_line`, which
+the planet pane's Production tile can use for its own list.
 
 In `crates/stars-core/src/production.rs`:
 
@@ -386,7 +439,13 @@ In `crates/stars-core/src/production.rs`:
 
 ## What is not reproduced
 
-* The estimate is recomputed from scratch for every row on every frame, as the
-  original recomputes it whenever it refills the list. It costs about a
-  millisecond for a seven-row queue in a debug build, which is affordable; a
-  very long queue on a slow machine would want caching.
+* **Prev** and **Next** go through the player's planets in the order the Planets
+  report has them. Its setting `ReportPlanSort` says which column that is and
+  which way; without the setting it is the names from Z to A, so **Next** goes
+  backwards through the alphabet. Here only the way is taken from the setting
+  and the column is always the name.
+* At forty entries the original takes what was to be added out of the
+  inventory all the same; here it stays there.
+* After a name was asked for in `<Customize>`, the original leaves the thick
+  frame of the button last pressed where it was although the keyboard is with a
+  radio button; here OK has it again.
