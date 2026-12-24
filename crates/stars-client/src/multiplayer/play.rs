@@ -4,6 +4,7 @@ use stars_core::history;
 use stars_protocol::{Answer as Told, Ask, Bytes, Turn};
 
 use super::waiting::Waiting;
+use crate::files::years_read;
 use crate::game::{Game, TurnFiles};
 use crate::win::message::MessageBox;
 use crate::win::{Answer, Reply};
@@ -94,6 +95,9 @@ impl Play {
             Some(Ok(Told::Turn(turn))) => {
                 if let Err(why) = open(world, &turn) {
                     return MessageBox::stop(why);
+                }
+                if let Some(note) = years_read(world) {
+                    return note;
                 }
             }
             Some(Err(why)) => return MessageBox::stop(why),

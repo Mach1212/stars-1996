@@ -4,7 +4,7 @@ use stars_formats::resources::Name;
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::PasswordDialog;
-use crate::files::{file_exists, is_race, open_file, recent_files, Opened};
+use crate::files::{file_exists, is_race, open_file, recent_files, years_read, Opened};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::main_window::MainWindow;
@@ -72,6 +72,8 @@ pub struct TitleScreen {
     after_game: bool,
     /// What the player is told as soon as it shows.
     news: Option<String>,
+    /// Whether the player was told that the turn's file holds several years.
+    noted: bool,
 }
 
 /// Where the buttons go: as wide as an eighth of the screen, in a row with equal gaps, a button's
@@ -144,7 +146,7 @@ impl TitleScreen {
 
     fn open(&mut self, name: &str, world: &mut World) -> Answer {
         match open_file(world, name) {
-            Ok(Opened::Turn) => Answer::Replace(Box::new(MainWindow::new(world))),
+            Ok(Opened::Turn) => self.enter(world),
             // A race opens over the title; the host's desktop takes its place.
             Ok(Opened::Window(window)) if is_race(name) => Answer::Open(window),
             Ok(Opened::Window(window)) => Answer::Replace(window),
@@ -153,6 +155,17 @@ impl TitleScreen {
                 Answer::Open(Box::new(PasswordDialog::new(world, salt, Point::default())))
             }
             Err(message) => MessageBox::stop(message),
+        }
+    }
+
+    /// Goes on to the turn that was opened.
+    fn enter(&mut self, world: &World) -> Answer {
+        match years_read(world).filter(|_| !self.noted) {
+            Some(note) => {
+                self.noted = true;
+                note
+            }
+            None => Answer::Replace(Box::new(MainWindow::new(world))),
         }
     }
 }
@@ -251,7 +264,7 @@ impl Window for TitleScreen {
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         if world.session.is_some() {
-            return Answer::Replace(Box::new(MainWindow::new(world)));
+            return self.enter(world);
         }
         match (self.asked.take(), reply) {
             (Some(Asked::NewGame), Reply::Text(name)) => {

@@ -10,7 +10,8 @@ use crate::dialogs::password::{NewPasswordDialog, PasswordDialog, IN_MAIN_WINDOW
 use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{
     begin_tutorial, cant_open, file_exists, is_race, is_single_player, next_year, open_base,
-    open_file, path_of, recent_files, save_turn, split, tutorial_exists, Opened, TUTORIAL_AGAIN,
+    open_file, path_of, recent_files, save_turn, split, tutorial_exists, years_read, Opened,
+    TUTORIAL_AGAIN,
 };
 use crate::gfx::Point;
 use crate::input::{Event, Input, Key};
@@ -277,7 +278,7 @@ impl Circle {
     /// Opens a file. What was open goes, unless the file is a race's.
     fn open(&mut self, file: String, world: &mut World) -> Answer {
         match open_file(world, &file) {
-            Ok(Opened::Turn) => Answer::Nothing,
+            Ok(Opened::Turn) => years_read(world).unwrap_or(Answer::Nothing),
             Ok(Opened::Window(window)) if is_race(&file) => {
                 self.asked = Some(Asked::Other);
                 Answer::Open(window)
