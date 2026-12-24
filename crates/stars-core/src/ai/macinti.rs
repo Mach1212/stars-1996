@@ -760,16 +760,23 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
     let layer_fleets_at_start = layer_fleets;
-    // Genesis Devices from turn 121, one per twenty planets, at most ten.
-    let mut genesis =
-        if turn > 120 && can_build(state, player, crate::components::slot::PLANETARY, 13) {
-            i32::try_from(state.planets.iter().filter(|p| p.owner == Some(me)).count())
-                .unwrap_or(0)
-                .min(200)
-                / 20
-        } else {
-            0
-        };
+    // 20:05d4 pushes category 1, item 13: the *engine*, not Genesis.
+    // 20:05ef reads the player file's planet count, including sightings.
+    let mut genesis = if turn > 120 && can_build(state, player, crate::components::slot::ENGINE, 13)
+    {
+        i32::try_from(
+            state
+                .planets
+                .iter()
+                .filter(|p| state.players[player].has_planet_record(p))
+                .count(),
+        )
+        .unwrap_or(0)
+        .min(200)
+            / 20
+    } else {
+        0
+    };
     let mut claims = std::collections::BTreeSet::new();
     let mut searched_colony = false;
     let mut marks = marks(state, player, me, &explored, AiPersonality::Macinti);
@@ -820,9 +827,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
         let mut items: Vec<(u16, i32)> = Vec::new();
+        let hull = crate::production::starbase_hull(&planet, &designs);
         let resources = i32::from(
-            crate::resources::resources_at_planet(&planet, &race, i16::from(levels[0]))
-                .unwrap_or(0),
+            crate::resources::resources_at_planet_with_starbase(
+                &planet,
+                &race,
+                i16::from(levels[0]),
+                hull,
+            )
+            .unwrap_or(0),
         );
         // From turn 121, a driver of warp 10 or more at a planet of a
         // million people, one time in four, with no packet queued: a
@@ -1023,8 +1036,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     // A Genesis Device and 75 terraforming steps at a planet
                     // of a million people with none queued, unless
                     // germanium is the first mineral under 2,000 kT, by the
-                    // concentrations less 12 summed: under 15 always, under
-                    // 30 two rolls in three, under 60 four in five.
+                    // sum of concentrations: under 15 always, under 30
+                    // try two in three first, then under 60 four in five.
                     if genesis > 0 && planet.pop > 10_000 {
                         let genesis_queued = planet
                             .queue
@@ -1036,12 +1049,27 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                             .position(|m| *m < 2000)
                             .unwrap_or(3);
                         if !genesis_queued && first_short != 2 {
-                            let sum: i32 = planet.min_conc.iter().map(|c| i32::from(*c) - 12).sum();
+                            // 20:0f5c sums the three concentration bytes
+                            // without subtracting the depletion floor.
+                            let sum: i32 = planet.min_conc.iter().map(|c| i32::from(*c)).sum();
                             let go = sum < 15
                                 || (sum < 30 && rng.random(3) != 0)
                                 || (sum < 60 && rng.random(5) != 0);
                             if go {
                                 genesis -= 1;
+                                // 20:0fb8 inserts the pair between the
+                                // colony group and any combat ships.
+                                for (slot, count) in added.drain(..) {
+                                    state.planets[index]
+                                        .queue
+                                        .push(crate::production::QueueItem {
+                                            item: u16::from(slot),
+                                            count,
+                                            ship: true,
+                                            completion: 0,
+                                        });
+                                    report.queued.push((id, slot, count));
+                                }
                                 items.push((item::GENESIS, 1));
                                 items.push((item::TERRAFORM, 75));
                             }
@@ -1075,11 +1103,12 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         if let Some(latest) = destroyers.latest {
                             let limit = if turn < 120 { 80 } else { 60 };
                             if destroyer_fleets < limit && destroyers.count < 2000 {
-                                let mut left = crate::ai::production::resources_available(
+                                let mut left = crate::ai::production::budget(
                                     &state.planets[index],
                                     &race,
                                     state.players[player].research_pct,
                                     i16::from(levels[0]),
+                                    hull,
                                 );
                                 // The AR estimate adds each stationary mining fleet
                                 // separately, truncating per fleet (5:3dab–3e80).
@@ -1236,7 +1265,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                     stars_formats::task::LAY_MINES,
                                     4,
                                 );
-                                state.fleets[index].waypoints[1].task_data = vec![5, 0];
+                                // 20:13ad reuses a364. The picture word
+                                // loaded at 14:00e3 survives at a372.
+                                let picture = designs
+                                    .iter()
+                                    .skip(16)
+                                    .rev()
+                                    .find(|d| d.is_starbase() && d.designed < turn)
+                                    .map_or(0, |d| d.picture);
+                                state.fleets[index].waypoints[1].task_data =
+                                    vec![0, 0, 0, 0, 0, 0, picture];
                                 report.scouted.push((fleet_id, id));
                                 wandered = true;
                             }

@@ -896,6 +896,7 @@ pub(super) fn turn_with_yearly(
     let mut frame = ReturnFrame::default();
     let mut attack_return_flags = 0;
     let mut armada_flags = 0;
+    let mut layer_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -1143,6 +1144,9 @@ pub(super) fn turn_with_yearly(
             if (layer_fleets > 55 || (layer_fleets > 40 && rng.random(3) != 0))
                 && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
             {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= layer_flags;
+                }
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1163,6 +1167,9 @@ pub(super) fn turn_with_yearly(
                                 // 21:0b44 sets only the task and speed.
                                 Vec::new(),
                             );
+                            // 9:59d2 saves BP over the next buddy order
+                            // (18:5faa); 9:5cfc clears it on a task update.
+                            layer_flags = 0xa0;
                             report.scouted.push((fleet_id, id));
                             continue;
                         }
@@ -1173,6 +1180,7 @@ pub(super) fn turn_with_yearly(
             if f.waypoints[0].task != stars_formats::task::LAY_MINES {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
                 f.waypoints[0].task_data = vec![5, 0, 5, 0];
+                layer_flags = 0;
                 report.laying.push(fleet_id);
             }
         }

@@ -2997,6 +2997,35 @@ pub(crate) fn basic_tasks(
         }
         if state.planets[index].queue != planet.queue {
             validate_ship_entries(&mut state.planets[index], &designs);
+            // Macinti can submit Genesis and terraforming even without
+            // either in inventory. On reopening, 26:0343 tests planetary
+            // part 14 and 26:05ec checks the remaining improvements.
+            // 26:0734 changes missing entries to zero-count alchemy.
+            if personality == AiPersonality::Macinti {
+                use crate::production::item;
+                let builder = Builder::player(&state.players[player]);
+                for entry in state.planets[index]
+                    .queue
+                    .iter_mut()
+                    .take(planet.queue.len())
+                {
+                    if entry.ship {
+                        continue;
+                    }
+                    let unavailable = match entry.item {
+                        item::GENESIS => !crate::parts::availability(&builder, slot::PLANETARY, 14)
+                            .is_available(),
+                        item::TERRAFORM => {
+                            crate::terraform::terraform_steps(&planet, &race, ctx.tech) == 0
+                        }
+                        _ => false,
+                    };
+                    if unavailable {
+                        entry.item = item::ALCHEMY;
+                        entry.count = 0;
+                    }
+                }
+            }
         }
     }
 
@@ -3491,7 +3520,8 @@ pub(crate) fn fill_production_queues(
         };
         let planet = &state.planets[index];
         let committed = crate::ai::production::committed(state, player, planet);
-        let left = crate::ai::production::remaining(planet, &race, &ctx, committed);
+        let hull = crate::production::starbase_hull(planet, &state.designs[player]);
+        let left = crate::ai::production::remaining(planet, &race, &ctx, committed, hull);
         report.counted_factories = left[3] >= 0;
         let queued: i32 = planet
             .queue

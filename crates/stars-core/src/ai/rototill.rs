@@ -91,9 +91,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let mut worth = mineral_worth(state, &explored, marks.len());
 
     // --- The planet pass, in planet order: an own planet hostile as it
-    // stands is passed over; one with a starbase and over 99,900 people
-    // without a queued base upgrade builds two scouts in the first year, and
-    // after that one colony ship — the first planet to, each year — while
+    // stands is passed over; after the first year one with a starbase and
+    // over 99,900 people without a queued base upgrade builds one colony
+    // ship — the first planet to, each year — while
     // none exist or fewer than the planets to settle, less one.
     let race = state.players[player].race.clone();
     let colony_ships: i64 = state
@@ -121,9 +121,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
-        if turn == 0 {
-            added.push((SCOUT_SLOT, 2));
-        } else if !colony_queued && (colony_ships == 0 || colony_ships + 1 < colonisable) {
+        // 19:17fb and 19:180f add scouts to a temporary list, but
+        // only the colony order sets the save flag at 19:1857.
+        if turn != 0 && !colony_queued && (colony_ships == 0 || colony_ships + 1 < colonisable) {
             colony_queued = true;
             added.push((COLONY_SLOT, 1));
         }
@@ -146,7 +146,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     );
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
-        if fleet.owner != me || fleet.is_empty() || fleet.waypoints.len() < 2 {
+        if fleet.owner != me || fleet.is_empty() || fleet.waypoints.is_empty() {
             continue;
         }
         let has_miners = fleet
@@ -157,8 +157,12 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             continue;
         }
         let claimed = match fleet.orbiting {
-            None => fleet.waypoints[1]
-                .target
+            // 19:1900 includes an idle miner at a planet. Only in
+            // deep space does 19:1934 require a second waypoint.
+            None => fleet
+                .waypoints
+                .get(1)
+                .and_then(|w| w.target)
                 .and_then(|t| i16::try_from(t).ok()),
             Some(p) => {
                 let owned = state
@@ -294,6 +298,12 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::REMOTE_MINING,
                     6,
                 );
+                // 19:20ca leaves the task union from the planet work
+                // allocation (30:229f, 30:22f7 and 30:216e).
+                state.fleets[index].waypoints[1].task_data = [0u16, 0, 0x4bea, 0xae, 0xa48a]
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
                 if let Some(w) = usize::try_from(target).ok().and_then(|i| worth.get_mut(i)) {
                     *w |= 0x80;
                 }

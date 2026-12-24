@@ -1608,16 +1608,18 @@ with; it merges nothing, rates no armada and recycles nothing. In order:
    planet is marked `[+10]` (1, 2 with a starbase) and `[+3] = 1` when
    its opt value is positive.
 3. **The planet pass**, in planet order: an own planet with a starbase
-   and over 99,900 people (`rgwtMin[3] > 999`) that has no ship — nor
-   the first starbase design (`item < 0x11`) — queued builds two scouts
-   (slot 0) in year 0; after that one colony ship (slot 1) at the first
+   and over 99,900 people (`rgwtMin[3] > 999`) skips the pass if a
+   ship slot above 16 is queued. In year 0 two scouts are added to a
+   temporary list but the save flag stays clear (`19:185c`). After
+   that, one colony ship (slot 1) is queued at the first
    such planet each year, while none exist or the ships plus one are
    fewer than the planets to settle.
 4. **The first fleet pass**, the Automitron's (`automitron::drop_pass`)
    with `FIsTurinDroneAiAttack` listing the attack fleets, the miners
    (slots 7, 8) with orders left to their own rung: in deep space with a
    leg the leg's planet is claimed (`[+1] |= 0x80`); at an unowned
-   planet that one; at an owned planet the orders are blown away.
+   planet that one, even when idle; at an owned planet the orders are
+   blown away (`19:1900`).
 5. **The second fleet pass**: miners at a planet worth under four move
    to the best of the rest (`FEnumCalcMinerDest`, `1088:5f32`: a
    claimed planet passed over three times in four) and dig there at warp
@@ -1686,8 +1688,8 @@ there. In order:
    with colonists marks it bound, `vlpbAiPlanet[+14] |= 1`), and
    warships (2–9). Own planets are marked `[+13] = 1` (what
    `FShouldPlanetBuildColonizer` steps over). From turn 121, with the
-   Genesis Device buildable, `owned/20` of them (at most ten) may be
-   queued this year. Other players' planets get their worth
+   engine at index 13 buildable, one Genesis Device per twenty recorded
+   planets (at most ten) may be queued (`20:05d4`). Other players' planets get their worth
    (`min(popguess/250 + 1, 6)`, plus one for a starbase).
 8. **The planet pass**, over own planets in AI order with a starbase,
    over 19,900 people, a starbase design not in slot 0 (nor slot 1 from
@@ -1725,8 +1727,11 @@ there. In order:
      — twelve on a rich planet, four otherwise — and the planet is done;
    - a Genesis Device with 75 terraforming steps, at a million people
      with none queued, unless germanium is the first mineral under
-     2,000 kT, by the concentrations less 12 summed: under 15 always,
-     under 30 two rolls in three, under 60 four in five;
+     2,000 kT. Sum the three concentrations. Below 15 always build;
+     below 30 first try two chances in three. On failure or a sum of
+     30–59 try four chances in five. Reopening the queue replaces an
+     unavailable device or exhausted terraforming with zero-count
+     alchemy (`26:0734`);
    - Cruisers (newest of 2–4), or one roll in three the newest
      Battleship: from turn 21, under 130 warship fleets and (under
      fifty, or over 2,000 resources), on a planet not rich only one roll

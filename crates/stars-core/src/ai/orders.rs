@@ -390,6 +390,23 @@ impl PlayerFiles<'_> {
                 }
             }
         }
+        // The attack alarm reads hull numbers even in partial designs.
+        // Prefer a matching full design retained from history.
+        for (owner, slot, design) in current.designs_seen {
+            if owner == player || design.starbase || !(16..=19).contains(&design.hull_id) {
+                continue;
+            }
+            if state.designs.len() <= owner {
+                state.designs.resize_with(owner + 1, Vec::new);
+            }
+            let bank = &mut state.designs[owner];
+            if bank.len() <= slot {
+                bank.resize_with(slot + 1, crate::design::ShipDesign::none);
+            }
+            if bank[slot].hull_id < 0 {
+                bank[slot] = crate::load::design_from_record(&design);
+            }
+        }
         known.append(&mut state.known_planets);
         known.append(&mut state.planets);
         let mut sightings: Vec<_> = known.iter().map(|p| p.id).collect();
@@ -1197,6 +1214,15 @@ impl PlayerFiles<'_> {
                     if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
                         planet.queue = items;
                         production.push(queue(planet));
+                        // Macinti submits the packet at 20:0a7a and
+                        // immediately saves its route at 20:0aa6.
+                        if kind == super::AiPersonality::Macinti {
+                            if let Some(&(_, dest)) = report.flung.iter().find(|(p, _)| *p == id) {
+                                planet.fling_dest = Some(dest);
+                                planet.fling_warp = 7;
+                                production.push(routing(planet));
+                            }
+                        }
                     }
                 }
                 production.extend(routes.map(routing));
