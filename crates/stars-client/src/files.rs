@@ -19,7 +19,8 @@ use crate::new_game::{
     seed, Setup, Slot, EXPANSION_PLAYER, RANDOM_KIND, RANDOM_RACE, RANDOM_STRENGTH,
 };
 use crate::race_wizard::{RaceWizard, Subject};
-use crate::win::Window;
+use crate::win::message::MessageBox;
+use crate::win::{Answer, Window};
 use crate::world::{Origin, World};
 
 /// The settings the files of the last turns are kept under, the last first.
@@ -33,6 +34,8 @@ const CANT_OPEN: u16 = 0x004;
 /// `The tutorial has been run before. Would you like destroy that game and start at the begining?`
 pub const TUTORIAL_AGAIN: u16 = 0x1e4;
 const TUTORIAL_BASE: &str = "tutorial";
+/// `Note: %d years of data read.`
+const YEARS_READ: u16 = 0x211;
 
 /// Named files of bytes. Names are kept and compared in lower case, as DOS knew no other.
 pub trait Files {
@@ -258,6 +261,16 @@ pub fn open_file(world: &mut World, path: &str) -> Result<Opened, String> {
             Ok(Opened::Turn)
         }
     }
+}
+
+/// What the original says once it has opened a turn whose file held more than one year: those the
+/// player sent no orders for are told of with the last.
+#[must_use]
+pub fn years_read(world: &World) -> Option<Answer> {
+    let game = &world.session.as_ref()?.game;
+    let several = game.years > 1 && !game.player().control.is_computer();
+    let text = world.text(YEARS_READ);
+    several.then(|| MessageBox::inform(text.replacen("%d", &game.years.to_string(), 1)))
 }
 
 /// The password a file is under, as the original checks it when loading one: the player's own, the

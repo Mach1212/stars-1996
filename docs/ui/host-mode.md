@@ -98,7 +98,9 @@ client asks both in the original's words.
 Generating writes the new files for everybody, because that is what a host
 generation is: the submitted orders are replayed, the year runs, and every
 player gets a turn file. In the client that is `files::next_year`, which calls
-`stars_core::host::next_year`.
+`stars_core::host::next_year`. A player who left no orders gets the year behind
+those that are in the file already
+([`blocks.md`](../formats/blocks.md#a-file-can-contain-several-files)).
 
 ## Auto Generate
 

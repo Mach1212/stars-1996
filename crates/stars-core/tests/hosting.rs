@@ -169,6 +169,43 @@ fn years_go_by() {
     assert_eq!((planets(0), planets(1)), (1, 1));
 }
 
+/// Who sends nothing finds each year behind those not played yet, in one file, until there are
+/// orders for the last of them.
+#[test]
+fn years_not_played_stay_in_the_file() {
+    let resources = Resources::default();
+    let mut files = new_game(&game(), &[], SEED, &resources).unwrap();
+    let year = |files: &_, sent: &[_]| {
+        let made = next_year(files, sent, &[], SEED, &resources, false);
+        made.unwrap().0
+    };
+    let turns = |file: &[u8]| {
+        let file = StarsFile::decode(file).unwrap();
+        let years = file.segments.iter().map(|year| &year.header);
+        years.map(|h| (h.turn, h.flag_multi)).collect::<Vec<_>>()
+    };
+    let first = files.turns[0].clone();
+    for _ in 0..2 {
+        let mine = orders(&files.turns[1], Vec::new());
+        files = year(&files, &[None, Some(mine)]);
+    }
+    let missed = &files.turns[0];
+    assert_eq!(turns(missed), [(0, true), (1, false), (2, false)]);
+    assert_eq!(
+        missed[18..first.len()],
+        first[18..],
+        "the first is only marked"
+    );
+    assert_eq!(turns(&files.turns[1]), [(2, false)]);
+    assert_eq!(
+        turns(&files.turns[2]),
+        [(2, false)],
+        "a computer always sends"
+    );
+    let mine = orders(&files.turns[0], Vec::new());
+    assert_eq!(turns(&year(&files, &[Some(mine)]).turns[0]), [(3, false)]);
+}
+
 #[test]
 fn a_computer_player_takes_over() {
     let resources = Resources::default();

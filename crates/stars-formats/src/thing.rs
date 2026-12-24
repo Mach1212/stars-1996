@@ -304,12 +304,12 @@ pub struct ThingSection {
 
 /// Decode the space-object section of a decrypted [`StarsFile`].
 ///
-/// Scans for the 2-byte `rtThing` count record and decodes the `count` full
-/// 18-byte `THING` records that follow it. Files with no objects (no count
-/// record) yield an empty section.
+/// Scans the latest segment for the 2-byte `rtThing` count record and decodes the
+/// `count` full 18-byte `THING` records that follow it. Files with no objects (no
+/// count record) yield an empty section.
 #[must_use]
 pub fn thing_section(file: &StarsFile) -> ThingSection {
-    let blocks = &file.blocks;
+    let blocks = file.segment_blocks(file.latest_segment());
     for (i, b) in blocks.iter().enumerate() {
         if b.block_type() == BlockType::Object && b.data.len() == 2 {
             let count = u16le(&b.data, 0);

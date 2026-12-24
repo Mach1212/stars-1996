@@ -170,6 +170,9 @@ battle. The first press selects and turns the button into **View**
 Production**, provided the planet is still in command, or plays the
 recording. Going to another message turns the button back.
 
+The messages of all years a turn file holds are shown, the oldest first, and the
+first of all counts the recordings of all of them.
+
 ## A message that does not fit
 
 When the text is higher or wider than the frame has room for, the pane shows
