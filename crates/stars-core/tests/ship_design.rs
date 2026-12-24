@@ -329,12 +329,15 @@ fn the_tech_gate_counts_how_far_away_a_part_is() {
     who.researching = 2;
     assert_eq!(availability(&who, slot::ENGINE, 3), Availability::Nearly);
 
-    // One short, but researching something else: the game reports the gap plus
-    // one, which is what its own countdown shows.
+    // One short, but researching something else: the game counts down only the
+    // field in hand (`TechStatus`), and the Research dialog lists the part for
+    // no other field.
     who.researching = 0;
-    assert_eq!(availability(&who, slot::ENGINE, 3), Availability::Levels(2));
+    assert_eq!(availability(&who, slot::ENGINE, 3), Availability::Far);
 
+    // More than a level short in the field in hand: the gap plus one.
     who.levels = [0; 6];
+    who.researching = 2;
     assert_eq!(availability(&who, slot::ENGINE, 3), Availability::Levels(4));
 
     // Two fields short is simply "far".
