@@ -19,7 +19,6 @@ mod tile;
 mod ui;
 pub(super) mod waypoints;
 
-use stars_core::production::mass_driver;
 use stars_formats::{XferAction, CARGO_ORDER};
 
 use self::controls::{DropList, Item, Style};
@@ -32,9 +31,9 @@ use crate::dialogs::split::SplitDialog;
 use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::hull::{design_popup_with, Damage};
-use crate::input::{Button, Event, Input, Mods};
+use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
-use crate::view::{Aim, Command, Layout, Object};
+use crate::view::{Command, Layout, Object};
 use crate::win::{Answer, Reply, Window};
 use crate::world::World;
 
@@ -169,47 +168,6 @@ pub fn open_design_note(world: &World, slot: usize, pointer: Point) -> Answer {
 /// The note about a part, by its category and number.
 pub fn open_part_note(_world: &World, _category: u16, _item: usize, _pointer: Point) -> Answer {
     Answer::Nothing
-}
-
-/// What a press on a planet of the map sets for the commanded planet instead of selecting it: what
-/// a button of the tiles waits for, or what the keys held say. Shift is for the mass driver, if
-/// the planet has one, and Ctrl for the route.
-#[must_use]
-pub fn aim_for(world: &World, mods: Mods) -> Option<Aim> {
-    let session = world.session.as_ref()?;
-    let Command::Planet(id) = session.view.command else {
-        return None;
-    };
-    let planet = session.game.planet(id)?;
-    let waits = |aim: Aim| session.view.aim == Some(aim);
-    let throws = || mass_driver(planet, session.game.designs()).warp > 0;
-    if waits(Aim::MassDriver) || (mods.shift && throws()) {
-        Some(Aim::MassDriver)
-    } else if waits(Aim::Route) || mods.ctrl {
-        Some(Aim::Route)
-    } else {
-        None
-    }
-}
-
-/// Makes a planet the one the commanded planet throws its packets at, or sends its ships to. The
-/// commanded planet itself stands for none. A button that waited for this waits no more.
-pub fn aim_at(world: &mut World, aim: Aim, target: i16) {
-    let Some(session) = &mut world.session else {
-        return;
-    };
-    let view = &mut session.view;
-    if view.aim == Some(aim) {
-        view.aim = None;
-    }
-    let Command::Planet(id) = view.command else {
-        return;
-    };
-    let target = (target != id).then_some(target);
-    orders::route(&mut session.game, id, |planet| match aim {
-        Aim::MassDriver => planet.fling_dest = target,
-        Aim::Route => planet.route_dest = target,
-    });
 }
 
 fn title(ctx: &Ctx, kind: Kind) -> Option<String> {
