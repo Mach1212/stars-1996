@@ -3,7 +3,7 @@
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::PasswordDialog;
-use crate::dialogs::save_turn::SaveTurnDialog;
+use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{is_single_player, next_year, open_base, open_file, save_turn, Opened};
 use crate::gfx::Point;
 use crate::input::{Event, Input, Key};
@@ -30,19 +30,18 @@ pub const WAIT_FOR_NEW: u16 = 106;
 /// `Unable to open the new turn file \t.`
 const CANT_OPEN_NEW_TURN: u16 = 0x01b;
 
-/// What is done once the open turn was left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What is done once the question about saving the open turn is answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Then {
-    New,
-    Open,
+    /// The file chosen in Open.
+    Open(String),
     Close,
-    Exit,
 }
 
 /// What a window above is being waited for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
-    Leaving(Then),
+    Saving(Then),
     File,
     Password(String),
     /// A window that took the game's place: when it closes without one, the title screen comes.
@@ -95,10 +94,17 @@ impl Circle {
     pub fn choose(&mut self, command: u16, world: &mut World, play: &mut Play) -> Answer {
         let owner = Point::new(0, super::TOP);
         match command {
-            NEW => self.leave(Then::New, world),
-            OPEN => self.leave(Then::Open, world),
-            CLOSE => self.leave(Then::Close, world),
-            EXIT => self.leave(Then::Exit, world),
+            NEW => {
+                self.asked = Some(Asked::Other);
+                Answer::Open(Box::new(NewGameDialog::new(world)))
+            }
+            OPEN => {
+                self.asked = Some(Asked::File);
+                FileDialog::open(world, &GAME_FILTERS, owner)
+            }
+            // The original's Exit asks the same question as it closes its window and quits; here
+            // there is nothing to quit to but the title screen.
+            CLOSE | EXIT => self.ask_saving(Then::Close, world),
             SAVE => Self::save(world, play, false),
             SAVE_AND_SUBMIT => Self::save(world, play, true),
             RACE_WIZARD => {
@@ -166,32 +172,25 @@ impl Circle {
         }
     }
 
-    /// Leaves the open turn for something else, after the question about saving it if it changed.
-    fn leave(&mut self, then: Then, world: &mut World) -> Answer {
-        let changed = world.session.as_ref().is_some_and(|s| s.game.changed);
-        if changed {
-            self.asked = Some(Asked::Leaving(then));
-            let with_submit = !is_single_player(world);
-            return Answer::Open(Box::new(SaveTurnDialog::new(world, with_submit)));
+    /// Asks whether to save the open turn when it changed, as the original does once the game is
+    /// about to go, then goes on.
+    fn ask_saving(&mut self, then: Then, world: &mut World) -> Answer {
+        match SaveTurnDialog::ask(world) {
+            Some(question) => {
+                self.asked = Some(Asked::Saving(then));
+                Answer::Open(Box::new(question))
+            }
+            None => self.go_on(then, world),
         }
-        self.go_on(then, world)
     }
 
     fn go_on(&mut self, then: Then, world: &mut World) -> Answer {
         match then {
-            Then::New => {
-                self.asked = Some(Asked::Other);
-                Answer::Open(Box::new(NewGameDialog::new(world)))
-            }
-            Then::Open => {
-                self.asked = Some(Asked::File);
-                FileDialog::open(world, &GAME_FILTERS, Point::new(0, super::TOP))
+            Then::Open(name) => {
+                let opened = open_file(world, &name, false);
+                self.opened(opened, &name, world)
             }
             Then::Close => {
-                world.session = None;
-                Answer::Nothing
-            }
-            Then::Exit => {
                 world.session = None;
                 Answer::Replace(Box::new(TitleScreen::new()))
             }
@@ -212,29 +211,22 @@ impl Circle {
             }
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
+                let owner = Point::new(0, super::TOP);
+                Answer::Open(Box::new(PasswordDialog::new(world, salt, owner)))
             }
             Err(message) => MessageBox::answer(message, Buttons::Ok),
         }
     }
 
     /// A window the circle opened has closed. Nothing when it was not waiting for one.
-    pub fn reply(&mut self, reply: &Reply, world: &mut World, play: &mut Play) -> Option<Answer> {
+    pub fn reply(&mut self, reply: &Reply, world: &mut World) -> Option<Answer> {
         let asked = self.asked.take()?;
         Some(match (asked, reply) {
-            (Asked::Leaving(then), Reply::Yes) => {
-                Self::save(world, play, false);
-                self.go_on(then, world)
-            }
-            (Asked::Leaving(then), Reply::Ok) => {
-                Self::save(world, play, true);
-                self.go_on(then, world)
-            }
-            (Asked::Leaving(then), _) => self.go_on(then, world),
-            (Asked::File, Reply::Text(name)) => {
-                let opened = open_file(world, name, false);
-                self.opened(opened, name, world)
-            }
+            (Asked::Saving(then), reply) => match save_as_answered(world, reply) {
+                Ok(()) => self.go_on(then, world),
+                Err(message) => MessageBox::answer(message, Buttons::Ok),
+            },
+            (Asked::File, Reply::Text(name)) => self.ask_saving(Then::Open(name.clone()), world),
             (Asked::Password(name), Reply::Ok) => {
                 let opened = open_file(world, &name, true);
                 self.opened(opened, &name, world)

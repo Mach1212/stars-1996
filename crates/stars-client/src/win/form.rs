@@ -7,7 +7,8 @@ use super::look::{
     TEXT,
 };
 use super::scroll::Scroll;
-use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
+use super::Frame;
+use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
 
 const LINE: i32 = 13;
@@ -112,6 +113,15 @@ pub struct Form {
     focus: Option<usize>,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
+}
+
+/// Where the frame of a dialog opens for its inside to begin at a point of its owner's inside, as
+/// the original puts a dialog whose template is at its owner's corner; the desk keeps the frame on
+/// the screen, as Windows does.
+#[must_use]
+pub fn owned_corner(inside: Point) -> Point {
+    let (side, top, _) = Frame::Dialog.margins();
+    Point::new(inside.x - side, inside.y - top)
 }
 
 /// A place in dialog units, in pixels.
@@ -659,35 +669,46 @@ impl Control {
         let color = if state.disabled { SHADOW } else { TEXT };
         let area = self.area;
         let middle = area.top + (area.height() - LINE) / 2;
+        // Windows keeps a disabled box or circle black and grays its words with every other
+        // dot; a disabled field writes in light gray.
+        let caption = |canvas: &Canvas| -> Paint {
+            if state.disabled {
+                Paint::Pattern(canvas.grayed(Point::new(area.left + 18, middle + 1), TEXT))
+            } else {
+                Paint::Solid(TEXT)
+            }
+        };
         match &self.kind {
             Kind::Push { .. } => push_button(canvas, area, &self.text, state),
             Kind::Check(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.frame(mark, color);
+                canvas.frame(mark, TEXT);
                 if state.down {
-                    canvas.frame(mark.grow(-1, -1), color);
+                    canvas.frame(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
                     let last = Point::new(mark.right - 1, mark.bottom - 1);
-                    canvas.line(Point::new(mark.left, mark.top), last, color);
+                    canvas.line(Point::new(mark.left, mark.top), last, TEXT);
                     canvas.line(
                         Point::new(mark.left, mark.bottom - 1),
                         Point::new(mark.right - 1, mark.top),
-                        color,
+                        TEXT,
                     );
                 }
-                self.caption(canvas, middle, state.focused, color);
+                let paint = caption(canvas);
+                self.caption(canvas, middle, state.focused, paint);
             }
             Kind::Radio(on) => {
                 let mark = Rect::at(area.left, middle, 13, 13);
-                canvas.ellipse(mark, color);
+                canvas.ellipse(mark, TEXT);
                 if state.down {
-                    canvas.ellipse(mark.grow(-1, -1), color);
+                    canvas.ellipse(mark.grow(-1, -1), TEXT);
                 }
                 if *on {
-                    canvas.fill_ellipse(mark.grow(-3, -3), color);
+                    canvas.fill_ellipse(mark.grow(-3, -3), TEXT);
                 }
-                self.caption(canvas, middle, state.focused, color);
+                let paint = caption(canvas);
+                self.caption(canvas, middle, state.focused, paint);
             }
             Kind::Group | Kind::Blank => {}
             Kind::Label(align) => canvas.clipped(area, |canvas| {
@@ -696,6 +717,7 @@ impl Control {
             Kind::Edit(edit) => {
                 canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
+                let color = if state.disabled { FACE } else { TEXT };
                 canvas.within(area.grow(-1, -1), |canvas| {
                     edit.draw(canvas, area.height() - 2, state.focused, color);
                 });
@@ -731,9 +753,9 @@ impl Control {
         }
     }
 
-    fn caption(&self, canvas: &mut Canvas, y: i32, focused: bool, color: Color) {
+    fn caption(&self, canvas: &mut Canvas, y: i32, focused: bool, paint: Paint) {
         let at = Point::new(self.area.left + 18, y + 1);
-        let width = marked_text(canvas, at, &self.text, Font::Dialog, color);
+        let width = marked_text(canvas, at, &self.text, Font::Dialog, paint);
         if focused && width > 0 {
             canvas.focus_frame(Rect::at(at.x - 1, at.y - 1, width + 2, LINE + 2));
         }

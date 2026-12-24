@@ -21,14 +21,16 @@ use crate::input::Input;
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{Repeat, FACE, TEXT};
 use crate::win::message::{Buttons, MessageBox};
-use crate::win::{Act, Answer, Form, Reply, Window};
+use crate::win::{Act, Answer, Form, Frame, Reply, Window};
 use crate::world::World;
 
 const TEMPLATES: [u16; 6] = [146, 149, 150, 147, 148, 151];
-const TOPICS: [u32; 6] = [1010, 1011, 1012, 1013, 1014, 1015];
+const TOPICS: [u32; 6] = [1023, 1032, 1041, 1053, 1056, 1057];
 const BACK: u16 = 1070;
 const NEXT: u16 = 1071;
 const FINISH: u16 = 1072;
+/// The id of a label, which nothing is asked of and nothing is done to.
+const NOBODY: u16 = 0xffff;
 const TITLE: u16 = 0x10a;
 const READ_ONLY_TITLE: u16 = 0x10b;
 /// `Your advantage points are currently in the hole by %d points...`
@@ -140,9 +142,12 @@ impl Subject {
     }
 }
 
-/// What the wizard is waiting for.
+/// What the wizard is waiting for. Its page is gone meanwhile, as the original's is: Finish ends
+/// the page's dialog before the points are judged, the password asked and the file named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
+    /// The word that the points are in the hole.
+    Points,
     Password,
     File,
 }
@@ -191,8 +196,8 @@ impl RaceWizard {
         let player = game.player();
         let subject = Subject {
             race: player.race.clone(),
-            name: game.race_name(game.me, false),
-            plural: game.race_name(game.me, true),
+            name: player.name.clone(),
+            plural: player.plural_name.clone(),
             logo: player.logo,
             salt: 0,
             file: None,
@@ -221,7 +226,7 @@ impl RaceWizard {
         if self.read_only {
             let ids: Vec<u16> = self.form.controls.iter().map(|c| c.id).collect();
             for id in ids {
-                if ![CANCEL, HELP, BACK, NEXT, FINISH].contains(&id) {
+                if ![CANCEL, HELP, BACK, NEXT, FINISH, NOBODY].contains(&id) {
                     self.form.enable(id, false);
                 }
             }
@@ -290,11 +295,13 @@ impl RaceWizard {
             let text = world
                 .text(IN_THE_HOLE)
                 .replacen("%d", &(-points).to_string(), 1);
+            self.asked = Some(Asked::Points);
             return MessageBox::answer(text, Buttons::Ok);
         }
         if self.subject.salt != 0 {
             self.asked = Some(Asked::Password);
-            return Answer::Open(Box::new(PasswordDialog::new(world, self.subject.salt)));
+            let dialog = PasswordDialog::new(world, self.subject.salt, self.owner);
+            return Answer::Open(Box::new(dialog));
         }
         self.ask_file(world)
     }
@@ -332,6 +339,14 @@ impl RaceWizard {
 }
 
 impl Window for RaceWizard {
+    fn frame(&self) -> Frame {
+        if self.asked.is_some() {
+            Frame::Bare
+        } else {
+            Frame::Dialog
+        }
+    }
+
     fn title(&self, world: &World) -> String {
         let format = world.text(if self.read_only {
             READ_ONLY_TITLE
@@ -342,7 +357,11 @@ impl Window for RaceWizard {
     }
 
     fn size(&self) -> Size {
-        self.form.size
+        if self.asked.is_some() {
+            Size::default()
+        } else {
+            self.form.size
+        }
     }
 
     fn place(&self, world: &World) -> Option<Point> {
@@ -354,6 +373,9 @@ impl Window for RaceWizard {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
+        if self.asked.is_some() {
+            return;
+        }
         self.draw_points(canvas);
         match self.page {
             1 => self.draw_names(canvas, world),
@@ -405,6 +427,7 @@ impl Window for RaceWizard {
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         match (self.asked.take(), reply) {
+            (Some(Asked::Points), _) => Answer::Nothing,
             (Some(Asked::Password), Reply::Ok) => self.ask_file(world),
             (Some(Asked::Password), _) => {
                 self.turn_to(1, world);

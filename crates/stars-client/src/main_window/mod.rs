@@ -33,7 +33,7 @@ use crate::world::World;
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
-const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+pub const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -267,7 +267,7 @@ impl Window for MainWindow {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
+        if let Some(answer) = self.circle.reply(&reply, world) {
             return answer;
         }
         let Some(part) = self.asked.take() else {

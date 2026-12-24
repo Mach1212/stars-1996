@@ -40,6 +40,32 @@ pub fn open(world: &mut World, turn: &Turn) -> Result<(), String> {
     Ok(())
 }
 
+/// The player's orders as the server takes them, when the open turn is the server's; the turn
+/// counts as saved from here on. `done` says that they need no more time.
+///
+/// # Errors
+/// When the orders cannot be written.
+pub fn orders_to_send(world: &mut World, done: bool) -> Result<Option<Ask>, String> {
+    let Some(session) = &mut world.session else {
+        return Ok(None);
+    };
+    let Origin::Server { game, year } = &session.origin else {
+        return Ok(None);
+    };
+    let orders = session
+        .game
+        .orders_file(done)
+        .map_err(|error| error.to_string())?;
+    let ask = Ask::SaveOrders {
+        game: game.clone(),
+        year: *year,
+        orders: Bytes(orders),
+        done,
+    };
+    (session.game.changed, session.game.submitted) = (false, done);
+    Ok(Some(ask))
+}
+
 /// What the main window has to do with the server while a turn of a game there is open.
 #[derive(Default)]
 pub struct Play {
@@ -52,24 +78,9 @@ pub struct Play {
 impl Play {
     /// Sends the player's orders. `done` says that they need no more time.
     pub fn save(&mut self, world: &mut World, done: bool) -> Result<(), String> {
-        let Some(session) = &mut world.session else {
-            return Ok(());
-        };
-        let Origin::Server { game, year } = &session.origin else {
-            return Ok(());
-        };
-        let orders = session
-            .game
-            .orders_file(done)
-            .map_err(|error| error.to_string())?;
-        let ask = Ask::SaveOrders {
-            game: game.clone(),
-            year: *year,
-            orders: Bytes(orders),
-            done,
-        };
-        (session.game.changed, session.game.submitted) = (false, done);
-        self.saving.ask(world, ask);
+        if let Some(ask) = orders_to_send(world, done)? {
+            self.saving.ask(world, ask);
+        }
         Ok(())
     }
 
