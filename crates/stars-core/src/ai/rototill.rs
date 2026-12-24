@@ -67,7 +67,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         bases.refresh(state, player, rng, &mut report);
     }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
 
     // The planets we could settle (`1098:1ea6`): unowned, scanned, with a
     // positive opt value.

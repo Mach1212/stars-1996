@@ -1077,8 +1077,8 @@ Macinti, from turn 20, keeps it: entries whose planet is no longer ours
 are dropped; every own planet with a starbase not yet listed is added;
 so is every own planet without one that has 8,000 people or more, mines
 and factories both past nineteen, and minerals worth 7,000 kT — each
-surface stock plus the square of its concentration over four
-(`1090:50b1`) — unless (the Robotoid only) it lies within fifty light
+surface stock plus four times its squared concentration
+(`18:312d`) — unless (the Robotoid only) it lies within fifty light
 years of a listed planet; every own transport (`FIsAiTransport`,
 `1090:4c08`: a hull from the Small Freighter to the Super Freighter, or
 the Privateer, Rogue or Galleon) listed nowhere is assigned to the
@@ -1189,7 +1189,7 @@ of the mode word (`Control::skill_bits`). In order:
    to `IdRandomPlanetNearby(pt, 105, avoid starbases)` (`1090:5f54`, a
    reservoir draw, redrawn up to twice when it lands on a starbase) at
    warp 4; the rest set Lay Mines on their current waypoint. Otherwise
-   an attack fleet (`FIsAiAttack` `1090:4a72`: hull 5–10, or a Meta
+   an attack fleet (`18:2db2`: hull 6–10, an armed Frigate, or an armed Meta
    Morph or Nubian with under 500 kT of cargo) loses a Lay Mines task
    and, with ships in 2–7, claims the planet it is bound for or sits at
    (`[+10] |= 0x80`); a transport (`FIsAiTransport`) with nothing aboard

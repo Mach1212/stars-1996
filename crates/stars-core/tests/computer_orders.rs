@@ -75,6 +75,32 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
 }
 
 #[test]
+fn a_reassigned_hauler_targets_salvage_and_interceptors_can_stay_put() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 4) else {
+        return;
+    };
+    let salvage = log.records[17].as_waypoint().unwrap();
+    assert_eq!(
+        (salvage.fleet_id, salvage.target_id, salvage.valid_task),
+        (1585, 0x2200, false)
+    );
+    assert_eq!(salvage.task_data, [0, 16, 0, 16, 0, 16]);
+    let intercept = log.records[19].as_waypoint().unwrap();
+    assert_eq!(
+        (
+            intercept.fleet_id,
+            intercept.waypoint_index,
+            intercept.target_id
+        ),
+        (1579, 0, 1044)
+    );
+    assert_eq!(log.records[26].as_waypoint().unwrap().target_id, 3079);
+}
+
+#[test]
 fn salvage_selection_does_not_respeed_the_previous_hauler() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;
