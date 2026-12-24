@@ -133,14 +133,9 @@ pub fn potency(turn: i16) -> [u8; 4] {
 
 /// `PctPlanetCapacity` (`1048:6b2c`): how full a planet is, in percent,
 /// `(max/2 + pop × 100) / max`, at most 999; zero when the maximum is
-/// unavailable. This helper has no design table, so it returns zero for
-/// Alternate Reality. The turn passes the designs to `capacity` instead.
+/// unavailable. Alternate Reality uses the fitted starbase hull.
 #[must_use]
-pub fn pct_planet_capacity(planet: &crate::planet::Planet, race: &crate::race::Race) -> i32 {
-    capacity(planet, race, &[])
-}
-
-pub(super) fn capacity(
+pub fn capacity(
     planet: &crate::Planet,
     race: &crate::Race,
     designs: &[crate::design::ShipDesign],

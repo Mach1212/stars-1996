@@ -1021,12 +1021,16 @@ queue and factories at the back. Of those:
   guess under 750 (a quarter of the population — under 300,000 people),
   not Alternate Reality, and not Packet Physics if it has a starbase. The
   driver is aimed at it at warp 13 and the packets queued: eighty
-  germanium at 649 resources and a two-in-three roll; then thirty mixed
+  germanium with over 20,000 kT of germanium available and a two-in-three
+  roll (`18:4f8b`); then thirty mixed
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
-  The Rust `ai_fling` pass tests `pop / 4 < 750` without checking
-  sighting age or the defence estimate.
+  The sighting turn comes from the planet's history record. A current
+  sighting refreshes it. At `18:4e6e` the last eligible turn is the
+  sighting turn plus two. At `18:4e7d` a defence estimate of 14 or more
+  rules out the target only if the population estimate is at least
+  750 units of 400 colonists. Rejected targets consume no draw.
 * `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
