@@ -58,7 +58,7 @@ impl MainWindow {
             toolbar: Toolbar,
             command: CommandPane,
             messages: MessagesPane,
-            map: MapPane,
+            map: MapPane::default(),
             summary: SummaryPane,
             held: None,
             asked: None,
