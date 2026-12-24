@@ -175,6 +175,7 @@ impl PlayerFiles<'_> {
                 let mut before = state.clone();
                 let mut profile = super::personality::Profile::of(kind);
                 profile.starbases = self.starbases;
+                profile.colony_holes = &before.wormholes;
                 let report = super::play_one(&mut state, player, &profile, rng);
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
@@ -221,6 +222,18 @@ impl PlayerFiles<'_> {
                     });
                 }
                 let mut early = 0;
+                // The direct retirement at 17:39c6 uses the scratch word
+                // where 14:0143 decompressed the last base design name.
+                let retirement = if kind == super::AiPersonality::TurinDrone {
+                    stars_formats::design_records(self.turn)?
+                        .iter()
+                        .rev()
+                        .find(|design| design.starbase)
+                        .and_then(|design| design.name.as_bytes().get(1))
+                        .map_or(0, |byte| byte >> 5)
+                } else {
+                    inherited
+                };
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
                     if before.designs[player]
@@ -231,7 +244,7 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: inherited,
+                            header_high: if slot < 16 { retirement } else { inherited },
                             design: None,
                         })?);
                     }
@@ -260,6 +273,11 @@ impl PlayerFiles<'_> {
                     log.records.insert(early, research);
                 }
                 let mut production = Vec::new();
+                for (a, b) in before.planets.iter().zip(&state.planets) {
+                    if a.no_research != b.no_research {
+                        production.push(routing(b));
+                    }
+                }
                 for (id, items) in report.production {
                     if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
                         planet.queue = items;
@@ -304,20 +322,8 @@ impl PlayerFiles<'_> {
                     };
                     let old = &before.planets[i];
                     let planet = &state.planets[i];
-                    let routing =
-                        old.fling_dest != planet.fling_dest || old.fling_warp != planet.fling_warp;
-                    if routing {
-                        let target = |id: Option<i16>| id.map_or(0, |id| id.unsigned_abs() + 1);
-                        log.records.push(LogRecord::planet_routing(
-                            stars_formats::PlanetRoutingOrder {
-                                planet_id: id.unsigned_abs(),
-                                no_research: planet.no_research,
-                                fling_target: target(planet.fling_dest),
-                                fling_warp: planet.fling_warp,
-                                route_target: target(planet.route_dest),
-                                reserved: 0,
-                            },
-                        ));
+                    if old.fling_dest != planet.fling_dest || old.fling_warp != planet.fling_warp {
+                        log.records.push(routing(planet));
                     }
                     if planet.queue != old.queue {
                         write_queue(&mut log, queue(planet));
@@ -334,6 +340,18 @@ impl PlayerFiles<'_> {
         rng.random(2000);
         Ok(log)
     }
+}
+
+fn routing(planet: &Planet) -> LogRecord {
+    let target = |id: Option<i16>| id.map_or(0, |id| id.unsigned_abs() + 1);
+    LogRecord::planet_routing(stars_formats::PlanetRoutingOrder {
+        planet_id: planet.id.unsigned_abs(),
+        no_research: planet.no_research,
+        fling_target: target(planet.fling_dest),
+        fling_warp: planet.fling_warp,
+        route_target: target(planet.route_dest),
+        reserved: 0,
+    })
 }
 
 fn write_queue(log: &mut OrderLog, record: LogRecord) {

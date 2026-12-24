@@ -1089,7 +1089,8 @@ fn run(
                 .collect();
             let from = fleet.position;
             let target = nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates);
-            let Some(target) = target else {
+            let diverted = super::colonise::divert(state, profile.colony_holes, index, target, rng);
+            if target.is_none() && !diverted {
                 // Nowhere to settle: broken up where it sits.
                 if orbiting.is_some() {
                     let f = &mut state.fleets[index];
@@ -1098,7 +1099,7 @@ fn run(
                     report.scrapped.push(fleet_id);
                 }
                 continue;
-            };
+            }
             // A thousand colonists from the planet it sits at, when ours.
             if let Some(planet) = orbiting
                 .and_then(|p| state.planets.iter().position(|q| q.id == p))
@@ -1113,7 +1114,10 @@ fn run(
                 state.planets[planet].pop -= take;
                 state.fleets[index].cargo.colonists += take;
             }
-            if let Some(at) = position_of(target) {
+            if diverted {
+                continue;
+            }
+            if let Some((target, at)) = target.and_then(|id| position_of(id).map(|at| (id, at))) {
                 let stacks: Vec<(&crate::design::ShipDesign, i32)> = state.fleets[index]
                     .stacks
                     .iter()

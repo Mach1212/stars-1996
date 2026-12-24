@@ -327,8 +327,14 @@ pub fn turn_as(
     let potency = potency(state.turn);
     state.ai_armada_potency = potency;
     for index in 0..state.planets.len() {
-        let planet = &state.planets[index];
-        if planet.owner != Some(me) || !planet.starbase || planet.pop < QUEUE_MIN_POP {
+        let planet = &mut state.planets[index];
+        if planet.owner != Some(me)
+            || crate::hab::pct_planet_desirability(planet, &state.players[player].race) < 0
+        {
+            continue;
+        }
+        if !planet.starbase || planet.pop < QUEUE_MIN_POP {
+            planet.no_research = planet.pop < QUEUE_MIN_POP;
             continue;
         }
         // A ship already in the queue and nothing more is added.
@@ -2488,8 +2494,8 @@ pub(crate) fn basic_tasks(
                     // The sideways move wants a live design two above.
                     sideways_design_free: starbase_design(current + 2).is_some(),
                     recycle: state.players[player].mac_starbase_recycle,
-                    capacity_pct: i16::try_from(crate::ai::macinti::pct_planet_capacity(
-                        &planet, &race,
+                    capacity_pct: i16::try_from(crate::ai::macinti::capacity(
+                        &planet, &race, &designs,
                     ))
                     .unwrap_or(999),
                 };

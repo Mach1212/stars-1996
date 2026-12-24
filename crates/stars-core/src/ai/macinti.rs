@@ -133,10 +133,19 @@ pub fn potency(turn: i16) -> [u8; 4] {
 
 /// `PctPlanetCapacity` (`1048:6b2c`): how full a planet is, in percent,
 /// `(max/2 + pop × 100) / max`, at most 999; zero when the maximum is
-/// not known (an Alternate Reality race's, which is not modelled).
+/// not known without the starbase hull.
 #[must_use]
 pub fn pct_planet_capacity(planet: &crate::planet::Planet, race: &crate::race::Race) -> i32 {
-    let Some(max) = crate::hab::calc_planet_max_pop(planet, race) else {
+    capacity(planet, race, &[])
+}
+
+pub(super) fn capacity(
+    planet: &crate::Planet,
+    race: &crate::Race,
+    designs: &[crate::design::ShipDesign],
+) -> i32 {
+    let hull = crate::production::starbase_hull(planet, designs);
+    let Some(max) = crate::hab::calc_planet_max_pop_with_starbase(planet, race, hull) else {
         return 0;
     };
     if max <= 0 {
@@ -1367,12 +1376,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 .collect();
             let from = fleet.position;
             let target = nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates);
-            let Some(target) = target else {
+            let diverted = super::colonise::divert(state, profile.colony_holes, index, target, rng);
+            if target.is_none() && !diverted {
                 if orbiting.is_some() {
                     scrap(state, &mut report);
                 }
                 continue;
-            };
+            }
             if let Some(p) = orbit_index.filter(|&p| state.planets[p].owner == Some(me)) {
                 let want = (state.planets[p].pop / 10).min(25);
                 let room =
@@ -1381,7 +1391,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 state.planets[p].pop -= take;
                 state.fleets[index].cargo.colonists += take;
             }
-            if let Some(at) = position_of(target) {
+            if diverted {
+                continue;
+            }
+            if let Some((target, at)) = target.and_then(|id| position_of(id).map(|at| (id, at))) {
                 let stacks: Vec<(&crate::design::ShipDesign, i32)> = state.fleets[index]
                     .stacks
                     .iter()
@@ -1408,6 +1421,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The haulers: every transport with no leg, on battle plan 4, by
     // `IdTargetMacFreighter`.
+    report.fleet_passes.push(
+        state
+            .fleets
+            .iter()
+            .filter(|f| f.owner == me)
+            .cloned()
+            .collect(),
+    );
     for index in 0..state.fleets.len() {
         let fleet = &state.fleets[index];
         if fleet.owner != me || fleet.is_empty() || fleet.waypoints.len() > 1 {
@@ -1606,7 +1627,11 @@ fn target_mac_freighter(
         .and_then(|p| i16::try_from(p).ok())
         .and_then(|id| state.planets.iter().position(|p| p.id == id));
     let resources_at = |planet: &crate::planet::Planet| -> i32 {
-        i32::from(crate::resources::resources_at_planet(planet, race, energy).unwrap_or(0))
+        let hull = crate::production::starbase_hull(planet, &designs);
+        i32::from(
+            crate::resources::resources_at_planet_with_starbase(planet, race, energy, hull)
+                .unwrap_or(0),
+        )
     };
     let loss_pct = |d: i64| -> i32 {
         if d <= 2500 {
@@ -1623,7 +1648,7 @@ fn target_mac_freighter(
     let mut load: Option<(usize, i32)> = None;
     if let Some(p) = here {
         let home = state.planets[p].clone();
-        if home.owner == Some(me) && pct_planet_capacity(&home, race) > 25 && home.pop > 999 {
+        if home.owner == Some(me) && capacity(&home, race, &designs) > 25 && home.pop > 999 {
             let room = fleet.cargo_capacity(&designs) - fleet.cargo.minerals.iter().sum::<i32>();
             let take = room.min(home.pop / 20);
             if take > 0 {
@@ -1708,7 +1733,7 @@ fn target_mac_freighter(
             if d > 40_000 {
                 continue;
             }
-            let mut score = pct_planet_capacity(other, race);
+            let mut score = capacity(other, race, &designs);
             if d > 22_500 {
                 score -= 6;
             } else if d > 10_000 {
@@ -1744,10 +1769,11 @@ fn target_mac_freighter(
         .iter()
         .find(|q| q.id == target)
         .and_then(|q| q.position)?;
-    let items = [ItemAction {
+    let mut items = [ItemAction {
         quantity: 0,
         action: XferAction::UnloadAll,
     }; 5];
+    items[4].action = XferAction::None;
     let f = &mut state.fleets[index];
     f.waypoints.truncate(1);
     f.waypoints[0].task = stars_formats::task::NONE;

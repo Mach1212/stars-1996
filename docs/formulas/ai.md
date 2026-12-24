@@ -36,6 +36,12 @@ Haulers compare the lowest mineral stock with the previous low, not
 the second lowest. If ironium is lowest, even in a tie, they treat it
 as very scarce and collect only ironium (`18:1a49`).
 
+TurinDrone turns off research on habitable colonies below 20,000 people.
+Robotoid, Rototill and Macinti can send a colony ship through a wormhole
+from an owned planet before turn 120. Macinti measures how full a colony
+is against the hull of its starbase. Its haulers unload all three minerals
+and colonists, not fuel.
+
 The starbase builder takes its fittings and names from the executable.
 It uses the first unused picture for the hull. When all four are taken it
 draws one. It then draws from thirteen names, avoiding names already on

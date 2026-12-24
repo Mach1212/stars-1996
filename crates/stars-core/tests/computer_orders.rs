@@ -41,6 +41,41 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
 }
 
 #[test]
+fn macinti_diverts_the_colonizer_and_loads_a_separate_hauler() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("all-computer-players", "2425", 15) else {
+        return;
+    };
+    let leg = log.records[14].as_waypoint().unwrap();
+    assert_eq!(
+        (leg.grobj, leg.target_id, leg.valid_task),
+        (8, 0x4008, false)
+    );
+    let transfer = log.records[16].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (transfer.id1, transfer.id2, transfer.quantities),
+        (7175, 254, vec![260])
+    );
+    let delivery = log.records[17].as_waypoint().unwrap();
+    assert_eq!((delivery.target_id, delivery.task_data.len()), (298, 8));
+}
+
+#[test]
+fn turindrone_turns_off_research_at_a_small_colony() {
+    let Some(log) = orders("all-computer-players", "2425", 1) else {
+        return;
+    };
+    let route = log
+        .records
+        .iter()
+        .find_map(|r| r.as_planet_routing())
+        .unwrap();
+    assert_eq!((route.planet_id, route.no_research), (165, true));
+}
+
+#[test]
 fn a_new_owner_overrides_an_older_unoccupied_survey() {
     let Some(log) = orders("no-random-events", "2425", 7) else {
         return;

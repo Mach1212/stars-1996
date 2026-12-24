@@ -964,7 +964,12 @@ pub(crate) fn target_scout(
                 }
             }
             let hole = if orbiting.is_some() && rng.random(100) < 5 {
-                scout_wormhole(state, &fleet, best.map_or(99_999_999, |b| b.0), rng)
+                wormhole(
+                    &state.wormholes,
+                    &fleet,
+                    best.map_or(99_999_999, |b| b.0),
+                    rng,
+                )
             } else {
                 None
             };
@@ -1037,15 +1042,14 @@ pub(crate) fn target_scout(
 }
 
 // 18:0c48 keeps only the low word of the squared distance, then sign extends it.
-fn scout_wormhole<'a>(
-    state: &'a GameState,
+pub(super) fn wormhole<'a>(
+    holes: &'a [crate::wormhole::Wormhole],
     fleet: &crate::fleet::Fleet,
     nearest: i64,
     rng: &mut Rng,
 ) -> Option<&'a crate::wormhole::Wormhole> {
     let bit = 1u16 << fleet.owner;
-    let (chance, _, hole) = state
-        .wormholes
+    let (chance, _, hole) = holes
         .iter()
         .filter_map(|hole| {
             let dx = hole.position.x.wrapping_sub(fleet.position.x);

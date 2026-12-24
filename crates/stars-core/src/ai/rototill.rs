@@ -342,8 +342,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 state.planets[p].pop -= take;
                 state.fleets[index].cargo.colonists += take;
             }
-            // With nowhere to go the routine would try a wormhole
-            // (`FGotoWormholeAiFleet`), which is not kept.
+            if super::colonise::divert(state, profile.colony_holes, index, target, rng) {
+                continue;
+            }
             if let Some((target, at)) = target.and_then(|t| position_of(t).map(|at| (t, at))) {
                 let stacks: Vec<(&crate::design::ShipDesign, i32)> = state.fleets[index]
                     .stacks
