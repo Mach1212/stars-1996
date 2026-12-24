@@ -14,6 +14,7 @@ pub use planets::{coverage_text, queue_line, queue_top};
 use std::cmp::Ordering;
 
 use self::columns::{Cell, Key};
+use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
@@ -563,7 +564,9 @@ impl ReportWindow {
                     return Answer::Nothing;
                 };
                 if battles::is_selected(game, view, battle) {
-                    return Answer::Nothing;
+                    let index = usize::try_from(id).unwrap_or(0);
+                    return BattleWindow::new(world, index)
+                        .map_or(Answer::Nothing, |w| Answer::Open(Box::new(w)));
                 }
                 let (planet, at) = battles::place(battle);
                 view.selected = planet.map_or(Object::Space(at), Object::Planet);

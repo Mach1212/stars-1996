@@ -1,6 +1,7 @@
 //! The player's side of Stars!.
 
 pub mod art;
+pub mod battle;
 pub mod dialogs;
 pub mod files;
 pub mod game;

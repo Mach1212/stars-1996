@@ -8,7 +8,7 @@
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
 //! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
 //! `shot:file.png` (a file the game offers to download is written beside `out.png`, under its own
-//! name), `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! name), `vcr:N` to open the Battle VCR on battle `N`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
 //! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
 //! the server had sent that. A mouse step takes the keys held with it first, as in
 //! `shift+ctrl+press:x,y`.
@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use stars_client::art::Art;
+use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
@@ -133,6 +134,11 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
+            "vcr" => {
+                let window =
+                    BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;
+                self.desk.open(Box::new(window), &self.world);
+            }
             "key" => {
                 let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
                 let mods = Mods {
