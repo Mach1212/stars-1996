@@ -191,6 +191,11 @@ impl Circle {
         if let Answer::Open(window) = Self::save(world, play, true) {
             return Answer::Open(window);
         }
+        match tutorial::game::next_year(world) {
+            Ok(true) => return Answer::Nothing,
+            Ok(false) => {}
+            Err(message) => return MessageBox::answer(message, Buttons::Ok),
+        }
         if let Err(message) = next_year(world, &base, &vec![None; players]) {
             return MessageBox::answer(message, Buttons::Ok);
         }
@@ -204,18 +209,18 @@ impl Circle {
     }
 
     fn end_tutorial(world: &mut World) {
-        let view = world.session.as_mut().map(|s| &mut s.view);
-        world.tutorial.end(view);
+        world.tutorial.end(world.session.as_mut());
     }
 
-    /// Begins the tutorial afresh, or goes on with the one played before.
+    /// Begins the tutorial afresh, or goes on with the one played before: opening its game starts
+    /// it.
     fn tutorial(world: &mut World, afresh: bool) -> Answer {
         let begun = if afresh {
             begin_tutorial(world)
         } else {
             open_file(world, tutorial::game::NAME, true).map(|_| ())
         };
-        match begun.and_then(|()| tutorial::start(world)) {
+        match begun {
             Ok(()) => Answer::Nothing,
             Err(message) => MessageBox::answer(message, Buttons::Ok),
         }

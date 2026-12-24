@@ -1,7 +1,11 @@
 # The planet pane
 
-Status: **layout and text recovered**; the tiles this project has the data for
-are reimplemented, the rest are named below.
+Status: **layout and text recovered**; the tiles are reimplemented in the
+client and compared with 2.60i on its own screen.
+
+The addresses and string numbers in this document are release 2.7j's. Where
+2.60i was seen to differ, the text says so; the client's constants carry
+2.60i's string numbers.
 
 The pane at the top left of the main window reports the selected planet. It is
 not one panel but **six tiles in two columns**, each with its own small title
@@ -64,9 +68,15 @@ at the title bar's right end with a shadow line down its left, and the body
 starting at `top + dyArial8 + 4`.
 
 Bit 7 of the packed word is the open flag — despite the `fPopped` name it is
-set when the tile is **open**, and all six ship open. Clicking the title bar
-clears it, the tile shrinks to `dyArial8 + 3`, and `ReflowColumn` takes
-everything below it up. The setting is written to `stars.ini`.
+set when the tile is **open**, and all six ship open. In 2.60i it is the
+**button** at the right end of the title bar that clears and sets it: the
+tile shrinks to `dyArial8 + 3`, and `ReflowColumn` takes everything below it
+up. A press on the rest of the title bar takes the tile along instead: a
+dotted frame as large as the tile, or as its title bar when it is closed,
+follows the pointer, and where the button is let go the tile is put into the
+column the frame's middle is over, before the first tile there whose own
+middle lies below it. The arrangement and the open flags are written to
+`stars.ini`.
 
 The pane's own title bar is the planet's name (`SetPlanetTitleBar`,
 `1048:3dec`), or `Planet View` when nothing is selected.
@@ -95,7 +105,7 @@ Alternate Reality has no factories and no population cap on mines, so it gets
 | — | a rule |
 | Defenses | `%d of %d` |
 | Defense Type | the best defence the player can build, or `none` when none are built |
-| Def Coverage | two percentages, the second in brackets: what survives an ordinary bomb, and what survives a smart one |
+| Def Coverage | in 2.60i one figure, the share of ordinary bombs that is stopped: the whole percents, a point and the hundredths left over, `%d.%d%%` — without a zero before those, so 69.01 reads `69.1%` — cut off from a single-precision number, not rounded |
 
 Alternate Reality reads `Organic` for its scanner — it scans from the starbase,
 by population — and `n/a` down the defence rows, which it cannot build.
@@ -105,9 +115,22 @@ out** and switches to the abbreviation above it, which is easy to get backwards.
 
 ## Production
 
-The queue in build order, or `--- Queue is Empty ---`; then `Completion:` for
-the entry being built, and a `Route to` row with a **Route** button. The tile is
-a real list box in the original, with the queue editable from it.
+A list box of five lines, three in the small layout, with the queue in build
+order or `--- Queue is Empty ---`; then `Completion:` for the chosen line —
+for the first when none is chosen, and nothing for an empty queue — a
+`Route to` row, and the buttons **Change**, **Clear** and **Route** across the
+foot. Change, and the key `q`, open the production dialog. Clear asks first
+(`MB_YESNO | MB_ICONQUESTION`) and then writes an empty queue. Route latches as
+Set Dest does, below: the next planet pressed on the map becomes the one new
+ships are sent to, the planet itself standing for none, and Ctrl with a press
+on the map does the same without the button.
+
+The list tells of a choice when the mouse button is let go, as the lists of
+the fleet pane do (`fleet-pane.md`). And 2.60i fills it anew, which leaves no
+line chosen — only the highlight goes, `Completion:` then tells of the first
+line — when the queue is cleared, when the production dialog or a transfer of
+cargo is accepted, when the ship designer closes, and when research is closed
+with a change. The last two leave an empty queue's line as it is.
 
 ## Starbase
 
@@ -202,27 +225,34 @@ pane is its own spec.
 
 ## What this project does
 
-`crates/stars-ui/src/views/planet.rs` over `crates/stars-ui/src/tiles.rs`, with
-methods on `App` building each tile's rows so the text can be tested without
-drawing it.
+`crates/stars-client/src/main_window/command/`, a file to a tile: `tile.rs` has
+the two tables, the arrangement and the frame; `picture.rs`, `minerals.rs`,
+`status.rs`, `orbit.rs`, `production.rs` and `starbase.rs` draw the six tiles
+through `ui.rs`, which notes where every control is as it draws; `actions.rs`
+is what presses, keys and closed dialogs do, and `orders.rs` the records they
+give.
 
-Reproduced: the **table** itself, in `crates/stars-ui/src/tiles.rs` — the two
-columns, the order, and each tile's height as `InitTiles` computes it, with
-`EnsureTileSize`'s three adjustments; the **geometry** — 190-wide columns 198
-apart from x = 4, tiles stacked from y = 4 four pixels apart; the **frame** —
-the 3-D border, the centred bold title on its own barred strip, the button at
-its right end and the shadow line beside it; and **collapsing a tile by
-clicking its title bar**, with the column reflowing under it exactly as
-`ReflowColumn` reflows it. Minerals On Hand and Status in full, with the
-original's labels, formats and Alternate Reality special cases and the three
-mineral labels in `rgcrMin`'s own colours; the Production tile's queue and its
-empty text; the Starbase tile's title, its rows — the Damage figure in its own
-dark red — its warp gauge with the three colours of risk, and the Set Dest
-button with the click it arms; the fleets in orbit, with the **Goto** and
-**Cargo** buttons the tile shows in this pane — the Merge button between
-them stays hidden here (`DrawPlanetShipList`, `1048:3d99`; see
-`fleet-pane.md`, *The three buttons*) — Cargo raising the Cargo Transfer
-dialog with the planet on the left (`cargo-transfer.md`).
+Reproduced, and compared with 2.60i on its own screen for planets of several
+games, races and years — with and without a starbase, a mass driver, fleets in
+orbit and a queue — in the three window layouts: the tables, the geometry and
+the frame; closing and opening a tile by its button and moving it by its
+title, kept in `stars.ini`; the six tiles with their texts, figures and
+colours, Alternate Reality's included; Prev and Next and the keys `n`, `p`
+and `f`; the notes that show while the button is held on the minerals, the
+mines and factories, the population and the resources; the queue list with
+its choice, Change, Clear and Route; Goto and Cargo of the fleets in orbit;
+the mass driver's speed, drawn and dragged, and Set Dest. The records the
+original writes for the driver's speed and destination, the route and a
+cleared queue are the same byte for byte.
+
+A press of the right button does nothing in these tiles but take the keyboard
+from a list.
+
+What waits for a window that is not this pane's: the note of the scanner, the
+defense and the mass driver (`open_part_note`), which is a card of the
+technology browser. Set Dest and Route only say what is waited for
+(`View::aim`); the press on a planet that ends the wait is the map's
+(`map/mouse.rs`).
 
 ### What the packed word holds
 
@@ -242,22 +272,18 @@ The six planet tiles are ids 0, 1, 4, 5, 6 and 7, three to a column, so the
 shipped setting reads `ABE*FGH`; the seven fleet tiles are 0, 5, 3, 4 and
 then 1, 9, 8, which is `AFDE*BJI`.
 
-This project keeps **which tiles stand open** and reads the rest. It draws
-the tiles in the table's own order and offers no way to move them, so a
-file arranged in the original keeps its order and columns through a round
-trip rather than being flattened to this one's.
+The client reads and writes all of it — order, columns and open flags
+(`Tiles::new` and `Tiles::arrangement` in `command/tile.rs`) — under the same
+two names.
 
 ### The pane's width
 
 Two columns of tiles at a pitch of `0xc6`, each `0xbe` wide, four in from
-the edge: **392 pixels** (`tiles::PANE_WIDTH`), whatever the Window Layout
-— the layout changes the tiles' heights, never the columns. The frame's
-left panel (`views::frame::panes`) is that wide plus its own margins and
-its scroll bar, and no narrower: the tiles are laid out in pixels, and a
-pane squeezed below its table scales the tile frames down but not the
-buttons and text inside them, which then run past the frames' edges and
-are clipped. The desktop's Medium and Large layouts did exactly that until
-the tutorial's film showed the location tile's Xfer button cut off.
+the edge: **392 pixels**, whatever the Window Layout — the layout changes
+the tiles' heights, never the columns. The pane has **no scroll bar**: in
+the Large Screen layout, where it is only as high as the upper part of the
+window, the tiles that do not fit are cut off at its foot (at 1024 by 768
+that is the fleet's Waypoint Task tile).
 
 ### The small layout
 
@@ -288,10 +314,3 @@ Which tiles move, and by how much:
 | fleet | `0x80` | a flat 10 |
 | fleet | `0x100` | a flat 2 |
 | fleet | `0x40` | a flat 6 |
-
-Not reproduced: the planet **picture** when no copy of the game is found (this
-tile says in words what the picture says at a glance); reordering the tiles or
-moving one between columns; the production tile's completion line and Route
-button; and
-the editing that the original's list box allows — the production queue is
-edited on the Planets screen instead.

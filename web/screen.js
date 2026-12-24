@@ -97,6 +97,8 @@ export class Screen {
     /** A finger that may still turn out to hold down the right button. */
     let hold = 0;
     let button = 0;
+    /** Alt is down and nothing else was done since: letting it go is a key of its own then. */
+    let alone = false;
     const press = (/** @type {PointerEvent} */ event, /** @type {number} */ which) => {
       const near = Math.hypot(event.clientX - last.x, event.clientY - last.y) < NEAR;
       const again = near && event.timeStamp - last.time < DOUBLE && which === button;
@@ -107,6 +109,7 @@ export class Screen {
     canvas.addEventListener("pointerdown", (event) => {
       if (!event.isPrimary || event.button > 2) return;
       event.preventDefault();
+      alone = false;
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
       move(event);
@@ -143,9 +146,17 @@ export class Screen {
     );
     canvas.addEventListener("keydown", (event) => {
       modifiers(event);
-      if (!this.isForBrowser(event) && app.key(event.key, event.timeStamp)) event.preventDefault();
+      alone = event.key === "Alt";
+      if (alone || (!this.isForBrowser(event) && app.key(event.key, event.timeStamp))) event.preventDefault();
     });
-    canvas.addEventListener("keyup", modifiers);
+    canvas.addEventListener("keyup", (event) => {
+      modifiers(event);
+      if (alone && event.key === "Alt") app.key(event.key, event.timeStamp);
+      alone = false;
+    });
+    canvas.addEventListener("blur", () => {
+      alone = false;
+    });
     document.addEventListener("paste", (event) => {
       if (document.activeElement !== canvas) return;
       app.paste(event.clipboardData?.getData("text") ?? "", event.timeStamp);

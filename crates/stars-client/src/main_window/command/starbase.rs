@@ -8,12 +8,12 @@ use stars_core::{Planet, ShipDesign};
 use super::controls::{colored_figure, BOLD, CARGO, LINE};
 use super::minerals::KT;
 use super::status::NONE;
-use super::text::fill;
 use super::tile;
 use super::ui::{Ctx, Gauge, Info, Ui, Zone};
 use crate::game::Game;
 use crate::gfx::{Color, Rect};
 use crate::view::Aim;
+use crate::win::text::fill;
 
 pub const NO_STARBASE: u16 = 0x332;
 const DOCK: u16 = 0x333;

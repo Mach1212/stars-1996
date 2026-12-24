@@ -3,6 +3,7 @@
 //! Records are JSON by the name of their table and their key. Files are bytes by a path such as
 //! `<game>/2401/hst`.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use surrealdb::engine::any::{connect, Any};
 use surrealdb::opt::auth::Root;
-use surrealdb::types::{Bytes, RecordId};
+use surrealdb::types::{Bytes, RecordId, RecordIdKeyRange, SurrealValue};
 use surrealdb::Surreal;
 use tokio::sync::RwLock;
 use tokio::time::timeout;
@@ -43,6 +44,13 @@ pub enum Store {
 pub struct Database {
     config: SurrealConfig,
     client: RwLock<Option<Surreal<Any>>>,
+}
+
+/// A file as the database takes it.
+#[derive(Clone, SurrealValue)]
+struct File {
+    id: RecordId,
+    bytes: Bytes,
 }
 
 impl Store {
@@ -130,19 +138,30 @@ impl Store {
         }
     }
 
-    pub async fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
+    /// Writes files by their paths. The database takes all of them or none.
+    pub async fn write(&self, files: &[(String, &[u8])]) -> Result<()> {
         match self {
-            Self::Folder(folder) => write(&folder.join("file").join(path), bytes).await,
+            Self::Folder(folder) => {
+                for (path, bytes) in files {
+                    write(&folder.join("file").join(path), bytes).await?;
+                }
+                Ok(())
+            }
             Self::Surreal(database) => {
-                let id = RecordId::new("file", path);
-                let bytes = Bytes::from(bytes.to_vec());
+                let files = files.iter().map(|(path, bytes)| File {
+                    id: RecordId::new("file", path.as_str()),
+                    bytes: Bytes::from(bytes.to_vec()),
+                });
+                let files: Vec<File> = files.collect();
                 database
                     .run(|client| {
-                        let (id, bytes) = (id.clone(), bytes.clone());
+                        let files = files.clone();
                         async move {
-                            let query = "UPSERT $id SET bytes = $bytes, kept = time::now()";
-                            let query = client.query(query).bind(("id", id));
-                            query.bind(("bytes", bytes)).await?.check().map(drop)
+                            let query = "FOR $file IN $files {
+                                UPSERT $file.id SET bytes = $file.bytes, kept = time::now() RETURN NONE;
+                            }";
+                            let query = client.query(query).bind(("files", files));
+                            query.await?.check().map(drop)
                         }
                     })
                     .await
@@ -150,25 +169,38 @@ impl Store {
         }
     }
 
-    pub async fn read(&self, path: &str) -> Result<Option<Vec<u8>>> {
+    /// Those of the files that there are, by their paths.
+    pub async fn read(&self, paths: &[String]) -> Result<HashMap<String, Vec<u8>>> {
         match self {
-            Self::Folder(folder) => match tokio::fs::read(folder.join("file").join(path)).await {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.into()),
-            },
+            Self::Folder(folder) => {
+                let mut files = HashMap::new();
+                for path in paths {
+                    match tokio::fs::read(folder.join("file").join(path)).await {
+                        Ok(bytes) => drop(files.insert(path.clone(), bytes)),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                Ok(files)
+            }
             Self::Surreal(database) => {
-                let id = RecordId::new("file", path);
-                let bytes: Option<Bytes> = database
+                let ids = paths
+                    .iter()
+                    .map(|path| RecordId::new("file", path.as_str()));
+                let ids: Vec<RecordId> = ids.collect();
+                let files: Vec<(String, Bytes)> = database
                     .run(|client| {
-                        let id = id.clone();
+                        let ids = ids.clone();
                         async move {
-                            let query = client.query("SELECT VALUE bytes FROM $id");
-                            query.bind(("id", id)).await?.take(0)
+                            let query = "SELECT VALUE [record::id(id), bytes] FROM $ids";
+                            client.query(query).bind(("ids", ids)).await?.take(0)
                         }
                     })
                     .await?;
-                Ok(bytes.map(|bytes| bytes.into_inner().to_vec()))
+                let files = files.into_iter();
+                Ok(files
+                    .map(|(path, bytes)| (path, bytes.into_inner().to_vec()))
+                    .collect())
             }
         }
     }
@@ -181,15 +213,14 @@ impl Store {
             }
             Self::Surreal(database) => {
                 // Every path in the folder sorts between it with a slash and with the next sign.
-                let (from, to) = (format!("{folder}/"), format!("{folder}0"));
+                let inside = RecordIdKeyRange::from(format!("{folder}/")..format!("{folder}0"));
+                let inside = RecordId::new("file", inside);
                 database
                     .run(|client| {
-                        let (from, to) = (from.clone(), to.clone());
+                        let inside = inside.clone();
                         async move {
-                            let query = "DELETE file WHERE record::id(id) >= $from \
-                                         AND record::id(id) < $to";
-                            let query = client.query(query).bind(("from", from));
-                            query.bind(("to", to)).await?.check().map(drop)
+                            let query = client.query("DELETE $inside RETURN NONE");
+                            query.bind(("inside", inside)).await?.check().map(drop)
                         }
                     })
                     .await
@@ -314,18 +345,33 @@ mod tests {
         let records: Vec<(String, u8)> = store.records(table).await.unwrap();
         assert!(records.is_empty());
 
-        let large: Vec<u8> = (0..300_000).map(|n: u32| n.to_le_bytes()[0]).collect();
-        store.write("game/1/hst", &large).await.unwrap();
-        store.write("game/10/hst", b"ten").await.unwrap();
-        store.write("game2/1/hst", b"other").await.unwrap();
-        assert_eq!(store.read("game/1/hst").await.unwrap(), Some(large));
-        store.remove("game/1").await.unwrap();
-        assert_eq!(store.read("game/1/hst").await.unwrap(), None);
-        assert!(store.read("game/10/hst").await.unwrap().is_some());
-        store.remove("game").await.unwrap();
-        assert_eq!(store.read("game/10/hst").await.unwrap(), None);
-        assert!(store.read("game2/1/hst").await.unwrap().is_some());
-        store.remove("game2").await.unwrap();
+        // A late year of sixteen players takes a megabyte.
+        let large: Vec<u8> = (0..60_000).map(|n: u32| n.to_le_bytes()[0]).collect();
+        let year = (0..33).map(|n| (format!("game/1/{n}"), large.as_slice()));
+        store.write(&year.collect::<Vec<_>>()).await.unwrap();
+        let other = [("game/10/hst", "ten"), ("game2/1/hst", "other")];
+        let other = other.map(|(path, text)| (path.to_string(), text.as_bytes()));
+        store.write(&other).await.unwrap();
+        let paths = [
+            "game/1/0",
+            "game/1/32",
+            "game/1/33",
+            "game/10/hst",
+            "game2/1/hst",
+        ];
+        let paths = paths.map(str::to_string);
+        let there = store.read(&paths).await.unwrap();
+        assert_eq!(there.len(), 4);
+        assert_eq!(there["game/1/32"], large);
+        assert_eq!(there["game/10/hst"], b"ten");
+
+        let again = [("game/10/hst".to_string(), b"new".as_slice())];
+        store.write(&again).await.unwrap();
+        assert_eq!(store.read(&paths).await.unwrap()["game/10/hst"], b"new");
+        for (folder, left) in [("game/1", 2), ("game", 1), ("game2", 0)] {
+            store.remove(folder).await.unwrap();
+            assert_eq!(store.read(&paths).await.unwrap().len(), left);
+        }
     }
 
     #[tokio::test]

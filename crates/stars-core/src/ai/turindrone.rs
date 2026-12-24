@@ -132,6 +132,8 @@ pub struct Report {
     pub fortified: Vec<(i16, i32, i32)>,
     /// Fleets split by `SplitOutShdefs`, as `(fleet, new fleet)`.
     pub split: Vec<(u16, u16)>,
+    /// Split-off fleets before the orders pass modifies their copied routes.
+    pub(crate) split_fleets: Vec<crate::fleet::Fleet>,
     /// Fleets whose stale orders the first pass cut, by fleet id.
     pub cleaned: Vec<u16>,
     /// Fleets sent to drop their colonists on somebody's planet and head
@@ -318,7 +320,16 @@ pub fn turn_as(
     }
 
     let mut marks = marks(state, player, me, &explored, profile.personality);
-    let anywhere_to_settle = marks.contains(&Mark::Colonisable);
+    // 17:2584 counts good empty worlds before any queue is filled.
+    // A fleet claim affects its destination search, not this count.
+    let race = &state.players[player].race;
+    let levels = state.players[player].research.levels;
+    let empty_world = state.planets.iter().any(|p| {
+        p.owner.is_none()
+            && explored.contains(&p.id)
+            && pct_planet_opt_value(p, race, crate::terraform::optimal_env(p, race, levels)) > 0
+    });
+    let mut valued = valued_planets(state, player, me);
 
     // `CheckAiShdefStatus` over each slot range: how many ships of the
     // range exist, the newest design in it, and the recycling of old ones.
@@ -375,7 +386,6 @@ pub fn turn_as(
     let planet_count = i32::try_from(state.planets.len()).unwrap_or(0);
     let owned =
         i32::try_from(state.planets.iter().filter(|p| p.owner == Some(me)).count()).unwrap_or(0);
-    let levels = state.players[player].research.levels;
     let potency = potency(state.turn);
     state.ai_armada_potency = potency;
     for index in 0..state.planets.len() {
@@ -429,7 +439,9 @@ pub fn turn_as(
                 }
             }
         }
-        if anywhere_to_settle && colony_ships < 2 {
+        // 17:26b1 also counts favourable foreign planets, but only
+        // as the queue pass reaches them in planet-number order.
+        if colony_ships < 2 && (empty_world || valued.planets.range(..id).next().is_some()) {
             if let Some(design) = colony_design {
                 added.push((design, 4));
             }
@@ -559,7 +571,6 @@ pub fn turn_as(
     let mut worth = mineral_worth(state, &explored, marks.len());
     // The first walk over the fleets: stale orders cut, colonists dropped
     // where they would be wanted, and the miners' planets claimed.
-    let mut valued = valued_planets(state, player, me);
     first_pass(state, player, me, &mut valued, &mut worth, &mut report);
     let mut drop_targets = BTreeSet::new();
     report.fleet_passes.push(
@@ -682,14 +693,28 @@ pub fn turn_as(
         let fleet_id = fleet.id;
 
         if is_colony {
-            // Colonists first, at an own planet: `XferAiSupply(planet,
-            // fleet, colonists, 25)`, as much as the planet has.
-            if let Some(planet) = fleet
+            let owned = fleet
                 .orbiting
                 .and_then(|p| i16::try_from(p).ok())
                 .and_then(|p| state.planets.iter().position(|q| q.id == p))
-                .filter(|&p| state.planets[p].owner == Some(me))
-            {
+                .filter(|&p| state.planets[p].owner == Some(me));
+            // 17:35bf: an empty colonizer needs an owned world with 50
+            // population units. Otherwise wait at a base, send a ship with
+            // a better engine home, or scrap it at its current waypoint.
+            if fleet.cargo.colonists == 0 && owned.is_none_or(|i| state.planets[i].pop < 50) {
+                if !owned.is_some_and(|i| state.planets[i].starbase)
+                    && !(designs[usize::from(COLONY_SLOT)]
+                        .slots
+                        .first()
+                        .is_some_and(|s| s.item > 2)
+                        && move_to_nearest_starbase(state, me, index, false))
+                {
+                    state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+                    report.scrapped.push(fleet_id);
+                }
+                continue;
+            }
+            if let Some(planet) = owned {
                 let want = (COLONISTS_ABOARD - state.fleets[index].cargo.colonists).max(0);
                 let take = want.min(state.planets[planet].pop);
                 state.planets[planet].pop -= take;
@@ -1317,7 +1342,14 @@ pub(crate) fn check_status(
         }
         // Past the recycling period: retired when none is left, and
         // otherwise marked for `SplitOutShdefs`.
-        if state.turn - designed > recycle {
+        // 18:5da6 compares the 16-bit age unsigned, including when a
+        // starting ship was designed in year one and the game is in year zero.
+        if state
+            .turn
+            .cast_unsigned()
+            .wrapping_sub(designed.cast_unsigned())
+            > recycle.cast_unsigned()
+        {
             if existing == 0 {
                 state.designs[player][usize::from(slot)].obsolete = true;
             } else if let Some(mark) = old.get_mut(usize::from(slot)) {
@@ -1839,6 +1871,7 @@ pub(crate) fn split_out_designs(
         let source_id = source.id;
         crate::fleet::balance_cargo([source, &mut split], [&before, &[]], &designs);
         crate::fleet::balance_damage([source, &mut split], [&before, &[]]);
+        report.split_fleets.push(split.clone());
         state.add_fleet(split);
         report.split.push((source_id, new_id));
     }

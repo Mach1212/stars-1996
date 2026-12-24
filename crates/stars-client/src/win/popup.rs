@@ -92,16 +92,14 @@ impl PopupMenu {
     /// Opens it under the button of the mouse that was pressed for it.
     #[must_use]
     pub fn answer(items: Vec<Item>, at: Point) -> Answer {
-        let mut menu = Menu::open(items, at);
-        menu.held = true;
-        Answer::Open(Box::new(Self(menu)))
+        Answer::Open(Box::new(Self(Menu::open(items, at))))
     }
 
     /// Opens it for a key.
     #[must_use]
     pub fn for_key(items: Vec<Item>, at: Point) -> Answer {
         let mut menu = Menu::open(items, at);
-        menu.start();
+        menu.rest();
         Answer::Open(Box::new(Self(menu)))
     }
 }

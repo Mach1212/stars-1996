@@ -2,7 +2,6 @@
 //! makes a game's, saves a turn's and generates the next year's.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 
 use stars_core::ai::{AiPersonality, Control};
 use stars_core::host::{self, GameFiles, Resources, Standing};
@@ -250,8 +249,13 @@ fn open_turn(world: &mut World, base: &str, player: usize, name: &str) -> Result
         orders: orders.as_deref(),
     })
     .map_err(|e| e.to_string())?;
+    let tutorial_game = game.state.tutorial_game;
     world.start(name.to_string(), game);
     world.settings.set(LAST_FILE, name);
+    // The tutorial's game, opened by its player, starts the tutorial unless it runs already.
+    if tutorial_game && player == 1 && !world.tutorial.is_running() {
+        crate::tutorial::start(world)?;
+    }
     Ok(())
 }
 
@@ -284,8 +288,7 @@ pub fn save_turn(world: &mut World, submit: bool) -> Result<(), String> {
     };
     let game = &mut session.game;
     let orders = game.orders_file(submit).map_err(|e| e.to_string())?;
-    let known: BTreeSet<i16> = game.planets().map(|p| p.id).collect();
-    let history = save::history_file(&game.state, game.me, &known).map_err(|e| e.to_string())?;
+    let history = game.history_file().map_err(|e| e.to_string())?;
     let player = game.me + 1;
     (game.changed, game.submitted) = (false, submit);
     world.files.write(&format!("{base}.x{player}"), orders);
@@ -349,9 +352,16 @@ pub fn next_year(
 ) -> Result<Standing, String> {
     let before = game_files(world, base)?;
     let orders = orders_in(world, base, &before.turns);
-    let (after, standing) =
-        host::next_year(&before, &orders, controls, seed(world), &resources(world)?)
-            .map_err(|e| e.to_string())?;
+    let tutorial = world.tutorial.is_running();
+    let (after, standing) = host::next_year(
+        &before,
+        &orders,
+        controls,
+        seed(world),
+        &resources(world)?,
+        tutorial,
+    )
+    .map_err(|e| e.to_string())?;
     write_game(world, base, &after);
     Ok(standing)
 }
@@ -493,7 +503,7 @@ pub fn tutorial_exists(world: &World) -> bool {
     world.files.read(&format!("{TUTORIAL_BASE}.xy")).is_some()
 }
 
-/// Makes the tutorial's game afresh and opens its first turn.
+/// Makes the tutorial's game afresh and opens its first turn, which starts the tutorial.
 ///
 /// # Errors
 /// When the game cannot be made.
@@ -535,5 +545,40 @@ mod tests {
         assert!(matches("readme", "*.*"));
         assert!(!matches("game.x1", "game.m?"));
         assert_eq!(split("Game.M1"), ("game".to_string(), "m1".to_string()));
+    }
+
+    #[test]
+    fn a_saved_turn_keeps_how_old_its_reports_are() {
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/games/no-random-events/2415"
+        );
+        let read = |name: &str| std::fs::read(format!("{folder}/{name}")).ok();
+        let (Some(universe), Some(turn), Some(history)) =
+            (read("Game.xy"), read("Game.m1"), read("Game.h1"))
+        else {
+            return;
+        };
+        let open = |history: &[u8]| {
+            Game::open(&TurnFiles {
+                universe: &universe,
+                turn: &turn,
+                history: Some(history),
+                orders: None,
+            })
+            .unwrap()
+        };
+        let game = open(&history);
+        let seen = game.seen.clone();
+        assert!(seen
+            .values()
+            .any(|year| *year < game.state.turn.unsigned_abs()));
+        let mut world = World::new(crate::art::Art::new(
+            stars_formats::resources::pack::Pack::default(),
+        ));
+        world.start("Game.m1".to_string(), game);
+        save_turn(&mut world, false).unwrap();
+        let saved = world.files.read("game.h1").unwrap();
+        assert_eq!(open(&saved).seen, seen);
     }
 }

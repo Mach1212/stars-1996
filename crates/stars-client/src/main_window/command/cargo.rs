@@ -5,11 +5,11 @@ use stars_core::fleet::Fleet;
 use super::controls::{BOLD, CARGO, LINE};
 use super::minerals::KT;
 use super::orbit::{cargo_gauge, fuel_gauge, CARGO_NAME, FUEL_NAME};
-use super::text::fill;
 use super::tile;
 use super::ui::{Ctx, Gauge, Ui, Zone};
 use crate::gfx::Rect;
 use crate::names::MINERALS;
+use crate::win::text::fill;
 
 pub const TITLE: u16 = 0x363;
 const COLONISTS: u16 = 0x1ad;

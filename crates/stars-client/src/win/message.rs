@@ -25,12 +25,25 @@ pub enum Icon {
     Exclamation,
 }
 
-/// The warning's yellow disk: how far from the left its black rim starts in each of its rows,
-/// from the top to the middle.
-const DISK: [i32; 16] = [12, 9, 7, 6, 5, 4, 3, 2, 2, 1, 1, 1, 0, 0, 0, 0];
-const YELLOW: Color = Color(255, 255, 0);
-/// The dot of its mark, as the rows it starts in and how far from the middle each reaches.
-const DOT: [i32; 8] = [1, 3, 3, 4, 4, 3, 3, 1];
+/// The question mark above its dot, in the icon.
+const HOOK: [(i32, i32); 16] = [
+    (9, 12),
+    (9, 7),
+    (11, 4),
+    (13, 3),
+    (19, 3),
+    (21, 4),
+    (23, 7),
+    (23, 12),
+    (19, 19),
+    (19, 21),
+    (13, 21),
+    (13, 18),
+    (17, 12),
+    (17, 9),
+    (15, 9),
+    (15, 12),
+];
 
 pub struct MessageBox {
     title: String,
@@ -251,7 +264,7 @@ impl Window for MessageBox {
     }
 }
 
-/// The system's icons, drawn: the stop sign and the question mark in its green ring.
+/// The system's icons, drawn: the stop sign, and the marks on their disks.
 fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
     match icon {
         Icon::Hand => {
@@ -279,39 +292,20 @@ fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
             canvas.text(x, area.top + 9, label, font, HILITE);
         }
         Icon::Question => {
-            canvas.fill_ellipse(area, TEXT);
-            canvas.fill_ellipse(area.grow(-1, -1), Color(0, 128, 0));
-            let font = Font::System;
-            let x = area.left + (area.width() - font.width("?")) / 2;
-            canvas.text(x, area.top + 6, "?", font, HILITE);
+            disk(canvas, area, Color(0, 128, 0), HILITE);
+            let hook = HOOK.map(|(x, y)| Point::new(area.left + x, area.top + y));
+            canvas.fill_polygon(&hook, HILITE);
         }
         Icon::Exclamation => {
-            let rim = |row: i32| DISK[usize::try_from(row.min(ICON - 1 - row)).unwrap_or(0)];
-            let across = |row: i32, from: i32| {
-                Rect::new(
-                    area.left + from,
-                    area.top + row,
-                    area.right - from,
-                    area.top + row + 1,
-                )
-            };
-            for row in 0..ICON {
-                canvas.fill(across(row, rim(row)), TEXT);
-                // The yellow begins where the rim of the row nearer the edge began.
-                let outer = if row < ICON / 2 { row - 1 } else { row + 1 };
-                if (0..ICON).contains(&outer) {
-                    canvas.fill(across(row, rim(outer).max(rim(row) + 1)), YELLOW);
-                }
-            }
-            let middle = area.left + ICON / 2;
-            canvas.fill(
-                Rect::new(middle - 4, area.top + 3, middle + 4, area.top + 21),
-                TEXT,
-            );
-            for (row, half) in (22..).zip(DOT) {
-                let y = area.top + row;
-                canvas.fill(Rect::new(middle - half, y, middle + half, y + 1), TEXT);
-            }
+            disk(canvas, area, Color(255, 255, 0), TEXT);
+            canvas.fill(Rect::at(area.left + 12, area.top + 3, 8, 18), TEXT);
         }
     }
+}
+
+/// The disk with a black rim that a mark stands on, and the dot of the mark.
+fn disk(canvas: &mut Canvas, area: Rect, color: Color, mark: Color) {
+    canvas.fill_ellipse(area, TEXT);
+    canvas.fill_ellipse(area.grow(-1, -1), color);
+    canvas.fill_ellipse(Rect::at(area.left + 12, area.top + 22, 8, 8), mark);
 }
