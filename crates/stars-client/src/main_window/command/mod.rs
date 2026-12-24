@@ -25,11 +25,14 @@ use stars_formats::{XferAction, CARGO_ORDER};
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
+use crate::dialogs::merge::MergeDialog;
+use crate::dialogs::split::SplitDialog;
+use crate::dialogs::transfer::TransferDialog;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Button, Event, Input};
 use crate::main_window::pane::Pane;
 use crate::view::{Command, Layout, Object};
-use crate::win::{Answer, Reply};
+use crate::win::{Answer, Reply, Window};
 use crate::world::World;
 
 /// The names the arrangement of the tiles is remembered under.
@@ -95,23 +98,27 @@ pub fn open_production(_world: &mut World, _planet: i16) -> Answer {
     Answer::Nothing
 }
 
-/// Cargo between two of a planet, a fleet, a packet and space.
-pub fn open_cargo(_world: &mut World, _one: Object, _other: Object) -> Answer {
-    Answer::Nothing
+fn open<W: Window + 'static>(window: Option<W>) -> Answer {
+    window.map_or(Answer::Nothing, |window| Answer::Open(Box::new(window)))
 }
 
-pub fn open_split(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+/// Cargo between two of a planet, a fleet, a packet and space.
+pub fn open_cargo(world: &mut World, one: Object, other: Object) -> Answer {
+    open(TransferDialog::new(world, one, other))
+}
+
+pub fn open_split(world: &mut World, fleet: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, None))
 }
 
 /// The fleets where a fleet is, to merge some into one.
-pub fn open_merge(_world: &mut World, _fleet: u16) -> Answer {
-    Answer::Nothing
+pub fn open_merge(world: &mut World, fleet: u16) -> Answer {
+    open(MergeDialog::new(world, fleet))
 }
 
 /// Ships between two fleets.
-pub fn open_ship_transfer(_world: &mut World, _fleet: u16, _other: u16) -> Answer {
-    Answer::Nothing
+pub fn open_ship_transfer(world: &mut World, fleet: u16, other: u16) -> Answer {
+    open(SplitDialog::new(world, fleet, Some(other)))
 }
 
 pub fn open_battle_plans(_world: &mut World) -> Answer {

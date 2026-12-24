@@ -4,16 +4,14 @@ use stars_core::fleet::{grobj, Fleet, Waypoint};
 use stars_core::Planet;
 use stars_formats::waypoint_flags::{NO_AUTO_TRACK, VALID_TASK};
 use stars_formats::{
-    CargoTransfer, FleetName, FleetOrderDelete, FleetPlan, FleetRepeatOrders, FleetSplit,
-    LogRecord, PlanetRoutingOrder, ProductionQueueRecord, WaypointOrder,
+    CargoTransfer, FleetName, FleetOrderDelete, FleetPlan, FleetRepeatOrders, LogRecord,
+    PlanetRoutingOrder, ProductionQueueRecord, WaypointOrder,
 };
 
 use crate::game::Game;
 
 /// The kinds of cargo in a transfer, as bits: fuel is the fifth.
 const FUEL: u16 = 1 << 4;
-/// The most fleets a player can have, which is one more than the highest number of one.
-const MOST_FLEETS: u16 = 512;
 
 fn waypoint_order(fleet: &Fleet, index: usize, waypoint: &Waypoint) -> WaypointOrder {
     WaypointOrder {
@@ -128,42 +126,4 @@ pub fn move_fuel(game: &mut Game, to: u16, from: u16, amount: i32) -> bool {
         quantities: vec![amount],
         quantity_bytes: Vec::new(),
     }))
-}
-
-/// The lowest number none of the player's fleets has.
-fn free_fleet(game: &Game) -> Option<u16> {
-    let taken: Vec<u16> = game.own_fleets().map(|fleet| fleet.id).collect();
-    (0..MOST_FLEETS).find(|number| !taken.contains(number))
-}
-
-/// Makes a fleet of every ship of a fleet but the first.
-pub fn split_all(game: &mut Game, word: u16) -> bool {
-    let Some(fleet) = game.fleet(word) else {
-        return false;
-    };
-    let stacks = fleet.stacks.clone();
-    let mut first = true;
-    let mut split = false;
-    for stack in stacks {
-        for _ in 0..stack.count {
-            if std::mem::take(&mut first) {
-                continue;
-            }
-            let Some(number) = free_fleet(game) else {
-                return split;
-            };
-            let new = word & !0x1ff | number;
-            game.give(LogRecord::split_fleet(FleetSplit { fleet_id: word }));
-            split |= game.give(LogRecord::ships(&CargoTransfer {
-                id1: word,
-                id2: new,
-                grobj1: grobj::FLEET,
-                grobj2: grobj::FLEET,
-                items_mask: 1 << stack.design,
-                quantities: vec![-1],
-                quantity_bytes: Vec::new(),
-            }));
-        }
-    }
-    split
 }

@@ -107,11 +107,11 @@ pub fn game_button_blank(canvas: &mut Canvas, area: Rect, down: bool) {
     if down {
         canvas.fill(inner, FACE);
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.right - 1, inner.top + 1),
+            Rect::new(inner.left, inner.top, inner.right, inner.top + 1),
             SHADOW,
         );
         canvas.fill(
-            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom - 1),
+            Rect::new(inner.left, inner.top, inner.left + 1, inner.bottom),
             SHADOW,
         );
     } else {
@@ -124,6 +124,12 @@ pub fn game_arrow(canvas: &mut Canvas, area: Rect, arrow: Arrow, state: State) {
     // How high the arrow is in each of its seven columns, from its shaft to its point.
     const COLUMNS: [i32; 7] = [3, 3, 3, 7, 5, 3, 1];
     game_button_blank(canvas, area, state.down);
+    if state.down {
+        // The shadow of a button the game draws itself ends a pixel before the far edges.
+        let inner = area.grow(-1, -1);
+        canvas.fill(Rect::at(inner.right - 1, inner.top, 1, 1), FACE);
+        canvas.fill(Rect::at(inner.left, inner.bottom - 1, 1, 1), FACE);
+    }
     let shift = i32::from(state.down);
     let corner = Point::new(
         area.left + (area.width() - 6) / 2 + shift,

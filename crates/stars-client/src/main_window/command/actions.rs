@@ -16,6 +16,7 @@ use super::{
     Asked, CommandPane, Held,
 };
 use crate::dialogs::rename::RenameDialog;
+use crate::dialogs::split::split_all;
 use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
@@ -539,9 +540,7 @@ impl CommandPane {
             }
             (Button::Transfer, _) => return self.open_hold(false, world),
             (Button::Split, Command::Fleet(word)) => return open_split(world, word),
-            (Button::SplitAll, Command::Fleet(word)) => {
-                orders::split_all(&mut session.game, word);
-            }
+            (Button::SplitAll, Command::Fleet(word)) => split_all(world, word),
             (Button::MergeAll, Command::Fleet(word)) => return open_merge(world, word),
             _ => {}
         }
