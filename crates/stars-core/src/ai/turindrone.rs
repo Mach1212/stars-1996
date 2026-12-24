@@ -2223,7 +2223,9 @@ pub(crate) fn target_freighter(
             .unwrap_or(0);
         let estimate = planet.pop_guess.unwrap_or(0) / 400;
         let score = if planet.owner.is_none() && worth_here & 0x80 != 0 {
-            i64::from(worth_here & 0x7f) * 500 / distance(at)
+            // 18:1ca2 multiplies in AX. 18:1f99 sign-extends before
+            // division, so a worth of 66 through 127 loses to zero.
+            i64::from(i16::from(worth_here & 0x7f).wrapping_mul(500)) / distance(at)
         } else if kind == Some(AiPersonality::Robotoid)
             && at_home
             && planet.owner != Some(me)

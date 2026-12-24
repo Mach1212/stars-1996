@@ -953,7 +953,9 @@ scarce mineral alone at scarcity 2, or the sum of the three with the
 other two halved at scarcity 1. Every planet but the one we are at and
 those another hauler of the same design is bound for is scored, the best
 winning, distance entering as `(d + 24) / 25` (at least 1): an unowned
-planet a miner of ours claims at its worth × 500 over the distance; home
+planet a miner of ours claims at its worth × 500 over the distance.
+The product is a signed word (`18:1ca2`), so a worth of 66 through
+127 gives a negative score. The hauler considers home
 when the hold is over a third full (25,000 when full, else the fill × 20
 over the distance); an own planet without a starbase and without a
 starbase at the head of its queue at 25,000 when it is hostile and we are

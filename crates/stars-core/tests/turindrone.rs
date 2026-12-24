@@ -319,6 +319,22 @@ fn a_hauler_goes_to_the_miners_planet() {
     hauler.cargo = stars_core::fleet::Cargo::default();
     state.fleets.push(hauler);
 
+    // The tutorial's [24, 70, 84] caps at worth 127. The product
+    // in AX at 18:1ca2 is negative, as it is from worth 66 onwards.
+    let mut rich = state.clone();
+    assert!(turindrone::turn(&mut rich, 1, &mut rng.clone())
+        .hauling
+        .is_empty());
+    let target = state.planets.iter().position(|p| p.id == mined.id).unwrap();
+    rich = state.clone();
+    rich.planets[target].min_conc = [42, 44, 46];
+    assert!(turindrone::turn(&mut rich, 1, &mut rng.clone())
+        .hauling
+        .is_empty());
+
+    // At worth 65 the product is still positive. Check the cargo
+    // actions under both scarcity arrangements.
+    state.planets[target].min_conc = [42, 44, 44];
     for (stock, other) in [
         ([487, 601, 685], stars_formats::XferAction::None),
         ([500, 499, 500], stars_formats::XferAction::LoadAll),
