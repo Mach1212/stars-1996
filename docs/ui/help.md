@@ -47,8 +47,24 @@ at once, as a double-click does in WinHelp.
 
 ## History
 
-WinHelp's *Windows Help History* window: every topic shown this session,
-most recent first, each once; a click opens it.
+WinHelp's *Windows Help History* window: the topics shown this session, the
+latest first and as often as they were shown. It opens with the one before the
+topic on show chosen. A double click or Enter goes to the chosen one and brings
+the guide to the front.
+
+## Keys
+
+The underlined letters of the button bar work without Alt. **Tab** and
+**Shift+Tab** go through the hotspots that show and invert the one they came to,
+and **Enter** follows it. The arrows, Page Up, Page Down, Home and End scroll.
+Escape and Backspace do nothing.
+
+## Pop-ups
+
+A pop-up is laid out as wide as the window, and its box is as wide as its longest
+line and eighteen pixels, but no narrower than a third of the window. It hangs
+under its hotspot, or stands above it where there is no room. A hotspot in it can
+be clicked; a press anywhere else, or a key, closes it and does nothing more.
 
 ## Back and browse
 

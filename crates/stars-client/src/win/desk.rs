@@ -37,6 +37,8 @@ pub enum Answer {
     Close(Reply),
     /// Closes the window and opens another in its place.
     Replace(Box<dyn Window>),
+    /// Brings the one window of this name ([`Window::only_one`]) to the front, to be used.
+    Front(&'static str),
 }
 
 /// A window. All places are relative to the corner of what is inside its frame.
@@ -787,6 +789,14 @@ impl Desk {
                 let replaced = self.take(at);
                 let from = self.opener(&replaced, at);
                 self.open_from(window, world, from);
+            }
+            Answer::Front(name) => {
+                let named = |open: &Open| open.window.only_one() == Some(name);
+                if let Some(at) = self.windows.iter().position(named) {
+                    let open = self.take(at);
+                    self.used = self.put(open);
+                    self.held = None;
+                }
             }
             Answer::Close(reply) => {
                 let closed = self.take(at);

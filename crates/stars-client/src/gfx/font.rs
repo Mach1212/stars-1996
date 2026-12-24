@@ -68,10 +68,9 @@ impl Font {
     const fn shape(self) -> Shape {
         let (widths, ascent, height, capitals, file) = match self {
             Self::Arial { ppem, bold, italic } => {
-                // Arial's own table of heights gives it a pixel more at this size.
-                let taller = (ppem == 19) as i32;
-                let ascent = scaled(ARIAL_ASCENT, ppem) + taller;
-                let descent = scaled(ARIAL_DESCENT, ppem);
+                // Arial's own table of heights gives it a pixel more at two sizes.
+                let ascent = scaled(ARIAL_ASCENT, ppem) + (ppem == 19) as i32;
+                let descent = scaled(ARIAL_DESCENT, ppem) + (ppem == 15) as i32;
                 return Shape {
                     widths: None,
                     ascent,

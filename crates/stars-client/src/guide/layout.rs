@@ -2,7 +2,7 @@
 
 use stars_formats::help::{self, Align, Block, Jump, Paragraph, Placement, Run, Table};
 
-use crate::gfx::{Color, Font, Rect, Size};
+use crate::gfx::{Canvas, Color, Font, Mix, Point, Rect, Size};
 
 /// How far the text stays from the left edge of the window, and from a picture beside it. At the
 /// right it leaves only the last pixel free.
@@ -139,6 +139,40 @@ pub struct Hot {
     pub jump: Jump,
 }
 
+/// A hotspot where it is on a window, with a piece for every line it goes over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    pub pieces: Vec<Rect>,
+    /// What of the window shows it.
+    within: Rect,
+    pub jump: Jump,
+}
+
+impl Spot {
+    /// The piece of it under a place.
+    #[must_use]
+    pub fn piece_at(&self, at: Point) -> Option<Rect> {
+        let mut pieces = self.pieces.iter().filter(|_| self.within.contains(at));
+        pieces.find(|piece| piece.contains(at)).copied()
+    }
+
+    #[must_use]
+    pub fn is_visible(&self) -> bool {
+        let shows = |piece: &Rect| !piece.intersect(self.within).is_empty();
+        self.pieces.iter().any(shows)
+    }
+
+    pub fn invert(&self, canvas: &mut Canvas) {
+        canvas.clipped(self.within, |canvas| {
+            canvas.mixing(Mix::Xor, |canvas| {
+                for piece in &self.pieces {
+                    canvas.fill(*piece, Color::WHITE);
+                }
+            });
+        });
+    }
+}
+
 /// A part of a topic, laid out: as high as it comes, from the top left corner of its text area.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Page {
@@ -198,6 +232,23 @@ struct Room {
     left: i32,
     right: i32,
     align: Align,
+}
+
+impl Page {
+    /// The hotspots, with the page's corner at `corner` and only what is `within` an area showing.
+    #[must_use]
+    pub fn spots(&self, corner: Point, within: Rect) -> Vec<Spot> {
+        let spots = self.hot.chunk_by(|a, b| a.jump == b.jump);
+        let spot = |hot: &[Hot]| Spot {
+            pieces: hot
+                .iter()
+                .map(|h| h.area.shift(corner.x, corner.y))
+                .collect(),
+            within,
+            jump: hot[0].jump.clone(),
+        };
+        spots.map(spot).collect()
+    }
 }
 
 pub struct Layout<'a> {
