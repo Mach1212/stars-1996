@@ -4,12 +4,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{Canvas, Color, Image, Mix, Paint, Point, Rect, Size};
 
-/// A circle around the middle of a pixel that reaches `radius` pixels to every side of it, as Windows'
-/// `Ellipse` fills the square of that pixel and its neighbors.
+/// The circle that fills a square, as Windows' `Ellipse` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Disc {
-    pub center: Point,
-    pub radius: i32,
+pub struct Disc(pub Rect);
+
+impl Disc {
+    /// A circle around the middle of a pixel that reaches `radius` pixels to every side of it.
+    #[must_use]
+    pub const fn around(center: Point, radius: i32) -> Self {
+        let size = 2 * radius + 1;
+        Self(Rect::at(center.x - radius, center.y - radius, size, size))
+    }
 }
 
 /// A part of a picture at the size it has on one canvas, ready to be drawn many times.
@@ -128,18 +133,19 @@ impl Canvas {
     pub fn fill_discs(&mut self, discs: &[Disc], paint: impl Into<Paint>) {
         let (scale, origin, clip) = (self.scale, self.origin, self.clip);
         let paint = paint.into();
-        let middle = |at: i32, origin: i32| ((at + origin) as f32 + 0.5) * scale;
-        let round = |disc: &Disc| {
-            let radius = (disc.radius as f32 + 0.5) * scale;
+        let middle =
+            |from: i32, to: i32, origin: i32| ((from + to) as f32 / 2.0 + origin as f32) * scale;
+        let round = |Disc(square): &Disc| {
+            let radius = square.width() as f32 / 2.0 * scale;
             let (x, y) = (
-                middle(disc.center.x, origin.x),
-                middle(disc.center.y, origin.y),
+                middle(square.left, square.right, origin.x),
+                middle(square.top, square.bottom, origin.y),
             );
             let shown = x + radius > clip.left as f32
                 && x - radius < clip.right as f32
                 && y + radius > clip.top as f32
                 && y - radius < clip.bottom as f32;
-            (shown && disc.radius >= 0).then_some((x, y, radius))
+            (shown && !square.is_empty()).then_some((x, y, radius))
         };
         let mut rounds: Vec<Round> = discs.iter().filter_map(round).collect();
         if self.listed.is_some() {

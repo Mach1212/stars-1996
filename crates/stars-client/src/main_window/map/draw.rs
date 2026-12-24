@@ -191,19 +191,18 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
-    /// The circle the original draws for something that reaches `range` light years around a place.
-    fn disc(&self, at: Place, range: i32) -> Option<Disc> {
+    /// The circle the original draws for something that reaches `range` light years around a place. The
+    /// pen it draws the edge of a scanner's circle with makes that a pixel wider and higher than a
+    /// minefield, which has none.
+    fn disc(&self, at: Place, range: i32, pen: i32) -> Option<Disc> {
         let frame = &self.sight.frame;
         let zoom = self.sight.view.zoom;
         let x = i32::from(at.x) - frame.corner.x;
         let y = frame.universe + 2 * EDGE - i32::from(at.y) - frame.corner.y;
         let (left, right) = (to_pixels(zoom, x - range), to_pixels(zoom, x + range));
         let (top, bottom) = (to_pixels(zoom, y - range), to_pixels(zoom, y + range));
-        let radius = (right - left) >> 1;
-        (right > left && bottom > top).then_some(Disc {
-            center: Point::new(left + radius, top + radius),
-            radius,
-        })
+        let size = ((right - left) & !1) + pen;
+        (right > left && bottom > top).then_some(Disc(Rect::at(left, top, size, size)))
     }
 
     /// A scanner's range as the toolbar's percentage has it.
@@ -235,7 +234,7 @@ impl<'a> Painter<'a, '_> {
                 .map(|(at, range)| (*at, range.normal)),
         );
         let discs: Vec<Disc> = far
-            .filter_map(|(at, range)| self.disc(at, self.reach(range)))
+            .filter_map(|(at, range)| self.disc(at, self.reach(range), 1))
             .collect();
         self.canvas.fill_discs(&discs, Color::DARK_RED);
         // A planet sees through others half as far as it sees, whatever its scanner says.
@@ -252,7 +251,7 @@ impl<'a> Painter<'a, '_> {
         let packets = packets.filter(|p| p.warp != 0);
         let near = near.chain(packets.map(|p| (p.position, self.reach(p.range()))));
         let discs: Vec<Disc> = near
-            .filter_map(|(at, range)| self.disc(at, range))
+            .filter_map(|(at, range)| self.disc(at, range, 1))
             .collect();
         self.canvas.fill_discs(&discs, Color::DARK_YELLOW);
         if self.sight.view.mode != MapMode::NoPlayers {
@@ -374,7 +373,7 @@ impl<'a> Painter<'a, '_> {
         origin: (u32, u32),
     ) {
         let discs: Vec<Disc> = fields
-            .filter_map(|(at, mines)| self.disc(at, f64::from(mines.max(0)).sqrt() as i32))
+            .filter_map(|(at, mines)| self.disc(at, f64::from(mines.max(0)).sqrt() as i32, 0))
             .collect();
         if discs.is_empty() {
             return;
@@ -691,14 +690,12 @@ impl<'a> Painter<'a, '_> {
             -value / 5 + 2
         };
         let radius = radius.min(10);
-        self.canvas
-            .fill_discs(&[Disc { center: at, radius }], outer);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], outer);
         let radius = match radius - 2 {
             small @ ..=2 => (small + 1).max(1),
             radius => radius,
         };
-        self.canvas
-            .fill_discs(&[Disc { center: at, radius }], inner);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], inner);
         let Some(owner) = planet.owner else { return };
         self.canvas
             .fill(Rect::at(at.x - 1, at.y - 20, 9, 8), Color::BLACK);
@@ -732,10 +729,10 @@ impl<'a> Painter<'a, '_> {
             Whose::Friends => (Color::DARK_YELLOW, Color::YELLOW),
             Whose::Others => (Color::RED, Color::RED),
         };
-        let disc = |radius| Disc { center: at, radius };
-        self.canvas.fill_discs(&[disc(radius)], edge);
+        self.canvas.fill_discs(&[Disc::around(at, radius)], edge);
         if radius > 0 && edge != inside {
-            self.canvas.fill_discs(&[disc(radius - 1)], inside);
+            let within = Disc::around(at, radius - 1);
+            self.canvas.fill_discs(&[within], inside);
         }
     }
 
