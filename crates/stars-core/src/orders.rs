@@ -1729,6 +1729,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn recycling_caps_each_fleet_but_wraps_the_planets_total() {
+        let mut state = game();
+        state.players[0].race.lrt_bits |= 1 << crate::race::lrt::ULTIMATE_RECYCLING;
+        let mut planet = Planet::unowned(1);
+        planet.owner = Some(0);
+        state.planets.push(planet);
+        state.designs[0] = vec![scout()];
+        let mut scrap = fleet(0, 0, Cargo::default());
+        scrap.orbiting = Some(1);
+        scrap.stacks[0].count = 10_000;
+        scrap.waypoints[0].task = stars_formats::task::SCRAP;
+        state.fleets.push(scrap);
+        let mut recycled = crate::dismantle::Recycled::from([(1, 20)]);
+        crate::dismantle::dismantle(&mut state, 0, &mut crate::Rng::randomize(7), &mut recycled);
+        assert_eq!(recycled[&1], 19);
+    }
+
     /// Scrapped in deep space, a third of the minerals is left as salvage.
     #[test]
     fn scrapping_in_deep_space_leaves_salvage() {
@@ -1857,6 +1875,32 @@ mod tests {
             execute_arrival_tasks(&mut state);
             assert_eq!(state.fleets[0].waypoints[1].warp, warp, "to {away:?}");
         }
+    }
+
+    #[test]
+    fn a_route_back_to_the_same_planet_still_gets_a_leg() {
+        let mut state = game();
+        let mut home = Planet::unowned(1);
+        home.owner = Some(0);
+        home.position = Some(Point::new(0, 0));
+        home.route_dest = Some(1);
+        state.planets.push(home);
+        let mut ship = scout();
+        ship.slots.push(DesignSlot {
+            category: crate::components::slot::ENGINE,
+            item: 3,
+            count: 1,
+        });
+        state.designs[0] = vec![ship];
+        let mut ours = fleet(0, 3, Cargo::default());
+        ours.waypoints[0].task = stars_formats::task::ROUTE;
+        state.fleets.push(ours);
+
+        execute_arrival_tasks(&mut state);
+        let legs = &state.fleets[0].waypoints;
+        assert_eq!(legs.len(), 2);
+        assert_eq!((legs[1].target, legs[1].warp), (Some(1), 2));
+        assert_eq!(state.messages[0].id, id::REROUTED);
     }
 
     /// A routed fleet that arrives with mining robots at a planet nobody

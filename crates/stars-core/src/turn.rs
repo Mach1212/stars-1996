@@ -1028,12 +1028,12 @@ pub fn update_populations(planets: &mut [Planet], players: &[Player]) {
 /// time; then lower still while the tank will not cover the leg.
 pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16) {
     let owner = state.fleets[index].owner;
+    // AutoRouteFleet adds the leg even when its end is here (16:1404).
     let Some(destination) = state
         .planets
         .iter()
         .find(|p| p.id == planet && p.owner == Some(owner))
         .and_then(|p| p.route_dest)
-        .filter(|to| *to != planet)
     else {
         return;
     };
