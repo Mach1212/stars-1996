@@ -441,9 +441,9 @@ tries, each a nudge kept only if it lowers the distance outside the range
 | else, coin | an axis (`Random(3)`): immune → `low = Random(31)`, 70 wide; else immune |
 | else | growth down one, then up one |
 
-The 252nd try gives up and copies `vrgplrDef[0]` — the predefined Humanoid,
-name aside — over the race. `crates/stars-core/tests/new_game.rs` rolls sixty
-of them.
+If the race is still outside the range after 251 tries, `28:41a9`
+copies the first predefined player, including its plural and emblem.
+`28:41ca` restores only the chosen singular name.
 
 ## 6a. Battle plans
 

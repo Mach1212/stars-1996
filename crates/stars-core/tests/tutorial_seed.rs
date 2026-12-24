@@ -46,6 +46,10 @@ fn the_same_seed_gives_the_same_galaxy() {
     let (config, seed) = stars_core::newgame::tutorial();
     let mut rng = stars_core::rng::Rng::randomize(seed);
     let made = stars_core::newgame::generate(&config, &mut rng).expect("generates");
+    assert_eq!(
+        made.state.players[0].logo,
+        stars_core::presets::ALL[0].emblem
+    );
 
     let want: Vec<(u32, u16)> = universe
         .planets_resolved()

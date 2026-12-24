@@ -588,6 +588,8 @@ pub fn generate(config: &NewGame, rng: &mut Rng) -> Result<Created, NewGameError
     // nothing else, one short of the Propulsion their Improved Fuel
     // Efficiency would give a race in an ordinary new game.
     if config.tutorial_game {
+        // 15:4851 copies the entire first predefined player.
+        state.players[0].logo = crate::presets::ALL[0].emblem;
         for player in state.players.iter_mut().filter(|p| p.control.is_computer()) {
             player.research.levels = [0, 0, 0, 0, 5, 0];
         }
@@ -642,6 +644,15 @@ const RANDOM_RACE_STOCK_ECONOMY: [i16; 7] = [10, 10, 10, 10, 10, 5, 10];
 ///
 /// Returns the name chosen, if the race was still called "Random".
 pub fn random_race(race: &mut Race, rng: &mut Rng, name: &str, names: &[String]) -> Option<String> {
+    roll_race(race, rng, name, names).0
+}
+
+fn roll_race(
+    race: &mut Race,
+    rng: &mut Rng,
+    name: &str,
+    names: &[String],
+) -> (Option<String>, Option<&'static crate::presets::Preset>) {
     let roll = |rng: &mut Rng, n: i16| i32::from(rng.random(n));
     let set_axis = |race: &mut Race, axis: usize, low: i32, high: i32| {
         #[allow(clippy::cast_possible_truncation)]
@@ -766,13 +777,14 @@ pub fn random_race(race: &mut Race, rng: &mut Rng, name: &str, names: &[String])
     loop {
         let now = away(race);
         if now <= 0 {
-            return chosen;
+            return (chosen, None);
         }
         if tries >= RANDOM_RACE_TRIES {
-            // Give up: the first predefined race (`vrgplrDef[0]`, the
-            // Humanoid) under whatever name it had.
-            *race = crate::presets::ALL[0].race.clone();
-            return chosen;
+            // 28:41a9 copies all 192 bytes of the first player. Only
+            // the singular name is restored at 28:41ca.
+            let preset = &crate::presets::ALL[0];
+            race.clone_from(&preset.race);
+            return (chosen, Some(preset));
         }
         tries += 1;
         let what = roll(rng, 10);
@@ -1425,13 +1437,20 @@ fn settle_players(
         let mut plural = config.players[i].plural_name.clone();
         // A race carrying `ibitRaceAIPlayer` — the wizard's "Random" — is
         // rolled here (`GenerateWorld`, `1078:13d0`).
+        let mut logo = 0;
         if race.has_lrt(lrt::AI_PLAYER) {
-            if let Some(chosen) = random_race(&mut race, rng, &name, &config.random_names) {
+            let (chosen, fallback) = roll_race(&mut race, rng, &name, &config.random_names);
+            if let Some(chosen) = chosen {
                 plural.clear();
                 name = chosen;
             }
+            if let Some(template) = fallback {
+                plural = template.plural.to_owned();
+                logo = template.emblem;
+            }
         }
         let mut player = Player::new(race);
+        player.logo = logo;
         player.control = config.players[i].control;
         player.name = name;
         player.plural_name = plural;

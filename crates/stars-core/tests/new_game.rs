@@ -971,6 +971,32 @@ fn a_new_universe_has_its_wormholes() {
     );
 }
 
+#[test]
+fn exhausted_random_races_keep_only_the_singular_name() {
+    let template = &stars_core::presets::ALL[6];
+    let stock = &stars_core::presets::ALL[0];
+    let config = NewGame {
+        size: Size::Tiny,
+        density: Density::Sparse,
+        random_events: false,
+        players: vec![NewPlayer {
+            name: template.name.into(),
+            plural_name: template.plural.into(),
+            ..NewPlayer::human(template.race.clone())
+        }],
+        random_names: (0..24).map(|i| format!("Name{i}")).collect(),
+        ..NewGame::default()
+    };
+    for seed in [6_229_568, 7_653_762] {
+        let made = generate(&config, &mut Rng::randomize(seed)).unwrap();
+        let player = &made.state.players[0];
+        assert!(config.random_names.contains(&player.name));
+        assert_eq!(player.race, stock.race);
+        assert_eq!(player.plural_name, stock.plural);
+        assert_eq!(player.logo, stock.emblem);
+    }
+}
+
 /// A player whose race is the wizard's "Random" is rolled a real one at
 /// generation (`CreateRandomRace`): its advantage points end inside
 /// `0..=50`, its habitability is well formed, it is named from the list
