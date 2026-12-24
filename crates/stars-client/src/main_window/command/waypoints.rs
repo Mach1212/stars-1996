@@ -143,7 +143,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
         .collect();
     let look = ListLook {
         style: Style::System,
-        selected: Some(ctx.view.waypoint),
+        selected: ctx.state.shown(List::Waypoints, Some(ctx.view.waypoint)),
         focused: ui.focus == Some(Focus::List(List::Waypoints)),
         always_bar: true,
     };

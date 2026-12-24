@@ -94,7 +94,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
     let (selected, scroll) = &ctx.state.ships;
     let look = ListLook {
         style: Style::Plain,
-        selected: *selected,
+        selected: ctx.state.shown(List::Ships, *selected),
         focused: ui.focus == Some(Focus::List(List::Ships)),
         always_bar: false,
     };

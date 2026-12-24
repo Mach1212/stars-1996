@@ -400,13 +400,7 @@ impl CommandPane {
         }
     }
 
-    pub(super) fn press_list(
-        &mut self,
-        list: List,
-        area: Rect,
-        input: &Input,
-        world: &mut World,
-    ) -> Answer {
+    pub(super) fn press_list(&mut self, list: List, area: Rect, input: &Input) -> Answer {
         let (scroll, look) = self.list_parts(list);
         let bar = list_bar(area, scroll, look.always_bar);
         if let Some(bar) = bar.filter(|bar| bar.contains(input.at)) {
@@ -417,55 +411,63 @@ impl CommandPane {
             return Answer::Nothing;
         }
         self.focus = Some(Focus::List(list));
-        self.held = Some(Held::Items(list, area));
-        let picked = self.pick_item(list, area, input, world);
-        let (Some(design), List::Ships) = (picked, list) else {
-            return Answer::Nothing;
-        };
-        // The note hangs from a spot a little into the list, wherever the mouse is.
-        let corner = Point::new(
-            input.screen.x - input.at.x + area.left + 11,
-            input.screen.y - input.at.y + area.top + 11,
-        );
-        let answer = open_design_note(world, design, corner);
-        if matches!(answer, Answer::Open(_)) {
-            self.asked = Some(Asked::Note);
+        if self.pick_item(list, area, input) {
+            self.held = Some(Held::Items(list, area));
         }
-        answer
+        Answer::Nothing
     }
 
-    /// Chooses the item of a list the pointer is on. For the ships of a fleet it says which
-    /// design that is.
-    pub(super) fn pick_item(
+    /// Marks the item of a list the pointer is on, and says whether there is one.
+    pub(super) fn pick_item(&mut self, list: List, area: Rect, input: &Input) -> bool {
+        let (scroll, look) = self.list_parts(list);
+        let count = scroll.total.max(0).unsigned_abs() as usize;
+        let item = list_item_at(area, scroll, look, count, input.at);
+        if let Some(item) = item {
+            self.state.picked = Some((list, item));
+        }
+        item.is_some()
+    }
+
+    /// The list tells of the item it was left on, as the original's do when the button is let
+    /// go: the tiles follow only then. A design of the fleet shows its note, which stays until
+    /// a button is let go again.
+    pub(super) fn choose_item(
         &mut self,
         list: List,
         area: Rect,
         input: &Input,
         world: &mut World,
-    ) -> Option<usize> {
-        let session = world.session.as_mut()?;
+    ) -> Answer {
+        let (Some((_, item)), Some(session)) = (self.state.picked.take(), &mut world.session)
+        else {
+            return Answer::Nothing;
+        };
         let fleet = match session.view.command {
             Command::Fleet(word) => session.game.fleet(word),
             Command::Planet(_) => None,
         };
-        let (scroll, look) = self.list_parts(list);
-        let count = scroll.total.max(0).unsigned_abs() as usize;
-        let item = list_item_at(area, scroll, look, count, input.at)?;
         match list {
-            List::Waypoints => {
-                session.view.waypoint = item;
-                None
-            }
-            List::Queue => {
-                self.state.queue.0 = item;
-                None
-            }
+            List::Waypoints => session.view.waypoint = item,
+            List::Queue => self.state.queue.0 = item,
             List::Ships => {
                 self.state.ships.0 = Some(item);
-                let design = composition::designs(fleet?).get(item).copied();
-                design.map(usize::from)
+                let designs = fleet.map(composition::designs).unwrap_or_default();
+                let Some(design) = designs.get(item).copied() else {
+                    return Answer::Nothing;
+                };
+                // The note hangs from a spot a little into the list, wherever the mouse is.
+                let corner = Point::new(
+                    input.screen.x - input.at.x + area.left + 11,
+                    input.screen.y - input.at.y + area.top + 11,
+                );
+                let answer = open_design_note(world, usize::from(design), corner);
+                if matches!(answer, Answer::Open(_)) {
+                    self.asked = Some(Asked::Note);
+                }
+                return answer;
             }
         }
+        Answer::Nothing
     }
 
     pub(super) fn open_hold(&mut self, other: bool, world: &mut World) -> Answer {

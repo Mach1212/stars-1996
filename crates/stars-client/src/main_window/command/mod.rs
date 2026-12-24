@@ -343,6 +343,7 @@ impl CommandPane {
 
     fn press(&mut self, input: &Input, world: &mut World) -> Answer {
         self.focus = None;
+        self.state.picked = None;
         self.corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         let small = is_small(world);
         let Some(tiles) = self.tiles(world) else {
@@ -382,7 +383,7 @@ impl CommandPane {
                 });
             }
             Zone::Drop(drop) => return self.open_drop(drop, area, None, world),
-            Zone::List(list) => return self.press_list(list, area, input, world),
+            Zone::List(list) => return self.press_list(list, area, input),
             Zone::Gauge(gauge) => {
                 self.held = Some(Held::Gauge { gauge, area });
                 self.state.dragged_from = self.gauge_range(gauge, world).map_or(0, |r| r.now);
@@ -508,7 +509,7 @@ impl CommandPane {
             }
             Some(Held::Items(list, area)) => {
                 let (list, area) = (*list, *area);
-                self.pick_item(list, area, input, world);
+                self.pick_item(list, area, input);
             }
             Some(Held::Amount(area)) => self.state.quantity.drag(input.at.x - area.left),
             None => {}
@@ -537,6 +538,7 @@ impl CommandPane {
             }) => return self.click(zone, input.mods.shift, world),
             Some(Held::Gauge { gauge, .. }) => self.set_gauge(gauge, world),
             Some(Held::Scroll(list, area)) => self.scroll(list, area, input),
+            Some(Held::Items(list, area)) => return self.choose_item(list, area, input, world),
             _ => {}
         }
         Answer::Nothing

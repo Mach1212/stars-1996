@@ -110,6 +110,9 @@ pub struct State {
     pub queue: (usize, Scroll),
     pub waypoints: Scroll,
     pub ships: (Option<usize>, Scroll),
+    /// The row of a list that the mouse holds. The list tells of it when the button is let go,
+    /// as the original's do: until then only the row shows it.
+    pub picked: Option<(List, usize)>,
     /// Which cargo the orders of a transport are shown for, fuel first.
     pub cargo: usize,
     pub quantity: NumberField,
@@ -118,6 +121,15 @@ pub struct State {
     /// What a bar shows while it is dragged, before the order is given, and what it showed before.
     pub dragged: Option<(Gauge, i32)>,
     pub dragged_from: i32,
+}
+
+impl State {
+    /// The row a list shows as chosen: the one the mouse holds, or else the one it told of.
+    #[must_use]
+    pub fn shown(&self, list: List, told: Option<usize>) -> Option<usize> {
+        let held = self.picked.filter(|(held, _)| *held == list);
+        held.map(|(_, row)| row).or(told)
+    }
 }
 
 /// What the tiles show.

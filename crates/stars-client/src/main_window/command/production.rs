@@ -103,7 +103,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
     let (selected, scroll) = &ctx.state.queue;
     let look = ListLook {
         style: Style::Plain,
-        selected: Some(*selected),
+        selected: ctx.state.shown(List::Queue, Some(*selected)),
         focused: ui.focus == Some(Focus::List(List::Queue)),
         always_bar: false,
     };
