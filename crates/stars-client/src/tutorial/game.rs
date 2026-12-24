@@ -1,14 +1,12 @@
-//! The tutorial's sample game: a fresh world as `CreateTutorWorld` makes it, and the pack's files of
-//! each year that Redo Turn and Complete Turn fall back on.
+//! The program's files of the tutorial's years, that Redo Turn and Complete Turn fall back on.
 
-use stars_core::newgame;
-use stars_core::rng::Rng;
 use stars_formats::{order_log, LogRecord, StarsFile};
 
 use crate::art::Art;
-use crate::game::{Game, TurnFiles};
+use crate::files::{open_file, Opened};
+use crate::world::World;
 
-/// What the title of the main window calls the game.
+/// The tutorial's turn is kept under this name.
 pub const NAME: &str = "tutorial.m1";
 /// Every file of the program's resources starts with these bytes.
 const FILE_MAGIC: [u8; 6] = [0x10, 0x20, 0x4a, 0x33, 0x4a, 0x33];
@@ -20,22 +18,6 @@ pub struct Year {
     pub turn: u16,
     pub start: Option<Vec<u8>>,
     pub orders: Vec<LogRecord>,
-}
-
-/// The game, generated as the original generates it.
-pub fn fresh() -> Result<Game, String> {
-    let (config, seed) = newgame::tutorial();
-    let mut rng = Rng::randomize(seed);
-    let created = newgame::generate(&config, &mut rng).map_err(|e| e.to_string())?;
-    let universe = created.universe.encode().map_err(|e| e.to_string())?;
-    let turn = stars_core::save::player_file(&created.state, 0).map_err(|e| e.to_string())?;
-    Game::open(&TurnFiles {
-        universe: &universe,
-        turn: &turn,
-        history: None,
-        orders: None,
-    })
-    .map_err(|e| e.to_string())
 }
 
 /// The years the pack holds, in order.
@@ -85,18 +67,16 @@ fn pieces(resource: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
-/// The game at the start of a year, from the pack's file of it, over the universe of the game open.
-pub fn restart(game: &Game, year: &Year) -> Result<Game, String> {
+/// Opens the turn again at the start of a year, from the program's file of it.
+pub fn restart(world: &mut World, year: &Year) -> Result<(), String> {
     let start = year
         .start
-        .as_ref()
+        .clone()
         .ok_or("the program has no file of this year")?;
-    let universe = game.universe.encode().map_err(|e| e.to_string())?;
-    Game::open(&TurnFiles {
-        universe: &universe,
-        turn: start,
-        history: None,
-        orders: None,
-    })
-    .map_err(|e| e.to_string())
+    world.files.write(NAME, start);
+    match open_file(world, NAME, true) {
+        Ok(Opened::Turn) => Ok(()),
+        Ok(_) => Err("the tutorial's turn asks for something".to_string()),
+        Err(message) => Err(message),
+    }
 }

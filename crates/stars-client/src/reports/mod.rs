@@ -18,6 +18,7 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
+use crate::tutorial::{self, Dialog};
 use crate::view::{Command, Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
 use crate::win::menu::Item;
@@ -687,6 +688,50 @@ impl Window for ReportWindow {
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let answer = self.answer(input, world);
+        let sorted = Dialog::Report {
+            column: i16::try_from(self.memory.sort).unwrap_or(0),
+            ascending: self.memory.ascending,
+            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
+        };
+        tutorial::watch(world, sorted, &answer);
+        answer
+    }
+
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        let answer = self.replied(reply, world);
+        let sorted = Dialog::Report {
+            column: i16::try_from(self.memory.sort).unwrap_or(0),
+            ascending: self.memory.ascending,
+            subsort: i16::try_from(self.memory.mineral).unwrap_or(0),
+        };
+        tutorial::watch(world, sorted, &answer);
+        answer
+    }
+
+    fn resize(&mut self, size: Size) {
+        self.size = Size::new(
+            size.width.max(LEAST.width - FRAME.width),
+            size.height.max(LEAST.height - FRAME.height),
+        );
+        self.memory.size = Size::new(
+            self.size.width + FRAME.width,
+            self.size.height + FRAME.height,
+        );
+        self.fit();
+    }
+
+    fn moved(&mut self, corner: Point, world: &mut World) {
+        self.memory.place = Point::new(
+            corner.x.clamp(0, SCREEN.width),
+            corner.y.clamp(0, SCREEN.height),
+        );
+        self.memory.save(self.kind, world);
+    }
+}
+
+impl ReportWindow {
+    fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
         if let Some(bar) = self.held {
             self.scroll(bar, input);
             if input.released() {
@@ -741,31 +786,11 @@ impl Window for ReportWindow {
         Answer::Nothing
     }
 
-    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+    fn replied(&mut self, reply: Reply, world: &mut World) -> Answer {
         if let (Some(column), Reply::Number(id)) = (self.menu.take(), reply) {
             self.chose(column, id, world);
         }
         Answer::Nothing
-    }
-
-    fn resize(&mut self, size: Size) {
-        self.size = Size::new(
-            size.width.max(LEAST.width - FRAME.width),
-            size.height.max(LEAST.height - FRAME.height),
-        );
-        self.memory.size = Size::new(
-            self.size.width + FRAME.width,
-            self.size.height + FRAME.height,
-        );
-        self.fit();
-    }
-
-    fn moved(&mut self, corner: Point, world: &mut World) {
-        self.memory.place = Point::new(
-            corner.x.clamp(0, SCREEN.width),
-            corner.y.clamp(0, SCREEN.height),
-        );
-        self.memory.save(self.kind, world);
     }
 }
 

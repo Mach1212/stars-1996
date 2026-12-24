@@ -326,7 +326,8 @@ pub fn begin(world: &mut World, setup: &Setup, file: &str) -> Answer {
 
 /// Starts the tutorial afresh; the dialog closes on its first turn.
 fn tutorial(world: &mut World) -> Answer {
-    match crate::files::begin_tutorial(world) {
+    let begun = crate::files::begin_tutorial(world).and_then(|()| crate::tutorial::start(world));
+    match begun {
         Ok(()) => Answer::Close(Reply::Ok),
         Err(message) => MessageBox::answer(message, Buttons::Ok),
     }
