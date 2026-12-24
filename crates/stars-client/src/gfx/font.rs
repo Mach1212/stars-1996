@@ -68,13 +68,13 @@ impl Font {
     const fn shape(self) -> Shape {
         let (widths, ascent, height, capitals, file) = match self {
             Self::Arial { ppem, bold, italic } => {
-                // Arial's own table of heights gives it a pixel more at two sizes.
+                // Arial's own table of heights gives it a pixel more at this size.
                 let ascent = scaled(ARIAL_ASCENT, ppem) + (ppem == 19) as i32;
-                let descent = scaled(ARIAL_DESCENT, ppem) + (ppem == 15) as i32;
+                let descent = scaled(ARIAL_DESCENT, ppem);
                 return Shape {
                     widths: None,
                     ascent,
-                    height: ascent + descent + scaled(ARIAL_LEADING, ppem),
+                    height: ascent + descent + self.leading(),
                     capitals: None,
                     file: (bold as usize) | (italic as usize) << 1,
                 };
@@ -104,6 +104,17 @@ impl Font {
     #[must_use]
     pub const fn height(self) -> i32 {
         self.shape().height
+    }
+
+    /// How much of the height only keeps the next line away.
+    #[must_use]
+    pub const fn leading(self) -> i32 {
+        match self {
+            // This size comes to just under half a pixel and has a whole one.
+            Self::Arial { ppem: 15, .. } => 1,
+            Self::Arial { ppem, .. } => scaled(ARIAL_LEADING, ppem),
+            _ => 0,
+        }
     }
 
     const fn is_arial(self) -> bool {

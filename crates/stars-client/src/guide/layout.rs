@@ -319,6 +319,7 @@ impl<'a> Layout<'a> {
 
     fn paragraph(&mut self, paragraph: &Paragraph, left: i32, right: i32) {
         let style = &paragraph.style;
+        let font = self.source.look(paragraph.font).font;
         self.y += px(style.above);
         let mut float_foot = 0;
         let (mut indent, edge) = (left + px(style.left), right - px(style.right));
@@ -338,7 +339,7 @@ impl<'a> Layout<'a> {
         };
         let mut line = self.start(indent + px(style.first), room.right);
         if paragraph.runs.is_empty() {
-            self.y += self.source.look(paragraph.font).font.height();
+            self.y += font.height() - font.leading();
         }
         let stops = style
             .tabs
@@ -388,7 +389,7 @@ impl<'a> Layout<'a> {
         self.floats.clear();
         if style.border & BORDER_BELOW != 0 {
             // A picture beside the text counts up to its last row.
-            self.y = self.y.max(float_foot - 1) + RULE_GAP;
+            self.y = (self.y - font.leading()).max(float_foot - 1) + RULE_GAP;
             self.rule(indent + 2, edge);
             self.y += 1;
         } else {
