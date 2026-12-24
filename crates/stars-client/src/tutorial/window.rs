@@ -202,6 +202,15 @@ impl Window for TutorWindow {
         false
     }
 
+    /// Topmost in the original, and what is typed into it goes to the game.
+    fn stays_on_top(&self) -> bool {
+        true
+    }
+
+    fn activates(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         self.draw_text(canvas, world);
         self.form.draw(canvas);
@@ -211,10 +220,8 @@ impl Window for TutorWindow {
         if !world.tutorial.is_running() {
             return Answer::Close(Reply::Cancel);
         }
-        if let Event::Key(_) | Event::Text(_) = input.event {
-            if self.form.focused().is_none() {
-                return Answer::Nothing;
-            }
+        if input.event == Event::Tick {
+            return super::tick(world);
         }
         let Some(Act { id, .. }) = self.form.handle(input) else {
             return Answer::Nothing;

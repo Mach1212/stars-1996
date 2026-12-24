@@ -420,7 +420,7 @@ fn advance(world: &mut World) {
     run.complained = None;
     skip_done_pages(world);
     if let Some(run) = &mut world.tutorial.run {
-        run.wants_window = !run.finished;
+        run.wants_window = run.hidden && !run.finished;
     }
 }
 
@@ -484,7 +484,10 @@ mod tests {
         if let Some(session) = &mut world.session {
             session.view.message = Some(count - 1);
         }
-        assert!(matches!(tick(&mut world), Answer::Open(_)));
+        assert!(
+            matches!(tick(&mut world), Answer::Nothing),
+            "the window is up already"
+        );
         assert_eq!(page(&world), (2, Some(3)));
         assert_eq!(
             world.tutorial.help_topic(),
