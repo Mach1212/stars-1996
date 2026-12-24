@@ -26,7 +26,8 @@ use super::AiPersonality;
 /// The parts of the game state outside the planet that the decision reads.
 #[derive(Debug, Clone, Copy)]
 pub struct Context {
-    /// Which opponent is playing. Only Macinti takes the terraform branch.
+    /// Which opponent is playing. Only Macinti substitutes terraforming
+    /// for mines and factories in the final fill pass.
     pub personality: Option<AiPersonality>,
     /// The player's research allocation, in percent. Resources handed to
     /// research are not available to build with.
@@ -36,9 +37,7 @@ pub struct Context {
     /// The turn number, counting from 0 at year 2400. Mineral alchemy is only
     /// ever queued past turn 100.
     pub turn: i32,
-    /// How many terraform steps the planet still has available. Only the
-    /// Macinti branch uses this; zero disables it, which is also the right
-    /// answer for a planet that is already at its race's ideal.
+    /// Terraform steps available to the current queue pass.
     pub terraform_steps: i32,
     /// Whether factories cost all three minerals rather than germanium alone
     /// (bit 11 of the game flags word tested at `10a8:3130`). Off in every
@@ -146,8 +145,8 @@ pub fn resources_available(
 /// resources]`.
 ///
 /// Source: `GetProdQCost` (`1090:57c0`), which sums `GetProductionCosts` over
-/// every entry. Ship entries are skipped here: the AI's own queues hold only
-/// planetary items, and costing a design needs the player's design list.
+/// every entry. This helper skips ships and bases because it has no design
+/// list. The turn uses `committed` to price the full queue.
 #[must_use]
 pub fn queue_cost(queue: &[QueueItem], race: &Race) -> [i32; COST_PARTS] {
     let mut out = [0i32; COST_PARTS];
@@ -214,48 +213,17 @@ fn affordable(resources: i32, unit: i32) -> i32 {
 ///
 /// 1. Work out what is left after the existing queue is paid for, and give up
 ///    if no resources remain.
-/// 2. Cap mines and factories at what the planet will be able to *operate*
-///    next year, less what it already has running and what the queue already
+/// 2. Cap mines and factories at what the current population can operate,
+///    less what it already has running and what the queue already
 ///    holds.
 /// 3. If any mineral has run out, build mines; otherwise build factories
 ///    first and then mines with whatever resources survive.
 /// 4. Queue mineral alchemy only once every technology has reached 26 and the
 ///    game is past turn 100.
 ///
-/// # How well this matches
-///
-/// Scored against `fixtures/games/all-computer-players` — 101 turns of sixteen
-/// computer players, 21,508 planet-year pairs.
-///
-/// The queue is the wrong thing to score against: the next turn's production
-/// builds these entries and empties it, so mines or factories grow on 7684
-/// planet-year pairs while only 80 ever show a queue entry. The observable is
-/// the **change** in the planet's mine and factory counts.
-///
-/// | measure | result |
-/// |---------|--------|
-/// | said it would build, and it did (recall) | 7735 of 7764 (99%) |
-/// | said build, and it did (precision) | 7735 of 10728 (72%) |
-/// | exact counts, where it built | 2699 of 7764 (34%) |
-/// | exact counts, nothing else queued | 2565 of 6458 (39%) |
-///
-/// So *when* the AI builds is reproduced almost exactly, and *how much* is
-/// right about a third of the time. Overall agreement is 62% against a 63%
-/// "predict nothing" baseline — that comparison is uninformative, because
-/// most planet-years build nothing, which is why the split above is the one
-/// that matters.
-///
-/// Part of the residual is structural rather than a transcription error: the
-/// queue is chosen from one year's resources but built from the next year's,
-/// after anything else in the queue takes its share. Restricting to planets
-/// with nothing else queued moves exact counts only from 34% to 39%, so most
-/// of the gap is elsewhere — the estimated mining in
-/// [`resources_available`] and the planet's resource output are the
-/// candidates, both of which the whole-turn replay already shows are
-/// imperfect.
-///
-/// `cargo run --release -p stars-core --example ai_production` reproduces all
-/// of these.
+/// This standalone calculation uses [`queue_cost`]. The turn uses the
+/// player's prices for the full queue. Check submitted counts in the order
+/// log, before production spends resources and removes completed entries.
 #[must_use]
 pub fn fill_prod_mines_and_factories(planet: &Planet, race: &Race, ctx: &Context) -> Decision {
     let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race));
@@ -404,10 +372,7 @@ pub const TERRAFORM_MIN_POP: i32 = 199;
 ///
 /// Otherwise it queues `min(steps available, 4)`.
 ///
-/// `ctx.terraform_steps` stands in for the catalogue count `InitProduction`
-/// computes, which needs the terraforming model this crate does not have yet;
-/// pass 0 and the routine declines, as it does for a planet already at its
-/// race's ideal.
+/// The caller supplies the available steps from [`crate::terraform::terraform_steps`].
 #[must_use]
 pub fn queue_ai_terraforming(planet: &Planet, race: &Race, ctx: &Context) -> i32 {
     if ctx.personality == Some(AiPersonality::Cyber) {

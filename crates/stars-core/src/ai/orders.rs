@@ -400,8 +400,8 @@ impl PlayerFiles<'_> {
     }
 
     /// Play one slot. The same generator continues into the next player's turn.
-    /// The log currently captures research, designs, waypoints and final queues;
-    /// intermediate changes and transfers are not reconstructed by a state diff.
+    /// Fleet passes, cargo transfers and queue submissions retain the order
+    /// of changes that a comparison of the initial and final states would lose.
     pub fn orders(&self, run: &mut OrderRun) -> Result<OrderLog, FormatError> {
         self.play(run).map(|(log, _)| log)
     }

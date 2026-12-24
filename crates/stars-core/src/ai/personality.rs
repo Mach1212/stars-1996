@@ -1,5 +1,5 @@
-//! What tells the seven computer opponents apart, as far as it has been
-//! recovered: the research plan each hands `IroEnsureAi` (`1090:425a`)
+//! What tells the seven computer opponents apart: the research plan
+//! each hands `IroEnsureAi` (`1090:425a`)
 //! and the share of resources it puts into research, and the shape of its
 //! turn.
 //!
@@ -7,10 +7,8 @@
 //! &ishdefSBLatest, pct)` — and closes the same way, `HandleBasicAiTasks`
 //! then `FillProductionQueue`. What lies between is the personality: its
 //! design table (`Ensure…Shdefs`), its pass over its planets' queues and
-//! its pass over its fleets. Only the TurinDrone's middle is transcribed
-//! (`turindrone`); the Maid has none, and the other five run the
-//! TurinDrone's in its place until their own are written — see
-//! `docs/formulas/ai.md`, *The seven personalities*.
+//! its pass over its fleets. Each of the six selectable opponents has
+//! its own routine. The Maid runs only the shared steps.
 
 use super::AiPersonality;
 
