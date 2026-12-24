@@ -1,7 +1,7 @@
 //! The controls on the tiles, as Windows 3.11 and the game draw them there.
 
 use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect, Size, SCREEN};
-use crate::input::{Event, Input, Key};
+use crate::input::{Button, Event, Input, Key};
 use crate::win::look::{
     arrow_button, marked_text, raise, without_mark, Arrow, ACTIVE, BAR, FACE, HILITE, SHADOW, TEXT,
 };
@@ -493,20 +493,58 @@ pub fn drop_rows(field: Rect, full: i32, style: Style) -> i32 {
     ((full - field.height() + 1 - 2) / style.line()).max(1)
 }
 
-/// A choice by a key leaves the list open: its reply has, above the item, the first item that
-/// showed, counted from one.
-const STAYS_OPEN: i32 = 1 << 16;
+/// What an open list tells as it closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chose {
+    /// An item, by the mouse.
+    Item(usize),
+    /// An item, by a key: the list is to open again, showing from the second number on.
+    Kept(usize, i32),
+    /// Nothing: a button of the mouse went down beside the list, at this place on the screen.
+    /// What is there takes the press, as if the list had not been in the way.
+    Beside(Point, Button),
+}
 
-/// What an open list replied: the item chosen, and where the list is to show again from if a key
-/// chose it.
-#[must_use]
-pub fn chosen(reply: i32) -> (usize, Option<i32>) {
-    let item = usize::try_from(reply % STAYS_OPEN).unwrap_or(0);
-    (item, (reply >= STAYS_OPEN).then(|| reply / STAYS_OPEN - 1))
+/// A reply is one number. Above an item chosen by a key is the first item that showed, counted
+/// from one; a press beside the list is below zero, with its place and its button.
+const STAYS_OPEN: i32 = 1 << 16;
+const ACROSS: i32 = 1 << 12;
+
+impl Chose {
+    fn reply(self) -> Reply {
+        let number = |count: usize| i32::try_from(count).unwrap_or(0);
+        Reply::Number(match self {
+            Self::Item(item) => number(item),
+            Self::Kept(item, top) => number(item) + (top + 1) * STAYS_OPEN,
+            Self::Beside(at, button) => {
+                let right = i32::from(button == Button::Right);
+                let (x, y) = (at.x.clamp(0, ACROSS - 1), at.y.clamp(0, ACROSS - 1));
+                -1 - (x + ACROSS * (y + ACROSS * right))
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn of(reply: i32) -> Self {
+        if reply < 0 {
+            let packed = -1 - reply;
+            let at = Point::new(packed % ACROSS, packed / ACROSS % ACROSS);
+            let button = match packed / (ACROSS * ACROSS) {
+                0 => Button::Left,
+                _ => Button::Right,
+            };
+            return Self::Beside(at, button);
+        }
+        let item = usize::try_from(reply % STAYS_OPEN).unwrap_or(0);
+        match reply / STAYS_OPEN {
+            0 => Self::Item(item),
+            top => Self::Kept(item, top - 1),
+        }
+    }
 }
 
 /// The list of a field that dropped down. It covers the screen so that a press anywhere reaches
-/// it, and replies with what [`chosen`] reads or with [`Reply::Cancel`].
+/// it, and replies with what [`Chose::of`] reads.
 pub struct DropList {
     area: Rect,
     items: Vec<Item>,
@@ -582,7 +620,7 @@ impl DropList {
             .at
             .clamp(row - self.scroll.shown + 1, row)
             .max(0);
-        Answer::Close(Reply::Number(row + (top + 1) * STAYS_OPEN))
+        Answer::Close(Chose::Kept(next, top).reply())
     }
 }
 
@@ -613,8 +651,8 @@ impl Window for DropList {
             }
         }
         match input.event {
-            Event::Press(_) | Event::Double(_) if !self.area.contains(input.at) => {
-                return Answer::Close(Reply::Cancel);
+            Event::Press(button) | Event::Double(button) if !self.area.contains(input.at) => {
+                return Answer::Close(Chose::Beside(input.screen, button).reply());
             }
             Event::Press(_) | Event::Double(_) => {
                 self.tracking = true;
@@ -626,7 +664,7 @@ impl Window for DropList {
             Event::Release(_) => {
                 self.tracking = false;
                 if let Some(item) = self.item_at(input.at) {
-                    return Answer::Close(Reply::Number(i32::try_from(item).unwrap_or(0)));
+                    return Answer::Close(Chose::Item(item).reply());
                 }
             }
             // Escape and Enter do not close the list of a field that is not in a dialog.
@@ -843,9 +881,20 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_by_a_key_says_where_the_list_shows_from() {
-        assert_eq!(chosen(7), (7, None));
-        assert_eq!(chosen(7 + 3 * STAYS_OPEN), (7, Some(2)));
+    fn what_a_list_tells_survives_its_reply() {
+        let told = [
+            Chose::Item(7),
+            Chose::Kept(7, 2),
+            Chose::Kept(0, 0),
+            Chose::Beside(Point::new(146, 108), Button::Left),
+            Chose::Beside(Point::new(0, 0), Button::Right),
+        ];
+        for chose in told {
+            let Reply::Number(number) = chose.reply() else {
+                panic!("a list replies with a number");
+            };
+            assert_eq!(Chose::of(number), chose);
+        }
     }
 
     #[test]

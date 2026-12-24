@@ -92,8 +92,9 @@ pub struct CommandPane {
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
-    /// Where the pane's corner is on the screen, as the last press told.
+    /// Where the pane's corner is on the screen, as the last press told, and how large it is.
     corner: Point,
+    size: Size,
 }
 
 /// The dialogs of other parts of the client that the tiles lead to.
@@ -198,6 +199,7 @@ impl CommandPane {
             focus: None,
             asked: None,
             corner: Point::default(),
+            size: Size::default(),
         }
     }
 
@@ -555,7 +557,8 @@ impl Pane for CommandPane {
         }
     }
 
-    fn handle(&mut self, input: &Input, _size: Size, world: &mut World) -> Answer {
+    fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
+        self.size = size;
         self.sync(world);
         match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input, world),
