@@ -33,7 +33,7 @@ use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::Popup;
 use crate::win::text::{fill, lines};
 use crate::win::{Act, Answer, Form, Reply, What, Window};
-use crate::world::World;
+use crate::world::{Wish, World};
 
 pub use self::catalog::own_designs;
 
@@ -723,7 +723,7 @@ impl Designer {
         Some(drop::drop(&mut design, hull, drag.carried, target, false))
     }
 
-    fn let_go(&mut self, drag: Drag, input: &Input) {
+    fn let_go(&mut self, drag: Drag, input: &Input, world: &mut World) {
         let target = drop::target(&self.slots(), input.at, WIDTH);
         let carried = drag.carried.with_mods(input.mods);
         let Some(editing) = &mut self.editing else {
@@ -743,7 +743,8 @@ impl Designer {
                     self.selection = Selection::Slot(i);
                 }
             }
-            Outcome::Same | Outcome::Refused | Outcome::Nothing => {}
+            Outcome::Refused => world.wishes.push(Wish::Beep),
+            Outcome::Same | Outcome::Nothing => {}
         }
     }
 
@@ -1056,7 +1057,7 @@ impl Designer {
                 Event::Move => drag.at = input.at,
                 Event::Release(_) => {
                     if let Some(drag) = self.drag.take() {
-                        self.let_go(drag, input);
+                        self.let_go(drag, input, world);
                     }
                 }
                 _ => {}
@@ -1080,11 +1081,16 @@ impl Designer {
             return Answer::Nothing;
         }
         if let Event::Press(button) | Event::Double(button) = input.event {
-            if self.form.dropped().is_none() {
+            if !self.form.drops_over(input.at) {
                 if let Some(answer) = self.press(input, button, world) {
+                    self.form.close_combos();
                     return answer;
                 }
             }
+        }
+        // After Copy or Edit by the mouse the keyboard is still with that button, which is gone.
+        if matches!(input.event, Event::Key(_) | Event::Text(_)) && !self.form.hears_keys() {
+            return Answer::Nothing;
         }
         if input.event == Event::Key(Key::Enter) && self.editing.is_none() {
             let on_button = self

@@ -17,7 +17,7 @@ use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::{Answer, Reply};
-use crate::world::World;
+use crate::world::{Wish, World};
 
 /// What is on the bar, from left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +253,12 @@ impl Toolbar {
             }
             return Answer::Nothing;
         }
+        // What lies between the field and its button is theirs too, and gives the field the keyboard.
+        let between = Rect::new(field.right, field.top, drop.left, field.bottom);
+        if between.contains(input.at) && !self.field.focused {
+            self.field.focus(view.coverage_percent);
+            return Answer::Nothing;
+        }
         let Some((tool, _)) = tool_at(input.at).filter(|(tool, _)| tool.image().is_some()) else {
             return Answer::Nothing;
         };
@@ -260,8 +266,10 @@ impl Toolbar {
             self.asked = Some(tool);
             return PopupMenu::answer(menu_lines(tool, art, &session.game, view), input.screen);
         }
-        // The mode that is on cannot be pressed again.
-        if !(matches!(tool, Tool::Mode(_)) && tool.is_down(view)) {
+        // The mode that is on cannot be pressed again: the original beeps.
+        if matches!(tool, Tool::Mode(_)) && tool.is_down(view) {
+            world.wishes.push(Wish::Beep);
+        } else {
             self.held = Some((tool, true));
         }
         Answer::Nothing
@@ -275,6 +283,19 @@ impl Toolbar {
         let bar = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         let list = PercentList::new(self.field.clone(), bar, held, self.tips);
         Answer::Open(Box::new(list))
+    }
+
+    /// Whether a press at a place has just closed the list, and not on the list's own button.
+    pub fn lost_list(&self, at: Point) -> bool {
+        self.list_gone && !field_places().1.contains(at)
+    }
+
+    /// Drops the list again, for a mouse that is relative to the bar.
+    pub fn drop_again(&mut self, input: &Input, world: &World) -> Answer {
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
+        self.open_list(input, &session.view, false)
     }
 
     /// What a button does when the mouse is let go on it.

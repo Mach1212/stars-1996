@@ -24,7 +24,7 @@ use crate::win::menu;
 use crate::win::popup::{Popup, PopupMenu};
 use crate::win::text::fill;
 use crate::win::{Answer, Busy, Form, Reply, What, Window};
-use crate::world::World;
+use crate::world::{Wish, World};
 
 const TEMPLATE: u16 = 93;
 const TOPIC: u32 = 1059;
@@ -500,12 +500,14 @@ impl ProductionDialog {
         self.form.selected(QUEUE)?.checked_sub(1)
     }
 
-    fn add(&mut self, mods: Mods, world: &World) {
+    fn add(&mut self, mods: Mods, world: &mut World) {
         let Some(source) = self.stock_selected() else {
             return;
         };
         let line = self.form.selected(QUEUE);
         let Some(at) = self.lists.add(source, many(mods), line) else {
+            // A queue of forty is as long as the original's gets, and it beeps.
+            world.wishes.push(Wish::Beep);
             return;
         };
         if self.lists.stock[source].count == 0 {

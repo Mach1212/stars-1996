@@ -158,6 +158,16 @@ fn blocks(bytes: &[u8], type_id: u8) -> Vec<Vec<u8>> {
         .collect()
 }
 
+#[test]
+fn another_players_skipped_fleet_keeps_the_mark_in_its_heading() {
+    let mut state = a_game();
+    state.fleets[1].marks.skipped = true;
+    let bytes = save::player_file(&state, 0).unwrap();
+    let fleet = FleetRecord::decode(&blocks(&bytes, 17)[0], 17).unwrap();
+    assert_eq!(fleet.warp_high & 8, 8);
+    assert_eq!(fleet.flags_high & 1, 0, "not a bombing mark");
+}
+
 /// A scanned neighbour: their planet, their fleet in orbit, the outline of
 /// their designs and a short record of them go into our file.
 #[test]
@@ -219,7 +229,7 @@ fn what_the_scanners_reach_goes_into_the_file() {
         theirs.mass,
         Some(u32::try_from(scout_mass * 3 + 10).unwrap())
     );
-    assert_eq!(theirs.direction(), None, "not moving");
+    assert_eq!(theirs.warp, Some(0), "not moving");
 
     let designs: Vec<DesignRecord> = blocks(&bytes, 26)
         .iter()

@@ -602,6 +602,10 @@ impl Pane for MessagesPane {
         self.put_away || self.writing.as_ref().is_some_and(Writing::has_keyboard)
     }
 
+    fn took_keyboard(&self) -> bool {
+        self.has_keyboard() || self.held.is_some()
+    }
+
     fn blur(&mut self) {
         self.put_away = false;
         if let Some(writing) = &mut self.writing {

@@ -815,6 +815,15 @@ fleets: each joins on a friend's side, with the friend's targets, unless one of
 those is itself a friend, and is a spectator otherwise. The owner of a planet
 without a starbase is one too (`grfSeen`).
 
+An armed station's first plan has a bug in 2.60i. Enemies and neutrals
+use the owner's attack row, but "everyone" and a named player use a loop
+index not yet set (`30:1c16`, `30:1bb3`). The first fight reads row 1.
+After a fight this is the firing scan's counter (`30:5f03`, `30:5f38`–
+`5f8e`), including a destroyed token whose initiative comes up next.
+The extra side can count towards starting positions without appearing in
+the mask: the constructed fight of players 11 and 12 had three sides,
+mask `0x1800`. Two stations in successive fights need not use the same row.
+
 A starbase whose owner fights nobody and has no fleet there is never asked. It
 stands on the board all the same, though it does not count as a player
 (`30:1e56`–`1f2d` in 2.60i). Its square is the one after those of the players who
@@ -824,9 +833,18 @@ The board holds **255 tokens**, the starbase's among them. If the fleets of the
 players in the battle bring more, each player gets an equal share of the 255,
 and a fleet that would take its owner over that share is put aside. Those put
 aside are then gone through once more in order, and each is let in if the board
-still has room for it. A fleet left out (`FLEET.fSkipped`) does nothing for the
-rest of the year: it does not fight, dump its cargo or bomb, and performs no
-task.
+still has room for it. A fleet left out (`FLEET.fSkipped`) does not fight,
+dump its cargo or perform an arrival task. 2.60i marks it as having bombed
+too (`30:20b6`), but the outer loop clears that mark on every fleet it
+visits (`30:2503`). Only the fleet that opened the battle has already had
+its turn in that loop. The skip mark itself is bit 7 at fleet offset `76`
+hex (`30:20bc`), so it survives in the heading copied to another player's
+partial fleet record (`14:4e37`), even for a stationary fleet.
+
+The no-room notice (`0x180`, `30:6d9d`) is **not** sent in a two-player
+battle. Its reports jump past the check for skipped fleets (`30:6667`,
+`30:6b68`–`6b94`), as does the report of an Alternate Reality station
+lost (`30:6466`). A melee reaches the check (`30:6d34`).
 
 ### The tokens — `InitializeBoard` (`10f0:45b4`)
 
@@ -869,7 +887,11 @@ forward `Random` shuffle). The fields:
   is drawn per token for the movement jitter (`dwt`); a starbase draws none
   and has 0.
 * Shields `DpShieldOfShdef`, armour `dp`, ships and the stack's damage
-  word from the fleet.
+  word from the fleet. The fleet's ship count is copied as a word
+  (`30:2f3e` in 2.60i) and used **unsigned** on the board (`30:3370`,
+  `30:3395`, `30:4407`). A [gate](stargates.md) can leave a stack of
+  −1 ships. It can start a battle (`30:1525` skips only zero), fights
+  and is recorded as 65,535, not zero.
 
 `FDumpCargo` (`10f0:234a`), first: a fleet whose plan says to **dump
 cargo** puts its minerals on the planet it orbits — whosever it is — or

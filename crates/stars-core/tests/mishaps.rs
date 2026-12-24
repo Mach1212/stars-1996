@@ -164,6 +164,14 @@ fn alternate_reality_colonists_die_of_acceleration() {
     assert_eq!(state.fleets[0].cargo.colonists, 100);
 }
 
+#[test]
+fn warp_ten_checks_the_first_slot_even_without_an_engine_count() {
+    let mut state = a_fleet(9, 50, 0, 0, 100, 10);
+    state.designs[0][0].slots[0].count = 0;
+    generate_turn(&mut state, &mut Rng::randomize(77));
+    assert_eq!(state.fleets[0].stacks[0].count, 50);
+}
+
 /// At warp 10 every ship whose engine is not rated for it has one chance
 /// in ten of blowing up; a fleet that loses them all is gone.
 #[test]

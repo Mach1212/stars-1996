@@ -30,7 +30,7 @@ use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Frame, Reply, Window};
-use crate::world::{Session, Settings, World};
+use crate::world::{Session, Settings, Wish, World};
 
 /// How high the header and each row are: a line of Arial 8 and its rules.
 const ROW: i32 = 18;
@@ -575,9 +575,11 @@ impl ReportWindow {
             Kind::Fleets | Kind::Others => world.transferring,
             Kind::Battles => false,
         };
-        let (Some(session), Some(id), false) =
-            (&mut world.session, self.rows.get(row).copied(), stopped)
-        else {
+        if stopped {
+            world.wishes.push(Wish::Beep);
+            return Answer::Nothing;
+        }
+        let (Some(session), Some(id)) = (&mut world.session, self.rows.get(row).copied()) else {
             return Answer::Nothing;
         };
         match self.kind {
@@ -738,7 +740,10 @@ fn show_next_waypoint(session: &mut Session, word: u16) {
     let going = game.fleet(word).filter(|fleet| !stays(fleet));
     if let Some(next) = going.and_then(|fleet| fleet.waypoints.get(1)) {
         view.waypoint = 1;
-        view.selected = waypoint_object(next);
+        view.selected = match object_at(game, view, next.position) {
+            Object::Planet(id) => Object::Planet(id),
+            _ => Object::Space(next.position),
+        };
         view.reveal = Some(next.position);
     }
 }
@@ -783,17 +788,6 @@ fn next_row(chosen: Option<usize>, below: bool, count: usize) -> Option<usize> {
     Some(if row > last { 0 } else { row })
 }
 
-/// What a waypoint points at, for the map's selection.
-fn waypoint_object(waypoint: &stars_core::fleet::Waypoint) -> Object {
-    use stars_core::fleet::grobj;
-    match (waypoint.target, waypoint.target_class) {
-        (Some(id), grobj::PLANET) => Object::Planet(i16::try_from(id).unwrap_or(-1)),
-        (Some(id), grobj::FLEET) => Object::Fleet(id),
-        (Some(id), grobj::THING) => Object::Thing(id),
-        _ => Object::Space(waypoint.position),
-    }
-}
-
 impl ReportWindow {
     fn tell_tutorial(&self, world: &mut World, answer: &Answer) {
         let number = |at: usize| i16::try_from(at).unwrap_or(0);
@@ -828,16 +822,32 @@ impl Window for ReportWindow {
         Some("report")
     }
 
+    /// The original paints its first header cell for its icon, 35 by 24 pixels.
+    fn draw_icon(&self, canvas: &mut Canvas, area: Rect, world: &World) {
+        let cell = Rect::new(area.left + 2, area.top + 2, area.left + 37, area.top + 26);
+        thin_frame(canvas, cell, false);
+        canvas.clipped(cell, |canvas| {
+            let title = world.text(self.kind.header(0));
+            canvas.text(cell.left + 3, cell.top + 2, title, Font::Arial8Bold, TEXT);
+        });
+    }
+
     /// The original reads its accelerators and a few keys of the map, the messages and the
     /// waypoints before any window gets them. The letters of the tiles are not among them: they
     /// are for the main window while that is in use.
     fn passes_keys(&self, input: &Input) -> bool {
         let letter = match input.event {
             Event::Key(Pressed::Char(letter)) | Event::Text(letter) => letter,
+            Event::Key(
+                Pressed::Enter | Pressed::Tab | Pressed::PageUp | Pressed::PageDown | Pressed::Alt,
+            ) => {
+                return false;
+            }
             _ => return true,
         };
-        let plain = !input.mods.ctrl && !input.mods.alt;
-        !(plain && letter.is_ascii_alphabetic() && !letter.eq_ignore_ascii_case(&'v'))
+        // With Alt they are for the menus of the window in use, and a report has only the one of its box.
+        let of_the_map = !letter.is_ascii_alphabetic() || letter.eq_ignore_ascii_case(&'v');
+        !input.mods.alt && (input.mods.ctrl || of_the_map)
     }
 
     fn beside_dialogs(&self) -> bool {

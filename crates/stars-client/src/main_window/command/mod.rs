@@ -27,7 +27,8 @@ use self::controls::{DropList, Item, Style};
 pub use self::popups::{industry as industry_note, resource as resources_note};
 pub use self::status::resources;
 use self::tile::{Kind, Tiles};
-use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
+pub use self::ui::Drop;
+use self::ui::{Ctx, Focus, Gauge, Info, List, State, Ui, Zone};
 use crate::art::pointer;
 use crate::dialogs::battle_plans::BattlePlansDialog;
 use crate::dialogs::merge::MergeDialog;
@@ -109,6 +110,9 @@ pub struct CommandPane {
     asked: Option<Asked>,
     /// The same for a dialog that one a report asked for lies on. It answers after that one.
     below: Option<Asked>,
+    /// A list has just closed for a press beside the pane, which may be one that takes the keyboard
+    /// from nobody.
+    lost_list: Option<Drop>,
     /// Where the pane's corner is on the screen, as the last press told, and how large it is.
     corner: Point,
     size: Size,
@@ -249,6 +253,7 @@ impl CommandPane {
             focus: None,
             asked: None,
             below: None,
+            lost_list: None,
             corner: Point::default(),
             size: Size::default(),
         }
@@ -508,6 +513,25 @@ impl CommandPane {
         )
     }
 
+    /// Whether the keyboard is in a field that takes letters.
+    pub fn is_writing(&self) -> bool {
+        self.focus == Some(Focus::Quantity)
+    }
+
+    /// Whether a list of the pane went away for the press that is being handled.
+    pub fn takes_lost_list(&mut self) -> Option<Drop> {
+        self.lost_list.take()
+    }
+
+    /// Drops a list again that went away for a press which takes the keyboard from nobody.
+    pub fn drop_again(&mut self, drop: Drop, world: &World) -> Answer {
+        let area = self.drop_area(drop, world);
+        self.focus = None;
+        area.map_or(Answer::Nothing, |area| {
+            self.open_drop(drop, area, None, world)
+        })
+    }
+
     /// Where the field of a list is in the pane, if it shows.
     fn drop_area(&self, drop: Drop, world: &World) -> Option<Rect> {
         let mut zones = self.zones(world).into_iter();
@@ -621,6 +645,7 @@ impl Pane for CommandPane {
     fn handle(&mut self, input: &Input, size: Size, world: &mut World) -> Answer {
         self.size = size;
         self.sync(world);
+        self.lost_list = None;
         world.tutorial.did(Deed::CargoOffered(self.cargo_kind()));
         match input.event {
             Event::Press(Button::Left) | Event::Double(Button::Left) => self.press(input, world),
@@ -642,6 +667,10 @@ impl Pane for CommandPane {
         // The production dialog may have gone on to another planet.
         self.sync(world);
         self.answered(reply, world)
+    }
+
+    fn took_keyboard(&self) -> bool {
+        true
     }
 
     fn blur(&mut self) {

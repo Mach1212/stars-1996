@@ -4,6 +4,10 @@ use std::rc::Rc;
 
 use stars_formats::help::{Jump, Topic};
 
+use super::about::AboutDialog;
+use super::annotate::{annotation, AnnotateDialog};
+use super::bookmark::{bookmarks, Bookmark, DefineDialog, GoToDialog, IN_MENU};
+use super::copy::{words, CopyDialog};
 use super::find::{marks, Find, FindDialog};
 use super::history::HistoryWindow;
 use super::index::IndexWindow;
@@ -43,6 +47,28 @@ const DEFINE: u16 = 8;
 const HOW_TO_USE: u16 = 9;
 const ALWAYS_ON_TOP: u16 = 10;
 const ABOUT: u16 = 11;
+const MORE: u16 = 12;
+/// The bookmarks in the menu, by their numbers.
+const FIRST_BOOKMARK: u16 = 100;
+/// The dark green of WinHelp's paper clip.
+const CLIP_GREEN: Color = Color(0, 128, 0);
+/// The paper clip, row by row.
+const PAPER_CLIP: [&str; 14] = [
+    "..............",
+    "........###...",
+    ".......#...#..",
+    "......#....#..",
+    ".....#.#...#..",
+    "....#.#.#.#...",
+    "...#.#.#.#....",
+    "..#.#.#.#.....",
+    ".#.#...#......",
+    ".#.#..#.......",
+    ".#....#.......",
+    "..#..#........",
+    "...##.........",
+    "..............",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
@@ -71,6 +97,8 @@ const BUTTONS: [(ButtonKind, &str); 8] = [
 struct Shown {
     topic: i32,
     width: i32,
+    /// Whether it was laid out with the paper clip of an annotation.
+    annotated: bool,
     browse: (Option<i32>, Option<i32>),
     band: Page,
     body: Page,
@@ -87,6 +115,10 @@ pub struct GuideWindow {
     held: Option<(usize, bool)>,
     /// The hotspot the Tab key came to, among [`Self::spots`].
     marked: Option<usize>,
+    /// Help > Always on Top, which WinHelp forgets as it closes.
+    on_top: bool,
+    /// Whether the Bookmark dialog is open, whose number is a bookmark's and not a topic's.
+    asked_bookmark: bool,
 }
 
 fn command(id: u16, text: &str, enabled: bool) -> Item {
@@ -98,7 +130,9 @@ fn command(id: u16, text: &str, enabled: bool) -> Item {
     }
 }
 
-fn menus() -> Vec<(String, Vec<Item>)> {
+/// The menus. Open and Print Setup stay gray: there is no other help file here and no printer, and
+/// How to Use Help too, as the help on help is not here either (docs/ui/help.md).
+fn menus(bookmarks: &[Bookmark], on_top: bool) -> Vec<(String, Vec<Item>)> {
     let file = vec![
         command(OPEN, "&Open...", false),
         Item::Separator,
@@ -109,23 +143,44 @@ fn menus() -> Vec<(String, Vec<Item>)> {
         command(EXIT, "E&xit", true),
     ];
     let edit = vec![
-        command(COPY, "&Copy...", false),
+        command(COPY, "&Copy...", true),
         Item::Separator,
-        command(ANNOTATE, "&Annotate...", false),
+        command(ANNOTATE, "&Annotate...", true),
     ];
-    let bookmark = vec![command(DEFINE, "&Define...", false)];
     let help = vec![
         command(HOW_TO_USE, "&How to Use Help", false),
-        command(ALWAYS_ON_TOP, "Always on &Top", false),
+        Item::Command {
+            id: ALWAYS_ON_TOP,
+            text: "Always on &Top".to_string(),
+            enabled: true,
+            checked: on_top,
+        },
         Item::Separator,
-        command(ABOUT, "&About Help...", false),
+        command(ABOUT, "&About Help...", true),
     ];
     vec![
         ("&File".to_string(), file),
         ("&Edit".to_string(), edit),
-        ("Book&mark".to_string(), bookmark),
+        ("Book&mark".to_string(), bookmark_menu(bookmarks)),
         ("&Help".to_string(), help),
     ]
+}
+
+/// Define..., then the first nine bookmarks by number, and More... when there are others.
+fn bookmark_menu(bookmarks: &[Bookmark]) -> Vec<Item> {
+    let mut items = vec![command(DEFINE, "&Define...", true)];
+    if !bookmarks.is_empty() {
+        items.push(Item::Separator);
+    }
+    for (n, mark) in (1..).zip(bookmarks.iter().take(IN_MENU)) {
+        let id = FIRST_BOOKMARK + n - 1;
+        items.push(command(id, &format!("&{n} {}", mark.name), true));
+    }
+    if bookmarks.len() > IN_MENU {
+        items.push(Item::Separator);
+        items.push(command(MORE, "&More...", true));
+    }
+    items
 }
 
 impl GuideWindow {
@@ -140,13 +195,19 @@ impl GuideWindow {
             .unwrap_or_else(|| Self::first_size(&loaded));
         Self {
             loaded,
-            menu: MenuBar::new(menus()),
+            menu: MenuBar::new(menus(&bookmarks(world), false)),
             size,
             shown: None,
             scroll: Scroll::default(),
             held: None,
             marked: None,
+            on_top: false,
+            asked_bookmark: false,
         }
+    }
+
+    fn refresh_menus(&mut self, world: &World) {
+        self.menu.menus = menus(&bookmarks(world), self.on_top);
     }
 
     /// The size the file asks for, inside the frame.
@@ -244,17 +305,16 @@ impl GuideWindow {
         scrolls.then(|| Rect::new(body.right - BAR, body.top, body.right, body.bottom))
     }
 
-    /// Lays the topic out when it, or the window's width, changed.
-    fn lay_out(&mut self, guide: &Guide) {
+    /// Lays the topic out when it, the window's width, or its annotation changed.
+    fn lay_out(&mut self, world: &World) {
+        let guide = &world.guide;
         let Some(topic) = guide.topic() else {
             return;
         };
         let width = self.size.width;
-        if self
-            .shown
-            .as_ref()
-            .is_some_and(|s| s.topic == topic && s.width == width)
-        {
+        let annotated = annotation(world, topic).is_some();
+        let same = |s: &Shown| s.topic == topic && s.width == width && s.annotated == annotated;
+        if self.shown.as_ref().is_some_and(same) {
             return;
         }
         let Ok(read) = self.loaded.file.topic(topic) else {
@@ -264,10 +324,19 @@ impl GuideWindow {
         let band = Layout::new(&*self.loaded).lay(&read.band, text_width);
         let band_height = if band.height > 0 { band.height + 1 } else { 0 };
         let room = self.size.height - self.bar().bottom - band_height;
-        let mut body = Layout::new(&*self.loaded).lay(&read.body, text_width);
+        let body_layout = |width| {
+            let layout = Layout::new(&*self.loaded);
+            let layout = if annotated {
+                layout.annotated()
+            } else {
+                layout
+            };
+            layout.lay(&read.body, width)
+        };
+        let mut body = body_layout(text_width);
         let scrolls = body.height > room;
         if scrolls {
-            body = Layout::new(&*self.loaded).lay(&read.body, text_width - BAR);
+            body = body_layout(text_width - BAR);
         }
         self.scroll.total = (body.height + LINE - 1) / LINE;
         self.scroll.shown = (room / LINE).max(1);
@@ -276,6 +345,7 @@ impl GuideWindow {
         self.shown = Some(Shown {
             topic,
             width,
+            annotated,
             browse: (read.browse_back, read.browse_forward),
             band,
             body,
@@ -324,8 +394,67 @@ impl GuideWindow {
             PRINT_TOPIC => self.print(world),
             FIND_PLUS => self.press_button(ButtonKind::FindPlus, world),
             EXIT => self.close(world),
+            COPY => self.copy(world),
+            ANNOTATE => Answer::Open(Box::new(AnnotateDialog::new(world))),
+            DEFINE => Answer::Open(Box::new(DefineDialog::new(world, &self.loaded))),
+            MORE => {
+                self.asked_bookmark = true;
+                Answer::Open(Box::new(GoToDialog::new(world)))
+            }
+            ALWAYS_ON_TOP => {
+                self.on_top = !self.on_top;
+                self.refresh_menus(world);
+                Answer::Nothing
+            }
+            ABOUT => {
+                let copyright = self.loaded.file.copyright().to_string();
+                Answer::Open(Box::new(AboutDialog::new(&copyright)))
+            }
+            _ if (FIRST_BOOKMARK..FIRST_BOOKMARK + 9).contains(&command) => {
+                self.go_to_bookmark(usize::from(command - FIRST_BOOKMARK), world);
+                Answer::Nothing
+            }
             _ => Answer::Nothing,
         }
+    }
+
+    fn copy(&self, world: &World) -> Answer {
+        let Some(topic) = world.guide.topic() else {
+            return Answer::Nothing;
+        };
+        let Ok(read) = self.loaded.file.topic(topic) else {
+            return Answer::Nothing;
+        };
+        let width = self.shown.as_ref().map_or(self.size.width, |s| s.width);
+        let scrolls = self.shown.as_ref().is_some_and(|s| s.scrolls);
+        let text_width = width - MARGIN - 1 - if scrolls { BAR } else { 0 };
+        let copyright = self.loaded.file.copyright();
+        let words = words(&*self.loaded, &read, text_width, copyright);
+        Answer::Open(Box::new(CopyDialog::new(world, &words)))
+    }
+
+    /// Shows a bookmark's topic, scrolled as it was when the bookmark was made.
+    fn go_to_bookmark(&mut self, at: usize, world: &mut World) {
+        let Some(mark) = bookmarks(world).into_iter().nth(at) else {
+            return;
+        };
+        if self.loaded.file.topic(mark.topic).is_err() {
+            return;
+        }
+        world.guide.show(mark.topic);
+        world.guide.scroll(mark.scrolled);
+        self.lay_out(world);
+        self.scroll.go(mark.scrolled);
+    }
+
+    /// The paper clip, where the topic has one.
+    fn clip(&self) -> Option<Rect> {
+        let shown = self.shown.as_ref().filter(|s| s.annotated)?;
+        let text = self.text_area();
+        let corner = Point::new(MARGIN, text.top - self.scroll.at * LINE);
+        let piece = shown.body.pieces.iter().find(|p| p.ink == Ink::Clip)?;
+        let area = piece.area.shift(corner.x, corner.y);
+        Some(area).filter(|area| !area.intersect(text).is_empty())
     }
 
     fn close(&mut self, world: &mut World) -> Answer {
@@ -471,8 +600,38 @@ impl Window for GuideWindow {
         Some(NAME)
     }
 
+    /// While a menu is open, a press anywhere is for it: beside it, it puts the menu away.
+    fn captures(&self) -> bool {
+        self.menu.is_open()
+    }
+
+    fn left(&mut self) {
+        self.menu.close();
+    }
+
+    /// Close of the system menu is File > Exit.
+    fn shut(&mut self, _input: &Input, world: &mut World) -> Answer {
+        self.close(world)
+    }
+
+    /// A book with a question mark, in place of WinHelp's icon.
+    fn draw_icon(&self, canvas: &mut Canvas, area: Rect, _world: &World) {
+        let book = Rect::new(area.left + 3, area.top + 5, area.right - 3, area.bottom - 4);
+        canvas.fill(book.shift(2, 2), TEXT);
+        canvas.fill(book, Color(255, 255, 128));
+        canvas.frame(book, TEXT);
+        let spine = Rect::new(book.left + 12, book.top, book.left + 14, book.bottom);
+        canvas.fill(spine, TEXT);
+        let middle = book.left + 20;
+        canvas.text(middle - 4, book.top + 3, "?", Font::Arial10Bold, TEXT);
+    }
+
+    fn stays_on_top(&self) -> bool {
+        self.on_top
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
-        self.lay_out(&world.guide);
+        self.lay_out(world);
         self.go_to_mark(world);
         let (band, _) = self.regions();
         canvas.fill(Rect::at(0, 0, self.size.width, self.size.height), HILITE);
@@ -515,13 +674,14 @@ impl Window for GuideWindow {
                 self.scroll.draw(canvas, bar);
             }
         }
-        self.menu.draw(canvas, 0);
+        let bar = Rect::at(0, 0, self.size.width, MenuBar::HEIGHT);
+        canvas.clipped(bar, |canvas| self.menu.draw(canvas, 0));
         self.draw_bar(canvas, &world.guide);
         self.menu.draw_open(canvas);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
-        self.lay_out(&world.guide);
+        self.lay_out(world);
         match self.menu.handle(input, 0) {
             Some(Outcome::Chosen(command)) => return self.choose(command, world),
             Some(_) => return Answer::Nothing,
@@ -545,6 +705,9 @@ impl Window for GuideWindow {
                     return Answer::Nothing;
                 }
                 if input.pressed() {
+                    if self.clip().is_some_and(|clip| clip.contains(input.at)) {
+                        return Answer::Open(Box::new(AnnotateDialog::new(world)));
+                    }
                     if let Some((spot, line)) = self.spot_at(input.at) {
                         return self.follow(&spot.jump, line, input, world);
                     }
@@ -577,14 +740,23 @@ impl Window for GuideWindow {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
-        if let Reply::Number(topic) = reply {
-            world.guide.show(topic);
+        match reply {
+            Reply::Number(number) if self.asked_bookmark => {
+                self.asked_bookmark = false;
+                if let Ok(at) = usize::try_from(number) {
+                    self.go_to_bookmark(at, world);
+                }
+            }
+            Reply::Number(topic) => world.guide.show(topic),
+            _ => self.asked_bookmark = false,
         }
+        self.refresh_menus(world);
         Answer::Nothing
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
-        self.spot_at(at).map(|_| pointer::HAND)
+        let on_clip = self.clip().is_some_and(|clip| clip.contains(at));
+        (on_clip || self.spot_at(at).is_some()).then_some(pointer::HAND)
     }
 
     fn resize(&mut self, size: Size) {
@@ -625,6 +797,17 @@ pub(super) fn draw_page(canvas: &mut Canvas, page: &Page, loaded: &Loaded) {
                 }
             }
             Ink::Rule => canvas.fill(piece.area, TEXT),
+            Ink::Clip => draw_clip(canvas, piece.area),
+        }
+    }
+}
+
+fn draw_clip(canvas: &mut Canvas, area: Rect) {
+    for (y, row) in (0..).zip(PAPER_CLIP) {
+        for (x, dot) in (0..).zip(row.chars()) {
+            if dot == '#' {
+                canvas.fill(Rect::at(area.left + x, area.top + y, 1, 1), CLIP_GREEN);
+            }
         }
     }
 }

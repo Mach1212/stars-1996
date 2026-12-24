@@ -100,6 +100,10 @@ again for a fleet writes nothing.
 * **Delete** asks (string `0x34a`) when a fleet uses the plan. Every fleet at or
   past the plan moves one down, and the plan before it is shown.
 
+The question for a name has the pressed button for its owner in 2.60i, so a click on this
+dialog brings it to the front and the question waits unseen behind it. The client keeps
+the question above.
+
 After the dialog for a name the keyboard is on the first button that can be
 used, while the button that was clicked goes on looking like the default one;
 Enter closes the dialog then. When the last deletion brings the first plan and

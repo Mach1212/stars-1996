@@ -517,6 +517,10 @@ pub struct GameState {
     /// The wizard writes its files before the first load computes mass and
     /// cloak multipliers. A loaded year 2400 game already has those values.
     pub(crate) writing_initial_files: bool,
+    /// The turn writes the players' headers between scans, then the host's.
+    /// Keep their draws so the resulting files can be read out in any order.
+    pub(crate) player_salts: Vec<u16>,
+    pub(crate) host_salt: Option<u16>,
     /// `gd.fGameOverMan`: somebody has won, or only one player is left.
     /// Set by the year's scoring (`UpdatePlayerScores`, `10b8:6258`) and
     /// carried in the file header's game-over bit; the game may be played
@@ -547,17 +551,32 @@ pub struct GameState {
 }
 
 impl GameState {
-    /// The number a new object in space gets (`LpthNew`, `33:0000` in 2.60i):
-    /// the first its owner has free among those of its kind. There is none with
-    /// 511 of them, nor with 4,050 objects in space altogether.
-    pub(crate) fn free_number(&self, taken: impl Fn(u16) -> bool) -> Option<u16> {
-        const MOST: usize = 4050;
-        const MOST_OF_A_KIND: u16 = 511;
-        let mines_and_packets = self.minefields.len() + self.packets.len();
-        if mines_and_packets + self.wormholes.len() + self.traders.len() >= MOST {
+    /// `LpthNew` (33:0000): the first free number starting at the given
+    /// owner and kind's full id. Fields precede packets, then the rest.
+    pub(crate) fn free_number(&self, first: u16) -> Option<u16> {
+        let later = self.wormholes.len() + self.traders.len() + self.other_things.len();
+        if self.minefields.len() + self.packets.len() + later >= 4050 {
             return None;
         }
-        (0..MOST_OF_A_KIND).find(|id| !taken(*id))
+        let fields = self.minefields.iter().map(|f| (f.owner as u16) << 9 | f.id);
+        let packets = self
+            .packets
+            .iter()
+            .map(|p| orders::packet_word(p.owner, p.id));
+        let mut number = 0;
+        // The check for 511 is inside the loop (33:009c). At the very
+        // end of the list 2.60i grants that last number too.
+        let ids = fields.chain(packets).chain((later > 0).then_some(u16::MAX));
+        for word in ids.skip_while(|word| *word < first) {
+            if number == 511 {
+                return None;
+            }
+            if word != first + number {
+                break;
+            }
+            number += 1;
+        }
+        Some(number)
     }
 
     /// Fill in planet coordinates and names from the universe file.
@@ -644,6 +663,8 @@ impl GameState {
             levels_at_load: Vec::new(),
             ships_counted: Vec::new(),
             writing_initial_files: false,
+            player_salts: Vec::new(),
+            host_salt: None,
             game_over: false,
             generation: 0,
             minefields_found: std::collections::BTreeMap::new(),

@@ -1197,15 +1197,27 @@ pub fn players_left(tokens: &[CombatToken]) -> u16 {
 /// the battle (`RandomizeTokOrder`), and a recording stores it post-shuffle.
 /// Nobody fires once a single player is left.
 pub fn fire_round(tokens: &mut [CombatToken], rng: &mut Rng) -> Vec<Volley> {
+    fire_round_with_stop(tokens, rng).0
+}
+
+/// The token where the firing scan found only one side left. Even a
+/// destroyed token can stop it: the side check precedes the alive check.
+pub(crate) fn fire_round_with_stop(
+    tokens: &mut [CombatToken],
+    rng: &mut Rng,
+) -> (Vec<Volley>, Option<usize>) {
     let mut volleys = Vec::new();
     for initiative in (0..=MAX_INITIATIVE).rev() {
         for attacker in (0..tokens.len()).rev() {
             let us = &tokens[attacker];
-            if !us.alive() || !us.weapons.iter().any(|w| us.fires_at(w) == initiative) {
+            if !us.weapons.iter().any(|w| us.fires_at(w) == initiative) {
                 continue;
             }
             if players_left(tokens).count_ones() < 2 {
-                return volleys;
+                return (volleys, Some(attacker));
+            }
+            if !us.alive() {
+                continue;
             }
             let disengage = us.disengage;
             let hits = attack(tokens, attacker, initiative, rng);
@@ -1218,7 +1230,7 @@ pub fn fire_round(tokens: &mut [CombatToken], rng: &mut Rng) -> Vec<Volley> {
             }
         }
     }
-    volleys
+    (volleys, None)
 }
 
 /// The moves a disengaging token makes before it leaves (`dzDis = 7`,
@@ -2064,6 +2076,35 @@ mod movement_phase_tests {
                 armor: 30,
                 damage: Damage::default(),
             },
+        }
+    }
+
+    #[test]
+    fn the_firing_scan_stops_on_the_destroyed_ships_turn() {
+        let mut ship = mover(2, 80, false);
+        ship.player = 1;
+        let mut base = mover(0, 0, true);
+        base.initiative_base = 8;
+        let gun = Weapon {
+            torpedo: false,
+            dp: 50,
+            count: 1,
+            range: 1,
+            nominal_range: 1,
+            initiative: 1,
+            accuracy: 100,
+            abilities: 2,
+            missile: false,
+        };
+        ship.weapons.push(gun);
+        base.weapons.push(gun);
+        for dead in 0..2 {
+            let mut tokens = [ship.clone(), base.clone()];
+            tokens.swap(0, dead);
+            let (shots, stop) = fire_round_with_stop(&mut tokens, &mut Rng::randomize(77));
+            assert_eq!(shots.len(), 1);
+            assert!(!tokens[dead].alive());
+            assert_eq!(stop, Some(dead));
         }
     }
 

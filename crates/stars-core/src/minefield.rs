@@ -220,10 +220,7 @@ pub fn add_mines(
     kind: u8,
     mines: i32,
 ) -> Place {
-    let number = state.free_number(|id| {
-        let mut fields = state.minefields.iter();
-        fields.any(|f| (f.owner, f.id) == (owner, id))
-    });
+    let number = state.free_number((owner as u16) << 9);
     let minefields = &mut state.minefields;
     let target = minefields
         .iter()
@@ -897,15 +894,21 @@ mod tests {
         assert_eq!((fields[1].owner, fields[1].id), (0, 1));
     }
 
-    /// A player has 511 fields at most. Mines can go into those, but start no other.
+    /// The last owner can lay field 511, unless another object follows.
     #[test]
     fn there_is_no_room_for_a_field_too_many() {
         let mut state = GameState::new(0);
-        let mut place = |x: i16, owner: i16| add_mines(&mut state, owner, Point::new(x, 0), 0, 1);
-        assert!((0..511).all(|i| place(i * 10, 0) == Place::New));
-        assert_eq!(place(5110, 0), Place::NoRoom);
-        assert_eq!(place(0, 0), Place::Grown);
-        assert_eq!(place(5110, 1), Place::New);
+        let place = |s: &mut GameState, x, owner| add_mines(s, owner, Point::new(x, 0), 0, 1);
+        assert!((0..511).all(|i| place(&mut state, i * 10, 0) == Place::New));
+        let mut last = state.clone();
+        assert_eq!(place(&mut state, 5110, 1), Place::New);
+        assert_eq!(place(&mut state, 5110, 0), Place::NoRoom);
+        assert_eq!(place(&mut state, 0, 0), Place::Grown);
+
+        assert_eq!(place(&mut last, 5110, 0), Place::New);
+        assert_eq!(last.minefields[511].id, 511);
+        assert_eq!(place(&mut last, 5120, 0), Place::NoRoom);
+        assert_eq!(place(&mut last, 0, 0), Place::Grown);
     }
 
     /// A field's radius is the square root of its mine count.

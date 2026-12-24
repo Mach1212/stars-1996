@@ -88,6 +88,13 @@ const ABOUT: u16 = 0x63;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
+/// A list of the main window that a press put away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    Percent,
+    Tile(command::Drop),
+}
+
 pub struct MainWindow {
     menu: MenuBar,
     panes: Panes,
@@ -98,6 +105,9 @@ pub struct MainWindow {
     summary: SummaryPane,
     /// Where a button of the mouse was pressed and is still held.
     held: Option<(Part, Button)>,
+    /// The list of percentages, or one of the tiles, went away for a press that takes the keyboard
+    /// from nobody. In the original it stays, so it drops again when the button goes up.
+    list_stays: Option<Lost>,
     /// What opened the window above this one.
     asked: Option<Part>,
     /// The same for a dialog that one a report asked for lies on. It answers after that one.
@@ -140,6 +150,7 @@ impl MainWindow {
             map: MapPane::default(),
             summary: SummaryPane::default(),
             held: None,
+            list_stays: None,
             asked: None,
             below: None,
             chosen: None,
@@ -197,7 +208,11 @@ impl MainWindow {
     /// Does what a pane asked for.
     fn grant(&mut self, request: Request, input: &Input, world: &mut World) -> Answer {
         match request {
-            Request::Command(command) => self.choose(command, world),
+            // Goto leaves the report it asks for open, where the menu would close it.
+            Request::Command(command) => match reports::Kind::of_command(command) {
+                Some(kind) if world.report == Some(kind) => Answer::Nothing,
+                _ => self.choose(command, world),
+            },
             Request::Key(key) => {
                 let event = Event::Key(key);
                 self.everyone(&Input { event, ..*input }, world)
@@ -261,18 +276,44 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
-                // The toolbar is part of the frame, which takes the keyboard from nobody.
-                let others = Part::ALL.into_iter().filter(|other| Some(*other) != part);
-                for other in others.filter(|_| part != Some(Part::Toolbar)) {
-                    self.pane(other).blur();
-                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
             }
             _ => {}
         }
-        part.map_or(Answer::Nothing, |part| self.tell(part, input, world))
+        let Some(part) = part else {
+            return Answer::Nothing;
+        };
+        let on_bar = input.relative_to(Point::new(0, TOP));
+        let percent = self.toolbar.lost_list(on_bar.at).then_some(Lost::Percent);
+        let answer = self.tell(part, input, world);
+        let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
+        let tile = self.command.takes_lost_list().map(Lost::Tile);
+        if pressed {
+            self.list_stays = None;
+        }
+        if pressed && self.pane(part).took_keyboard() {
+            for other in Part::ALL.into_iter().filter(|other| *other != part) {
+                self.pane(other).blur();
+            }
+        } else if pressed && matches!(answer, Answer::Nothing) {
+            self.list_stays = percent.or(tile);
+        }
+        let released = matches!(input.event, Event::Release(_));
+        let stays = self.list_stays.filter(|_| released);
+        match (answer, stays) {
+            (Answer::Nothing, Some(lost)) => {
+                self.list_stays = None;
+                let (part, answer) = match lost {
+                    Lost::Percent => (Part::Toolbar, self.toolbar.drop_again(&on_bar, world)),
+                    Lost::Tile(drop) => (Part::Command, self.command.drop_again(drop, world)),
+                };
+                self.asked = Some(part);
+                answer
+            }
+            (answer, _) => answer,
+        }
     }
 
     /// Hands a key or the time to one pane after the other, until one answers.
@@ -282,7 +323,13 @@ impl MainWindow {
             .into_iter()
             .find(|part| self.pane(*part).has_keyboard());
         if let (true, Some(part)) = (typing, writer) {
-            return self.tell(part, input, world);
+            let answer = self.tell(part, input, world);
+            // The map reads its letters from the lists of the tiles too, but not from a field.
+            let for_map = matches!(input.event, Event::Text('+' | '-' | 'v' | 'V'));
+            if for_map && part == Part::Command && !self.command.is_writing() {
+                return self.tell(Part::Map, input, world);
+            }
+            return answer;
         }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);
@@ -445,6 +492,11 @@ impl Window for MainWindow {
         Frame::Main
     }
 
+    /// Close of the system menu is File > Exit.
+    fn shut(&mut self, _input: &Input, world: &mut World) -> Answer {
+        self.choose(circle::EXIT, world)
+    }
+
     fn title(&self, world: &World) -> String {
         let Some(session) = &world.session else {
             return "Stars!".to_string();
@@ -546,6 +598,7 @@ impl Window for MainWindow {
 
     /// What had the keyboard does not get it back: the keys are for the window itself then.
     fn left(&mut self) {
+        self.menu.close();
         for part in Part::ALL {
             self.pane(part).blur();
         }

@@ -673,7 +673,8 @@ mod tests {
         let kept = async {
             loop {
                 let games = hosted.store.records::<Game>("game").await.unwrap();
-                if matches!(games[0].stage, Stage::Playing { year: 1, .. }) {
+                let stage = games.first().map(|game| &game.stage);
+                if matches!(stage, Some(Stage::Playing { year: 1, .. })) {
                     return;
                 }
                 tokio::task::yield_now().await;

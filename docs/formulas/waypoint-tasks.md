@@ -39,7 +39,7 @@ that is gone says nothing. Neither does a Route, nor a Lay Minefield whose
 years have run out.
 
 A fleet that was kept out of a battle for want of room (`combat.md`, *Who
-fights*) performs no task for the rest of the year.
+fights*) performs no arrival task. This mark is distinct from having bombed.
 
 ## Transport (1)
 
@@ -61,6 +61,27 @@ here all turn and carrying mining robots, the load is that fleet's dig (the
 planet's surface, reported as `0x7d`); a **fleet of the player's own** with no
 hold, here all turn at the player's planet, is a tanker, and minerals asked of
 it come off the planet.
+
+`ChgCargo` limits a change to a packet first by what it holds of that
+mineral, then by **signed** room (`10:3b67`–`3bda` in 2.60i). Even a
+positive deposit can thus run backwards: with 139 kT in a 130 kT packet,
+unloading boranium takes 9 kT of boranium out instead. The packet adds
+the low word of the change. Hand transfers use the same limit.
+
+In a hand transfer the two ends are not interchangeable. 2.60i writes
+back a packet only at the **second** end (`9:6b52`–`6bba`). With a
+packet first it works out the amount on a copy, changes the fleet,
+and leaves the packet's store where it was.
+
+At a Transport waypoint even a packet that has moved is found by its
+full id alone (`22:41bd`, `7:01a0`–`01de`). An order for a missing object
+is cancelled; only an object still there but **not** a packet gets the
+futile-pursuit notice (`22:41ee`–`4225`).
+
+For a planet, 2.60i checks permission and supply on the world the fleet
+orbits (`22:3f74`, `22:42ec`), but changes the cargo at the **waypoint's**
+planet id (`22:46bd`, `22:47fa`). With inconsistent orders these can be
+different worlds. Even a fleet in space can unload minerals this way.
 
 Each item is one of the five kinds with an action and a quantity:
 
@@ -188,6 +209,8 @@ default battle plan from then on (`16:1934` in 2.60i).
 The current waypoint keeps Route even when the next leg is added, or there
 is no work to replace it. Only a lone waypoint in orbit can add a leg. The
 host and owner planet records carry the route flag and one-based destination.
+Even a route back to this same planet gets a second waypoint (`16:1404`),
+normally at warp 2 for the zero distance.
 
 ## Lay Minefield (6)
 

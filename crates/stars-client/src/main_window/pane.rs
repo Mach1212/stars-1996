@@ -33,8 +33,14 @@ pub trait Pane {
         Answer::Nothing
     }
 
-    /// A button of the mouse went down somewhere else, or another window is in use: what had the
-    /// keyboard here lets go of it.
+    /// Whether a press that this pane has just heard of gave it the keyboard. The map and the tiles
+    /// take it with every press, the other panes only with one on what can have it
+    /// (`SetFocus` in the original's window procedures).
+    fn took_keyboard(&self) -> bool {
+        self.has_keyboard()
+    }
+
+    /// Another pane took the keyboard, or another window is in use: what had it here lets go.
     fn blur(&mut self) {}
 
     /// Whether something here has the keyboard, so that keys go to this pane alone.

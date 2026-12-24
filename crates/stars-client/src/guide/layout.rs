@@ -47,6 +47,17 @@ impl Symbol {
         }
     }
 
+    /// The letter it stands for in its font.
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Diamond => '¨',
+            Self::DoubleArrow => 'Þ',
+            Self::Degree => '°',
+            Self::ArrowHead => 'Ø',
+        }
+    }
+
     /// How far the next letter stands.
     #[must_use]
     pub const fn width(self) -> i32 {
@@ -124,7 +135,13 @@ pub enum Ink {
     Symbol(Symbol, Color),
     Picture(u16),
     Rule,
+    /// The paper clip of an annotation.
+    Clip,
 }
+
+/// The paper clip is as wide as it is high, and stands this far above the first line's baseline.
+pub const CLIP: i32 = 14;
+const CLIP_ABOVE: i32 = 13;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
@@ -182,6 +199,8 @@ pub struct Page {
     pub hot: Vec<Hot>,
     /// Where tabs went: the top of their line and the stop they reached, for the check tool.
     pub tabs: Vec<(i32, i32)>,
+    /// Where each line's pieces begin among the pieces, an empty line included.
+    pub lines: Vec<usize>,
 }
 
 /// What the layout asks of the file: its fonts, and its pictures with their hotspots.
@@ -235,6 +254,34 @@ struct Room {
 }
 
 impl Page {
+    /// The words of each line as laid out, as WinHelp copies them: a picture ends a line, with the
+    /// words after it on another unless there are none.
+    #[must_use]
+    pub fn text_lines(&self) -> Vec<String> {
+        let ends = self.lines.iter().skip(1).copied();
+        let ranges = self.lines.iter().zip(ends.chain([self.pieces.len()]));
+        let mut lines = Vec::new();
+        for (from, to) in ranges {
+            let mut line = String::new();
+            let mut after_picture = false;
+            for piece in &self.pieces[*from..to] {
+                match &piece.ink {
+                    Ink::Text { text, .. } => line.push_str(text),
+                    Ink::Symbol(symbol, _) => line.push(symbol.letter()),
+                    Ink::Picture(_) => {
+                        lines.push(std::mem::take(&mut line));
+                        after_picture = true;
+                    }
+                    Ink::Rule | Ink::Clip => {}
+                }
+            }
+            if !(after_picture && line.is_empty()) {
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
     /// The hotspots, with the page's corner at `corner` and only what is `within` an area showing.
     #[must_use]
     pub fn spots(&self, corner: Point, within: Rect) -> Vec<Spot> {
@@ -259,6 +306,8 @@ pub struct Layout<'a> {
     floats: Vec<Float>,
     /// How far the current line goes, the separating space of the last word included.
     pending_space: i32,
+    /// Whether a paper clip has yet to go before the first line.
+    clip: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -272,7 +321,15 @@ impl<'a> Layout<'a> {
             y: 0,
             floats: Vec::new(),
             pending_space: 0,
+            clip: false,
         }
+    }
+
+    /// With the paper clip of an annotation before the first line, which moves along by its width.
+    #[must_use]
+    pub fn annotated(mut self) -> Self {
+        self.clip = true;
+        self
     }
 
     pub fn lay(mut self, blocks: &[Block], width: i32) -> Page {
@@ -338,7 +395,19 @@ impl<'a> Layout<'a> {
             align: style.align,
         };
         let mut line = self.start(indent + px(style.first), room.right);
+        if std::mem::take(&mut self.clip) {
+            line.items.push(Item {
+                x: line.x,
+                width: CLIP,
+                ascent: 0,
+                descent: 0,
+                ink: Ink::Clip,
+                jump: None,
+            });
+            line.x += CLIP;
+        }
         if paragraph.runs.is_empty() {
+            self.page.lines.push(self.page.pieces.len());
             self.y += font.height() - font.leading();
         }
         let stops = style
@@ -452,6 +521,7 @@ impl<'a> Layout<'a> {
     /// Puts a picture at the left for the lines to come to stand beside, and says where its foot is.
     fn float_picture(&mut self, number: u16, size: Size, left: i32) -> i32 {
         let area = Rect::at(left, self.y, size.width, size.height);
+        self.page.lines.push(self.page.pieces.len());
         self.place_picture(number, area);
         self.floats.push(Float {
             right: area.right,
@@ -642,6 +712,7 @@ impl<'a> Layout<'a> {
             self.y += Font::Arial10.height();
             return;
         }
+        self.page.lines.push(self.page.pieces.len());
         let ascent = line.items.iter().map(|i| i.ascent).max().unwrap_or(0);
         let descent = line.items.iter().map(|i| i.descent).max().unwrap_or(0);
         let end = line.x - self.pending_space;
@@ -655,6 +726,7 @@ impl<'a> Layout<'a> {
             let x = item.x + shift;
             let area = match &item.ink {
                 Ink::Picture(_) => Rect::at(x, top + ascent - item.ascent, item.width, item.ascent),
+                Ink::Clip => Rect::at(x, top + ascent - CLIP_ABOVE, CLIP, CLIP),
                 _ => Rect::at(
                     x,
                     top + ascent - item.ascent,

@@ -316,6 +316,32 @@ fn the_trader_trades_once_and_wants_paying() {
         .any(|m| m.id == id::TRADER_REFUSED && m.params.first() == Some(&3)));
 }
 
+#[test]
+fn a_ship_gift_does_not_skip_the_next_players_trade() {
+    for first_id in [0, 1] {
+        let mut state = a_galaxy();
+        state.players.push(state.players[0].clone());
+        state.designs.push(state.designs[0].clone());
+        let trader = a_trader(Point::new(2000, 2000), part::LIFEBOAT);
+        let mut first = a_fleet(meeting_point(&trader));
+        first.id = first_id;
+        first.cargo.minerals = [5000, 0, 0];
+        let mut second = first.clone();
+        second.owner = 1;
+        state.fleets = vec![first, second];
+        state.traders.push(trader);
+
+        generate_turn(&mut state, &mut Rng::randomize(77));
+        let recipients: Vec<_> = state
+            .messages
+            .iter()
+            .filter(|m| m.id == id::TRADER_GAVE_SHIP)
+            .map(|m| m.player)
+            .collect();
+        assert_eq!(recipients, [0, 1]);
+    }
+}
+
 /// With nothing left to give, the Trader gives ships of its own.
 #[test]
 fn the_trader_gives_ships_when_it_has_nothing_else() {

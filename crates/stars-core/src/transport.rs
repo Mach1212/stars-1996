@@ -190,21 +190,7 @@ fn change(state: &mut GameState, target: Target, kind: usize, delta: i32) -> i32
             *slot += applied;
             applied
         }
-        Target::Packet(i) => {
-            if kind >= COLONISTS {
-                return 0;
-            }
-            let Some(packet) = state.packets.get_mut(i) else {
-                return 0;
-            };
-            let capacity = crate::orders::packet_capacity(packet);
-            let carried: i32 = packet.minerals.iter().map(|m| i32::from(*m)).sum();
-            let free = (capacity - carried).max(0);
-            let held = i32::from(packet.minerals[kind]);
-            let applied = delta.max(-held).min(free);
-            packet.minerals[kind] = i16::try_from(held + applied).unwrap_or(i16::MAX);
-            applied
-        }
+        Target::Packet(i) => crate::orders::change_packet(&mut state.packets[i], kind, delta),
         Target::Space if kind == FUEL => 0,
         Target::Space => delta.max(0),
     }
@@ -273,11 +259,13 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     let mut miner: Option<usize> = None;
     match target_class {
         grobj::PLANET => {
-            let pid = planet_id?;
+            // ChgCargo takes the waypoint id (22:47fa), but permission
+            // and the supply on offer come from the planet in orbit.
+            let pid = i16::try_from(target_id?).ok()?;
             target = Target::Planet(pid);
             place = (-1, pid);
             can_load = planet_owner == Some(owner);
-            if planet_owner.is_none() {
+            if planet_here.is_some() && planet_owner.is_none() {
                 // Another fleet of ours, here all turn, with
                 // mining robots: the load is what they dug.
                 let robots = state.fleets.iter().enumerate().find(|(i, f)| {
@@ -328,15 +316,31 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         }
         grobj::THING => {
             let word = target_id?;
-            let Some(i) = state.packets.iter().position(|p| {
-                crate::orders::packet_word(p.owner, p.id) == word && p.position == target_point
-            }) else {
-                // Not a packet, or not here: "a futile pursuit".
-                tell(
-                    state,
-                    id::TRANSFER_FUTILE,
-                    vec![fleet_param, (word >> 13) as i16],
-                );
+            // LpthFromId (7:01a0) tests the full id, not the position.
+            let packet =
+                |p: &crate::packet::Packet| crate::orders::packet_word(p.owner, p.id) == word;
+            let Some(i) = state.packets.iter().position(packet) else {
+                // Only a thing that still exists gets the notice (22:4209).
+                let (who, number) = crate::orders::split_fleet_id(word);
+                let kind = word >> 13;
+                let found = match kind {
+                    crate::turn::ITH_MINEFIELD => state
+                        .minefields
+                        .iter()
+                        .any(|m| (m.owner, m.id) == (who, number)),
+                    crate::turn::ITH_WORMHOLE => {
+                        who == 0 && state.wormholes.iter().any(|w| w.id == number)
+                    }
+                    crate::turn::ITH_TRADER => {
+                        who == 0 && state.traders.iter().any(|t| t.id == number)
+                    }
+                    _ => state.other_things.iter().any(|t| {
+                        (u16::from(t.ith), i16::from(t.player), t.id) == (kind, who, number)
+                    }),
+                };
+                if found {
+                    tell(state, id::TRANSFER_FUTILE, vec![fleet_param, kind as i16]);
+                }
                 out.keep = false;
                 return Some(out);
             };
@@ -372,13 +376,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
             }
             // What the far side has of this kind.
             let available = match target {
-                Target::Planet(_) => {
-                    if kind < FUEL {
-                        holds(state, target, kind)
-                    } else {
-                        0
-                    }
-                }
+                Target::Planet(_) => holds(state, planet_target, kind),
                 Target::Fleet(_) => {
                     if (mining != 0 || fueling) && kind != FUEL {
                         holds(state, planet_target, kind)

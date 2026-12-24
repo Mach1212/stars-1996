@@ -76,7 +76,8 @@ for.
 **Several years in a row** have no item, only keys (accelerator table 116): **F12**
 generates 10, **Ctrl+F12** 100 and **Shift+F12** 1,000 (`4:31f0` in 2.60i), after *"Are
 you sure you want to force generate %d turns in a row?"*. Holding down Shift and Ctrl
-together ends the run after the year in hand. Only a single-player game can do it; in
+together ends the run after the year in hand (`4:34cf`; the Player's Guide says that one of
+them is enough, which is wrong). Only a single-player game can do it; in
 any other the keys do what `&Generate` does. Nobody plays the years in between, so the
 new turn opens with the note on how many years were read (`message-pane.md`).
 
@@ -293,6 +294,20 @@ The map is on no menu: Escape closes the report that covers it.
 generate. The menus are read from the original's resource, so they have its items,
 separators and marks.
 
+The menus answer as Windows 3.1's do (`win/menu.rs`), seen in a pod:
+
+* A title and a line answer to the mouse from the pixel after their first to the one after their
+  last, to the right and down. A line takes no notice of the frame below it or at its left.
+* Only the left button is for a menu. While one is open, or a title is lit, the right button does
+  nothing at all, and neither does a letter with Ctrl.
+* A second click on the title closes the menu, a double click leaves it open. F10 closes it as Alt
+  does.
+* A pop-up menu takes the line under the pointer as it opens, before the mouse moves. One that a
+  key opened has its first line in hand, and the pointer nothing until a button goes down. The
+  scale of the minerals is such a menu too: the left button opens a menu that is for the right.
+* The right button does nothing to a menu that the left one or a key opened.
+* A menu that has no room at the right of its place opens to the left of it.
+
 What is gray follows the table above (`gray_menu`). What differs:
 
 * **Generate** hands the turn in and generates the year in a single-player game. In a
@@ -301,7 +316,10 @@ What is gray follows the table above (`gray_menu`). What differs:
 * The gauge of **Stars! Progress** goes by the years of a run, not by the steps of each
   year, which take a moment. It fills for a quarter of a second at least, to be seen.
 * **Close** and **Exit** both ask whether to save, and then go to the title screen,
-  as there is nothing to quit to in a browser.
+  as there is nothing to quit to in a browser. Close of the main window's system menu,
+  Alt+F4 and a double click on its box are Exit. Restore and Minimize of that menu are
+  enabled, as in the original, and do nothing: the main window fills the screen and
+  there is no desktop behind it.
 * **Print Map** gives a PDF (`print-map.md`), and **Dump to Text File** gives the
   three text files (`dump.md`), as downloads.
 

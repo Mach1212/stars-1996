@@ -94,7 +94,10 @@ const DESIGN_FLAGS1: u8 = 1;
 /// [`FormatError::Malformed`] if a record does not fit its block — a name
 /// longer than a length byte can count, or a block over 1023 bytes.
 pub fn host_file(state: &GameState) -> Result<Vec<u8>> {
-    host_file_with_salt(state, salt_for(state.seed, HOST_PLAYER, state.turn))
+    let salt = state
+        .host_salt
+        .unwrap_or_else(|| salt_for(state.seed, HOST_PLAYER, state.turn));
+    host_file_with_salt(state, salt)
 }
 
 pub(crate) fn host_file_with_salt(state: &GameState, salt: u16) -> Result<Vec<u8>> {
@@ -159,7 +162,12 @@ pub(crate) fn host_file_with_salt(state: &GameState, salt: u16) -> Result<Vec<u8
 pub fn player_file(state: &GameState, player: usize) -> Result<Vec<u8>> {
     let number = u8::try_from(player)
         .map_err(|_| FormatError::Malformed(format!("player {player} is out of range")))?;
-    player_file_with_salt(state, player, salt_for(state.seed, number, state.turn))
+    let salt = state
+        .player_salts
+        .get(player)
+        .copied()
+        .unwrap_or_else(|| salt_for(state.seed, number, state.turn));
+    player_file_with_salt(state, player, salt)
 }
 
 pub(crate) fn player_file_with_salt(
@@ -436,7 +444,7 @@ fn block(type_id: u8, data: Vec<u8>) -> Result<Block> {
     Block::new(type_id, data)
 }
 
-/// A deterministic 11-bit cipher salt.
+/// A deterministic 11-bit salt for files written outside a generated turn.
 ///
 /// Any value works — it is stored in the header the reader seeds from — but it
 /// must be stable so that writing the same game twice gives the same bytes.
@@ -1081,7 +1089,8 @@ fn push_fleet_seen(
     record.delta_y = Some(heading.map_or(0, |h| biased(h.dy)));
     record.warp = Some(heading.map_or(0, |h| h.warp & 0xf));
     let pursued = state.targeted.contains(&(fleet.owner, fleet.id));
-    record.warp_high = u8::from(scanned) | u8::from(pursued) << 2;
+    record.warp_high =
+        u8::from(scanned) | u8::from(pursued) << 2 | u8::from(fleet.marks.skipped) << 3;
     record.mass = Some(if state.writing_initial_files {
         0
     } else {

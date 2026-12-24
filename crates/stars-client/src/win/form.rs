@@ -6,6 +6,7 @@ use super::look::{
     arrow_button, mark, marked_text, push_button, Arrow, State, ACTIVE, BAR, CREAM, FACE, HILITE,
     SHADOW, TEXT,
 };
+use super::memo::Memo;
 use super::scroll::Scroll;
 use super::Frame;
 use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect, Size};
@@ -16,6 +17,9 @@ const DISABLED: u32 = 0x0800_0000;
 const VISIBLE: u32 = 0x1000_0000;
 const GROUP: u32 = 0x0002_0000;
 const TAB_STOP: u32 = 0x0001_0000;
+const SCROLLS_ACROSS: u32 = 0x0010_0000;
+const SCROLLS_DOWN: u32 = 0x0020_0000;
+const MULTI_LINE: u32 = 0x4;
 
 /// `IDOK` and `IDCANCEL`.
 pub const OK: u16 = 1;
@@ -55,6 +59,8 @@ pub struct List {
     pub owner_drawn: bool,
     /// Whether the bar stays, disabled, when everything fits (`LBS_DISABLENOSCROLL`).
     pub bar_always: bool,
+    /// Whether a press below the last item takes that one, where other lists do nothing.
+    pub below_is_last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -84,6 +90,8 @@ pub enum Kind {
     Group,
     Label(Align),
     Edit(Edit),
+    /// A field of several lines.
+    Memo(Memo),
     List(List),
     Combo(Combo),
     /// Something the window draws itself.
@@ -133,9 +141,11 @@ pub struct Form {
     /// which button looks like the one Enter presses is settled only as the window comes into use.
     pub beside: bool,
     focus: Option<usize>,
-    /// The button that goes on looking like the one Enter presses after the program moved the
-    /// keyboard itself, as Windows leaves it until the keyboard moves again.
-    left_default: Option<usize>,
+    /// The buttons that go on looking like the one Enter presses after the program moved the
+    /// keyboard itself, as Windows leaves them until the keyboard moves again: mostly one, none
+    /// when the look was given up to a button that is disabled, and two once the player presses
+    /// the button that has the keyboard.
+    left_default: Option<Vec<usize>>,
     /// Whether the dialog's own default button looks like it beside the button that has the
     /// keyboard: Windows has it so from when a dialog opens until the keyboard moves.
     own_default_too: bool,
@@ -227,6 +237,7 @@ impl Form {
         let control = self.get(id);
         match &control.kind {
             Kind::Edit(edit) => edit.text.iter().collect(),
+            Kind::Memo(memo) => memo.text(),
             _ => control.text.clone(),
         }
     }
@@ -238,9 +249,38 @@ impl Form {
                 edit.text = text.chars().collect();
                 (edit.other_end, edit.cursor, edit.first) = (0, edit.text.len(), 0);
             }
+            Kind::Memo(memo) => memo.set_text(text),
             _ => control.text = text.to_string(),
         }
         self.reveal_caret();
+    }
+
+    /// # Panics
+    /// When the control is not a field of several lines.
+    #[must_use]
+    pub fn memo(&self, id: u16) -> &Memo {
+        match &self.get(id).kind {
+            Kind::Memo(memo) => memo,
+            _ => panic!("control {id:#x} is not a field of several lines"),
+        }
+    }
+
+    /// # Panics
+    /// When the control is not a field of several lines.
+    pub fn memo_mut(&mut self, id: u16) -> &mut Memo {
+        match &mut self.get_mut(id).kind {
+            Kind::Memo(memo) => memo,
+            _ => panic!("control {id:#x} is not a field of several lines"),
+        }
+    }
+
+    /// Gives a field of several lines another place, as a dialog that changes size does.
+    pub fn place_memo(&mut self, id: u16, area: Rect) {
+        let control = self.get_mut(id);
+        control.area = area;
+        if let Kind::Memo(memo) = &mut control.kind {
+            memo.settle(area.grow(-1, -1));
+        }
     }
 
     /// How many letters fit into a field.
@@ -374,16 +414,25 @@ impl Form {
     /// presses the dialog's own, until the keyboard moves again. After a window above the dialog
     /// closed, [`Self::settle`] comes first.
     pub fn refocus(&mut self) {
-        let looked = self.default_look();
+        let looked = self.default_looks();
         self.focus_first();
-        self.left_default = looked;
+        self.left_default = (!looked.is_empty()).then_some(looked);
+    }
+
+    /// Gives the keyboard to a control as a program does that sets the focus itself: Windows
+    /// leaves the look of the button Enter presses where it was, be that on a button that is
+    /// disabled by now and shows none, until the player moves the keyboard.
+    pub fn hand_keyboard(&mut self, id: u16) {
+        let looked = self.styled();
+        self.focus(id);
+        (self.left_default, self.own_default_too) = (Some(looked), false);
     }
 
     /// For a dialog that opens without giving the keyboard to a control itself (it answers
     /// `WM_INITDIALOG` with no): Windows gives it to the first one, and the dialog's own button goes
     /// on looking like the one Enter presses until the keyboard moves.
     pub fn keep_own_default(&mut self) {
-        self.left_default = self.own_default();
+        self.left_default = self.own_default().map(|own| vec![own]);
     }
 
     /// The dialog is in use again after a window above it closed: the button with the keyboard
@@ -398,33 +447,39 @@ impl Form {
     pub fn rest(&mut self) {
         self.close_combos();
         self.settle();
-        self.left_default = self.default_look();
+        let looked = self.default_looks();
+        self.left_default = (!looked.is_empty()).then_some(looked);
     }
 
     /// Makes a button look like the one Enter presses wherever the keyboard is, until it moves:
     /// Windows does when the button that has the keyboard is disabled.
     pub fn leave_default(&mut self, id: u16) {
-        self.left_default = Some(self.index(id));
+        self.left_default = Some(vec![self.index(id)]);
     }
 
-    /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled
-    /// under it, where no key does anything until the mouse moves it.
+    /// Whether the keyboard reaches the dialog. Windows leaves it on a control that is disabled or
+    /// hidden under it, where no key does anything until the mouse moves it.
     #[must_use]
     pub fn hears_keys(&self) -> bool {
-        self.focus.is_none_or(|at| self.controls[at].enabled)
+        let usable = |at: usize| self.controls[at].enabled && self.controls[at].visible;
+        self.focus.is_none_or(usable)
     }
 
-    /// The controls that belong together, from one that starts a group to the next that does.
-    fn group(&self, at: usize) -> std::ops::Range<usize> {
-        let start = (0..=at).rev().find(|i| self.controls[*i].starts_group);
-        let mut after = at + 1..self.controls.len();
-        let end = after.find(|i| self.controls[*i].starts_group);
-        start.unwrap_or(0)..end.unwrap_or(self.controls.len())
+    /// The controls that belong together, in their order: from one that starts a group to the next
+    /// that does. Those before the first such control go with the last ones of the dialog.
+    fn group(&self, at: usize) -> Vec<usize> {
+        let count = self.controls.len();
+        let starts = |i: &usize| self.controls[*i].starts_group;
+        let mut before = (0..count).map(|step| (at + count - step) % count);
+        let start = before.find(starts).unwrap_or(0);
+        let after = (1..count).map(|step| (start + step) % count);
+        let rest = after.take_while(|i| !starts(i));
+        std::iter::once(start).chain(rest).collect()
     }
 
     fn has_choice(&self, at: usize) -> bool {
-        let mut group = self.controls[self.group(at)].iter();
-        group.any(|c| c.kind == Kind::Radio(true))
+        let mut group = self.group(at).into_iter();
+        group.any(|i| self.controls[i].kind == Kind::Radio(true))
     }
 
     fn choose(&mut self, at: usize) {
@@ -435,7 +490,18 @@ impl Form {
         }
     }
 
-    fn close_combos(&mut self) {
+    /// Whether the list that is dropped, or its field, takes a press at a place.
+    #[must_use]
+    pub fn drops_over(&self, at: Point) -> bool {
+        self.controls.iter().any(|control| match &control.kind {
+            Kind::Combo(combo) if combo.open => {
+                control.area.contains(at) || combo.drop(control.area).contains(at)
+            }
+            _ => false,
+        })
+    }
+
+    pub fn close_combos(&mut self) {
         for control in &mut self.controls {
             if let Kind::Combo(combo) = &mut control.kind {
                 combo.close();
@@ -455,17 +521,14 @@ impl Form {
             group_box(canvas, control.area, &control.text);
         }
         let in_use = !canvas.is_idle();
-        let default = self.default_look().filter(|_| in_use);
-        let own = self
-            .own_default()
-            .filter(|_| in_use && self.own_default_too);
+        let default = if in_use { self.styled() } else { Vec::new() };
         for (at, control) in self.controls.iter().enumerate() {
             if control.visible {
                 let state = State {
                     focused: in_use && self.focus == Some(at) && control.enabled,
                     down: self.held == Some((at, true)),
                     disabled: !control.enabled,
-                    default: default == Some(at) || own == Some(at),
+                    default: default.contains(&at),
                 };
                 control.draw(canvas, state, self.paper, item);
             }
@@ -503,23 +566,59 @@ impl Form {
         self.controls.iter().position(default)
     }
 
-    /// The button that looks like the one Enter presses: the one with the keyboard, or the
-    /// dialog's own.
-    fn default_look(&self) -> Option<usize> {
-        let push = |at: &usize| matches!(self.controls[*at].kind, Kind::Push { .. });
-        let looked = self.left_default.or(self.focus.filter(push));
-        looked.or_else(|| self.own_default())
+    fn is_push(&self, at: usize) -> bool {
+        matches!(self.controls[at].kind, Kind::Push { .. })
+    }
+
+    /// The buttons that look like the one Enter presses: those the look was left on, or else the
+    /// one with the keyboard, or the dialog's own.
+    fn default_looks(&self) -> Vec<usize> {
+        let follows = || self.focus.filter(|at| self.is_push(*at));
+        match &self.left_default {
+            Some(left) => left.clone(),
+            None => follows()
+                .or_else(|| self.own_default())
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// The same with the dialog's own, while that looks so beside them.
+    fn styled(&self) -> Vec<usize> {
+        let mut looks = self.default_looks();
+        let own = self.own_default().filter(|_| self.own_default_too);
+        looks.extend(own.filter(|own| !looks.contains(own)));
+        looks
     }
 
     /// The button that Enter presses: the one with the keyboard when it looks like it, and the
     /// dialog's own otherwise.
     fn default_button(&self) -> Option<usize> {
-        let look = self.default_look();
-        if self.focus.is_some() && self.focus == look {
-            look
-        } else {
-            self.own_default()
+        let looks = self.default_looks();
+        let focus = self.focus.filter(|at| looks.contains(at));
+        focus.or_else(|| self.own_default())
+    }
+
+    /// What Windows makes of the look when the player gives the keyboard to a button: `before`
+    /// had it, and `looked` did look like the one Enter presses. The button that has the keyboard
+    /// already takes the look beside those that have it. One that had the look without the
+    /// keyboard gives it up to the dialog's own, or to none while that is disabled.
+    fn check_default(&mut self, before: Option<usize>, mut looked: Vec<usize>) {
+        let Some(at) = self.focus.filter(|at| !self.beside && self.is_push(*at)) else {
+            return;
+        };
+        match (before == Some(at), looked.contains(&at)) {
+            (true, false) => looked.push(at),
+            (false, true) => {
+                let own = self.own_default();
+                looked = own
+                    .filter(|own| self.controls[*own].enabled)
+                    .into_iter()
+                    .collect();
+            }
+            _ => return,
         }
+        (self.left_default, self.own_default_too) = (Some(looked), false);
     }
 
     pub fn handle(&mut self, input: &Input) -> Option<Act> {
@@ -540,8 +639,10 @@ impl Form {
             return;
         };
         let inside = control.area.width() - 2;
-        if let Kind::Edit(edit) = &mut control.kind {
-            edit.reveal(inside);
+        match &mut control.kind {
+            Kind::Edit(edit) => edit.reveal(inside),
+            Kind::Memo(memo) => memo.reveal(control.area.grow(-1, -1)),
+            _ => {}
         }
     }
 
@@ -565,7 +666,9 @@ impl Form {
         }
         let hit = |c: &Control| c.visible && c.enabled && c.takes(input.at);
         let at = self.controls.iter().position(hit)?;
+        let (before, looked) = (self.focus, self.styled());
         self.focus_on(at);
+        self.check_default(before, looked);
         self.held = Some((at, true));
         let id = self.controls[at].id;
         let area = self.controls[at].area;
@@ -575,14 +678,25 @@ impl Form {
                 edit.other_end = edit.cursor;
                 None
             }
+            Kind::Memo(memo) => {
+                memo.press(input, area.grow(-1, -1));
+                None
+            }
             Kind::List(list) => {
                 let changed = list.press(input, area);
-                let what = if input.event == Event::Double(Button::Left) && list.held_item() {
-                    What::Double
-                } else {
-                    What::Changed
-                };
-                (changed || what == What::Double).then_some(Act { id, what })
+                let on_item = list.item_at(input.at, area).is_some();
+                if input.event == Event::Double(Button::Left) && on_item {
+                    // It is done with the press: the list does not follow the mouse after that.
+                    self.held = None;
+                    return Some(Act {
+                        id,
+                        what: What::Double,
+                    });
+                }
+                changed.then_some(Act {
+                    id,
+                    what: What::Changed,
+                })
             }
             Kind::Combo(combo) => {
                 combo.drop_down();
@@ -595,13 +709,18 @@ impl Form {
     fn follow(&mut self, input: &Input) -> Option<Act> {
         if let Event::Wheel(notches) = input.event {
             let open = |c: &&mut Control| match &c.kind {
-                Kind::List(_) => c.visible && c.area.contains(input.at),
+                Kind::List(_) | Kind::Memo(_) => c.visible && c.area.contains(input.at),
                 Kind::Combo(combo) => combo.open,
                 _ => false,
             };
             let control = self.controls.iter_mut().find(open)?;
-            if let Kind::List(list) | Kind::Combo(Combo { list, .. }) = &mut control.kind {
-                list.scroll.go(list.scroll.at - notches * 3);
+            let area = control.area;
+            match &mut control.kind {
+                Kind::List(list) | Kind::Combo(Combo { list, .. }) => {
+                    list.scroll.go(list.scroll.at - notches * 3);
+                }
+                Kind::Memo(memo) => memo.follow(input, area.grow(-1, -1)),
+                _ => {}
             }
             return None;
         }
@@ -616,6 +735,7 @@ impl Form {
                     edit.cursor = edit.letter_at(input.at.x - area.left - 3);
                 }
             }
+            Kind::Memo(memo) => memo.follow(input, area.grow(-1, -1)),
             Kind::List(list) => {
                 if list.follow(input, area) {
                     return act(What::Changed);
@@ -679,17 +799,39 @@ impl Form {
 
     fn key(&mut self, key: Key, input: &Input) -> Option<Act> {
         // A field or a list takes the letters itself, so there Alt has to be held for a marked one.
-        let takes = |kind: &Kind| matches!(kind, Kind::Edit(_) | Kind::List(_) | Kind::Combo(_));
+        let takes = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::Edit(_) | Kind::Memo(_) | Kind::List(_) | Kind::Combo(_)
+            )
+        };
         let writing = self.focus.is_some_and(|at| takes(&self.controls[at].kind));
         if let Key::Char(letter) = key {
             if input.mods.alt || !(writing || input.mods.ctrl) {
                 return self.marked(letter);
             }
         }
+        // A field of several lines keeps Enter and Escape for itself, as Windows' does.
+        let in_memo = self
+            .focus
+            .is_some_and(|at| matches!(self.controls[at].kind, Kind::Memo(_)));
+        if in_memo && matches!(key, Key::Enter | Key::Escape) {
+            let at = self.focus?;
+            let (id, area) = (self.controls[at].id, self.controls[at].area);
+            let Kind::Memo(memo) = &mut self.controls[at].kind else {
+                return None;
+            };
+            let what = What::Changed;
+            return memo
+                .key(key, input, area.grow(-1, -1))
+                .then_some(Act { id, what });
+        }
         match key {
             Key::Tab | Key::Enter | Key::Escape if self.beside => return None,
             Key::Tab => {
+                let (before, looked) = (self.focus, self.styled());
                 self.focus_next(input.mods.shift);
+                self.check_default(before, looked);
                 return None;
             }
             Key::Enter => {
@@ -711,6 +853,7 @@ impl Form {
         let area = self.controls[at].area;
         let changed = match &mut self.controls[at].kind {
             Kind::Edit(edit) => edit.key(key, input),
+            Kind::Memo(memo) => memo.key(key, input, area.grow(-1, -1)),
             Kind::List(list) => list.key(key, area.height()),
             Kind::Combo(combo) => {
                 let drops = input.mods.alt && matches!(key, Key::Up | Key::Down);
@@ -727,27 +870,39 @@ impl Form {
                 combo.moved |= changed;
                 changed
             }
-            Kind::Radio(_) => return self.next_choice(at, key),
+            Kind::Push { .. } | Kind::Check(_) | Kind::Radio(_) => {
+                return self.go_beside(at, key);
+            }
             _ => false,
         };
         let what = What::Changed;
         changed.then_some(Act { id, what })
     }
 
-    fn next_choice(&mut self, at: usize, key: Key) -> Option<Act> {
-        let choices = self.group(at).filter(|i| {
-            let control = &self.controls[*i];
-            matches!(control.kind, Kind::Radio(_)) && control.enabled && control.visible
-        });
-        let choices: Vec<usize> = choices.collect();
-        let here = choices.iter().position(|i| *i == at)?;
-        let next = match key {
-            Key::Down | Key::Right => (here + 1) % choices.len(),
-            Key::Up | Key::Left => (here + choices.len() - 1) % choices.len(),
+    /// The arrows go from a button to the next in its group that can be used, around the group's ends,
+    /// and choose a choice there. At a label they stay where they are.
+    fn go_beside(&mut self, at: usize, key: Key) -> Option<Act> {
+        let mut around = self.group(at);
+        let here = around.iter().position(|i| *i == at)?;
+        around.rotate_left(here);
+        match key {
+            Key::Down | Key::Right => {}
+            Key::Up | Key::Left => around[1..].reverse(),
             _ => return None,
-        };
-        self.focus_on(choices[next]);
-        self.click(choices[next])
+        }
+        let mut others = around.into_iter().skip(1);
+        let next = others.find(|i| self.controls[*i].enabled && self.controls[*i].visible)?;
+        match self.controls[next].kind {
+            Kind::Label(_) | Kind::Group => None,
+            Kind::Radio(_) => {
+                self.focus_on(next);
+                self.click(next)
+            }
+            _ => {
+                self.focus_on(next);
+                None
+            }
+        }
     }
 
     fn marked(&mut self, letter: char) -> Option<Act> {
@@ -782,6 +937,10 @@ impl Form {
             Kind::Edit(edit) => {
                 (!letter.is_control() && edit.write(letter)).then_some(Act { id, what })
             }
+            Kind::Memo(memo) => {
+                let writes = letter == '\n' || !letter.is_control();
+                (writes && memo.write(letter)).then_some(Act { id, what })
+            }
             Kind::Combo(combo) if letter != ' ' => {
                 let changed = combo.list.jump(letter);
                 combo.moved |= changed;
@@ -809,6 +968,11 @@ fn control(template: &stars_formats::resources::window::Control) -> Control {
         (Class::Static, 1) => Kind::Label(Align::Center),
         (Class::Static, 2) => Kind::Label(Align::Right),
         (Class::Static, _) => Kind::Blank,
+        (Class::Edit, _) if style & MULTI_LINE != 0 => Kind::Memo(Memo::new(
+            style & SCROLLS_ACROSS == 0,
+            (style & SCROLLS_DOWN != 0, style & SCROLLS_ACROSS != 0),
+            area.grow(-1, -1),
+        )),
         (Class::Edit, _) => Kind::Edit(Edit {
             limit: usize::MAX,
             secret: style & 0x20 != 0,
@@ -920,6 +1084,12 @@ impl Control {
                 canvas.within(area.grow(-1, -1), |canvas| {
                     edit.draw(canvas, state.focused, color);
                 });
+            }
+            Kind::Memo(memo) => {
+                canvas.fill(area, HILITE);
+                canvas.frame(area, TEXT);
+                let color = if state.disabled { FACE } else { TEXT };
+                memo.draw(canvas, state.focused, color);
             }
             Kind::List(list) => list.draw(canvas, area, self.id, state.focused, item),
             Kind::Combo(combo) => {
@@ -1108,16 +1278,18 @@ impl List {
             .then(|| Rect::new(area.right - BAR, area.top, area.right, area.bottom))
     }
 
+    /// The item under a place.
     fn item_at(&self, at: Point, area: Rect) -> Option<usize> {
         let bar = self.bar(area).is_some_and(|bar| bar.contains(at));
         let line = (at.y - area.top - 1).div_euclid(self.line.max(1));
         let inside = area.contains(at) && !bar && line >= 0;
         let index = usize::try_from(self.scroll.at + line).ok()?;
+        let index = if self.below_is_last {
+            index.min(self.items.len().saturating_sub(1))
+        } else {
+            index
+        };
         (inside && index < self.items.len()).then_some(index)
-    }
-
-    fn held_item(&self) -> bool {
-        !self.scroll.is_held() && self.selected.is_some()
     }
 
     fn press(&mut self, input: &Input, area: Rect) -> bool {
@@ -1146,7 +1318,10 @@ impl List {
         if self.marked.is_some() || input.event == Event::Tick {
             return false;
         }
-        match self.item_at(input.at, area) {
+        // While the button is held the list follows the height of the pointer wherever that goes.
+        let last = area.bottom - 2;
+        let level = input.at.y.clamp((area.top + 1).min(last), last);
+        match self.item_at(Point::new(area.left + 1, level), area) {
             Some(index) => self.selected.replace(index) != Some(index),
             None => false,
         }
@@ -1485,6 +1660,46 @@ mod tests {
     }
 
     #[test]
+    fn the_arrows_go_from_a_button_to_what_stands_beside_it_in_its_group() {
+        let mut form = Form::new(&template(&[
+            (Class::Edit, GROUP, 20, ""),
+            (Class::Button, 3, 21, "Check"),
+            (Class::Button, GROUP, OK, "OK"),
+            (Class::Button, 0, CANCEL, "Cancel"),
+        ]));
+        form.focus(21);
+        for (key, focused) in [(Key::Left, 20), (Key::Tab, 21), (Key::Down, 20)] {
+            form.handle(&input(Event::Key(key), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
+        form.focus(OK);
+        for focused in [CANCEL, OK] {
+            form.handle(&input(Event::Key(Key::Right), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
+        form.enable(CANCEL, false);
+        form.handle(&input(Event::Key(Key::Right), 0, 0));
+        assert_eq!(form.focused(), Some(OK));
+    }
+
+    #[test]
+    fn the_first_controls_of_a_dialog_are_in_one_group_with_the_last() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, OK, "OK"),
+            (Class::Button, 0, CANCEL, "Cancel"),
+            (Class::Static, GROUP, 30, "Label"),
+            (Class::Button, 3, 21, "Check"),
+        ]));
+        form.enable(OK, false);
+        form.focus(CANCEL);
+        let steps = [(Key::Right, CANCEL), (Key::Left, 21), (Key::Right, CANCEL)];
+        for (key, focused) in steps {
+            form.handle(&input(Event::Key(key), 0, 0));
+            assert_eq!(form.focused(), Some(focused));
+        }
+    }
+
+    #[test]
     fn one_choice_of_a_group_is_on() {
         let mut form = Form::new(&template(&[
             (Class::Button, 9 | GROUP, 10, "One"),
@@ -1513,6 +1728,40 @@ mod tests {
         form.set_text(20, "all");
         form.handle(&input(Event::Text('x'), 0, 0));
         assert_eq!(form.text(20), "x");
+    }
+
+    #[test]
+    fn a_field_of_several_lines_takes_the_line_breaks_of_what_is_pasted() {
+        let controls = [(Class::Edit, 0, 20, ""), (Class::Edit, MULTI_LINE, 21, "")];
+        for (id, text) in [(20, "onetwo"), (21, "one\ntwo")] {
+            let mut form = Form::new(&template(&controls));
+            form.focus(id);
+            for letter in "one\ntwo".chars() {
+                form.handle(&input(Event::Text(letter), 0, 0));
+            }
+            assert_eq!(form.text(id), text);
+        }
+    }
+
+    #[test]
+    fn a_list_acts_on_the_second_press_and_lets_the_mouse_go() {
+        let mut form = Form::new(&template(&[(Class::ListBox, 0, 30, "")]));
+        form.fill(30, ["One", "Two", "Three"].map(String::from).to_vec(), None);
+        let line = form.list(30).line;
+        let left = Button::Left;
+        form.handle(&input(Event::Press(left), 5, 5));
+        form.handle(&input(Event::Release(left), 5, 5));
+        let act = form.handle(&input(Event::Double(left), 5, 5));
+        let what = What::Double;
+        assert_eq!(act, Some(Act { id: 30, what }));
+        form.fill(30, ["Two", "Three"].map(String::from).to_vec(), None);
+        for event in [Event::Move, Event::Release(left)] {
+            assert_eq!(form.handle(&input(event, 5, 5 + line)), None);
+        }
+        assert_eq!(form.selected(30), None);
+        form.fill(30, vec!["One".to_string()], Some(0));
+        let below = input(Event::Double(left), 5, 5 + line);
+        assert_eq!(form.handle(&below), None, "there is no item");
     }
 
     fn dropped_list() -> Form {
@@ -1611,9 +1860,16 @@ mod tests {
         form.settle();
         form.refocus();
         assert_eq!(form.focused(), Some(40));
-        assert_eq!(form.default_look(), Some(1), "the second still looks it");
+        assert_eq!(form.default_looks(), [1], "the second still looks it");
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
-        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        // The keyboard comes to the button that kept the look: it gives the look up.
+        let tab = input(Event::Key(Key::Tab), 0, 0);
+        form.handle(&tab);
+        assert_eq!((form.focused(), form.default_looks()), (Some(41), vec![2]));
+        assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
+        for _ in 0..3 {
+            form.handle(&tab);
+        }
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
     }
 
@@ -1624,12 +1880,54 @@ mod tests {
             (Class::Button, 0, 41, "Complete"),
             (Class::Button, 1, CANCEL, "Never Mind"),
         ]));
-        assert_eq!(form.default_look(), Some(0));
+        assert_eq!(form.default_looks(), [0]);
         form.keep_own_default();
         assert_eq!(form.focused(), Some(40));
-        assert_eq!(form.default_look(), Some(2));
+        assert_eq!(form.default_looks(), [2]);
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
-        assert_eq!(form.default_look(), Some(1));
+        assert_eq!(form.default_looks(), [1]);
+    }
+
+    #[test]
+    fn the_default_look_stays_where_a_program_left_it_as_windows_has_it() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "Back"),
+            (Class::Button, 1, 41, "Play"),
+            (Class::Button, 0, OK, "Done"),
+        ]));
+        let click = |form: &mut Form, at: i32| {
+            form.handle(&input(Event::Press(Button::Left), 5, 26 * at + 5));
+            form.handle(&input(Event::Release(Button::Left), 5, 26 * at + 5));
+        };
+        let enter = input(Event::Key(Key::Enter), 0, 0);
+        click(&mut form, 0);
+        form.enable(40, false);
+        form.hand_keyboard(41);
+        assert_eq!(form.default_looks(), [0, 1], "as the dialog opened");
+        click(&mut form, 2);
+        click(&mut form, 1);
+        form.enable(40, true);
+        click(&mut form, 0);
+        // The program disables the button that was pressed and moves the keyboard on.
+        form.enable(40, false);
+        form.hand_keyboard(41);
+        assert_eq!(form.default_looks(), [0], "the look stays behind");
+        assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
+        click(&mut form, 1);
+        assert_eq!(form.default_looks(), [0, 1], "pressed, it looks so too");
+        form.enable(40, true);
+        form.enable(41, false);
+        form.hand_keyboard(OK);
+        assert_eq!(form.handle(&enter), None, "the dialog's own is disabled");
+        click(&mut form, 0);
+        assert!(form.default_looks().is_empty(), "given up to no button");
+        form.enable(41, true);
+        form.hand_keyboard(OK);
+        click(&mut form, 0);
+        assert_eq!(form.default_looks(), [0]);
+        form.hand_keyboard(OK);
+        click(&mut form, 0);
+        assert_eq!(form.default_looks(), [1], "given up to the dialog's own");
     }
 
     #[test]

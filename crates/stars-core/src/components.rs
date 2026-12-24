@@ -5848,6 +5848,9 @@ pub fn best_planetary_scanner(
     race: &crate::race::Race,
     levels: &[u8; TECH_FIELDS],
 ) -> Option<&'static Planetary> {
+    if race.is_ar() {
+        return None;
+    }
     let simple = race.has_lrt(crate::race::lrt::NO_ADV_SCANNER);
     PLANETARY[..9].iter().rfind(|scanner| {
         let mut needs = scanner.tech.iter().zip(levels);

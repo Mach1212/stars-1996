@@ -364,6 +364,11 @@ impl Pane for MapPane {
         Answer::Nothing
     }
 
+    /// The bars belong to the frame of the original's window, where a press gives nothing the keyboard.
+    fn took_keyboard(&self) -> bool {
+        !self.across.is_held() && !self.down.is_held()
+    }
+
     fn pointer(&self, at: Point, _size: Size, world: &World) -> Option<&'static str> {
         self.pointer_at(at, world.session.as_ref()?)
     }

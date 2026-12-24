@@ -1375,4 +1375,6 @@ instead of steps.
 Not reproduced is what 2.60i leaves behind until it paints the whole map again,
 because it paints over what is there. After a waypoint is added in between, the
 leg that was there stays in blue, and the arrow at a selection covers a planet
-just below, which lies over the arrow once the map is painted anew.
+just below, which lies over the arrow once the map is painted anew. The line with the
+distance goes on telling how far it is from what was in command, after a second click
+or the map's menu took command of what it is about.

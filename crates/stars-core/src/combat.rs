@@ -149,7 +149,7 @@ fn fleet_has_teeth(state: &GameState, fleet: &Fleet) -> bool {
         return false;
     };
     fleet.stacks.iter().any(|s| {
-        s.count > 0
+        s.count != 0
             && has_teeth(
                 state
                     .designs
@@ -183,6 +183,15 @@ fn plan_of(state: &GameState, owner: usize, plan: u8) -> Option<&stars_formats::
 /// spectators, and so is the owner of a planet with no starbase.
 #[must_use]
 pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) -> Option<Encounter> {
+    participants(state, fleets, planet, 1)
+}
+
+fn participants(
+    state: &GameState,
+    fleets: &[usize],
+    planet: Option<usize>,
+    station_row: usize,
+) -> Option<Encounter> {
     let count = state.players.len().min(16);
     let mut attack = [0u16; 16];
     let mut present = 0u16;
@@ -202,7 +211,16 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
                 });
                 if let Some(plan) = state.players[owner].battle_plans.first() {
                     if has_teeth(design) && plan.attack_who != attack_who::NOBODY {
-                        attack[owner] |= attack_mask(state, owner, plan.attack_who);
+                        // For everyone or a named player the original uses
+                        // the stale loop index, not the owner (30:1c16, 1bb3).
+                        let row = if plan.attack_who >= attack_who::EVERYONE {
+                            station_row
+                        } else {
+                            owner
+                        };
+                        if let Some(mask) = attack.get_mut(row) {
+                            *mask |= attack_mask(state, owner, plan.attack_who);
+                        }
                     }
                 }
             } else {
@@ -590,8 +608,6 @@ struct Origin {
     fleet: Option<usize>,
     /// The design slot.
     design: u8,
-    /// Ships at the start.
-    ships: i32,
     /// The design's shields per ship, for regeneration.
     shields_max: i32,
     /// Whether it carries a Tachyon Detector.
@@ -748,7 +764,6 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                     origins.push(Origin {
                         fleet: None,
                         design: 16 + slot,
-                        ships: 1,
                         shields_max: design.shields(regen),
                         detector: fit.detector,
                         regenerates: regen && design.shields(regen) != 0,
@@ -840,7 +855,9 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
                 weapons,
                 value: worth_shooting(state, owner, design),
                 state: TokenState {
-                    ships: stack.count,
+                    // The fleet can have -1 ships after gating. The token
+                    // takes the same word unsigned (30:2f3e, 30:3372).
+                    ships: i32::from(stack.count as u16),
                     shields: design.shields(regen),
                     armor: design.armor(regen).unwrap_or(0),
                     damage: Damage {
@@ -868,7 +885,6 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
             origins.push(Origin {
                 fleet: Some(index),
                 design: stack.design,
-                ships: stack.count,
                 shields_max: design.shields(regen),
                 detector: fit.detector,
                 regenerates: regen && design.shields(regen) != 0,
@@ -942,7 +958,7 @@ fn record_token(token: &CombatToken, origin: Origin) -> BattleToken {
         pct_beam_defence: u8::try_from(token.beam_deflection_pct).unwrap_or(100),
         mass: u16::try_from(token.mass.clamp(0, 65_535)).unwrap_or(u16::MAX),
         shields: u16::try_from(token.state.shields.clamp(0, 65_535)).unwrap_or(u16::MAX),
-        ships: u16::try_from(origin.ships.clamp(0, 65_535)).unwrap_or(u16::MAX),
+        ships: token.state.ships as u16,
         damage: token.state.damage.to_raw(),
         tactics: u16::from(token.primary_target as u8)
             | (u16::from(token.secondary_target as u8) << 4)
@@ -970,6 +986,7 @@ fn fight(
     board: &mut Board,
     battle_id: u16,
     rng: &mut Rng,
+    station_row: &mut usize,
 ) -> (BattleRecord, std::collections::BTreeSet<(i16, u8)>) {
     let mut hurt = std::collections::BTreeSet::new();
     let tokens_at_start: Vec<BattleToken> = board
@@ -1062,7 +1079,10 @@ fn fight(
         }
 
         // Fire.
-        for volley in battle::fire_round(&mut board.tokens, rng) {
+        let (volleys, stop) = battle::fire_round_with_stop(&mut board.tokens, rng);
+        // This counter (30:5f03) shares the next CplrBattle's slot.
+        *station_row = stop.unwrap_or(usize::MAX);
+        for volley in volleys {
             for hit in volley.hits.iter().filter(|hit| hit.reached_armour) {
                 let player = i16::from(board.tokens[hit.target].player);
                 hurt.insert((player, board.origins[hit.target].design));
@@ -1620,6 +1640,11 @@ fn send_messages(
         }
     }
 
+    // The two-player reports and a fallen AR station jump past the
+    // no-room notice (30:6b94 and 30:6466). Only a melee reaches it.
+    if races == 2 || gone.is_some() {
+        return;
+    }
     let mut told = 0u16;
     for &index in &encounter.skipped {
         let fleet = &state.fleets[index];
@@ -1680,6 +1705,7 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         })
         .collect();
 
+    let mut station_row = 1;
     for (position, keys) in places {
         let fleets: Vec<usize> = keys
             .iter()
@@ -1706,13 +1732,15 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         if owners.len() < 2 {
             continue;
         }
-        let Some(encounter) = who_fights(state, &fleets, planet) else {
+        let Some(encounter) = participants(state, &fleets, planet, station_row) else {
             continue;
         };
-        // Those kept out of a battle do not bomb after it either.
+        // CplrBattle sets both marks (30:20b6). DoBattles clears the
+        // bombing mark as it reaches each later fleet (30:2503).
         for &fleet in &encounter.skipped {
             let marks = &mut state.fleets[fleet].marks;
-            (marks.bombed, marks.skipped) = (true, true);
+            marks.skipped = true;
+            marks.bombed = fleet == fleets[0];
         }
         let mut salvage = None;
         let dumped = dump_cargo(state, &encounter, &mut salvage, rng);
@@ -1721,7 +1749,14 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
             continue;
         }
         let forces = Forces::gather(state, &encounter);
-        let (record, hurt) = fight(state, &encounter, &mut board, battle_id, rng);
+        let (record, hurt) = fight(
+            state,
+            &encounter,
+            &mut board,
+            battle_id,
+            rng,
+            &mut station_row,
+        );
         let mut outcome = Outcome {
             record,
             losses: Vec::new(),

@@ -357,6 +357,102 @@ fn dunnage_fills_what_room_is_left() {
     }
 }
 
+#[test]
+fn a_planet_transfer_checks_orbit_but_moves_cargo_at_the_named_planet() {
+    let mut state = a_game();
+    state.planets[0].surface_min = [10, 5, 0];
+    state.planets[1].surface_min = [0, 100, 0];
+    let fleet = &mut state.fleets[0];
+    fleet.cargo.minerals[0] = 20;
+    let here = &mut fleet.waypoints[0];
+    here.target = Some(2);
+    here.task = task::TRANSPORT;
+    here.transport = orders([
+        item(XferAction::UnloadAll, 0),
+        item(XferAction::LoadExact, 30),
+        nothing(),
+        nothing(),
+        nothing(),
+    ]);
+    for pass in [1, 2] {
+        stars_core::transport::run(&mut state, 0, stars_core::transport::Pass(pass)).unwrap();
+    }
+    assert_eq!(state.planets[0].surface_min, [10, 5, 0]);
+    assert_eq!(state.planets[1].surface_min, [20, 95, 0]);
+    assert_eq!(state.fleets[0].cargo.minerals, [0, 5, 0]);
+}
+
+fn packet_at(at: Point) -> stars_core::packet::Packet {
+    stars_core::packet::Packet {
+        id: 0,
+        owner: 0,
+        position: at,
+        target: 2,
+        warp: 0,
+        minerals: [50, 45, 44],
+        decay_rate: 0,
+        size: 14,
+        moved: false,
+        include: true,
+        turn: 0,
+    }
+}
+
+#[test]
+fn packet_transfers_follow_the_id_not_the_waypoint_position() {
+    for present in [true, false] {
+        let mut state = a_game();
+        if present {
+            state.packets.push(packet_at(AWAY));
+        }
+        let here = &mut state.fleets[0].waypoints[0];
+        here.target_class = stars_core::fleet::grobj::THING;
+        here.target = Some(stars_core::orders::packet_word(0, 0));
+        here.task = task::TRANSPORT;
+        here.transport = orders([
+            item(XferAction::LoadAll, 0),
+            nothing(),
+            nothing(),
+            nothing(),
+            nothing(),
+        ]);
+
+        let outcome =
+            stars_core::transport::run(&mut state, 0, stars_core::transport::Pass(2)).unwrap();
+        assert!(!outcome.keep);
+        assert_eq!(
+            state.fleets[0].cargo.minerals[0],
+            if present { 50 } else { 0 }
+        );
+        assert!(!state.messages.iter().any(|m| m.id == id::TRANSFER_FUTILE));
+    }
+}
+
+#[test]
+fn unloading_to_an_overfull_packet_takes_its_excess_instead() {
+    let mut state = a_game();
+    let mut packet = packet_at(HOME);
+    packet.size = 13;
+    state.packets.push(packet);
+    let fleet = &mut state.fleets[0];
+    fleet.cargo.minerals[1] = 104;
+    let here = &mut fleet.waypoints[0];
+    here.target_class = stars_core::fleet::grobj::THING;
+    here.target = Some(stars_core::orders::packet_word(0, 0));
+    here.task = task::TRANSPORT;
+    here.transport = orders([
+        nothing(),
+        item(XferAction::UnloadAll, 0),
+        nothing(),
+        nothing(),
+        nothing(),
+    ]);
+
+    stars_core::transport::run(&mut state, 0, stars_core::transport::Pass(1)).unwrap();
+    assert_eq!(state.fleets[0].cargo.minerals[1], 113);
+    assert_eq!(state.packets[0].minerals, [50, 36, 44]);
+}
+
 /// A fleet in space short of fuel for its next leg is told by how much, or that
 /// its tank is too small, each amount in two words.
 #[test]

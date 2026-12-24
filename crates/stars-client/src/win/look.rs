@@ -76,7 +76,12 @@ pub fn push_button(
     state: State,
     paper: Color,
 ) {
-    let thick = if state.default { 2 } else { 1 };
+    // Windows leaves the thick edge out while the button is disabled, and shows it again after.
+    let thick = if state.default && !state.disabled {
+        2
+    } else {
+        1
+    };
     let (right, bottom) = (area.right - 1, area.bottom - 1);
     for x in [area.left, right] {
         canvas.fill(Rect::at(x, area.top, 1, 1), paper);

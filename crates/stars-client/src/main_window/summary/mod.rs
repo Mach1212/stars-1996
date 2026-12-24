@@ -20,6 +20,7 @@ pub use self::popups::{
 use self::things::Thing;
 use super::messages::fill;
 use super::messages::marks::{self, Cut};
+use super::object_at;
 use super::pane::Pane;
 use crate::art::pointer;
 use crate::gfx::{Canvas, Font, Image, Point, Rect, Size};
@@ -116,10 +117,18 @@ impl Places {
     }
 }
 
-/// The name of what is selected, as the bar has it.
+/// What the pane tells of: what is selected, or for a stop of a fleet what is at its place.
+fn told(session: &Session) -> Object {
+    match session.view.selected {
+        Object::Space(at) => object_at(&session.game, &session.view, at),
+        object => object,
+    }
+}
+
+/// The name of what the pane tells of, as the bar has it.
 fn name(world: &World, session: &Session) -> String {
     let game = &session.game;
-    let named = match session.view.selected {
+    let named = match told(session) {
         Object::Space(_) => return DEEP_SPACE.to_string(),
         Object::Thing(word) => match game.thing(word) {
             Some(Thing::Packet(packet)) if packet.warp == 0 => world.text(SALVAGE).to_string(),
@@ -132,7 +141,7 @@ fn name(world: &World, session: &Session) -> String {
 
 /// The minefield that is selected, if the player can set it off.
 fn armed_field(session: &Session) -> Option<&stars_core::minefield::Minefield> {
-    let Object::Thing(word) = session.view.selected else {
+    let Object::Thing(word) = told(session) else {
         return None;
     };
     match session.game.thing(word) {
@@ -188,8 +197,10 @@ impl SummaryPane {
         let on_picture = (9..73).contains(&at.x) && (top + 9..top + 73).contains(&at.y);
         let on_emblem = (25..57).contains(&at.x) && (top + 71..top + 103).contains(&at.y);
         let on_count = at.x >= 92 && (top + 4..top + 7 + LINE).contains(&at.y);
-        match selected {
+        match told(session) {
             Object::Space(_) => None,
+            // What lies at a stop of a fleet is told of, and answers nothing.
+            Object::Thing(_) if matches!(selected, Object::Space(_)) => None,
             Object::Fleet(_) if on_emblem => Some(Spot::Owner),
             Object::Fleet(_) => (on_picture || on_count).then_some(Spot::Ships),
             Object::Thing(word) => match game.thing(word)? {
@@ -238,7 +249,7 @@ impl SummaryPane {
         let game = &session.game;
         let pointer = input.screen;
         let player = |owner: i16| usize::try_from(owner).unwrap_or(0);
-        match (spot, session.view.selected) {
+        match (spot, told(session)) {
             (Spot::Owner, Object::Planet(id)) => {
                 let owner = game.planet(id).and_then(|planet| planet.owner);
                 owner.map_or(Answer::Nothing, |owner| {
@@ -317,7 +328,7 @@ impl SummaryPane {
     /// menu of them.
     fn ask_design(&mut self, input: &Input, world: &World, session: &Session) -> Answer {
         let game = &session.game;
-        let Object::Fleet(word) = session.view.selected else {
+        let Object::Fleet(word) = told(session) else {
             return Answer::Nothing;
         };
         let Some(fleet) = game.fleet(word) else {
@@ -345,7 +356,7 @@ impl SummaryPane {
 
     /// Shows the design of the starbase of the planet that is selected, with how badly it is hurt.
     fn tell_starbase(input: &Input, world: &World, session: &Session) -> Answer {
-        let Object::Planet(id) = session.view.selected else {
+        let Object::Planet(id) = told(session) else {
             return Answer::Nothing;
         };
         let planet = session.game.planet(id);
@@ -370,7 +381,8 @@ impl SummaryPane {
             checked: *most == session.view.mineral_scale,
         };
         self.asked = Some(Asked::Scale);
-        PopupMenu::answer((0..).zip(&SCALES).map(item).collect(), input.screen)
+        let items = (0..).zip(&SCALES).map(item).collect();
+        PopupMenu::at_rest(items, input.screen, Button::Right)
     }
 
     fn draw_detonate(&self, canvas: &mut Canvas, size: Size, world: &World, on: bool) {
@@ -407,7 +419,7 @@ impl Pane for SummaryPane {
         let places = Places::new(size);
         self.draw_title(canvas, &places, world, session);
         let game = &session.game;
-        match session.view.selected {
+        match told(session) {
             Object::Space(_) => {}
             Object::Planet(id) => match game.planet(id) {
                 Some(planet) => planet::draw(canvas, places.body, world, session, planet),
@@ -513,6 +525,10 @@ impl Pane for SummaryPane {
         } else {
             pointer::HELP
         })
+    }
+
+    fn took_keyboard(&self) -> bool {
+        self.box_focused
     }
 
     fn blur(&mut self) {

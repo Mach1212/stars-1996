@@ -321,6 +321,9 @@ pub struct HelpFile {
     files: Vec<(String, usize)>,
     /// The file's title (`|SYSTEM` record 1).
     title: String,
+    /// Its copyright line (`|SYSTEM` record 2), which WinHelp shows in About Help and puts after
+    /// what is copied or printed.
+    copyright: String,
     /// The contents topic (`|SYSTEM` record 3).
     contents: i32,
     /// The main window, when the file describes one.
@@ -396,6 +399,7 @@ impl HelpFile {
             return Err(bad(format!("compressed topics (flags {flags:#x})")));
         }
         let mut title = String::new();
+        let mut copyright = String::new();
         let mut contents = 0;
         let mut window = None;
         while c.at < start + used {
@@ -404,6 +408,7 @@ impl HelpFile {
             let data = c.take(size)?;
             match kind {
                 1 => title = Cursor::new(data, 0).stringz().unwrap_or_default(),
+                2 => copyright = Cursor::new(data, 0).stringz().unwrap_or_default(),
                 3 if size >= 4 => {
                     contents = i32::from_le_bytes([data[0], data[1], data[2], data[3]])
                 }
@@ -487,6 +492,7 @@ impl HelpFile {
             bytes,
             files,
             title,
+            copyright,
             contents,
             window,
             fonts,
@@ -502,6 +508,12 @@ impl HelpFile {
     #[must_use]
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// The copyright line, empty when the file has none.
+    #[must_use]
+    pub fn copyright(&self) -> &str {
+        &self.copyright
     }
 
     /// The contents topic, which the Contents button and `HELP_INDEX` open.
