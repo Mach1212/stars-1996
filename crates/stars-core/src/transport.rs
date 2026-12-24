@@ -517,13 +517,11 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                         optimal_fuel_loaded = 0;
                         opt_fuel = true;
                         Way::Skip
-                    } else if loading {
-                        if dunnage > 1 && available != 0 {
-                            Way::Load(available)
-                        } else {
-                            dunnage = 1;
-                            Way::Skip
-                        }
+                    } else if loading && dunnage < 2 {
+                        dunnage = 1;
+                        Way::Skip
+                    } else if loading && available != 0 {
+                        Way::Load(available)
                     } else {
                         Way::Skip
                     }

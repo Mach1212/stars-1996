@@ -336,21 +336,25 @@ fn set_amount_tops_up_or_empties_down() {
     assert!(state.messages.iter().any(|m| m.id == id::SET_AMOUNT_SHORT));
 }
 
-/// Dunnage: what is left over after the rest has loaded fills the hold.
+/// Dunnage: what is left over after the rest has loaded fills the hold, as far
+/// as there is any.
 #[test]
 fn dunnage_fills_what_room_is_left() {
-    let mut state = a_game();
-    let fleet = &mut state.fleets[0];
-    fleet.waypoints[0].task = task::TRANSPORT;
-    fleet.waypoints[0].transport = orders([
-        item(XferAction::LoadExact, 50),
-        item(XferAction::LoadDunnage, 0),
-        nothing(),
-        nothing(),
-        nothing(),
-    ]);
-    generate_turn(&mut state, &mut Rng::randomize(1));
-    assert_eq!(state.fleets[0].cargo.minerals, [50, 160, 0]);
+    for (boranium, aboard) in [(400, 160), (100, 100), (0, 0)] {
+        let mut state = a_game();
+        state.planets[0].surface_min = [500, boranium, 0];
+        let fleet = &mut state.fleets[0];
+        fleet.waypoints[0].task = task::TRANSPORT;
+        fleet.waypoints[0].transport = orders([
+            item(XferAction::LoadExact, 50),
+            item(XferAction::LoadDunnage, 0),
+            item(XferAction::LoadDunnage, 0),
+            nothing(),
+            nothing(),
+        ]);
+        generate_turn(&mut state, &mut Rng::randomize(1));
+        assert_eq!(state.fleets[0].cargo.minerals, [50, aboard, 0]);
+    }
 }
 
 /// A fleet in space short of fuel for its next leg is told by how much, or that
