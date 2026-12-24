@@ -36,7 +36,9 @@ pub trait Files {
 
     fn write(&mut self, name: &str, bytes: Vec<u8>);
 
-    /// The names of the files written since this was last asked.
+    fn remove(&mut self, name: &str);
+
+    /// The names of the files written or removed since this was last asked.
     fn changed(&mut self) -> Vec<String>;
 }
 
@@ -57,6 +59,12 @@ impl MemoryFiles {
     fn key(name: &str) -> String {
         name.to_ascii_lowercase()
     }
+
+    fn note(&mut self, key: &str) {
+        if !self.changed.iter().any(|known| known == key) {
+            self.changed.push(key.to_string());
+        }
+    }
 }
 
 impl Files for MemoryFiles {
@@ -70,10 +78,15 @@ impl Files for MemoryFiles {
 
     fn write(&mut self, name: &str, bytes: Vec<u8>) {
         let key = Self::key(name);
-        if !self.changed.contains(&key) {
-            self.changed.push(key.clone());
-        }
+        self.note(&key);
         self.files.insert(key, bytes);
+    }
+
+    fn remove(&mut self, name: &str) {
+        let key = Self::key(name);
+        if self.files.remove(&key).is_some() {
+            self.note(&key);
+        }
     }
 
     fn changed(&mut self) -> Vec<String> {
@@ -343,6 +356,16 @@ pub fn next_year(
     Ok(standing)
 }
 
+/// Writes a new game's files, and removes what players of an earlier one of that name left.
+fn write_new_game(world: &mut World, base: &str, files: &GameFiles) {
+    for player in 1..=16 {
+        for kind in ['h', 'x'] {
+            world.files.remove(&format!("{base}.{kind}{player}"));
+        }
+    }
+    write_game(world, base, files);
+}
+
 fn write_game(world: &mut World, base: &str, files: &GameFiles) {
     world
         .files
@@ -406,7 +429,7 @@ pub fn create_game(
     };
     let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
-    write_game(world, &base, &files);
+    write_new_game(world, &base, &files);
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
         let name = format!("{base}.m{}", me.unwrap_or(0) + 1);
@@ -478,7 +501,7 @@ pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
     let (config, seed) = newgame::tutorial();
     let files =
         host::new_game(&config, &[], seed, &resources(world)?).map_err(|e| e.to_string())?;
-    write_game(world, TUTORIAL_BASE, &files);
+    write_new_game(world, TUTORIAL_BASE, &files);
     open_turn(world, TUTORIAL_BASE, 1, &format!("{TUTORIAL_BASE}.m1"))
 }
 
@@ -496,6 +519,10 @@ mod tests {
         assert_eq!(files.list(), ["game.m1", "game.xy"]);
         assert_eq!(files.changed(), ["game.xy", "game.m1"]);
         assert!(files.changed().is_empty());
+        files.remove("GAME.M1");
+        files.remove("game.m2");
+        assert_eq!(files.changed(), ["game.m1"]);
+        assert_eq!(files.list(), ["game.xy"]);
     }
 
     #[test]

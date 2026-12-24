@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use stars_core::fleet::Fleet;
+use stars_core::history;
 use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
@@ -82,8 +83,10 @@ impl Game {
         let layout = ActionLayout::for_version(header.version_major, header.version_minor);
         let battles = battle_records_in_with(turn.segment_blocks(turn.latest_segment()), layout);
         let planets = state.planets.iter().chain(&state.known_planets);
-        let old = files.history.map(StarsFile::decode).transpose()?;
-        let history = stars_core::history::build(&universe, &turn, old.as_ref(), None)?;
+        // One left over from another game is as good as none.
+        let old = files.history.and_then(|old| StarsFile::decode(old).ok());
+        let old = old.filter(|old| history::belongs(old, &turn));
+        let history = history::build(&universe, &turn, old.as_ref(), None)?;
         let mut game = Self {
             history: StarsFile::decode(&history)?,
             me: usize::from(header.player),
@@ -383,6 +386,33 @@ mod tests {
             orders,
         };
         Game::open(&files).unwrap()
+    }
+
+    #[test]
+    fn a_history_of_another_game_is_left_alone() {
+        use stars_core::host::{new_game, Resources};
+        use stars_core::newgame::{stock_race, NewGame, NewPlayer};
+        let made = |id| {
+            let new = NewGame {
+                id,
+                players: vec![NewPlayer::human(stock_race(stars_core::Prt::Joat)); 2],
+                ..NewGame::default()
+            };
+            new_game(&new, &[], id, &Resources::default()).unwrap()
+        };
+        let (old, new) = (made(1), made(2));
+        let history = history::write(&old.universe, &old.turns[0], None, None).unwrap();
+        let known = |history: Option<&[u8]>| {
+            let game = Game::open(&TurnFiles {
+                universe: &new.universe,
+                turn: &new.turns[0],
+                history,
+                orders: None,
+            });
+            game.unwrap().history_file().unwrap()
+        };
+        assert_eq!(known(Some(&history)), known(None));
+        assert_eq!(known(Some(b"rubbish")), known(None));
     }
 
     #[test]
