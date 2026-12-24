@@ -351,6 +351,10 @@ pub struct GameState {
     /// colonisation search are made from that view. See
     /// [`crate::planet::Detail`].
     pub known_planets: Vec<Planet>,
+    /// The player whose view of the game this is, when it was read from their
+    /// turn file: of everybody else's fleets and planets it holds only what
+    /// that player saw. Nobody when it is the host's whole game.
+    pub viewer: Option<usize>,
     /// Every player.
     pub players: Vec<Player>,
     /// Every fleet in play.
@@ -572,6 +576,7 @@ impl GameState {
             seed,
             planets: Vec::new(),
             known_planets: Vec::new(),
+            viewer: None,
             players: Vec::new(),
             fleets: Vec::new(),
             designs: Vec::new(),

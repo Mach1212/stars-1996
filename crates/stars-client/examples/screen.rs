@@ -6,16 +6,23 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`.
+//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`. A mouse step
+//! takes the keys held with it first, as in `shift+ctrl+press:x,y`.
+//!
+//! `open:transfer,<fleet>,<target>` opens the cargo transfer of a fleet, by its owner and number in
+//! one word, with a planet by its number, `f<fleet>`, `t<packet or salvage>` or `space`, and
+//! `open:cargo,<planet>,<target>` that of a planet. `orders:file.x` writes the orders given so far.
 
 use std::path::Path;
 
 use stars_client::art::Art;
+use stars_client::dialogs::transfer::{targets, TransferDialog};
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
-use stars_client::win::Desk;
+use stars_client::view::Object;
+use stars_client::win::{Desk, Window};
 use stars_client::world::World;
 use stars_formats::resources::pack::Pack;
 
@@ -79,6 +86,14 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
+            "open" => {
+                let window = self.dialog(how)?;
+                self.desk.open(window, &self.world);
+            }
+            "orders" => {
+                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                std::fs::write(how, session.game.orders_file(false)?)?;
+            }
             "key" => {
                 let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
                 let mods = Mods {
@@ -89,9 +104,15 @@ impl Player {
                 self.tell(Event::Key(key(name)?), mods);
             }
             _ => {
+                let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
+                let mods = Mods {
+                    shift: held.contains("shift"),
+                    ctrl: held.contains("ctrl"),
+                    alt: held.contains("alt"),
+                };
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
                 self.at = Point::new(x.parse()?, y.parse()?);
-                self.tell(Event::Move, Mods::default());
+                self.tell(Event::Move, mods);
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
@@ -107,11 +128,26 @@ impl Player {
                     _ => return Err(format!("there is no step {what}").into()),
                 };
                 for event in events {
-                    self.tell(*event, Mods::default());
+                    self.tell(*event, mods);
                 }
             }
         }
         Ok(())
+    }
+
+    /// A dialog by its name and what it is about.
+    fn dialog(&self, how: &str) -> Result<Box<dyn Window>, Failure> {
+        let mut parts = how.split(',');
+        let mut part = || parts.next().ok_or("a dialog is name,what,...");
+        let window = match part()? {
+            "transfer" => TransferDialog::new(&self.world, number(part()?)?, target(part()?)?),
+            "cargo" => {
+                let planet = i16::try_from(number(part()?)?)?;
+                TransferDialog::of_planet(&self.world, planet, target(part()?)?)
+            }
+            name => return Err(format!("there is no dialog {name}").into()),
+        };
+        Ok(Box::new(window.ok_or("that cannot be opened")?))
     }
 
     fn write(&mut self, letter: char) {
@@ -145,6 +181,23 @@ impl Player {
             .write_image_data(self.canvas.pixels())?;
         Ok(())
     }
+}
+
+/// A number, which may be written as `0x` and sixteens.
+fn number(text: &str) -> Result<u16, Failure> {
+    Ok(match text.strip_prefix("0x") {
+        Some(digits) => u16::from_str_radix(digits, 16)?,
+        None => text.parse()?,
+    })
+}
+
+fn target(text: &str) -> Result<Object, Failure> {
+    Ok(match (text, text.split_at_checked(1)) {
+        ("space", _) => targets::DEEP_SPACE,
+        (_, Some(("f", word))) => Object::Fleet(number(word)?),
+        (_, Some(("t", word))) => Object::Thing(number(word)?),
+        _ => Object::Planet(i16::try_from(number(text)?)?),
+    })
 }
 
 fn key(name: &str) -> Result<Key, Failure> {

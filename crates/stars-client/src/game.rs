@@ -7,9 +7,9 @@ use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
-    battle_records_in_with, order_log, ActionLayout, BattleRecord, CargoTransfer, DesignRecord,
-    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
-    Result, StarsFile, Universe,
+    battle_records_in_with, order_log, ActionLayout, BattleRecord, DesignRecord, FileHeader,
+    FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage, Result,
+    StarsFile, Universe,
 };
 
 /// The files of a player's turn.
@@ -188,10 +188,6 @@ impl Game {
             };
         if anew {
             self.log.pop();
-        } else if let Some(sum) = both_transfers(last, &order) {
-            self.log.pop();
-            self.log.extend(sum);
-            return;
         }
         self.log.push(order);
     }
@@ -294,39 +290,6 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
     }
 }
 
-/// Two transfers between the same two, one after the other, as one, or as none when they cancel out.
-fn both_transfers(first: &LogRecord, second: &LogRecord) -> Option<Option<LogRecord>> {
-    use LogRecordType::{CargoXfer16, CargoXfer32, CargoXfer8};
-    let cargo = |r: &LogRecord| match r.record_type {
-        CargoXfer8 | CargoXfer16 | CargoXfer32 => r.as_cargo_transfer(),
-        _ => None,
-    };
-    let (first, second) = (cargo(first)?, cargo(second)?);
-    let ends = |t: &CargoTransfer| (t.id1, t.id2, t.grobj1, t.grobj2);
-    if ends(&first) != ends(&second) {
-        return None;
-    }
-    let mut sums = [0i32; 5];
-    for transfer in [&first, &second] {
-        let kinds = (0..sums.len()).filter(|kind| transfer.items_mask & (1 << kind) != 0);
-        for (kind, quantity) in kinds.zip(&transfer.quantities) {
-            sums[kind] += quantity;
-        }
-    }
-    let moved = (0..sums.len()).filter(|kind| sums[*kind] != 0);
-    let items_mask = moved.clone().fold(0, |mask, kind| mask | 1 << kind);
-    if items_mask == 0 {
-        return Some(None);
-    }
-    let sum = CargoTransfer {
-        items_mask,
-        quantities: moved.map(|kind| sums[kind]).collect(),
-        quantity_bytes: Vec::new(),
-        ..first
-    };
-    Some(Some(LogRecord::cargo(&sum)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,24 +339,5 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
-    }
-
-    #[test]
-    fn transfers_between_the_same_two_add_up() {
-        let transfer = |quantities: &[i32], items_mask| {
-            LogRecord::cargo(&CargoTransfer {
-                id1: 3,
-                id2: 7,
-                grobj1: 2,
-                grobj2: 1,
-                items_mask,
-                quantities: quantities.to_vec(),
-                quantity_bytes: Vec::new(),
-            })
-        };
-        let sum = both_transfers(&transfer(&[100, 5], 0b11), &transfer(&[60, -5], 0b11));
-        assert_eq!(sum, Some(Some(transfer(&[160], 0b1))));
-        let sum = both_transfers(&transfer(&[9], 0b1), &transfer(&[-9], 0b1));
-        assert_eq!(sum, Some(None));
     }
 }
