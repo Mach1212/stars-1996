@@ -68,6 +68,11 @@ positive deposit can thus run backwards: with 139 kT in a 130 kT packet,
 unloading boranium takes 9 kT of boranium out instead. The packet adds
 the low word of the change. Hand transfers use the same limit.
 
+In a hand transfer the two ends are not interchangeable. 2.60i writes
+back a packet only at the **second** end (`9:6b52`–`6bba`). With a
+packet first it works out the amount on a copy, changes the fleet,
+and leaves the packet's store where it was.
+
 At a Transport waypoint even a packet that has moved is found by its
 full id alone (`22:41bd`, `7:01a0`–`01de`). An order for a missing object
 is cancelled; only an object still there but **not** a packet gets the
