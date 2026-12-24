@@ -24,7 +24,7 @@ use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
 use crate::view::{Command, Layout, Object, View};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Reply};
@@ -203,6 +203,18 @@ fn object(command: Command) -> Object {
         Command::Planet(id) => Object::Planet(id),
         Command::Fleet(word) => Object::Fleet(word),
     }
+}
+
+/// What the place of a fleet offers it to trade with: the planet, or space as long as no packet
+/// is there.
+fn ground(game: &Game, word: u16) -> Option<Object> {
+    let fleet = game.fleet(word)?;
+    if let Some(id) = fleet.orbiting.and_then(|id| i16::try_from(id).ok()) {
+        return Some(Object::Planet(id));
+    }
+    let mut packets = game.state.packets.iter();
+    let packet = packets.any(|packet| packet.position == fleet.position);
+    (!packet).then_some(Object::Space(fleet.position))
 }
 
 fn other_object(other: Other) -> Object {
@@ -448,7 +460,7 @@ impl CommandPane {
         };
         match list {
             List::Waypoints => session.view.waypoint = item,
-            List::Queue => self.state.queue.0 = item,
+            List::Queue => self.state.queue.0 = Some(item),
             List::Ships => {
                 self.state.ships.0 = Some(item);
                 let designs = fleet.map(composition::designs).unwrap_or_default();
@@ -470,35 +482,24 @@ impl CommandPane {
         Answer::Nothing
     }
 
+    /// Opens the cargo dialog between what is commanded and the other one chosen here, or else
+    /// what the place of the commanded fleet offers.
     pub(super) fn open_hold(&mut self, other: bool, world: &mut World) -> Answer {
         let Some(session) = &world.session else {
             return Answer::Nothing;
         };
         let (game, view) = (&session.game, &session.view);
+        let end = match (other, view.command) {
+            (true, _) => self.chosen_other(game, view).map(other_object),
+            (false, Command::Fleet(word)) => ground(game, word),
+            (false, Command::Planet(_)) => None,
+        };
         let commanded = object(view.command);
-        if other {
-            let chosen = self.chosen_other(game, view);
-            return chosen.map_or(Answer::Nothing, |chosen| {
-                open_cargo(world, commanded, other_object(chosen))
-            });
+        let answer = end.map_or(Answer::Nothing, |end| open_cargo(world, commanded, end));
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Cargo);
         }
-        let Command::Fleet(word) = view.command else {
-            return Answer::Nothing;
-        };
-        let Some(fleet) = game.fleet(word) else {
-            return Answer::Nothing;
-        };
-        let planet = fleet.orbiting.and_then(|id| i16::try_from(id).ok());
-        let packet = game
-            .state
-            .packets
-            .iter()
-            .any(|p| p.position == fleet.position);
-        match planet {
-            Some(id) => open_cargo(world, commanded, Object::Planet(id)),
-            None if packet => Answer::Nothing,
-            None => open_cargo(world, commanded, Object::Space(fleet.position)),
-        }
+        answer
     }
 
     pub(super) fn click(&mut self, zone: Zone, shift: bool, world: &mut World) -> Answer {
@@ -550,14 +551,11 @@ impl CommandPane {
                     return open_ship_transfer(world, word, other);
                 }
             }
-            (Button::Cargo, _) => {
-                if let Some(other) = other {
-                    return open_cargo(world, object(command), other_object(other));
-                }
-            }
-            (Button::Change, Command::Planet(id)) => return open_production(world, id),
+            (Button::Cargo, _) => return self.open_hold(true, world),
+            (Button::Change, Command::Planet(id)) => return self.change_queue(world, id),
             (Button::Clear, Command::Planet(_)) => {
-                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo);
+                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo)
+                    .with_icon(Icon::Question);
                 return self.ask(Asked::ClearQueue, Some(sure));
             }
             (Button::Visit, _) => {
@@ -582,6 +580,14 @@ impl CommandPane {
             _ => {}
         }
         Answer::Nothing
+    }
+
+    fn change_queue(&mut self, world: &mut World, planet: i16) -> Answer {
+        let answer = open_production(world, planet);
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Production);
+        }
+        answer
     }
 
     fn ask<W: crate::win::Window + 'static>(&mut self, why: Asked, window: Option<W>) -> Answer {
@@ -660,7 +666,7 @@ impl CommandPane {
             // Letters reach the window only while it has the keyboard itself.
             _ if self.focus.is_some() || mods.ctrl => {}
             (Key::Char('f'), _) => self.first(world),
-            (Key::Char('q'), Some(Command::Planet(id))) => return open_production(world, id),
+            (Key::Char('q'), Some(Command::Planet(id))) => return self.change_queue(world, id),
             (Key::Char('n'), _) => self.step(world, 1, mods.shift),
             (Key::Char('p'), _) => self.step(world, -1, mods.shift),
             (Key::Char('r'), Some(Command::Fleet(_))) => {
@@ -714,8 +720,8 @@ impl CommandPane {
             Focus::List(List::Queue) => {
                 let (chosen, scroll) = &mut self.state.queue;
                 let count = usize::try_from(scroll.total).unwrap_or(0);
-                if let Some(next) = moved_by(key, Some(*chosen), count, scroll.shown) {
-                    *chosen = next;
+                if let Some(next) = moved_by(key, *chosen, count, scroll.shown) {
+                    *chosen = Some(next);
                     show_row(scroll, next);
                 }
             }
@@ -964,8 +970,17 @@ impl CommandPane {
             }
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
+                self.state.queue.0 = None;
             }
-            (Some(Asked::Ships), Reply::Ok, _) => self.state.other = 0,
+            (Some(Asked::Production), Reply::Ok, _) => self.state.queue.0 = None,
+            // The original fills its lists anew then, which leaves no line chosen in them.
+            (Some(Asked::Cargo), Reply::Ok, _) => {
+                (self.state.queue.0, self.state.ships.0) = (None, None);
+            }
+            (Some(Asked::Ships), Reply::Ok, _) => {
+                self.state.other = 0;
+                self.state.ships.0 = None;
+            }
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
                 if name != game.fleet_name(word, &world.art) =>
             {

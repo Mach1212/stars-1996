@@ -23,10 +23,11 @@ use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
-use stars_client::main_window::MainWindow;
+use stars_client::main_window::{aim_at, MainWindow};
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
+use stars_client::view::Aim;
 use stars_client::win::{Desk, Window};
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
@@ -134,6 +135,16 @@ impl Player {
                 }
             }
             "text" => how.chars().for_each(|c| self.write(c)),
+            "aim" => {
+                let (what, planet) = how
+                    .split_once(',')
+                    .ok_or("an aim is driver,id or route,id")?;
+                let aim = match what {
+                    "driver" => Aim::MassDriver,
+                    _ => Aim::Route,
+                };
+                aim_at(&mut self.world, aim, planet.parse()?);
+            }
             "vcr" => {
                 let window =
                     BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;

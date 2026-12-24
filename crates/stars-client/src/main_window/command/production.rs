@@ -103,15 +103,17 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
     let (selected, scroll) = &ctx.state.queue;
     let look = ListLook {
         style: Style::Plain,
-        selected: ctx.state.shown(List::Queue, Some(*selected)),
+        selected: ctx.state.shown(List::Queue, *selected),
         focused: ui.focus == Some(Focus::List(List::Queue)),
         always_bar: false,
     };
     ui.list(list, List::Queue, &lines(ctx, planet), scroll, look);
     let mut y = list.bottom + 2;
     let player = ctx.game.player();
-    if let Some(entry) = planet.queue.get(*selected).or(planet.queue.first()) {
-        let index = (*selected).min(planet.queue.len() - 1);
+    // With no line chosen the first one is told of.
+    let chosen = selected.unwrap_or(0);
+    if let Some(entry) = planet.queue.get(chosen).or(planet.queue.first()) {
+        let index = chosen.min(planet.queue.len() - 1);
         let who = Builder::player(player).in_tutorial(ctx.game.state.tutorial);
         let when = eta(planet, &who, player.research_pct, ctx.game.designs(), index);
         let name = ctx.text(COMPLETION);

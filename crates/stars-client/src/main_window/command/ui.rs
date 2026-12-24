@@ -107,7 +107,9 @@ pub enum Focus {
 pub struct State {
     /// Which of the fleets and packets here is chosen.
     pub other: usize,
-    pub queue: (usize, Scroll),
+    /// The chosen line of the queue. The original leaves none chosen once the queue was cleared or
+    /// the production dialog accepted.
+    pub queue: (Option<usize>, Scroll),
     pub waypoints: Scroll,
     pub ships: (Option<usize>, Scroll),
     /// The row of a list that the mouse holds. The list tells of it when the button is let go,
