@@ -11,17 +11,22 @@
 //!
 //! `open:transfer,<fleet>,<target>` opens the cargo transfer of a fleet, by its owner and number in
 //! one word, with a planet by its number, `f<fleet>`, `t<packet or salvage>` or `space`, and
-//! `open:cargo,<planet>,<target>` that of a planet. `orders:file.x` writes the orders given so far.
+//! `open:cargo,<planet>,<target>` that of a planet, `open:split,<fleet>` the split of a fleet and
+//! `open:split,<fleet>,<fleet>` the ship transfer between two, `open:merge,<fleet>` the merge. `splitall:<fleet>` splits a fleet
+//! into its ships, `command:<fleet>` takes command of one, `command:?` says who is in command
+//! and `orders:file.x` writes the orders given so far.
 
 use std::path::Path;
 
 use stars_client::art::Art;
+use stars_client::dialogs::merge::MergeDialog;
+use stars_client::dialogs::split::{split_all, SplitDialog};
 use stars_client::dialogs::transfer::{targets, TransferDialog};
 use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
-use stars_client::view::Object;
+use stars_client::view::{Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::World;
 use stars_formats::resources::pack::Pack;
@@ -90,6 +95,14 @@ impl Player {
                 let window = self.dialog(how)?;
                 self.desk.open(window, &self.world);
             }
+            "splitall" => split_all(&mut self.world, number(how)?),
+            "command" => {
+                let session = self.world.session.as_mut().ok_or("no game is open")?;
+                match how {
+                    "?" => println!("{:?}", session.view.command),
+                    fleet => session.view.take_command(Command::Fleet(number(fleet)?)),
+                }
+            }
             "orders" => {
                 let session = self.world.session.as_ref().ok_or("no game is open")?;
                 std::fs::write(how, session.game.orders_file(false)?)?;
@@ -144,6 +157,16 @@ impl Player {
             "cargo" => {
                 let planet = i16::try_from(number(part()?)?)?;
                 TransferDialog::of_planet(&self.world, planet, target(part()?)?)
+            }
+            "split" => {
+                let (fleet, other) = (number(part()?)?, parts.next().map(number).transpose()?);
+                return Ok(Box::new(
+                    SplitDialog::new(&self.world, fleet, other).ok_or("that cannot be opened")?,
+                ));
+            }
+            "merge" => {
+                let dialog = MergeDialog::new(&self.world, number(part()?)?);
+                return Ok(Box::new(dialog.ok_or("that cannot be opened")?));
             }
             name => return Err(format!("there is no dialog {name}").into()),
         };
