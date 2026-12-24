@@ -306,7 +306,7 @@ pub fn basic_turn(
         // 19:01a2 tests the fifth cargo word (fuel), not colonists.
         if !scout && fleet.cargo.fuel == 0 && owned.is_none_or(|i| state.planets[i].pop < 50) {
             if owned.is_some_and(|i| state.planets[i].starbase)
-                || !move_to_nearest_starbase(state, me, index, false)
+                || !move_to_nearest_starbase(state, me, index)
             {
                 state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
             }
@@ -362,15 +362,7 @@ pub fn basic_turn(
         }
         targets[usize::from(id.unsigned_abs())] = Mark::Claimed;
     }
-    basic_tasks(
-        state,
-        player,
-        me,
-        &[],
-        profile.personality,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, profile.personality, rng, &mut report);
     fill_production_queues(state, player, profile.personality, &mut report);
     state.players[player].research_pct = logged_share;
     report
@@ -835,7 +827,7 @@ pub(super) fn turn_with_colony_count(
                         .slots
                         .first()
                         .is_some_and(|s| s.item > 2)
-                        && move_to_nearest_starbase(state, me, index, false))
+                        && move_to_nearest_starbase(state, me, index))
                 {
                     state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
                     report.scrapped.push(fleet_id);
@@ -1018,15 +1010,7 @@ pub(super) fn turn_with_colony_count(
         }
     }
     // `HandleBasicAiTasks`, then `FillProductionQueue`.
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        profile.personality,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, profile.personality, rng, &mut report);
     fill_production_queues(state, player, profile.personality, &mut report);
 
     report
@@ -1660,7 +1644,7 @@ fn first_pass(
             // this turn.
             valued.claimed.insert(dest);
             report.dropping.push((fleet.id, dest));
-            move_to_nearest_starbase(state, me, index, false);
+            move_to_nearest_starbase(state, me, index);
             continue;
         }
 
@@ -1778,6 +1762,7 @@ pub(crate) fn validate_starbase_history(
         crate::ai::Control::Computer { personality, .. } => personality,
         crate::ai::Control::Human => None,
     };
+    // Standalone turn_as can run with a different player's profile.
     if matches!(
         personality,
         Some(AiPersonality::Cyber) | Some(AiPersonality::Macinti)
@@ -1923,16 +1908,10 @@ pub(crate) fn validate_starbase_history(
 
 /// `FMoveToNearestStarbase` (`1090:6f7e`): a leg at `0x1140` — warp 4, no
 /// task — to the nearest own planet with a starbase
-/// (`IdplFindClosestStarbase`, `1090:6e04`; with `big_ones`, one of more
-/// than 25,000 people), measured from the fleet's current waypoint. The
+/// (`IdplFindClosestStarbase`, `1090:6e04`), measured from the fleet's current waypoint. The
 /// leg replaces whatever orders followed (`FMoveAiFleet` with `fAppend`
 /// 0). Answers whether there was one.
-pub(crate) fn move_to_nearest_starbase(
-    state: &mut GameState,
-    me: i16,
-    index: usize,
-    big_ones: bool,
-) -> bool {
+pub(crate) fn move_to_nearest_starbase(state: &mut GameState, me: i16, index: usize) -> bool {
     let from = state.fleets[index]
         .waypoints
         .first()
@@ -1940,9 +1919,6 @@ pub(crate) fn move_to_nearest_starbase(
     let mut best: Option<(i64, i16, Point)> = None;
     for planet in &state.planets {
         if planet.owner != Some(me) || !planet.starbase {
-            continue;
-        }
-        if big_ones && planet.pop <= 250 {
             continue;
         }
         let Some(at) = planet.position else {
@@ -2777,7 +2753,7 @@ pub(crate) fn target_armada_as(
 ///   hostile), whose queue's minerals are already covered: a starbase
 ///   upgrade by [`crate::ai::ships::upgrade_ai_starbase`], or a mass driver
 ///   aimed and packets queued by [`ai_fling`], or a scanner by
-///   `FQueueAiScanner` — which never queues one, see [`queue_ai_scanner`] —
+///   `FQueueAiScanner` — which never finds an individual scanner —
 ///   or defences by [`queue_ai_defenses`]; and when none of those wrote,
 ///   terraforming by [`crate::ai::production::queue_ai_terraforming`];
 /// * [`fix_planets_under_attack`], from turn `20 + 10 × size` and never in
@@ -2787,12 +2763,10 @@ pub(crate) fn basic_tasks(
     state: &mut GameState,
     player: usize,
     me: i16,
-    worth: &[u8],
     personality: AiPersonality,
     rng: &mut Rng,
     report: &mut Report,
 ) {
-    let _ = worth;
     // KeepFleetsMoving.
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     for index in 0..state.fleets.len() {
@@ -2953,9 +2927,8 @@ pub(crate) fn basic_tasks(
             if !written {
                 written = ai_fling(state, player, me, index, &available, rng, report);
             }
-            if !written {
-                written = queue_ai_scanner(&state.planets[index]);
-            }
+            // 18:5b17 searches for scanner IDs 18–26, but production
+            // offers only generic scanner 27. It never queues one.
             if !written {
                 if let Some(count) = queue_ai_defenses(&state.planets[index], &race) {
                     state.planets[index].queue.push(QueueItem {
@@ -3164,19 +3137,6 @@ fn fix_planets_under_attack(state: &mut GameState, player: usize, me: i16, repor
             report.fortified.push((id, defenses, alchemy));
         }
     }
-}
-
-/// `FQueueAiScanner` (`1090:90d6`): a planetary scanner for a planet without
-/// one — which **never** queues anything. The routine looks through the
-/// queue and then the production inventory for a planetary item numbered
-/// 18 to 26 (`0x11 < iItem < 0x1b` at `1090:912c`–`1090:9199`), the ids
-/// of the individual scanners, but `InitProduction` (`10d0:015e`) offers a
-/// scanner only as the generic item 27, so the search always comes up
-/// empty and the routine answers 0. Kept as the no-op it is, so the order
-/// of the housekeeping reads as the original's.
-fn queue_ai_scanner(planet: &crate::planet::Planet) -> bool {
-    let _ = planet;
-    false
 }
 
 /// `FQueueAiDefenses` (`1090:939a`): a planet of 160,000 people or more

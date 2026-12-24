@@ -30,8 +30,7 @@ use crate::ai::personality::Profile;
 use crate::ai::robotoid::{find_buddy_and_join_up, random_planet_nearby, target_attack};
 use crate::ai::turindrone::{
     armada_dest, basic_tasks, check_status, ensure_research, fill_production_queues,
-    install_design, lay_leg, marks, merge_all, mineral_worth, move_to_nearest_starbase,
-    split_out_designs, Report,
+    install_design, lay_leg, marks, merge_all, move_to_nearest_starbase, split_out_designs, Report,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -943,7 +942,7 @@ pub(super) fn turn_with_yearly(
             if has_leg && orbiting.is_none() {
                 continue;
             }
-            if move_to_nearest_starbase(state, me, index, false) {
+            if move_to_nearest_starbase(state, me, index) {
                 if orbiting.is_some() {
                     report.cyber_returns.push((fleet.word(), frame));
                 }
@@ -1352,16 +1351,7 @@ pub(super) fn turn_with_yearly(
         }
     }
 
-    let worth = mineral_worth(state, &explored, marks.len());
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Cyber,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Cyber, rng, &mut report);
     cyber_packets(state, player, me, yearly, rng, &mut report);
     // 21:036b clears the yearly table immediately after the current map.
     // An inherited longer type-41 block also saves its overlapping prefix.
@@ -1557,7 +1547,7 @@ fn cyber_freighter(
                     f.waypoints[0].transport = Some(TransportTask { items });
                     f.waypoints[0].task_data = Vec::new();
                     report.dropping.push((fleet.id, planet.id));
-                    move_to_nearest_starbase(state, me, index, false);
+                    move_to_nearest_starbase(state, me, index);
                     // 21:25a1 continues through the empty-freighter search.
                     if let Some(leg) = state.fleets[index].waypoints.get(1) {
                         report.return_legs.push((fleet.word(), leg.clone()));

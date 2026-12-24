@@ -1137,7 +1137,7 @@ fn run(
                         first.transport = Some(TransportTask { items });
                         first.task_data = Vec::new();
                         report.dropping.push((fleet_id, here));
-                        move_to_nearest_starbase(state, me, index, false);
+                        move_to_nearest_starbase(state, me, index);
                         continue;
                     }
                 }
@@ -1283,7 +1283,7 @@ fn run(
             if has_leg && orbiting.is_none() && fleet.waypoints[1].target_class == grobj::PLANET {
                 continue;
             }
-            if move_to_nearest_starbase(state, me, index, false) {
+            if move_to_nearest_starbase(state, me, index) {
                 if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
                     leg.flags |= report.return_flags;
                 }
@@ -1336,7 +1336,7 @@ fn run(
                     state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                     // 17:2036 returns through the same target and order
                     // frame as an attack (17:206c), retaining 18:1fb6.
-                    if move_to_nearest_starbase(state, me, index, false) {
+                    if move_to_nearest_starbase(state, me, index) {
                         if let Some(leg) = state.fleets[index].waypoints.last_mut() {
                             leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
                         }
@@ -1439,15 +1439,7 @@ fn run(
         }
     }
 
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Robotoid,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Robotoid, rng, &mut report);
     fill_production_queues(state, player, AiPersonality::Robotoid, &mut report);
     report
 }
@@ -1625,8 +1617,7 @@ pub(crate) fn target_attack(
         Some((_, _, at)) => {
             let designs = state.designs.get(player).cloned().unwrap_or_default();
             let capacity = fleet.fuel_capacity(&designs);
-            if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index, false)
-            {
+            if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index) {
                 if let Some(leg) = state.fleets[index].waypoints.last_mut() {
                     leg.flags |= *return_flags;
                 }

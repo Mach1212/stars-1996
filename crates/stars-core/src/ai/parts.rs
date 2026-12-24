@@ -37,6 +37,7 @@ pub struct Candidate {
 }
 
 const fn cand(category: u16, item: u8, tries: u8) -> Candidate {
+    assert!(tries == 0 || tries - 1 <= item);
     Candidate {
         category,
         item,
@@ -318,9 +319,7 @@ pub fn pick_part(class: u8, who: &Builder<'_>) -> Option<(u16, u8)> {
     let candidates = PART_CLASSES.get(usize::from(class))?;
     for candidate in candidates.iter() {
         for step in 0..candidate.tries {
-            let Some(item) = candidate.item.checked_sub(step) else {
-                break;
-            };
+            let item = candidate.item - step;
             if availability(who, candidate.category, usize::from(item)).is_available() {
                 return Some((candidate.category, item));
             }

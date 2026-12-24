@@ -334,7 +334,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .get(usize::from(COLONY_SLOT))
                     .and_then(|d| d.slots.first())
                     .is_some_and(|s| s.item >= 2);
-                if engine_beyond_second && move_to_nearest_starbase(state, me, index, false) {
+                if engine_beyond_second && move_to_nearest_starbase(state, me, index) {
                     continue;
                 }
                 scrap(state, &mut report);
@@ -441,15 +441,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     {
         state.players[player].research_pct = profile.research_pct(turn);
     }
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Rototill,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Rototill, rng, &mut report);
     fill_production_queues(state, player, AiPersonality::Rototill, &mut report);
     state.players[player].research_pct = submitted;
     report

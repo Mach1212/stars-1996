@@ -28,7 +28,7 @@ use crate::ai::robotoid::{
 };
 use crate::ai::turindrone::{
     basic_tasks, check_status, ensure_research, fill_production_queues, install_design, lay_leg,
-    marks, merge_all, mineral_worth, move_to_nearest_starbase, split_out_designs, Report,
+    marks, merge_all, move_to_nearest_starbase, split_out_designs, Report,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -1458,7 +1458,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
             if go_home {
-                move_to_nearest_starbase(state, me, index, false);
+                move_to_nearest_starbase(state, me, index);
                 continue;
             }
             if settle_here {
@@ -1527,7 +1527,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
         } else if early_colony && send_old_home && count(7) != 0 {
             blow_away(state, &mut report);
-            if move_to_nearest_starbase(state, me, index, false)
+            if move_to_nearest_starbase(state, me, index)
                 && state.fleets[index].waypoints.len() == 1
             {
                 report.recalled_here.push(fleet.word());
@@ -1628,7 +1628,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
             let has_leg = fleet.waypoints.len() > 1;
             if (!has_leg || orbiting.is_some() || fleet.waypoints[1].target_class != grobj::PLANET)
-                && move_to_nearest_starbase(state, me, index, false)
+                && move_to_nearest_starbase(state, me, index)
             {
                 continue;
             }
@@ -1726,16 +1726,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             report.attacking.push((fleet_id, to));
         }
     }
-    let worth = mineral_worth(state, &explored, marks.len());
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Macinti,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Macinti, rng, &mut report);
     fill_production_queues(state, player, AiPersonality::Macinti, &mut report);
     report.planet_work = vec![[0; 16]; planet_count];
     for p in &state.planets {

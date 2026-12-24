@@ -595,7 +595,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .get(usize::from(COLONY_SLOT))
                     .and_then(|d| d.slots.first())
                     .is_some_and(|s| s.item > 1);
-                if engine_beyond_first && move_to_nearest_starbase(state, me, index, false) {
+                if engine_beyond_first && move_to_nearest_starbase(state, me, index) {
                     continue;
                 }
                 scrap(state, &mut report);
@@ -700,7 +700,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         state,
         player,
         me,
-        &worth,
         AiPersonality::Automitron,
         rng,
         &mut report,
@@ -905,9 +904,7 @@ pub(crate) fn target_scout(
             }
             Some((_, _, at)) => {
                 let capacity = fleet.fuel_capacity(&designs);
-                if fleet.cargo.fuel <= capacity / 2
-                    && move_to_nearest_starbase(state, me, index, false)
-                {
+                if fleet.cargo.fuel <= capacity / 2 && move_to_nearest_starbase(state, me, index) {
                     return None;
                 }
                 let claimed: BTreeSet<u16> = state
