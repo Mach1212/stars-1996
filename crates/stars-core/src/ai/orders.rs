@@ -15,6 +15,7 @@ pub struct OrderRun {
     factory_frame: Option<FactoryFrame>,
     design_years: [i16; 16],
     armada_potency: [u8; 4],
+    cyber_yearly: Vec<u16>,
 }
 
 /// In 2.60i, two local words in Cyber's factory calculations overlap
@@ -22,6 +23,7 @@ pub struct OrderRun {
 struct FactoryFrame {
     player_pointer: u16,
     reached_capacity_check: bool,
+    catalogue_loaded: bool,
 }
 
 impl FactoryFrame {
@@ -58,6 +60,7 @@ impl OrderRun {
             factory_frame: None,
             design_years: [0; 16],
             armada_potency: [0; 4],
+            cyber_yearly: Vec::new(),
         }
     }
 }
@@ -379,7 +382,18 @@ impl PlayerFiles<'_> {
                 // Cyber reads 0x5340 left by the preceding personalities
                 // (21:33d0), even though it loads its own galaxy.
                 state.ai_armada_potency = run.armada_potency;
-                let mut report = super::play_one(&mut state, player, &profile, rng);
+                let mut report = if kind == super::AiPersonality::Cyber {
+                    super::cyber::turn_with_yearly(
+                        &mut state,
+                        player,
+                        rng,
+                        &profile,
+                        &mut run.cyber_yearly,
+                        sightings.last().copied(),
+                    )
+                } else {
+                    super::play_one(&mut state, player, &profile, rng)
+                };
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
                 // 7:0210 searches only recorded planets. Its upper bound
@@ -567,6 +581,7 @@ impl PlayerFiles<'_> {
                     run.factory_frame = Some(FactoryFrame {
                         player_pointer: 0x5a64 + u16::from(number) * 0xc0,
                         reached_capacity_check: report.counted_factories,
+                        catalogue_loaded: self.starbases.is_some(),
                     });
                 }
                 let mut early = 0;
@@ -584,9 +599,12 @@ impl PlayerFiles<'_> {
                 };
                 // 9:4c10 leaves the player pointer only on the early
                 // exit. The capacity path overwrites it at 7:0512.
+                // Without the catalogue, omitted fitting draws change
+                // the shuffle. Keep the pointer fallback rather than infer
+                // an overwrite from a different last planet.
                 let mut creation = previous
                     .as_ref()
-                    .filter(|f| !f.reached_capacity_check)
+                    .filter(|f| !f.catalogue_loaded || !f.reached_capacity_check)
                     .map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
@@ -675,6 +693,13 @@ impl PlayerFiles<'_> {
                     merge_at..merge_at,
                     report.ship_transfers.iter().map(LogRecord::ships),
                 );
+                // Replay deletes an emptied donor and retargets its
+                // pursuers (7:1dce). That is not a new waypoint command.
+                for transfer in &report.ship_transfers {
+                    if let Some(i) = before.fleets.iter().position(|f| f.word() == transfer.id2) {
+                        before.delete_fleet(i);
+                    }
+                }
                 log.records.extend(after_merges);
                 // 18:5ca3 copies the source route. Log the signed stack
                 // transfer before comparing later orders on the new fleet.
