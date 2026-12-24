@@ -3,6 +3,7 @@
 //! `FTutorTaskDone` (`10f8:0fbc`) through the MIT port's table, and read against the reconstruction.
 
 pub use stars_core::fleet::grobj;
+use stars_formats::XferAction;
 
 /// "Any" — the value the checks pass when a field is not to be compared.
 ///
@@ -94,8 +95,17 @@ pub enum Check {
         /// The text that is its name.
         name: u16,
     },
+    /// What is selected, by the player's own hand: [`Check::Selection`] without the answer
+    /// `FCheckSelection` gives for Complete Turn, and only until the page's sticky bit is set.
+    ///
+    /// The arms that hold a page **back** while a fleet is in hand guard the selection with
+    /// `!bit9 && !bit10`: page 5 is not done while Cotton Picker #6 or the fleet after it is
+    /// selected, so that the n key is hit again as the page says.
+    InHand { class: u8, id: i16 },
     /// Whether the Technology Browser is open (`hwndBrowser`).
     Browser { open: bool },
+    /// Whether the production dialog is open (`lpplProdGlob`).
+    ProductionDialog { open: bool },
     /// Whether the Research dialog is open.
     ///
     /// The arms read `pctResGlob`, which is `-1` while the dialog is shut
@@ -354,12 +364,43 @@ pub struct Stage {
     pub help: Option<u16>,
 }
 
+impl Check {
+    /// What Complete Turn does for the player where the check would look at it: the template it
+    /// asks for, and the message kind it filters.
+    pub fn done_for_the_player(&self, templates: &mut Vec<usize>, kinds: &mut Vec<u16>) {
+        match self {
+            Check::Any(checks) => {
+                for check in *checks {
+                    check.done_for_the_player(templates, kinds);
+                }
+            }
+            Check::Template { template } => templates.push(*template),
+            Check::Messages {
+                kind: Some(kind),
+                filter: true,
+                ..
+            } => kinds.push(*kind),
+            _ => {}
+        }
+    }
+}
+
 impl Stage {
     /// The same rung with the arm's own help topic.
     #[must_use]
     pub const fn with_help(self, topic: u16) -> Stage {
         Stage {
             help: Some(topic),
+            ..self
+        }
+    }
+
+    /// The same rung, remembered once it passes — bit 10 on a gate: the arm sets it as the check
+    /// first passes and asks no more.
+    #[must_use]
+    pub const fn remembered(self) -> Stage {
+        Stage {
+            sticky: true,
             ..self
         }
     }
@@ -445,6 +486,19 @@ const fn seen(bold: usize, check: Check) -> Stage {
         held: false,
         help: None,
         sticky: true,
+    }
+}
+
+/// A rung that holds the page back **while** its check holds: the emphasis goes to its
+/// paragraph and the page is not done until the check fails.
+const fn hold(bold: usize, check: Check) -> Stage {
+    Stage {
+        bold,
+        check: Some(check),
+        gates: true,
+        held: true,
+        help: None,
+        sticky: false,
     }
 }
 
@@ -591,14 +645,30 @@ pub static STEPS: &[Step] = &[
         idt: 32,
         escape: None,
         wait: Some(39),
-        stages: &[ask(
-            32,
-            Check::Research {
-                field: 1,
-                next: 6,
-                pct: 15,
-            },
-        )],
+        // The n key: while the remote miner, or the fleet after it, is in hand the page waits for
+        // it to be hit again. Then the research, with the paragraph after "Choose Research" bold
+        // while the dialog is up.
+        stages: &[
+            hold(
+                32,
+                Check::InHand {
+                    class: grobj::FLEET,
+                    id: 4,
+                },
+            ),
+            hold(
+                34,
+                Check::InHand {
+                    class: grobj::FLEET,
+                    id: 5,
+                },
+            ),
+            ask(
+                37,
+                Check::Any(&[RESEARCH_WEAPONS, Check::ResearchDialog { open: true }]),
+            ),
+            ask(38, RESEARCH_WEAPONS),
+        ],
     },
     // Year 1. The first thing the production queue is asked for.
     Step {
@@ -607,18 +677,15 @@ pub static STEPS: &[Step] = &[
         escape: None,
         wait: Some(47),
         // The paragraph is "Press Change on the Production tile" (`0x2a`),
-        // not the page's first: the message above it is only read.
-        stages: &[ask(
-            42,
-            Check::Queue {
-                planet: 0x0d,
-                slot: 0,
-                ship: false,
-                item: stars_core::production::item::FACTORY,
-                count: 20,
-                no_research: Some(false),
-            },
-        )],
+        // not the page's first: the message above it is only read. Once the dialog is up, the
+        // one after it.
+        stages: &[
+            ask(
+                42,
+                Check::Any(&[TWENTY_FACTORIES, Check::ProductionDialog { open: true }]),
+            ),
+            ask(43, TWENTY_FACTORIES),
+        ],
     },
     // Year 2. The scouts have arrived and are given a string of waypoints
     // each, one planet per paragraph.
@@ -925,7 +992,7 @@ pub static STEPS: &[Step] = &[
                     order: 1,
                     id: 0x10,
                     warp: ANY,
-                    goal: [stars_formats::XferAction::UnloadAll; 5],
+                    goal: QUIK_DROP,
                 },
             ),
             hint(
@@ -1152,7 +1219,7 @@ pub static STEPS: &[Step] = &[
                     order: 1,
                     id: 0x0c,
                     warp: ANY,
-                    goal: [stars_formats::XferAction::LoadAll; 5],
+                    goal: QUIK_LOAD,
                 },
             ),
             ask(0xa6, at_planet(3, 2, 0x0d, ANY)),
@@ -1173,7 +1240,7 @@ pub static STEPS: &[Step] = &[
                     order: 2,
                     id: 0x0d,
                     warp: ANY,
-                    goal: [stars_formats::XferAction::UnloadAll; 5],
+                    goal: QUIK_DROP,
                 },
             ),
             ask(0xab, Check::RepeatOrders { fleet: 3 }),
@@ -2129,17 +2196,25 @@ pub static STEPS: &[Step] = &[
                     cmp: Cmp::AtLeast,
                 },
             ),
-            // The new design queued: item 6, the seventh design slot.
+            // The new design queued: item 6, the seventh design slot. The arm looks for it second
+            // in the queue only while the queue is three long: `iprodMac == 3 && !FCheckQueue(..)`.
             ask(
                 0x153,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 6,
-                    count: 1,
-                    no_research: Some(false),
-                },
+                Check::Any(&[
+                    Check::QueueLength {
+                        planet: 0x0d,
+                        count: 4,
+                        cmp: Cmp::AtLeast,
+                    },
+                    Check::Queue {
+                        planet: 0x0d,
+                        slot: 1,
+                        ship: true,
+                        item: 6,
+                        count: 1,
+                        no_research: Some(false),
+                    },
+                ]),
             ),
             ask(
                 0x156,
@@ -2637,8 +2712,8 @@ pub static STEPS: &[Step] = &[
             // Min Conc column, right click and Reverse Sort by Mineral
             // Concentration - Weighted Average." This one really does gate:
             // the arm latches only on all three of column, direction and
-            // mineral, so the page is not done until the sort is right.
-            ask(0x1b2, Check::ReportOpen),
+            // mineral, so the page is not done until the sort is right once.
+            hint(0x1b2, Check::ReportOpen),
             ask(
                 0x1b3,
                 Check::ReportSort {
@@ -2646,15 +2721,8 @@ pub static STEPS: &[Step] = &[
                     ascending: Some(false),
                     subsort: Some(3),
                 },
-            ),
-            Stage {
-                bold: 0x1b7,
-                check: None,
-                gates: false,
-                held: false,
-                help: None,
-                sticky: false,
-            },
+            )
+            .remembered(),
         ],
     },
     // Year 22. Fuel, which none of the check verbs can see.
@@ -2806,24 +2874,39 @@ pub static STEPS: &[Step] = &[
             colonists: 210,
         }),
         wait: None,
+        // Each message read, or the fleet it is about in hand, lets the next paragraph through:
+        // `if (!msg(1) && !sel(fleet 4)) bold = 0x1d0`.
         stages: &[
-            hint(
+            ask(
                 0x1d0,
-                Check::Messages {
-                    message: 1,
-                    kind: None,
-                    filter: false,
-                },
+                Check::Any(&[
+                    Check::Messages {
+                        message: 1,
+                        kind: None,
+                        filter: false,
+                    },
+                    Check::Selection {
+                        class: grobj::FLEET,
+                        id: 4,
+                    },
+                ]),
             ),
-            hint(
+            ask(
                 0x1d4,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 6,
-                },
+                Check::Any(&[
+                    Check::Messages {
+                        message: 2,
+                        kind: None,
+                        filter: false,
+                    },
+                    Check::Selection {
+                        class: grobj::FLEET,
+                        id: 6,
+                    },
+                ]),
             ),
             // "Open the Planet Summary Report and sort by Population."
-            // Column 2, and the arm latches on it, so this gates.
+            // Column 2, and the arm latches on it once, so this gates.
             ask(
                 0x1d5,
                 Check::ReportSort {
@@ -2831,15 +2914,8 @@ pub static STEPS: &[Step] = &[
                     ascending: None,
                     subsort: None,
                 },
-            ),
-            Stage {
-                bold: 0x1d7,
-                check: None,
-                gates: false,
-                held: false,
-                help: None,
-                sticky: false,
-            },
+            )
+            .remembered(),
         ],
     },
     Step {
@@ -3821,6 +3897,41 @@ const COLONIZE_TASK: u16 = stars_formats::task::COLONIZE as u16;
 const TRANSPORT_TASK: u16 = stars_formats::task::TRANSPORT as u16;
 
 /// A waypoint on a planet with a given task, or [`ANY`] task.
+/// The zip menu's QuikDrop (`rgiaQuikDrop`): everything out, fuel as dunnage.
+const QUIK_DROP: [XferAction; 5] = [
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::LoadDunnage,
+];
+
+/// The zip menu's QuikLoad (`rgiaQuikLoad`): the minerals in, the colonists left, fuel as dunnage.
+const QUIK_LOAD: [XferAction; 5] = [
+    XferAction::LoadAll,
+    XferAction::LoadAll,
+    XferAction::LoadAll,
+    XferAction::None,
+    XferAction::LoadDunnage,
+];
+
+/// Page 5's research: Weapons next, at fifteen percent.
+const RESEARCH_WEAPONS: Check = Check::Research {
+    field: 1,
+    next: 6,
+    pct: 15,
+};
+
+/// Page 6's queue: twenty factories first on the home planet.
+const TWENTY_FACTORIES: Check = Check::Queue {
+    planet: 0x0d,
+    slot: 0,
+    ship: false,
+    item: stars_core::production::item::FACTORY,
+    count: 20,
+    no_research: Some(false),
+};
+
 const fn at_planet(fleet: u16, order: usize, id: u16, task: u16) -> Check {
     Check::FleetWaypoint {
         fleet,

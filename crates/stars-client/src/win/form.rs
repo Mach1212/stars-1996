@@ -362,6 +362,13 @@ impl Form {
         self.left_default = looked;
     }
 
+    /// For a dialog that opens without giving the keyboard to a control itself (it answers
+    /// `WM_INITDIALOG` with no): Windows gives it to the first one, and the dialog's own button goes
+    /// on looking like the one Enter presses until the keyboard moves.
+    pub fn keep_own_default(&mut self) {
+        self.left_default = self.own_default();
+    }
+
     /// The controls that belong together, from one that starts a group to the next that does.
     fn group(&self, at: usize) -> std::ops::Range<usize> {
         let start = (0..=at).rev().find(|i| self.controls[*i].starts_group);
@@ -1501,6 +1508,21 @@ mod tests {
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(OK));
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
         assert_eq!(form.handle(&enter).map(|a| a.id), Some(41));
+    }
+
+    #[test]
+    fn the_own_default_button_keeps_its_look_until_the_keyboard_moves() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "Redo"),
+            (Class::Button, 0, 41, "Complete"),
+            (Class::Button, 1, CANCEL, "Never Mind"),
+        ]));
+        assert_eq!(form.default_look(), Some(0));
+        form.keep_own_default();
+        assert_eq!(form.focused(), Some(40));
+        assert_eq!(form.default_look(), Some(2));
+        form.handle(&input(Event::Key(Key::Tab), 0, 0));
+        assert_eq!(form.default_look(), Some(1));
     }
 
     #[test]
