@@ -256,7 +256,7 @@ fn still_wanted(
         }
         item::DEFENSE => {
             let most = limits::max_defenses(planet, race);
-            let most = most.max(limits::max_operable_defenses(planet, race));
+            let most = most.max(limits::max_operable_defenses(planet, race, true));
             (i32::from(most - planet.defenses), id::INSTALLATIONS_CUT)
         }
         item::TERRAFORM => {

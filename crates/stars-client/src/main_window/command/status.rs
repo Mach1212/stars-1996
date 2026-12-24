@@ -89,7 +89,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
     let defenses = if race.is_ar() {
         ctx.text(NOT_APPLICABLE).to_string()
     } else {
-        let most = max_operable_defenses(planet, race);
+        let most = max_operable_defenses(planet, race, false);
         fill(ctx.text(OF), &[&planet.defenses, &most])
     };
     let part = best_defence_part(race, levels).filter(|_| planet.defenses > 0);

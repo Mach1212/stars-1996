@@ -137,7 +137,8 @@ nothing and stops, rather than part-paying something it cannot finish. Blocked
 on resources it behaves like any other item.
 
 Auto-build mines, factories and defences are additionally capped by what the
-planet will be able to **operate** next year, not by what it could ever hold,
+planet's people of **next year** will be able to operate (`fNextYear`,
+`23:03b4` and `23:0891` in 2.60i), not by what it could ever hold,
 so an auto-build queue keeps pace with population instead of racing ahead of
 it. Terraforming is capped by how much is left, and the **minimum** variant
 only acts while the planet is not both growing and habitable. An auto-build

@@ -691,7 +691,7 @@ pub fn auto_build_cap(
             i32::from(max_operable_factories(planet, race, true)) - i32::from(planet.factories)
         }
         item::AUTO_DEFENSE => {
-            i32::from(max_operable_defenses(planet, race)) - i32::from(planet.defenses)
+            i32::from(max_operable_defenses(planet, race, true)) - i32::from(planet.defenses)
         }
         item::AUTO_ALCHEMY => return UNLIMITED,
         item::AUTO_MIN_TERRAFORM | item::AUTO_MAX_TERRAFORM => {

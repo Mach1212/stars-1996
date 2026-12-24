@@ -189,7 +189,7 @@ pub fn pct_survive(planet: &Planet, race: &Race, tech: [u8; 6]) -> (f64, f64) {
         return (1.0, 1.0);
     }
     let defences = i32::from(planet.defenses).min(i32::from(
-        crate::resources::max_operable_defenses(planet, race),
+        crate::resources::max_operable_defenses(planet, race, false),
     ));
     if defences <= 0 {
         return (1.0, 1.0);

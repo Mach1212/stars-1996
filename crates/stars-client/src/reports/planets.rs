@@ -292,7 +292,7 @@ pub fn cell(game: &Game, art: &Art, view: &View, row: u32, column: usize) -> Cel
         }
         DEFENSES => {
             let race = &game.player().race;
-            let most = stars_core::resources::max_operable_defenses(planet, race);
+            let most = stars_core::resources::max_operable_defenses(planet, race, false);
             let (have, most) = (i64::from(planet.defenses), i64::from(most));
             let text = if have > 0 {
                 coverage_text(game, planet)

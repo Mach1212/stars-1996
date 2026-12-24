@@ -293,8 +293,12 @@ fn auto_build_is_capped_by_what_can_be_operated() {
     );
     planet.factories = 0;
 
-    // Defences are capped too, and alchemy is not.
-    assert!(auto_build_cap(&planet, &race, tech, &[], item::AUTO_DEFENSE) > 0);
+    // Defences are held to what next year's 115,000 can staff, one to 2,500 and
+    // one for the rest, and alchemy is not capped.
+    assert_eq!(
+        auto_build_cap(&planet, &race, tech, &[], item::AUTO_DEFENSE),
+        46
+    );
     assert_eq!(
         auto_build_cap(&planet, &race, tech, &[], item::AUTO_ALCHEMY),
         UNLIMITED
