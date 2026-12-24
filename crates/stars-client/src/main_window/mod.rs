@@ -21,6 +21,7 @@ use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
+use crate::dump;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::guide;
 use crate::input::{Button, Event, Input, Key};
@@ -44,8 +45,11 @@ const FIRST_ZOOM: u16 = 3901;
 const FIRST_LAYOUT: u16 = 130;
 const PLAYER_COLORS: u16 = 2445;
 
-/// File > Print Map.
+/// File > Print Map, and the lines of Report > Dump to Text File.
 const PRINT_MAP: u16 = 213;
+const DUMP_UNIVERSE: u16 = 85;
+const DUMP_PLANETS: u16 = 84;
+const DUMP_FLEETS: u16 = 83;
 
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
@@ -174,6 +178,9 @@ impl MainWindow {
             0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
+            DUMP_UNIVERSE => return dump::universe(world),
+            DUMP_PLANETS => return dump::planets(world),
+            DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
             TUTORIAL => return tutorial::open(world),

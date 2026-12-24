@@ -3,6 +3,7 @@
 pub mod art;
 pub mod battle;
 pub mod dialogs;
+pub mod dump;
 pub mod files;
 pub mod game;
 pub mod gfx;
