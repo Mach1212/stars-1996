@@ -446,6 +446,10 @@ In `crates/stars-core/src/production.rs`:
 
 * At forty entries the original takes what was to be added out of the
   inventory all the same; here it stays there.
+* The original fills the planet pane's list as if it were the dialog's while the
+  dialog is up. After **Prev** or **Next** and then **Cancel** that list begins
+  with `--- Top of the Queue ---`, and **Completion** tells of the line below the
+  one that is chosen. Here it is the planet's queue as always.
 * A tutorial gone on with where the settings have no template of its has no
   default template in the original: the menu has no `<Default>` line, and the
   dialog calls the first one `<Unused 1>`, after an Import too. Here it is there

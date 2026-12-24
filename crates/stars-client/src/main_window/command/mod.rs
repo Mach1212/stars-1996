@@ -623,6 +623,8 @@ impl Pane for CommandPane {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        // The production dialog may have gone on to another planet.
+        self.sync(world);
         self.answered(reply, world)
     }
 
