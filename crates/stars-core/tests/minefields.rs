@@ -327,6 +327,64 @@ fn a_field_destroys_a_thin_skinned_fleet_and_leaves_its_cargo() {
     );
 }
 
+/// Where some of a fleet are lost to mines, the minerals of the others are left
+/// behind. The share that went down with the dead is gone.
+#[test]
+fn a_mine_hit_leaves_what_the_survivors_carried() {
+    let mut state = a_layer(5, Prt::Joat);
+    state.players.push(Player::new(Race::humanoid()));
+    state.designs.push(Vec::new());
+    // A Small Freighter, which the minimum of the hit destroys, and a Medium
+    // Freighter with 550 kT of Kelarium around it.
+    let mut thin = state.designs[0][0].clone();
+    thin.hull_id = 0;
+    thin.slots.truncate(1);
+    let mut stout = thin.clone();
+    stout.hull_id = 1;
+    stout.slots.push(DesignSlot {
+        category: slot::ARMOR,
+        item: 5,
+        count: 11,
+    });
+    state.designs[0] = vec![thin, stout];
+    state.minefields.push(Minefield {
+        id: 0,
+        owner: 1,
+        position: Point::new(1100, 1000),
+        mines: 10_000,
+        kind: 1,
+        detonating: false,
+        detected_by: 0,
+        visible_to: 0,
+        turn: 0,
+    });
+    let fleet = &mut state.fleets[0];
+    fleet.stacks = [0, 1]
+        .map(|design| ShipStack {
+            design,
+            count: 1,
+            damaged_pct: 0,
+            damage_pct: 0,
+        })
+        .to_vec();
+    fleet.orbiting = None;
+    fleet.warp = Some(9);
+    fleet.cargo.fuel = 10_000;
+    fleet.cargo.minerals = [280, 0, 0];
+    let mut leg = fleet.waypoints[0].clone();
+    (leg.position, leg.target, leg.target_class) = (Point::new(1200, 1000), None, 4);
+    (leg.warp, leg.task) = (9, stars_formats::task::NONE);
+    fleet.waypoints[0].task = stars_formats::task::NONE;
+    fleet.waypoints.push(leg);
+
+    let report = generate_turn(&mut state, &mut Rng::from_seeds(11, 22));
+    let hit = &report.mine_hits.first().expect("hit").1;
+    assert_eq!((hit.ships_lost, hit.fleet_destroyed), (1, false));
+    assert_eq!(state.fleets[0].cargo.minerals, [0; 3]);
+    let salvage = state.packets.iter().find(|p| p.warp == 0);
+    assert_eq!(salvage.map(|p| p.minerals), Some([210, 0, 0]));
+}
+
 /// A fleet with beam weapons sitting in somebody else's field clears mines
 /// from it every year, and a field small enough goes altogether.
 #[test]

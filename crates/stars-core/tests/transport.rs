@@ -463,3 +463,48 @@ fn space_takes_what_is_unloaded_there() {
     let told = told.map(|m| &m.params[..]);
     assert_eq!(told, Some(&[1, 17, 0, 1, SPACE.x, SPACE.y][..]));
 }
+
+/// A fleet given away, or scrapped, is gone, but until the year ends an order
+/// aimed at it finds what it was: here a tank with room for the fuel the next
+/// leg can do without, and no minerals to stop waiting for.
+#[test]
+fn an_order_still_finds_the_fleet_that_was_given_away() {
+    const SPACE: Point = Point { x: 1000, y: 1100 };
+    let mut state = a_game();
+    state.players.push(Player::new(Race::humanoid()));
+    state.designs.push(Vec::new());
+    let at_space = |job, class, target| {
+        let mut stop = leg_to_away(5, job, None);
+        (stop.position, stop.target_class, stop.target) = (SPACE, class, target);
+        stop
+    };
+    let mut gift = state.fleets[0].clone();
+    (gift.position, gift.orbiting, gift.cargo.fuel) = (SPACE, None, 100);
+    gift.waypoints = vec![at_space(task::TRANSFER, 4, None)];
+    let mut comes = state.fleets[0].clone();
+    comes.id = 2;
+    let mut there = at_space(task::TRANSPORT, 2, Some(1));
+    there.transport = orders([
+        item(XferAction::WaitPercent, 100),
+        nothing(),
+        nothing(),
+        nothing(),
+        item(XferAction::LoadDunnage, 0),
+    ]);
+    comes.position = Point { x: 1010, y: 1100 };
+    comes.orbiting = None;
+    comes.waypoints[0].position = comes.position;
+    comes
+        .waypoints
+        .extend([there, leg_to_away(5, task::NONE, None)]);
+    state.fleets = vec![gift, comes];
+    generate_turn(&mut state, &mut Rng::randomize(1));
+
+    let gift = state.fleets.iter().find(|f| f.owner == 1).unwrap();
+    assert_eq!((gift.position, gift.cargo.fuel), (SPACE, 100));
+    let comes = state.fleets.iter().find(|f| f.id == 2).unwrap();
+    let here = &comes.waypoints[0];
+    assert_eq!((here.position, here.task), (SPACE, task::TRANSPORT));
+    let aboard = comes.cargo.fuel;
+    assert!((1..300).contains(&aboard), "{aboard}");
+}

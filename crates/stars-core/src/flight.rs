@@ -444,6 +444,9 @@ fn strain(state: &mut GameState, index: usize, rng: &mut Rng) {
             return;
         }
         if state.fleets[index].is_empty() {
+            let fleet = &mut state.fleets[index];
+            fleet.stacks = before;
+            fleet.marks.gone = true;
             tell(state, id::WARP_TEN_LOST_FLEET, vec![fleet_param]);
             return;
         }
@@ -722,10 +725,10 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
                 id::STARGATE_ANNIHILATED,
                 vec![fleet_param, src_param, dst.id],
             );
-            // Nothing is left to arrive: the fleet is gone with its cargo.
+            // Nothing is left to arrive.
             let f = &mut state.fleets[index];
-            f.stacks.clear();
-            f.cargo = crate::fleet::Cargo::default();
+            f.stacks = before;
+            f.marks.gone = true;
             None
         }
         Ok(jump) => {

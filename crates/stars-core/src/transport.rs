@@ -300,10 +300,9 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
         grobj::FLEET => {
             let word = target_id?;
             let (their_owner, number) = crate::orders::split_fleet_id(word);
-            let far = state
-                .fleets
-                .iter()
-                .position(|f| f.owner == their_owner && f.id == number && !f.is_empty());
+            // Even one that is gone (`LpflFromId` asks for no more than the number).
+            let mut fleets = state.fleets.iter();
+            let far = fleets.position(|f| (f.owner, f.id) == (their_owner, number));
             let Some(far) = far else {
                 // Nothing of the sort here: the original walks into a
                 // null fleet; this engine gives the order up.

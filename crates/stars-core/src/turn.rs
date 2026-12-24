@@ -304,7 +304,8 @@ pub fn generate_turn_with_orders(
         // and have then done their work for the year.
         if race.is_ar() && state.planets[index].pop != 0 {
             let here = |f: &Fleet| {
-                f.owner == state.planets[index].owner.unwrap_or(-1)
+                !f.is_empty()
+                    && f.owner == state.planets[index].owner.unwrap_or(-1)
                     && f.orbiting == u16::try_from(id).ok()
                     && matches!(&f.waypoints[..], [here] if here.task == TASK_REMOTE_MINE)
             };
@@ -510,7 +511,7 @@ pub fn generate_turn_with_orders(
     for index in 0..state.fleets.len() {
         use crate::message::{fleet_object, id, Message};
         let fleet = &state.fleets[index];
-        let Some(orbiting) = fleet.orbiting else {
+        let Some(orbiting) = fleet.orbiting.filter(|_| !fleet.is_empty()) else {
             continue;
         };
         let owner = fleet.owner;
@@ -1294,12 +1295,9 @@ pub(crate) fn mine_hit(
     // Every hit, moving or stationary, prevents repairs (22:3eb1).
     state.fleets[index].marks.no_heal = true;
 
-    // The dead ships' share of the cargo goes down with them.
-    // It joins what lies there already, whosever that is.
-    let mut packets = state.packets.iter();
-    let there = packets.find(|p| p.position == at && p.warp == 0);
-    let mut salvage = there.map(|p| (p.owner, p.id));
-    if hit.ships_lost > 0 {
+    // The dead ships' share of the cargo goes down with them, unless they are
+    // the last (`22:3854`).
+    if hit.ships_lost > 0 && !state.fleets[index].is_empty() {
         let mut dead = Fleet {
             stacks: before
                 .iter()
@@ -1325,11 +1323,18 @@ pub(crate) fn mine_hit(
             [&before, &[]],
             &designs,
         );
-        if !detonation {
-            let whose = state.fleets[index].owner;
-            let minerals = dead.cargo.minerals;
-            crate::combat::drop_salvage(state, whose, at, minerals, &mut salvage, rng);
-        }
+    }
+    // It joins what lies there already, whosever that is.
+    let mut packets = state.packets.iter();
+    let there = packets.find(|p| p.position == at && p.warp == 0);
+    let mut salvage = there.map(|p| (p.owner, p.id));
+    if hit.ships_lost > 0 && !detonation {
+        // The original leaves what the fleet still has, and not what the dead
+        // ships had (`22:39a1`).
+        let fleet = &state.fleets[index];
+        let (whose, mut hold) = (fleet.owner, fleet.cargo.minerals);
+        crate::combat::drop_salvage(state, whose, at, &mut hold, &mut salvage, rng);
+        state.fleets[index].cargo.minerals = hold;
     }
 
     // Both sides hear of it.
@@ -1597,6 +1602,9 @@ fn sweep_minefields(state: &mut GameState) -> Vec<(u16, i16, i32)> {
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
+        if fleet.is_empty() {
+            continue;
+        }
         let sweep = crate::minefield::fleet_sweep(fleet, &state.designs[owner]);
         let targets: Vec<bool> = (0..state.players.len())
             .map(|other| crate::combat::attacks(state, fleet, other))
@@ -2129,8 +2137,7 @@ fn trade_with_one(
             .messages
             .retain(|m| !(m.player == owner && m.id == id::ORDERS_COMPLETE && m.object == object));
         let fleet = &mut state.fleets[index];
-        fleet.stacks.clear();
-        fleet.cargo = crate::fleet::Cargo::default();
+        fleet.marks.gone = true;
         fleet.waypoints.clear();
 
         let player = &state.players[owner];
@@ -2498,6 +2505,9 @@ fn fuel_fleets(state: &mut GameState) {
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
+        if fleet.is_empty() {
+            continue;
+        }
         let designs = state.designs.get(owner).cloned().unwrap_or_default();
         let capacity = fleet.fuel_capacity(&designs);
 

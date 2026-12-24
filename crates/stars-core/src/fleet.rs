@@ -139,6 +139,10 @@ pub struct Marks {
     /// (`fDone`), so a fleet that is gone before anything moves has finished if
     /// this is set, and never does otherwise.
     pub byte_counts: bool,
+    /// It was scrapped, settled or given away this year (`fDead`). It no longer
+    /// exists, but keeps all it had until the year ends, and orders to load and
+    /// unload that are aimed at it still find that.
+    pub gone: bool,
 }
 
 /// A fleet.
@@ -220,7 +224,7 @@ impl Fleet {
     /// Whether the fleet still exists.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.ships() == 0
+        self.marks.gone || self.ships() == 0
     }
 
     /// Mass of the fleet in kT, given the designs its stacks name.

@@ -874,7 +874,7 @@ pub(crate) fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option
 ///   built, it takes the lowest fleet number they are not using, and it
 ///   stops where it is. Both are told (`0x14d`, `0x14e`).
 ///
-/// The fleet they get is a new one; the giver's is left without ships. Returns
+/// The fleet they get is a new one, and the giver's is gone. Returns
 /// where the new one is in the list, if there is one.
 fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     use crate::message::{fleet_object, id, Message};
@@ -997,7 +997,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     let id = crate::turn::next_fleet_id(state, recipient);
     let old_name = state.fleet_name_word(index);
     let mut fleet = state.fleets[index].clone();
-    state.fleets[index].stacks.clear();
+    state.fleets[index].marks.gone = true;
     fleet.stacks.clear();
     for (stack, slot) in &moved {
         let given = fleet.stack_mut(u8::try_from(*slot).unwrap_or(0));
