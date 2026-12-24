@@ -237,13 +237,14 @@ fn old_designs_are_recycled() {
 
 /// `IdTargetFreighter`: a hauler at home goes to collect what a miner has
 /// dug — an unowned planet a miner of ours claims, scored by its mineral
-/// worth over the distance — with Load All on the three minerals.
+/// worth over the distance. 18:1a49 only updates the previous minimum
+/// on a new low. If ironium is lowest it alone is loaded.
 #[test]
 fn a_hauler_goes_to_the_miners_planet() {
     use stars_core::design::{DesignSlot, ShipDesign};
     use stars_core::fleet::ShipStack;
     let mut state = tutorial_world();
-    let mut rng = stars_core::rng::Rng::randomize(5);
+    let rng = stars_core::rng::Rng::randomize(5);
     state.turn = 3;
     // A Small Freighter design in the haulers' slot 8.
     while state.designs[1].len() < 9 {
@@ -318,23 +319,32 @@ fn a_hauler_goes_to_the_miners_planet() {
     hauler.cargo = stars_core::fleet::Cargo::default();
     state.fleets.push(hauler);
 
-    let report = turindrone::turn(&mut state, 1, &mut rng);
-    assert_eq!(report.hauling, vec![(9, mined.id)]);
-    let hauler = state
-        .fleets
-        .iter()
-        .find(|f| f.owner == 1 && f.id == 9)
-        .expect("the hauler");
-    let leg = &hauler.waypoints[1];
-    assert_eq!(leg.task, stars_formats::task::TRANSPORT);
-    let orders = leg.transport.expect("orders");
-    for kind in 0..3 {
-        assert_eq!(
-            orders.items[kind].action,
-            stars_formats::XferAction::LoadAll
-        );
+    for (stock, other) in [
+        ([487, 601, 685], stars_formats::XferAction::None),
+        ([500, 499, 500], stars_formats::XferAction::LoadAll),
+    ] {
+        let mut state = state.clone();
+        state
+            .planets
+            .iter_mut()
+            .find(|p| p.id == home.id)
+            .unwrap()
+            .surface_min = stock;
+        let report = turindrone::turn(&mut state, 1, &mut rng.clone());
+        assert_eq!(report.hauling, vec![(9, mined.id)]);
+        let hauler = state
+            .fleets
+            .iter()
+            .find(|f| f.owner == 1 && f.id == 9)
+            .expect("the hauler");
+        let leg = &hauler.waypoints[1];
+        assert_eq!(leg.task, stars_formats::task::TRANSPORT);
+        let orders = leg.transport.expect("orders");
+        assert_eq!(orders.items[0].action, stars_formats::XferAction::LoadAll);
+        assert_eq!(orders.items[1].action, other);
+        assert_eq!(orders.items[2].action, other);
+        assert_eq!(orders.items[3].action, stars_formats::XferAction::None);
     }
-    assert_eq!(orders.items[3].action, stars_formats::XferAction::None);
 }
 
 /// `MergeAllShdefs` and the armada: two bomber fleets at home join into
@@ -955,40 +965,43 @@ fn a_hauler_collects_salvage() {
     assert_eq!(hauler.waypoints[1].position, nearby);
     assert_eq!(hauler.waypoints[1].task, stars_formats::task::NONE);
 
-    // On top of it: the minerals come aboard — all of them, home being
-    // short of none in particular (with one mineral scarce, only that one
-    // would be taken).
-    let mut state = tutorial_world();
-    state.turn = 3;
-    let home = a_hauler_at_home(&mut state, 9);
-    let at = home.position.expect("placed");
-    let index = state
-        .planets
-        .iter()
-        .position(|p| p.id == home.id)
-        .expect("home");
-    state.planets[index].surface_min = [500, 500, 500];
-    state.packets.push(Packet {
-        id: 3,
-        owner: 0,
-        position: at,
-        target: 0,
-        warp: 0,
-        minerals: [60, 40, 0],
-        size: 10,
-        decay_rate: 0,
-        moved: false,
-        include: true,
-        turn: 0,
-    });
-    turindrone::turn(&mut state, 1, &mut rng);
-    let hauler = state
-        .fleets
-        .iter()
-        .find(|f| f.owner == 1 && f.id == 9)
-        .expect("the hauler");
-    assert_eq!(hauler.cargo.minerals, [60, 40, 0], "a 120 kT hold");
-    assert_eq!(state.packets[0].minerals, [0, 0, 0]);
+    // 18:247e stops after ironium when no later mineral set a new low.
+    for (stock, loaded, remaining) in [
+        ([500, 500, 500], [60, 0, 0], [0, 40, 0]),
+        ([500, 499, 500], [60, 40, 0], [0, 0, 0]),
+    ] {
+        let mut state = tutorial_world();
+        state.turn = 3;
+        let home = a_hauler_at_home(&mut state, 9);
+        let at = home.position.expect("placed");
+        let index = state
+            .planets
+            .iter()
+            .position(|p| p.id == home.id)
+            .expect("home");
+        state.planets[index].surface_min = stock;
+        state.packets.push(Packet {
+            id: 3,
+            owner: 0,
+            position: at,
+            target: 0,
+            warp: 0,
+            minerals: [60, 40, 0],
+            size: 10,
+            decay_rate: 0,
+            moved: false,
+            include: true,
+            turn: 0,
+        });
+        turindrone::turn(&mut state, 1, &mut rng);
+        let hauler = state
+            .fleets
+            .iter()
+            .find(|f| f.owner == 1 && f.id == 9)
+            .expect("the hauler");
+        assert_eq!(hauler.cargo.minerals, loaded, "a 120 kT hold");
+        assert_eq!(state.packets[0].minerals, remaining);
+    }
 }
 
 /// `vlpbAiPlanet[+15] = 4`: a planet one colony ship is sent to this turn

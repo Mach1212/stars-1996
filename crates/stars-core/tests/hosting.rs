@@ -1,0 +1,171 @@
+//! Hosting from whole files, as a server does it.
+
+use stars_core::ai::{AiPersonality, Control};
+use stars_core::host::{check_orders, new_game, next_year, read_race, HostError, Resources};
+use stars_core::newgame::{stock_race, NewGame, NewPlayer};
+use stars_core::race::{Prt, Race};
+use stars_core::rng::Rng;
+use stars_core::save::race_file;
+use stars_core::GameState;
+use stars_formats::{FileHeader, FileType, LogRecord, LogRecordType, OrderLog, StarsFile};
+
+const SEED: u32 = 1996;
+
+fn game() -> NewGame {
+    let computer = Control::Computer {
+        personality: Some(AiPersonality::Robotoid),
+        skill_bits: 1,
+    };
+    NewGame {
+        players: vec![
+            NewPlayer::human(stock_race(Prt::Joat)),
+            NewPlayer::human(stock_race(Prt::He)),
+            NewPlayer {
+                control: computer,
+                ..NewPlayer::human(stock_race(Prt::Joat))
+            },
+        ],
+        ..NewGame::default()
+    }
+}
+
+/// A `.x` file with these records for one player's `.m` file.
+fn orders(turn: &[u8], records: Vec<LogRecord>) -> Vec<u8> {
+    let turn = StarsFile::decode(turn).unwrap();
+    let of = &turn.latest_segment().header;
+    let mut log = OrderLog::new(0, [0; 11]);
+    log.records = records;
+    let header = FileHeader::new(of.game_id, FileType::Orders, of.player, of.turn, 0);
+    log.to_file(&header).unwrap()
+}
+
+#[test]
+fn a_pack_supplies_the_host_without_the_executable() {
+    use stars_formats::resources::pack::Pack;
+    let Some(path) = std::env::var_os("STARS_EXE") else {
+        return;
+    };
+    let pack = Pack::from_original(&std::fs::read(path).unwrap(), Vec::new()).unwrap();
+    let loaded = Pack::from_bytes(&pack.to_bytes()).unwrap();
+    let resources = Resources::from_pack(&loaded).unwrap();
+    let mut setup = game();
+    setup.players.push(setup.players[2].clone());
+    let files = new_game(&setup, &[], SEED, &resources).unwrap();
+    let (state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+    assert_eq!(
+        state.players[2].plural_name,
+        loaded.race_names().unwrap()[24]
+    );
+    assert_ne!(state.players[2].name, state.players[3].name);
+    let (next, _) = next_year(&files, &[], &[], SEED, &resources).unwrap();
+    let (after, _) = GameState::from_file(&StarsFile::decode(&next.host).unwrap());
+    assert!(
+        after.designs[2].iter().filter(|d| d.is_starbase()).count()
+            > state.designs[2].iter().filter(|d| d.is_starbase()).count()
+    );
+}
+
+#[test]
+fn years_go_by() {
+    let resources = Resources::default();
+    let mut files = new_game(&game(), &[Some(7), None, None], SEED, &resources).unwrap();
+    assert_eq!(files.turns.len(), 3);
+    assert!(matches!(files.histories.as_slice(), [None, None, Some(_)]));
+    for year in 1..=5 {
+        let (next, standing) =
+            next_year(&files, &[None, None, None], &[None; 3], SEED, &resources).unwrap();
+        let h = StarsFile::decode(next.histories[2].as_ref().unwrap()).unwrap();
+        assert_eq!((h.header.player, h.header.turn), (2, year - 1));
+        assert_eq!((standing.turn, standing.dead.len()), (year, 0));
+        files = next;
+    }
+    let (state, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+    assert_eq!(state.players[0].logo, 7);
+    let planets = |owner| {
+        state
+            .planets
+            .iter()
+            .filter(|p| p.owner == Some(owner))
+            .count()
+    };
+    assert_eq!((planets(0), planets(1)), (1, 1));
+}
+
+#[test]
+fn a_computer_player_takes_over() {
+    let resources = Resources::default();
+    let files = new_game(&game(), &[], SEED, &resources).unwrap();
+    let computer = Control::Computer {
+        personality: Some(AiPersonality::Cyber),
+        skill_bits: 2,
+    };
+    let (next, _) = next_year(
+        &files,
+        &[None, None, None],
+        &[None, Some(computer)],
+        SEED,
+        &resources,
+    )
+    .unwrap();
+    assert!(matches!(
+        next.histories.as_slice(),
+        [None, Some(_), Some(_)]
+    ));
+    let h = StarsFile::decode(next.histories[1].as_ref().unwrap()).unwrap();
+    assert!(h.blocks.iter().any(|b| b.type_id == 41));
+    let (state, _) = GameState::from_file(&StarsFile::decode(&next.host).unwrap());
+    assert_eq!(state.players[1].control, computer);
+    assert_eq!(state.players[0].control, Control::Human);
+}
+
+#[test]
+fn orders_have_to_be_for_the_turn() {
+    let resources = Resources::default();
+    let files = new_game(&game(), &[], SEED, &resources).unwrap();
+    let mine = orders(&files.turns[0], Vec::new());
+    assert!(check_orders(&files.turns[0], &mine).is_ok());
+    let theirs = check_orders(&files.turns[1], &mine);
+    assert!(matches!(theirs, Err(HostError::OtherTurn)));
+    let (next, _) = next_year(&files, &[Some(mine.clone())], &[], SEED, &resources).unwrap();
+    let late = check_orders(&next.turns[0], &mine);
+    assert!(matches!(late, Err(HostError::OtherTurn)));
+}
+
+#[test]
+fn a_race_may_not_cost_too_much() {
+    let mut race = stock_race(Prt::Joat);
+    let read = |race: &Race| read_race(&race_file(race, "Human", "Humans", 3).unwrap());
+    let (player, emblem) = read(&race).unwrap();
+    assert_eq!((&player.race, emblem), (&race, 3));
+    race.pct_ideal_growth = 20;
+    race.env_max = [-1; 3];
+    assert!(matches!(read(&race), Err(HostError::TooGood(_))));
+    assert!(read_race(b"no race").is_err());
+}
+
+/// Whatever a player sends, the year is made.
+#[test]
+fn nonsense_does_not_stop_a_year() {
+    let resources = Resources::default();
+    let files = new_game(&game(), &[], SEED, &resources).unwrap();
+    let mut rng = Rng::randomize(SEED);
+    let mut roll = |n: i16| usize::try_from(rng.random(n)).unwrap();
+    for round in 0..150 {
+        let records = (0..40).map(|_| {
+            let kind = [
+                1, 2, 3, 4, 5, 10, 11, 23, 24, 25, 27, 29, 30, 33, 34, 35, 36, 37, 38, 40, 42, 43,
+                44, 46,
+            ];
+            let kind = LogRecordType::from_id(kind[roll(24)]);
+            let small = roll(3) > 0;
+            let data = (0..roll(30)).map(|_| if small { roll(4) } else { roll(256) });
+            LogRecord {
+                record_type: kind,
+                data: data.map(|n| u8::try_from(n).unwrap()).collect(),
+            }
+        });
+        let sent = orders(&files.turns[0], records.collect());
+        let year = next_year(&files, &[Some(sent)], &[], SEED, &resources);
+        assert!(year.is_ok(), "round {round}: {year:?}");
+    }
+}

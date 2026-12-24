@@ -17,12 +17,13 @@ use self::messages::MessagesPane;
 use self::pane::Pane;
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
-use crate::dialogs::production::ProductionDialog;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
+use crate::guide;
 use crate::input::{Button, Event, Input, Key};
-use crate::view::Command;
+use crate::multiplayer::play::Play;
+use crate::tutorial;
 use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
@@ -32,6 +33,13 @@ use crate::world::World;
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
 const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+
+/// The lines of the Help menu.
+const INTRODUCTION: u16 = 0x9c2;
+const PLAYERS_GUIDE: u16 = 0x101;
+const TUTORIAL: u16 = 0x9c5;
+/// The topic of the guide the Introduction opens.
+const WELCOME: u32 = 0x1195;
 
 pub struct MainWindow {
     menu: MenuBar,
@@ -45,6 +53,7 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    play: Play,
 }
 
 impl MainWindow {
@@ -59,12 +68,13 @@ impl MainWindow {
             menu: MenuBar::new(menus.collect()),
             panes: Panes::default(),
             toolbar: Toolbar,
-            command: CommandPane,
+            command: CommandPane::new(world),
             messages: MessagesPane,
             map: MapPane,
             summary: SummaryPane,
             held: None,
             asked: None,
+            play: Play::default(),
         }
     }
 
@@ -108,6 +118,9 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
+                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                    self.pane(other).blur();
+                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
@@ -119,6 +132,13 @@ impl MainWindow {
 
     /// Hands a key or the time to one pane after the other, until one answers.
     fn everyone(&mut self, input: &Input, world: &mut World) -> Answer {
+        let typing = matches!(input.event, Event::Key(_) | Event::Text(_));
+        let writer = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).has_keyboard());
+        if let (true, Some(part)) = (typing, writer) {
+            return self.tell(part, input, world);
+        }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);
             if !matches!(answer, Answer::Nothing) {
@@ -133,20 +153,13 @@ impl MainWindow {
         let window: Option<Box<dyn Window>> = match command {
             126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            INTRODUCTION => return guide::open(world, Some(WELCOME)),
+            PLAYERS_GUIDE => return guide::open(world, None),
+            TUTORIAL => return tutorial::open(world),
             _ => None,
         };
         window.map_or(Answer::Nothing, Answer::Open)
     }
-}
-
-/// Opens the queue of the planet the player commands.
-fn produce(world: &World) -> Answer {
-    let command = world.session.as_ref().map(|session| session.view.command);
-    let Some(Command::Planet(planet)) = command else {
-        return Answer::Nothing;
-    };
-    let dialog = ProductionDialog::new(world, planet);
-    dialog.map_or(Answer::Nothing, |dialog| Answer::Open(Box::new(dialog)))
 }
 
 fn item(item: &MenuItem) -> Item {
@@ -215,16 +228,25 @@ impl Window for MainWindow {
             None => {}
         }
         match input.event {
+            Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
             Event::Key(Key::F(5)) => self.choose(135, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
-            Event::Text('q' | 'Q') => produce(world),
-            Event::Key(_) | Event::Text(_) | Event::Tick => self.everyone(input, world),
+            Event::Tick => {
+                for answer in [self.play.tick(world), tutorial::tick(world)] {
+                    if !matches!(answer, Answer::Nothing) {
+                        return answer;
+                    }
+                }
+                self.everyone(input, world)
+            }
+            Event::Key(_) | Event::Text(_) => self.everyone(input, world),
             _ => self.mouse(input, world),
         }
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         let Some(part) = self.asked.take() else {
+            self.play.reply(&reply, world);
             return Answer::Nothing;
         };
         let answer = self.pane(part).reply(reply, world);

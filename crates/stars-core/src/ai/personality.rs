@@ -36,7 +36,12 @@ pub enum Shape {
 
 /// One opponent's recovered constants.
 #[derive(Debug, Clone, Copy)]
-pub struct Profile {
+pub struct Profile<'a> {
+    /// Colony diversions need the objects in the player's turn file,
+    /// not the host's complete list of wormholes.
+    pub colony_holes: &'a [crate::wormhole::Wormhole],
+    /// Optional names and fitting tables from the player's executable.
+    pub starbases: Option<&'a super::starbases::Catalogue>,
     /// Which opponent.
     pub personality: AiPersonality,
     /// The research plan: a field in each byte's top three bits and a level
@@ -103,24 +108,30 @@ fn pct_seventeen(_turn: i16) -> u8 {
     17
 }
 
-impl Profile {
+impl Profile<'_> {
     /// The profile of one opponent.
     #[must_use]
     pub fn of(personality: AiPersonality) -> Self {
         match personality {
             AiPersonality::Robotoid => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: ROBOTOID_PLAN,
                 pct: pct_from_ten,
                 shape: Shape::Robotoid,
             },
             AiPersonality::TurinDrone => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: super::turindrone::RESEARCH_PLAN,
                 pct: pct_fifteen,
                 shape: Shape::TurinDrone,
             },
             AiPersonality::Automitron => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: AUTOMITRON_PLAN,
                 pct: pct_twenty_from_ten,
@@ -129,18 +140,24 @@ impl Profile {
             // `DoRototillAiTurn` (`1098:1e22`) hands `IroEnsureAi` no plan
             // and 15 % from turn 20.
             AiPersonality::Rototill => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: &[],
                 pct: pct_from_twenty,
                 shape: Shape::Rototill,
             },
             AiPersonality::Cyber => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: CYBER_PLAN,
                 pct: pct_seventeen,
                 shape: Shape::Cyber,
             },
             AiPersonality::Macinti => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: MACINTI_PLAN,
                 pct: pct_fifteen,
@@ -148,6 +165,8 @@ impl Profile {
             },
             // `DoMaidAiTurn` (`1098:0000`): no plan, and 15 % from turn 20.
             AiPersonality::Maid => Self {
+                colony_holes: &[],
+                starbases: None,
                 personality,
                 plan: &[],
                 pct: pct_from_twenty,

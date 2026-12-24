@@ -24,6 +24,8 @@ pub enum Reply {
     No,
     Text(String),
     Number(i32),
+    /// The bytes of a file.
+    File(Vec<u8>),
 }
 
 /// What comes of something the player did in a window.
@@ -85,7 +87,8 @@ const TITLE: i32 = 18;
 
 impl Frame {
     /// How much it adds at the left and right, at the top, and below.
-    const fn margins(self) -> (i32, i32, i32) {
+    #[must_use]
+    pub const fn margins(self) -> (i32, i32, i32) {
         match self {
             Self::Bare => (0, 0, 0),
             Self::Dialog => (5, TITLE + 6, 5),

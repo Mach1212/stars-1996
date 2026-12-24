@@ -1,10 +1,14 @@
 //! The dialogs of the game.
 
+pub mod merge;
 pub mod production;
 pub mod relations;
 pub mod rename;
 pub mod research;
+pub mod split;
 pub mod templates;
+pub mod transfer;
+pub mod zip_orders;
 
 use crate::gfx::Point;
 use crate::world::World;

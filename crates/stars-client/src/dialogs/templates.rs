@@ -1,9 +1,9 @@
 //! The templates for queues: what the player has planets build as far as they have use for it.
 
 use stars_core::production::{import_template, item, QueueItem};
-use stars_formats::{DefaultQueue, ProductionTemplate, TEMPLATE_NAME_MAX, TEMPLATE_SLOTS};
+use stars_formats::{DefaultQueue, ProductionTemplate, TEMPLATE_SLOTS};
 
-use super::rename::{Place, RenameDialog};
+use super::rename::RenameDialog;
 use super::{place, stick};
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
@@ -30,16 +30,14 @@ const DEFAULT: u16 = 0x22a;
 const UNUSED: u16 = 0x4ad;
 const CUSTOM: u16 = 0x4ae;
 const CUSTOM_ORDERS: u16 = 0x4b0;
-const RENAME_TITLE: u16 = 0x4b2;
 const NOTHING: u16 = 0x4b3;
 const WITH_COUNT: u16 = 0x4b4;
 /// Whether research gets its share, and the text after it that it does not.
 const CONTRIBUTES: u16 = 0x4b5;
 const ITEM_NAMES: u16 = 0x7e;
 
-/// Where the settings keep the places of the two dialogs.
+/// Where the settings keep the place of the dialog.
 const PLACE: &str = "ZipProdDlg";
-const RENAME_PLACE: &str = "RenameDlg";
 
 /// The player's templates. The first is what new planets build, and is always there.
 #[must_use]
@@ -160,10 +158,7 @@ impl TemplatesDialog {
         } else {
             self.custom(world)
         };
-        let title = world.text(RENAME_TITLE);
-        let limit = TEMPLATE_NAME_MAX;
-        let place = Place::Kept(RENAME_PLACE);
-        match RenameDialog::new(world, Some(title), &name, limit, TOPIC, place) {
+        match RenameDialog::production_template(world, &name) {
             Some(dialog) => {
                 self.importing = importing;
                 Answer::Open(Box::new(dialog))
