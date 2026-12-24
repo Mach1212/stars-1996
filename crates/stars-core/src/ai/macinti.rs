@@ -34,7 +34,7 @@ use crate::ai::AiPersonality;
 use crate::fleet::grobj;
 use crate::movement::Point;
 use crate::parts::Builder;
-use crate::production::{item, QueueItem};
+use crate::production::item;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -1111,25 +1111,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
-        for (item_id, count) in items {
-            state.planets[index].queue.push(QueueItem {
-                count,
-                item: item_id,
-                ship: false,
-                completion: 0,
-            });
-        }
+        report.queue(&mut state.planets[index], &added, &items);
     }
 
     // --- The first fleet pass.
@@ -1405,7 +1387,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,

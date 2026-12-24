@@ -33,7 +33,6 @@ use crate::ai::AiPersonality;
 use crate::fleet::grobj;
 use crate::movement::Point;
 use crate::parts::Builder;
-use crate::production::QueueItem;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -677,7 +676,8 @@ fn run(
     if standalone {
         report.planet_order = Report::start(state, player, rng).planet_order;
     }
-    for &id in &report.planet_order {
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -895,17 +895,7 @@ fn run(
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass.
@@ -1077,6 +1067,7 @@ fn run(
                         let f = &mut state.fleets[index];
                         f.waypoints.truncate(1);
                         let first = &mut f.waypoints[0];
+                        first.warp = 0;
                         first.task = stars_formats::task::TRANSPORT;
                         first.transport = Some(TransportTask { items });
                         first.task_data = Vec::new();

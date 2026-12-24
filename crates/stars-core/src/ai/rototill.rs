@@ -26,7 +26,6 @@ use crate::ai::turindrone::{
 };
 use crate::ai::AiPersonality;
 use crate::movement::Point;
-use crate::production::QueueItem;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -122,7 +121,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if planet.queue.iter().any(|q| q.ship && q.item < 0x11) {
             continue;
         }
-        let id = planet.id;
         let mut added: Vec<(u8, i32)> = Vec::new();
         if turn == 0 {
             added.push((SCOUT_SLOT, 2));
@@ -130,17 +128,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             colony_queued = true;
             added.push((COLONY_SLOT, 1));
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass: `drop_pass` with `FIsTurinDroneAiAttack`
@@ -418,6 +406,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
 
+    // 18:2923 sets the local share even when 18:2a59 skips logging it.
+    // Only the logged value survives in the host's copy.
+    let submitted = state.players[player].research_pct;
+    if state.players[player]
+        .research
+        .levels
+        .iter()
+        .any(|&level| level < 24)
+    {
+        state.players[player].research_pct = profile.research_pct(turn);
+    }
     basic_tasks(
         state,
         player,
@@ -428,5 +427,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     fill_production_queues(state, player, AiPersonality::Rototill, &mut report);
+    state.players[player].research_pct = submitted;
     report
 }

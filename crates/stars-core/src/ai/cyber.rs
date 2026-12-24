@@ -1093,7 +1093,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // --- The planet pass.
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
-    for &id in &report.planet_order {
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -1243,25 +1244,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
-        for (item_id, count) in items {
-            state.planets[index].queue.push(QueueItem {
-                count,
-                item: item_id,
-                ship: false,
-                completion: 0,
-            });
-        }
+        report.queue(&mut state.planets[index], &added, &items);
     }
 
     let worth = mineral_worth(state, &explored, marks.len());
@@ -2063,11 +2046,19 @@ fn cyber_packets(
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
             if more || dest.is_some() {
-                let cool = dest
-                    .and_then(|d| usize::try_from(d).ok())
-                    .is_some_and(|i| state.players[player].cyber_words[i] & lasting::COOLDOWN != 0);
+                // The scanner returns the one-based routing word (21:1d71).
+                // 21:18f5 also uses it, unadjusted, as the cooldown index.
+                let cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
+                let cool = cooldown
+                    .and_then(|i| state.players[player].cyber_words.get(i))
+                    .is_some_and(|word| word & lasting::COOLDOWN != 0);
                 if !cool {
-                    let mut left = available;
+                    let mut left = crate::ai::production::resources_available(
+                        &planet,
+                        &race,
+                        state.players[player].research_pct,
+                        i16::from(levels[0]),
+                    );
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
                     }
@@ -2086,14 +2077,19 @@ fn cyber_packets(
                             item::PACKET_BORANIUM,
                             item::PACKET_GERMANIUM,
                         ];
-                        state.planets[index].queue.push(QueueItem {
-                            count: 1,
-                            item: items[pick],
-                            ship: false,
-                            completion: 0,
-                        });
-                        if let Some(i) = dest.and_then(|d| usize::try_from(d).ok()) {
-                            state.players[player].cyber_words[i] |= lasting::COOLDOWN;
+                        state.planets[index].queue.insert(
+                            0,
+                            QueueItem {
+                                count: 1,
+                                item: items[pick],
+                                ship: false,
+                                completion: 0,
+                            },
+                        );
+                        if let Some(word) =
+                            cooldown.and_then(|i| state.players[player].cyber_words.get_mut(i))
+                        {
+                            *word |= lasting::COOLDOWN;
                         }
                         let w = &mut state.players[player].cyber_words[idx];
                         if more {

@@ -34,7 +34,6 @@ use crate::ai::AiPersonality;
 use crate::fleet::grobj;
 use crate::movement::Point;
 use crate::parts::Builder;
-use crate::production::QueueItem;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -469,17 +468,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass: `drop_pass`, with `FIsAiAttack` listing

@@ -144,7 +144,7 @@ impl PlayerFiles<'_> {
         } = self.control
         {
             if !state.players[player].dead {
-                let before = state.clone();
+                let mut before = state.clone();
                 let mut profile = super::personality::Profile::of(kind);
                 profile.starbases = self.starbases;
                 let report = super::play_one(&mut state, player, &profile, rng);
@@ -221,6 +221,13 @@ impl PlayerFiles<'_> {
                 if let Some(research) = research {
                     log.records.insert(early, research);
                 }
+                let mut production = Vec::new();
+                for (id, items) in report.production {
+                    if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
+                        planet.queue = items;
+                        production.push(queue(planet));
+                    }
+                }
                 let mut speed_orders = Vec::new();
                 for (id, previous) in report.speed_changes {
                     if let Some(fleet) = state
@@ -232,8 +239,58 @@ impl PlayerFiles<'_> {
                         fleet.waypoints[1].warp = previous;
                     }
                 }
-                log.records
-                    .extend(changes(&before, &state, number, speed_orders));
+                let fleet_orders = changes(&before, &state, number);
+                if kind == super::AiPersonality::Cyber {
+                    log.records.extend(fleet_orders);
+                    log.records.extend(production);
+                } else {
+                    log.records.extend(production);
+                    log.records.extend(fleet_orders);
+                }
+                log.records.extend(speed_orders);
+                let mut final_queues = Vec::new();
+                for (id, previous) in report.before_fill {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
+                        final_queues.push(queue(planet));
+                        planet.queue = previous;
+                    }
+                }
+                for id in report.planet_order {
+                    let Some(i) = state.planets.iter().position(|p| p.id == id) else {
+                        continue;
+                    };
+                    let old = &before.planets[i];
+                    let planet = &state.planets[i];
+                    let routing =
+                        old.fling_dest != planet.fling_dest || old.fling_warp != planet.fling_warp;
+                    if routing {
+                        let target = |id: Option<i16>| id.map_or(0, |id| id.unsigned_abs() + 1);
+                        log.records.push(LogRecord::planet_routing(
+                            stars_formats::PlanetRoutingOrder {
+                                planet_id: id.unsigned_abs(),
+                                no_research: planet.no_research,
+                                fling_target: target(planet.fling_dest),
+                                fling_warp: planet.fling_warp,
+                                route_target: target(planet.route_dest),
+                                reserved: 0,
+                            },
+                        ));
+                    }
+                    if planet.queue != old.queue {
+                        log.records.push(queue(planet));
+                    }
+                }
+                for record in final_queues {
+                    // 9:5f42 rewinds one record only when the same planet
+                    // wrote the immediately preceding queue.
+                    if log.records.last().is_some_and(|last| {
+                        last.record_type == record.record_type
+                            && last.data.get(..2) == record.data.get(..2)
+                    }) {
+                        log.records.pop();
+                    }
+                    log.records.push(record);
+                }
             }
         }
         // Random parts of the .X and .H headers (14:5478, called from
@@ -244,12 +301,13 @@ impl PlayerFiles<'_> {
     }
 }
 
-fn changes(
-    before: &GameState,
-    after: &GameState,
-    player: u8,
-    speed_orders: Vec<LogRecord>,
-) -> Vec<LogRecord> {
+fn queue(planet: &Planet) -> LogRecord {
+    let mut record = save::queue_record(planet);
+    record.planet_id = Some(planet.id.unsigned_abs());
+    LogRecord::production_queue(&record)
+}
+
+fn changes(before: &GameState, after: &GameState, player: u8) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
     for fleet in after.fleets.iter().filter(|f| f.owner == owner) {
@@ -286,16 +344,8 @@ fn changes(
             records.push(LogRecord::delete_waypoint(FleetOrderDelete {
                 fleet_id,
                 order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
-                delete_extra: true,
+                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
             }));
-        }
-    }
-    records.extend(speed_orders);
-    for (old, planet) in before.planets.iter().zip(&after.planets) {
-        if planet.owner == Some(owner) && planet.queue != old.queue {
-            let mut queue = save::queue_record(planet);
-            queue.planet_id = Some(planet.id.unsigned_abs());
-            records.push(LogRecord::production_queue(&queue));
         }
     }
     records
@@ -307,6 +357,13 @@ fn waypoint(
     wp: &crate::fleet::Waypoint,
     insert: bool,
 ) -> LogRecord {
+    let mut task_data = wp.transport.as_ref().map_or_else(
+        || wp.task_data.clone(),
+        stars_formats::TransportTask::encode,
+    );
+    while task_data.last() == Some(&0) {
+        task_data.pop();
+    }
     LogRecord::waypoint(
         &WaypointOrder {
             fleet_id,
@@ -321,7 +378,7 @@ fn waypoint(
             grobj: wp.target_class,
             valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
             flags_high: (wp.flags >> 5) & 6,
-            task_data: wp.task_data.clone(),
+            task_data,
         },
         insert,
     )

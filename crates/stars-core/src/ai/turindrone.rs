@@ -75,6 +75,10 @@ pub struct Report {
     pub colonising: Vec<(u16, i16)>,
     /// Ships queued, as `(planet, design slot, count)`.
     pub queued: Vec<(i16, u8, i32)>,
+    /// Queue as submitted by the personality, before the common passes.
+    pub production: Vec<(i16, Vec<QueueItem>)>,
+    /// Queue before the last production pass, for planets that pass changes.
+    pub before_fill: Vec<(i16, Vec<QueueItem>)>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
     /// Fleets given the Scrap task, by fleet id.
@@ -114,6 +118,37 @@ pub struct Report {
 }
 
 impl Report {
+    pub(super) fn queue(
+        &mut self,
+        planet: &mut crate::Planet,
+        ships: &[(u8, i32)],
+        items: &[(u16, i32)],
+    ) {
+        if ships.is_empty() && items.is_empty() {
+            return;
+        }
+        for &(design, count) in ships {
+            for _ in 0..count {
+                planet.queue.push(QueueItem {
+                    count: 1,
+                    item: u16::from(design),
+                    ship: true,
+                    completion: 0,
+                });
+            }
+            self.queued.push((planet.id, design, count));
+        }
+        for &(item, count) in items {
+            planet.queue.push(QueueItem {
+                count,
+                item,
+                ship: false,
+                completion: 0,
+            });
+        }
+        self.production.push((planet.id, planet.queue.clone()));
+    }
+
     pub(super) fn start(state: &GameState, player: usize, rng: &mut Rng) -> Self {
         let mut report = Self::default();
         if state.players.get(player).is_some_and(|p| !p.dead) {
@@ -452,17 +487,7 @@ pub fn turn_as(
                 added.push((latest, n));
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The fleet pass: every fleet of ours with no orders.
@@ -735,7 +760,7 @@ pub(crate) fn marks(
         let Ok(at) = usize::try_from(planet.id) else {
             continue;
         };
-        if !explored.contains(&planet.id) && planet.owner != Some(me) {
+        if !explored.contains(&planet.id) && planet.owner.is_none() {
             continue;
         }
         // `PctPlanetOptValue`: the planet as terraforming could leave it.
@@ -744,10 +769,13 @@ pub(crate) fn marks(
         let value = pct_planet_opt_value(planet, race, reach);
         marks[at] = mark_planet(planet, me, personality, value);
     }
-    // A planet one of our colony fleets is already bound for is claimed.
+    // 18:0ac5: only Robotoid and Macinti require a colonization task.
     for fleet in state.fleets.iter().filter(|f| f.owner == me) {
         if let Some(next) = fleet.waypoints.get(1) {
-            if next.task == stars_formats::task::COLONIZE && next.target_class == grobj::PLANET {
+            if next.target_class == grobj::PLANET
+                && (next.task == stars_formats::task::COLONIZE
+                    || !super::colonise::settles_anywhere(personality))
+            {
                 if let Some(at) = next.target.map(usize::from) {
                     if let Some(mark) = marks.get_mut(at) {
                         *mark = Mark::Claimed;
@@ -2906,6 +2934,7 @@ pub(crate) fn fill_production_queues(
         if !decision.changed() {
             continue;
         }
+        report.before_fill.push((id, planet.queue.clone()));
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY

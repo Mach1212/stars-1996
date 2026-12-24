@@ -5,10 +5,14 @@ use stars_formats::{OrderLog, StarsFile, Universe};
 use std::path::Path;
 
 fn opening(game: &str, players: usize) -> Option<OrderLog> {
+    orders(game, "2401", players)
+}
+
+fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/games")
         .join(game)
-        .join("2401");
+        .join(year);
     if !folder.exists() {
         return None;
     }
@@ -34,6 +38,37 @@ fn opening(game: &str, players: usize) -> Option<OrderLog> {
         );
     }
     log
+}
+
+#[test]
+fn robotoid_resubmits_its_queue_after_dispatching_colonizers() {
+    let Some(log) = orders("no-random-events", "2405", 1) else {
+        return;
+    };
+    let queues: Vec<_> = log
+        .records
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            r.as_production_queue()
+                .map(|q| (i, q.planet_id, q.items[0].item))
+        })
+        .collect();
+    assert_eq!(queues, [(1, Some(48), 1), (10, Some(48), 8)]);
+}
+
+#[test]
+fn adjacent_updates_to_the_same_queue_are_coalesced() {
+    let Some(log) = orders("no-random-events", "2410", 5) else {
+        return;
+    };
+    let queues: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_production_queue())
+        .collect();
+    assert_eq!(queues.len(), 2);
+    assert_eq!(queues[1].items.len(), 7);
 }
 
 #[test]
