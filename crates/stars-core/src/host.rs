@@ -217,8 +217,17 @@ pub fn new_game_with_rng(
             fleet.waypoints[0].flags |= bits;
         }
     }
+    // 15:36b7 initializes computers while looking for a single human.
+    // At the second human (15:36e3) the scan ends, leaving later seats
+    // with the computer template's original marker.
+    let mut humans = 0;
     for (player, emblem) in state.players.iter_mut().zip(logos) {
         player.logo = emblem.unwrap_or(player.logo);
+        if player.control.is_computer() {
+            player.password = if humans < 2 { 0x094D_ABEE } else { u32::MAX };
+        } else {
+            humans += 1;
+        }
     }
     // WriteBOF (14:5470) adds the clock to a draw for each file, in
     // universe, host, player order. The game id is the creation tick.
