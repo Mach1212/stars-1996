@@ -323,6 +323,7 @@ fn object(wish: Wish) -> Object {
         Wish::Visit(url) => ("visit", Some(url)),
         Wish::Copy(text) => ("copy", Some(text)),
         Wish::CopyLink(path) => ("copy_link", Some(path)),
+        Wish::Paste => ("paste", None),
     };
     set("wish", name.into());
     if let Some(text) = text {

@@ -186,13 +186,8 @@ fn laid_letters(page: &Page) -> String {
     for piece in &page.pieces {
         match &piece.ink {
             Ink::Text { text, .. } => out.extend(text.chars().filter(|c| *c != ' ')),
-            Ink::Symbol(symbol, _) => out.push(match symbol {
-                Symbol::Diamond => '¨',
-                Symbol::DoubleArrow => 'Þ',
-                Symbol::Degree => '°',
-                Symbol::ArrowHead => 'Ø',
-            }),
-            Ink::Picture(_) | Ink::Rule => {}
+            Ink::Symbol(symbol, _) => out.push(symbol.letter()),
+            Ink::Picture(_) | Ink::Rule | Ink::Clip => {}
         }
     }
     out

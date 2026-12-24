@@ -3,6 +3,7 @@
 pub mod desk;
 pub mod form;
 pub mod look;
+pub mod memo;
 pub mod menu;
 pub mod message;
 pub mod plan;

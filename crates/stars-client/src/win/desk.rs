@@ -91,6 +91,12 @@ pub trait Window {
         Size::new(120, 80)
     }
 
+    /// Whether a [`Frame::Sizable`] window has the buttons that make it as small and as large as it
+    /// gets: a dialog that can only be dragged larger has none.
+    fn has_size_buttons(&self) -> bool {
+        true
+    }
+
     /// A name shared by windows of which only one may be open: opening another closes the one
     /// before.
     fn only_one(&self) -> Option<&'static str> {
@@ -256,6 +262,7 @@ impl Open {
             }
             (FrameButton::System, Frame::Sizable) => Some(Rect::at(left, title.top, TITLE, TITLE)),
             (_, Frame::Dialog) => None,
+            (_, Frame::Sizable) if !self.window.has_size_buttons() => None,
             (FrameButton::Smaller, Frame::Sizable) => {
                 Some(Rect::at(right - 2 * TITLE - 1, title.top, TITLE, TITLE))
             }
@@ -834,10 +841,40 @@ impl Desk {
         }
         let inside = open.inside();
         let corner = Point::new(inside.left, inside.top);
+        let number = open.number;
         let answer = open.window.handle(&input.relative_to(corner), world);
         let heard = !matches!(answer, Answer::Nothing);
         self.follow(at, answer, world);
+        self.settle_on_top(number);
         heard
+    }
+
+    /// Moves a window that changed its mind about staying on top to among the others of its kind.
+    fn settle_on_top(&mut self, number: u32) {
+        let Some(at) = self.windows.iter().position(|open| open.number == number) else {
+            return;
+        };
+        let open = &self.windows[at];
+        let opener = self.windows.iter().find(|o| Some(o.number) == open.opener);
+        let wants = open.window.stays_on_top() || opener.is_some_and(|o| o.on_top);
+        if wants == open.on_top {
+            return;
+        }
+        let used = self.windows.get(self.used).map(|open| open.number);
+        let mut moved = self.windows.remove(at);
+        moved.on_top = wants;
+        let first_on_top = self.windows.iter().position(|open| open.on_top);
+        let to = if wants {
+            self.windows.len()
+        } else {
+            first_on_top.unwrap_or(self.windows.len())
+        };
+        self.windows.insert(to, moved);
+        let used = self
+            .windows
+            .iter()
+            .position(|open| Some(open.number) == used);
+        self.used = used.unwrap_or(0);
     }
 
     fn follow(&mut self, at: usize, answer: Answer, world: &mut World) {
@@ -989,7 +1026,7 @@ mod tests {
         }
 
         fn activates(&self) -> bool {
-            !self.on_top && !matches!(self.name, "menu" | "list")
+            self.name == "guide" || (!self.on_top && !matches!(self.name, "menu" | "list"))
         }
 
         fn captures(&self) -> bool {
@@ -1025,6 +1062,10 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
+                Event::Key(Key::F(10)) if self.name == "guide" => {
+                    self.on_top = !self.on_top;
+                    Answer::Nothing
+                }
                 Event::Press(_) if self.name == "menu" => Answer::Close(Reply::Cancel),
                 Event::Key(Key::F(_)) if self.name == "list" => Answer::Close(Reply::Cancel),
                 Event::Key(Key::F(3)) if self.name == "main" => Answer::Open(Box::new(Sheet {
@@ -1365,6 +1406,50 @@ mod tests {
         desk.keep(1);
         open(&mut desk, &world, "dropped");
         assert_eq!(press(&mut desk, &mut world), "dropped");
+    }
+
+    #[test]
+    fn a_window_that_starts_staying_on_top_rises_and_one_that_stops_is_covered() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for name in ["main", "guide", "browser"] {
+            let heard = Rc::clone(&heard);
+            let note = Note {
+                name,
+                modal: false,
+                on_top: false,
+                heard,
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let titles = |desk: &Desk, world: &World| {
+            let names: Vec<String> = desk.windows.iter().map(|o| o.window.title(world)).collect();
+            names.join(" ")
+        };
+        let click = |desk: &mut Desk, world: &mut World, at| {
+            desk.handle(&input(Event::Press(Button::Left), at), world);
+            desk.handle(&input(Event::Release(Button::Left), at), world);
+        };
+        let (on_guide, on_browser) = (Point::new(420, 420), Point::new(650, 350));
+        let toggle = Event::Key(Key::F(10));
+        click(&mut desk, &mut world, on_guide);
+        assert_eq!(titles(&desk, &world), "main browser guide");
+        desk.handle(&input(toggle, on_guide), &mut world);
+        click(&mut desk, &mut world, on_browser);
+        assert_eq!(
+            titles(&desk, &world),
+            "main browser guide",
+            "the guide stays above the browser pressed last"
+        );
+        click(&mut desk, &mut world, on_guide);
+        desk.handle(&input(toggle, on_guide), &mut world);
+        click(&mut desk, &mut world, on_browser);
+        assert_eq!(
+            titles(&desk, &world),
+            "main guide browser",
+            "no longer on top, it is covered"
+        );
     }
 
     #[test]

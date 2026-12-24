@@ -25,6 +25,9 @@ pub struct Scroll {
     pub line: i32,
     /// Whether the bar is told how far it is in hundredths, as the lists of Windows tell theirs.
     pub hundredths: bool,
+    /// Whether it looks ready, thumb and all, with nothing to scroll, as the bars of a field of
+    /// Windows do.
+    pub ready: bool,
     held: Option<Held>,
     again: f64,
 }
@@ -65,7 +68,7 @@ impl Scroll {
     pub fn draw(&self, canvas: &mut Canvas, area: Rect) {
         canvas.fill(area, FACE);
         canvas.frame(area, TEXT);
-        let idle = self.furthest() == 0;
+        let idle = self.furthest() == 0 && !self.ready;
         let (back, forth) = ends(area);
         let arrows = if is_upright(area) {
             (Arrow::Up, Arrow::Down)
