@@ -335,11 +335,16 @@ impl<'a> Painter<'a, '_> {
         }
     }
 
-    /// Where the patterns of minefields start: they stay on the universe as it is scrolled.
+    /// Where the patterns of minefields start: they stay on the universe as it is scrolled. Windows
+    /// 3.1 counts that from the screen's corner, the canvas from the pane's.
     fn pattern_origin(&self) -> (u32, u32) {
         let (zoom, frame) = (self.sight.view.zoom, &self.sight.frame);
-        let start = |corner: i32| (to_pixels(zoom, 4 * EDGE - corner) & 7).unsigned_abs();
-        (start(frame.corner.x), start(frame.corner.y))
+        let pane = self.canvas.origin();
+        let start = |corner: i32, pane: i32| {
+            let on_screen = to_pixels(zoom, 4 * EDGE - corner);
+            (on_screen - pane).rem_euclid(8).unsigned_abs()
+        };
+        (start(frame.corner.x, pane.x), start(frame.corner.y, pane.y))
     }
 
     /// The small square in the middle of a minefield, unless a planet is there.
@@ -374,7 +379,6 @@ impl<'a> Painter<'a, '_> {
         if discs.is_empty() {
             return;
         }
-        // The pattern is laid from the screen's corner, and the pane's own corner shifts it.
         let rows = FIELDS[usize::from(kind).min(2)];
         let mut shifted = [0; 8];
         for (y, row) in rows.iter().enumerate() {
