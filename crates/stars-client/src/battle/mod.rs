@@ -17,7 +17,7 @@ use crate::hull::{stack_popup, Damage, Stack};
 use crate::input::{Button, Event, Input, Key};
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP, OK};
-use crate::win::look::{raise, FACE, HILITE, SHADOW, TEXT};
+use crate::win::look::{arrow_btn, raise, Arrow, Repeat, HILITE, SHADOW, TEXT};
 use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::text::fill;
@@ -51,6 +51,8 @@ const SPEEDS: i32 = 5;
 /// A phase lasts this long at speed 0, less `SPEED_STEP` for each speed above it.
 const PHASE: f64 = 570.0;
 const SPEED_STEP: f64 = 120.0;
+/// A phase at speed 0 once an arrow of the speed was let go while the recording plays.
+const PHASE_AFTER_ARROW: f64 = 470.0;
 /// A torpedo's frame lasts this long at speed 0, less `FRAME_STEP` for each speed above it.
 const FRAME: f64 = 35.0;
 const FRAME_STEP: f64 = 10.0;
@@ -127,18 +129,40 @@ pub struct BattleWindow {
     board: Board,
     looks: Vec<Look>,
     speed: i32,
-    /// When the next phase is due, while playing.
-    playing: Option<f64>,
+    playing: Option<Timer>,
     /// The torpedoes still to fly before the phase's hits show.
     flights: Vec<Flight>,
-    /// The spin button of the speed that is held: the left one or the right, and whether the
-    /// pointer is still on it.
-    spinning: Option<(bool, bool)>,
+    spinning: Option<Spin>,
     /// Whether the arrows of the speed do nothing. The designer's panel, which draws the note about
     /// a stack's design, forgets in the original where they are, until the window draws itself
     /// anew: at a step, or a press on a square.
     arrows_lost: bool,
     menu_square: Option<u8>,
+}
+
+/// The timer of a recording that plays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Timer {
+    /// When the next phase is due.
+    due: f64,
+    /// How long after it the one after that is.
+    every: f64,
+}
+
+/// An arrow of the speed that is held. The original's loop for it takes all that happens until
+/// the left button of the mouse is let go, the time of the recording too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spin {
+    /// The left arrow, which slows the recording down, or the right one.
+    slower: bool,
+    repeat: Repeat,
+}
+
+/// How long a phase lasts once an arrow of the speed was let go while the recording plays, until
+/// Play is pressed again. The original sets its timer anew then, with less time than Play does:
+/// less than none at the highest speed, which Windows takes for a little over a minute.
+fn after_arrow(speed: i32) -> f64 {
+    (PHASE_AFTER_ARROW - SPEED_STEP * f64::from(speed)).rem_euclid(65536.0)
 }
 
 /// The design of a token: the owner's own, or as it was seen.
@@ -267,7 +291,9 @@ impl BattleWindow {
             START => self.show(-1, false, input.now),
             BACK => self.show(step - by, false, input.now),
             PLAY if !was_playing => {
-                self.playing = Some(input.now + self.interval());
+                let every = self.interval();
+                let due = input.now + every;
+                self.playing = Some(Timer { due, every });
                 self.show(step + 1, true, input.now);
             }
             FORWARD => self.show(step + by, true, input.now),
@@ -291,16 +317,40 @@ impl BattleWindow {
             }
             return;
         }
-        if let Some(due) = self.playing {
-            if now >= due {
-                if self.board.step >= self.board.last {
-                    self.playing = None;
-                } else {
-                    self.playing = Some((due + self.interval()).max(now));
-                    self.show(self.board.step + 1, true, now);
-                }
+        if let Some(timer) = self.playing.filter(|timer| now >= timer.due) {
+            if self.board.step >= self.board.last {
+                self.playing = None;
+            } else {
+                let due = (timer.due + timer.every).max(now);
+                self.playing = Some(Timer { due, ..timer });
+                self.show(self.board.step + 1, true, now);
             }
         }
+    }
+
+    /// One speed down or up, if there is one.
+    fn change_speed(&mut self, slower: bool, world: &mut World) {
+        self.speed = (self.speed + if slower { -1 } else { 1 }).clamp(0, SPEEDS - 1);
+        world.settings.set("VCRSpeed", self.speed);
+    }
+
+    /// Goes on with an arrow of the speed that is held: it acts again while the pointer is on it.
+    /// When the left button is let go, the timer of a recording that plays starts anew.
+    fn follow_spin(&mut self, mut spin: Spin, input: &Input, world: &mut World) {
+        if input.released() {
+            self.spinning = None;
+            if let Some(timer) = &mut self.playing {
+                let every = after_arrow(self.speed);
+                let due = input.now + every;
+                *timer = Timer { due, every };
+            }
+            return;
+        }
+        let area = self.spin_areas(&world.art)[usize::from(!spin.slower)];
+        if spin.repeat.follow(input, area.contains(input.at)) {
+            self.change_speed(spin.slower, world);
+        }
+        self.spinning = Some(spin);
     }
 
     /// The middle of a square.
@@ -481,30 +531,11 @@ impl BattleWindow {
     }
 
     fn draw_spin(&self, canvas: &mut Canvas, art: &Art) {
-        for (i, area) in self.spin_areas(art).into_iter().enumerate() {
-            let down = self.spinning == Some((i == 0, true));
-            canvas.frame(area, TEXT);
-            let inner = area.grow(-1, -1);
-            if down {
-                canvas.fill(inner, FACE);
-                canvas.fill(Rect::at(inner.left, inner.top, inner.width(), 1), SHADOW);
-                canvas.fill(Rect::at(inner.left, inner.top, 1, inner.height()), SHADOW);
-            } else {
-                raise(canvas, inner, 1, 1);
-            }
-            let shift = i32::from(down);
-            for row in 0..7 {
-                let width = 4 - (row - 3i32).abs();
-                let x = if i == 0 {
-                    area.left + 9 - width
-                } else {
-                    area.left + 5
-                };
-                canvas.fill(
-                    Rect::at(x + shift, area.top + 4 + row + shift, width, 1),
-                    TEXT,
-                );
-            }
+        let arrows = [(Arrow::Left, true), (Arrow::Right, false)];
+        for (area, (arrow, slower)) in self.spin_areas(art).into_iter().zip(arrows) {
+            let held = self.spinning.filter(|spin| spin.slower == slower);
+            let down = held.is_some_and(|spin| spin.repeat.down);
+            arrow_btn(canvas, area, arrow, true, down, false);
         }
     }
 
@@ -947,6 +978,11 @@ impl Window for BattleWindow {
         self.form.rest();
     }
 
+    /// A held arrow of the speed has the mouse wherever the pointer is.
+    fn captures(&self) -> bool {
+        self.spinning.is_some()
+    }
+
     /// The recording plays on under the note and the menu of a square.
     fn plays_on(&self) -> bool {
         true
@@ -959,24 +995,12 @@ impl Window for BattleWindow {
 
 impl BattleWindow {
     fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
+        if let Some(spin) = self.spinning {
+            self.follow_spin(spin, input, world);
+            return Answer::Nothing;
+        }
         if input.event == Event::Tick {
             self.tick(input.now);
-        }
-        if let Some((left, _)) = self.spinning {
-            let areas = self.spin_areas(&world.art);
-            let on = areas[usize::from(!left)].contains(input.at);
-            self.spinning = Some((left, on));
-            if input.released() {
-                self.spinning = None;
-                if on {
-                    self.speed = (self.speed + if left { -1 } else { 1 }).clamp(0, SPEEDS - 1);
-                    world.settings.set("VCRSpeed", self.speed);
-                    if let Some(due) = self.playing {
-                        self.playing = Some(due.min(input.now + self.interval()));
-                    }
-                }
-            }
-            return Answer::Nothing;
         }
         if let Some(act) = self.form.handle(input) {
             return self.press(act.id, input, world);
@@ -992,19 +1016,23 @@ impl BattleWindow {
     }
 
     /// A press on the window itself: on an arrow of the speed, beside the board for the note about
-    /// the design of the stack that is chosen, or on a square.
-    fn pressed(&mut self, left: bool, input: &Input, world: &World) -> Answer {
-        let Some(session) = &world.session else {
-            return Answer::Nothing;
-        };
+    /// the design of the stack that is chosen, or on a square. Either button of the mouse holds an
+    /// arrow, which acts at once.
+    fn pressed(&mut self, left: bool, input: &Input, world: &mut World) -> Answer {
         let spins = self.spin_areas(&world.art);
         let spin = spins.iter().position(|a| a.contains(input.at));
         if let Some(i) = spin.filter(|_| !self.arrows_lost) {
-            if left {
-                self.spinning = Some((i == 0, true));
-            }
+            let repeat = Repeat::start(input.now);
+            self.spinning = Some(Spin {
+                slower: i == 0,
+                repeat,
+            });
+            self.change_speed(i == 0, world);
             return Answer::Nothing;
         }
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
         match (spot(input.at), self.board.focus, left) {
             (Spot::Beside, Some(stack), _) => self.design_note(stack, input.screen, world),
             (Spot::Square(square), _, true) => {
@@ -1060,6 +1088,12 @@ mod tests {
         for ((x, y), on) in spots {
             assert_eq!(spot(Point::new(x, y)), on, "{x},{y}");
         }
+    }
+
+    #[test]
+    fn an_arrow_let_go_while_playing_shortens_the_phases_and_stalls_the_highest_speed() {
+        let times: Vec<f64> = (0..SPEEDS).map(after_arrow).collect();
+        assert_eq!(times, [470.0, 350.0, 230.0, 110.0, 65526.0]);
     }
 
     #[test]
