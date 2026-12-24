@@ -1,5 +1,6 @@
 //! The window the game is played in.
 
+mod circle;
 mod command;
 mod layout;
 mod map;
@@ -10,6 +11,7 @@ mod toolbar;
 
 use stars_formats::resources::window::MenuItem;
 
+use self::circle::Circle;
 use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
@@ -44,6 +46,7 @@ pub struct MainWindow {
     /// What opened the window above this one.
     asked: Option<Part>,
     play: Play,
+    circle: Circle,
 }
 
 impl MainWindow {
@@ -65,6 +68,7 @@ impl MainWindow {
             held: None,
             asked: None,
             play: Play::default(),
+            circle: Circle::default(),
         }
     }
 
@@ -130,11 +134,28 @@ impl MainWindow {
 
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
+        if Circle::takes(command) {
+            return self.circle.choose(command, world, &mut self.play);
+        }
         let window: Option<Box<dyn Window>> = match command {
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             _ => None,
         };
         window.map_or(Answer::Nothing, Answer::Open)
+    }
+
+    /// The Turn menu's Generate is for the player who hosts the game alone.
+    fn enable_generate(&mut self, world: &World) {
+        let single = crate::files::is_single_player(world);
+        for (_, items) in &mut self.menu.menus {
+            for item in items {
+                if let Item::Command { id, enabled, .. } = item {
+                    if *id == circle::GENERATE {
+                        *enabled = single;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -178,6 +199,7 @@ impl Window for MainWindow {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
+        self.enable_generate(world);
         canvas.fill(Rect::at(0, 0, SCREEN.width, SCREEN.height), FACE);
         main_title(canvas, &self.title(world), true);
         self.menu.draw(canvas, MENU_TOP);
@@ -203,6 +225,9 @@ impl Window for MainWindow {
             Some(_) => return Answer::Nothing,
             None => {}
         }
+        if let Some(command) = Circle::shortcut(input) {
+            return self.choose(command, world);
+        }
         match input.event {
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {
@@ -219,6 +244,9 @@ impl Window for MainWindow {
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        if let Some(answer) = self.circle.reply(&reply, world, &mut self.play) {
+            return answer;
+        }
         let Some(part) = self.asked.take() else {
             self.play.reply(&reply, world);
             return Answer::Nothing;

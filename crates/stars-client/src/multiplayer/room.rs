@@ -236,7 +236,7 @@ impl Window for RoomDialog {
         match act.id {
             SIT => {
                 self.asked = Some(Asked::Race);
-                return Answer::Open(Box::new(RaceDialog::new()));
+                return Answer::Open(Box::new(RaceDialog::new(world)));
             }
             COMPUTER => return self.computers(input.screen),
             FREE => self.set_seat(world, self.seat(), None),

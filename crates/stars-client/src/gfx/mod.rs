@@ -392,6 +392,40 @@ impl Canvas {
         }
     }
 
+    /// Writes a font's letters `scale` times as large, from the top left corner of the line, and
+    /// says how wide it came.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn text_scaled(
+        &mut self,
+        at: Point,
+        text: &str,
+        font: Font,
+        scale: f32,
+        color: Color,
+    ) -> i32 {
+        let mut along = 0;
+        for letter in text.chars() {
+            let outline = self.fonts.outline(font, letter);
+            let start = (at.x + along) as f32;
+            let grown = outline.map(|(x, y)| (start + x * scale, at.y as f32 + y * scale));
+            self.fill_path(&grown, color);
+            along += Self::scaled_letter(letter, font, scale);
+        }
+        along
+    }
+
+    /// How wide a text comes out of [`Self::text_scaled`]: each letter's width grown and rounded.
+    pub fn scaled_width(&self, text: &str, font: Font, scale: f32) -> i32 {
+        text.chars()
+            .map(|letter| Self::scaled_letter(letter, font, scale))
+            .sum()
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn scaled_letter(letter: char, font: Font, scale: f32) -> i32 {
+        (font.letter_width(letter) as f32 * scale).round() as i32
+    }
+
     /// Draws the `from` part of an image into `to`, smoothed.
     pub fn image(&mut self, image: &Image, from: Rect, to: Rect) {
         self.image_with(image, from, to, |color| color);
