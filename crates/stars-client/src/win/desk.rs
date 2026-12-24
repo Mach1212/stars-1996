@@ -94,6 +94,10 @@ pub trait Window {
         false
     }
 
+    /// Another window is in use from now on. When this one is again, the keyboard is with the
+    /// window itself, unless it is a dialog, which gives it back to the control that had it.
+    fn left(&mut self) {}
+
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports. A dialog that keeps the player from what is below it
     /// never passes any on.
@@ -345,6 +349,7 @@ impl Desk {
     /// Opens a window for the one at `from`, which it stays on top with if that one does, in place of
     /// one that may not be open beside it.
     fn open_from(&mut self, window: Box<dyn Window>, world: &World, mut from: Option<usize>) {
+        let before = self.windows.get(self.used).map(|open| open.number);
         self.opened += 1;
         let opener = from.map(|at| self.windows[at].number);
         if let Some(name) = window.only_one() {
@@ -383,7 +388,18 @@ impl Desk {
             self.windows[at].came_from = Some(self.windows[self.used].number);
         }
         if activates {
-            self.used = at;
+            self.turn_to(at, before);
+        }
+    }
+
+    /// Has a window in use, and tells the one of number `before` that was until now.
+    fn turn_to(&mut self, at: usize, before: Option<u32>) {
+        self.used = at;
+        if before != Some(self.windows[at].number) {
+            let mut windows = self.windows.iter_mut();
+            if let Some(open) = windows.find(|open| Some(open.number) == before) {
+                open.window.left();
+            }
         }
     }
 
@@ -568,12 +584,13 @@ impl Desk {
         // What fills the screen stays below the windows that lie on it.
         let frame = self.windows[at].window.frame();
         let sits_below = matches!(frame, Frame::Bare | Frame::Main);
+        let before = self.windows.get(self.used).map(|open| open.number);
         if pressed && !sits_below {
             let raised = self.take(at);
             at = self.put(raised);
         }
         if pressed && self.windows[at].window.activates() {
-            self.used = at;
+            self.turn_to(at, before);
         }
         let open = &self.windows[at];
         let inside = open.inside();
@@ -914,6 +931,11 @@ mod tests {
             matches!(self.name, "browser" | "list")
         }
 
+        fn left(&mut self) {
+            self.heard.borrow_mut().push("left");
+            self.heard.borrow_mut().push(self.name);
+        }
+
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
 
         fn reply(&mut self, _reply: Reply, _world: &mut World) -> Answer {
@@ -1074,7 +1096,11 @@ mod tests {
         );
         let (press, release) = (Event::Press(Button::Left), Event::Release(Button::Left));
         let key = Event::Key(Key::F(4));
-        tell(&mut desk, Event::Double(Button::Left), main);
+        assert_eq!(
+            tell(&mut desk, Event::Double(Button::Left), main),
+            "left browser main left main",
+            "each is told as another is used instead"
+        );
         tell(&mut desk, release, main);
         assert_eq!(tell(&mut desk, key, main), "panic");
         assert_eq!(
@@ -1083,11 +1109,11 @@ mod tests {
             "the dialog's owner hears nothing"
         );
         tell(&mut desk, release, main);
-        assert_eq!(tell(&mut desk, press, browser), "browser");
+        assert_eq!(tell(&mut desk, press, browser), "left panic browser");
         tell(&mut desk, release, browser);
         assert_eq!(desk.active(), 2, "it lies above the dialog now");
         assert_eq!(tell(&mut desk, key, main), "browser", "and no key goes on");
-        assert_eq!(tell(&mut desk, press, dialog), "panic");
+        assert_eq!(tell(&mut desk, press, dialog), "left browser panic");
         tell(&mut desk, release, dialog);
         let escape = Event::Key(Key::Escape);
         assert_eq!(tell(&mut desk, escape, main), "panic reply main");
@@ -1115,6 +1141,7 @@ mod tests {
             desk.open(Box::new(note), &world);
         }
         assert_eq!(desk.active(), 0);
+        assert!(heard.borrow().is_empty(), "the window was not left for it");
         for (event, hears) in [
             (Event::Release(Button::Right), "menu"),
             (Event::Key(Key::Down), "menu"),
