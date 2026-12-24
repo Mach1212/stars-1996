@@ -133,7 +133,7 @@ impl SplitDialog {
                 .map(|(slot, _)| ships_of(fleet, *slot))
                 .collect()
         });
-        let mut form = Form::new(&world.art.pack().dialog(board::TEMPLATE).ok()?);
+        let mut form = board::form(world)?;
         if designs.len() > ROWS {
             grow(&mut form);
         }

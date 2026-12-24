@@ -351,6 +351,28 @@ impl Canvas {
         self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
     }
 
+    /// The dotted rectangle around what has the keyboard as Windows draws it: every other pixel of
+    /// its edge, counted from the `corner` of its control, and none at its own corners.
+    pub fn dotted_frame(&mut self, area: Rect, corner: Point, color: Color) {
+        let even = (self.origin.x + corner.x + self.origin.y + corner.y) % 2 == 0;
+        let (first, second) = if even { (0x55, 0xAA) } else { (0xAA, 0x55) };
+        let dots = Pattern {
+            rows: [first, second, first, second, first, second, first, second],
+            on: color,
+            off: None,
+        };
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = area;
+        self.fill(Rect::new(left + 1, top, right - 1, top + 1), dots);
+        self.fill(Rect::new(left + 1, bottom - 1, right - 1, bottom), dots);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+    }
+
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
     #[allow(clippy::cast_precision_loss)]
     pub fn line(&mut self, from: Point, to: Point, color: Color) {

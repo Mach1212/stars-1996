@@ -8,6 +8,8 @@ pub const HILITE: Color = Color::WHITE;
 pub const TEXT: Color = Color::BLACK;
 /// The bar and frame of the window that has the keyboard, and what is selected in a list.
 pub const ACTIVE: Color = Color(166, 202, 240);
+/// The dots around what is selected in the list that has the keyboard.
+pub const CREAM: Color = Color(255, 251, 240);
 
 /// How wide a scroll bar is, and the button of a list that drops down.
 pub const BAR: i32 = 17;
@@ -58,7 +60,19 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
 
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
+    push_button_on(canvas, area, label, state, FACE);
+}
+
+/// A push button of a dialog that gives its controls `paper` to stand on: [`FACE`], or
+/// [`HILITE`] when it leaves that to Windows. The corners of the button have that color, and the
+/// dots around its label go by it.
+pub fn push_button_on(canvas: &mut Canvas, area: Rect, label: &str, state: State, paper: Color) {
     let thick = if state.default { 2 } else { 1 };
+    let (right, bottom) = (area.right - 1, area.bottom - 1);
+    for x in [area.left, right] {
+        canvas.fill(Rect::at(x, area.top, 1, 1), paper);
+        canvas.fill(Rect::at(x, bottom, 1, 1), paper);
+    }
     outline(canvas, area, thick);
     let inner = area.grow(-thick, -thick);
     if state.down {
@@ -78,12 +92,31 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
     let plain = without_mark(label);
     let width = font.width(&plain);
     let shift = i32::from(state.down);
-    let x = area.left + (area.width() - width) / 2 + shift;
+    let x = area.left + (area.width() - width - 3) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
     let color = if state.disabled { SHADOW } else { TEXT };
     marked_text(canvas, Point::new(x, y), label, font, color);
     if state.focused {
-        canvas.focus_frame(Rect::at(x - 2, y - 1, width + 4, font.height() + 2));
+        // The dots end where the face of the button does.
+        let bottom = (y + font.height() + 1).min(area.bottom - 4);
+        let around = Rect::new(x - 2, y - 1, x + width + 3, bottom);
+        let corner = Point::new(area.left, area.top);
+        let (on_face, on_light) = if paper == FACE {
+            (TEXT, SHADOW)
+        } else {
+            (SHADOW, TEXT)
+        };
+        canvas.dotted_frame(around, corner, on_face);
+        if !state.down {
+            // Those of a wide or high label lie on the light edges.
+            let above = Rect::new(inner.left, inner.top, inner.right, inner.top + 2);
+            let beside = Rect::new(inner.left, inner.top, inner.left + 2, inner.bottom);
+            for light in [above, beside] {
+                canvas.clipped(light, |canvas| {
+                    canvas.dotted_frame(around, corner, on_light);
+                });
+            }
+        }
     }
 }
 
@@ -306,7 +339,9 @@ pub fn marked_text(
         let width = canvas.text(x, at.y, letter.encode_utf8(&mut [0; 4]), font, color);
         if marked {
             let y = at.y + font.baseline() + 1;
-            canvas.fill(Rect::at(x, y, width, 1), color);
+            // Windows makes the bold font of dialogs itself, a pixel wider than its letters say.
+            let wider = i32::from(font == Font::Dialog);
+            canvas.fill(Rect::at(x, y, width + wider, 1), color);
         }
         x += width;
     }
