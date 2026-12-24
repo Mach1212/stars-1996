@@ -103,6 +103,8 @@ impl App {
 
     /// The settings, if any were set since this was last asked.
     pub fn changed_settings(&mut self) -> Result<Option<String>, JsError> {
+        // A page can be closed or loaded again at any time.
+        self.world.keep_place();
         let settings = &mut self.world.settings;
         let changed = settings.changed();
         Ok(changed

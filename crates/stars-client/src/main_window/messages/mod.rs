@@ -28,7 +28,7 @@ use crate::win::text::lines;
 use crate::win::Answer;
 use crate::world::{Session, World};
 
-pub use self::steps::first;
+pub use self::steps::{first, unfiltered_after};
 
 /// The texts shown in place of a message of a filtered kind, and of all when all are filtered.
 const KIND_FILTERED: u16 = 0x21;
