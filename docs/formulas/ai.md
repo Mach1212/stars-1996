@@ -22,6 +22,15 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+Cyber reads the last armada thresholds set by another personality
+(`21:33d0`). Opening its turn file does not reset them. Two repeat
+scanner launches share a cooldown even before the first new target.
+Cyber clears the yearly words just past the map's lasting words.
+A longer history block saves the part of that table it overlaps.
+
+For a ship design, the first unused picture of its hull wins. If all
+four are in use, roll for a picture before rolling for the name (`18:04d6`).
+
 New designs are priced for armor before they have full detail. Regenerating
 Shields does not halve their fitted armor in the order (`7:2dca`).
 Merging fleets writes a ship transfer for each donor. Removing the donor

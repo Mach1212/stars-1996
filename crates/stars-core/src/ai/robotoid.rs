@@ -1452,7 +1452,7 @@ pub(crate) fn find_buddy_and_join_up(
     fleet.waypoints.truncate(1);
     fleet.waypoints[0].task = stars_formats::task::NONE;
     fleet.waypoints[0].task_data = Vec::new();
-    fleet.waypoints.push(crate::fleet::Waypoint {
+    let rendezvous = crate::fleet::Waypoint {
         position: at,
         target: Some(word),
         target_class: grobj::FLEET,
@@ -1461,8 +1461,14 @@ pub(crate) fn find_buddy_and_join_up(
         task: stars_formats::task::NONE,
         transport: None,
         task_data: Vec::new(),
-    });
-    fleet.warp = Some(6);
+    };
+    if from == at {
+        fleet.waypoints[0] = rendezvous;
+        fleet.warp = None;
+    } else {
+        fleet.waypoints.push(rendezvous);
+        fleet.warp = Some(6);
+    }
     true
 }
 
