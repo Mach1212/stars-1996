@@ -88,6 +88,7 @@ pub struct Report {
     /// Cyber rendezvous after a planet lookup: fleet, planet, scratch word.
     pub(crate) buddy_frames: Vec<(u16, u16, u16)>,
     pub(super) cyber_returns: Vec<(u16, super::cyber::ReturnFrame)>,
+    pub(super) cyber_refuels: Vec<u16>,
     pub(super) cyber_armadas: Vec<(u16, super::cyber::ReturnFrame)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,

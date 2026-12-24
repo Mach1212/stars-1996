@@ -1273,6 +1273,9 @@ of the mode word (`Control::skill_bits`). In order:
     own planet (one roll in five at one without a starbase), or sent to
     the nearest starbase. In deep space it keeps an existing planet leg.
     A fleet with ships in 2–10 goes to `IdTargetArmada` (`17:1b70`).
+    It keeps a planet leg if the target was not seen this year. When
+    retargeted in deep space, it heads for the nearest enemy planet within
+    150 light years, or the nearest planet if none is in range (`17:1c98`).
     Slots 2–5 count once, 6–7 twice. Bombers are in 9–10.
     At a base the fleet needs the first and third potencies to launch.
     Away it needs the second and fourth to stay out. Skilled players

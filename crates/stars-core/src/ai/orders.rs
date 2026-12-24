@@ -10,7 +10,7 @@ use stars_formats::{FormatError, StarsFile, Universe};
 /// State shared by all computer players in one orders pass.
 pub struct OrderRun {
     rng: Rng,
-    fleet_heaps: usize,
+    fleet_heaps: FleetHeaps,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
@@ -59,7 +59,10 @@ impl OrderRun {
     pub fn with_host_fleets(seed: u32, fleets: usize) -> Self {
         Self {
             rng: Rng::randomize(seed),
-            fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
+            fleet_heaps: FleetHeaps {
+                pages: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
+                first: 0x548,
+            },
             memory_frame: Vec::new(),
             factory_frame: None,
             fitting_header: 0,
@@ -71,6 +74,25 @@ impl OrderRun {
             cyber_yearly: Vec::new(),
         }
     }
+
+    /// Start from the host layout before opening each player's own files.
+    #[must_use]
+    pub fn with_host(seed: u32, host: &GameState) -> Self {
+        let mut run = Self::with_host_fleets(seed, host.fleets.len());
+        // 14:1112 allocates 16 designs of 141 bytes per seat. Seven
+        // tables fit in the 17,472-byte design page. A production queue
+        // (14:106f) needs a separate page before the fleet pages.
+        let design_pages = host.players.len().div_ceil(7);
+        let queue_page = usize::from(host.planets.iter().any(|p| !p.queue.is_empty()));
+        run.fleet_heaps.first = 0x528 + 8 * u16::try_from(design_pages + queue_page).unwrap_or(0);
+        run
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FleetHeaps {
+    pages: usize,
+    first: u16,
 }
 
 // 14:1296 allocates each fleet in a 62 KiB heap, with a 16-byte heap
@@ -113,15 +135,15 @@ pub(super) fn fleet_offset(index: usize) -> u16 {
     u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).expect("fleet fits a 62 KiB heap")
 }
 
-fn fleet_pointer(heaps: usize, index: usize) -> Option<(u16, u16)> {
-    let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
-    let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
+fn fleet_pointer(heaps: FleetHeaps, index: usize) -> Option<(u16, u16)> {
+    let page = heaps.pages.checked_sub(1 + index / FLEETS_PER_HEAP)?;
+    let selector = heaps.first.checked_add(8 * u16::try_from(page).ok()?)?;
     Some((fleet_offset(index), selector))
 }
 
 /// A return leg writes the task but not its ten data bytes. They overlap
 /// the previous fleet lookup's saved pointer, caller frame and DI (7:1542).
-fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
+fn return_data(heaps: FleetHeaps, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
     let (fleet, selector) = fleet_pointer(heaps, index)?;
     let words = [
         fleet,
@@ -140,7 +162,7 @@ fn cyber_payloads(
     before: &GameState,
     state: &mut GameState,
     sightings: &[i16],
-    heaps: usize,
+    heaps: FleetHeaps,
     report: &super::turindrone::Report,
 ) {
     let pointer = |word| {
@@ -150,6 +172,24 @@ fn cyber_payloads(
             .position(|f| f.word() == word)
             .and_then(|i| fleet_pointer(heaps, i))
     };
+    for &word in &report.cyber_refuels {
+        if let Some((_, selector)) = pointer(word) {
+            if let Some(leg) = state
+                .fleets
+                .iter_mut()
+                .find(|f| f.word() == word)
+                .and_then(|f| f.waypoints.last_mut())
+            {
+                // The fuel-stat call leaves ES and DS in the no-task
+                // union (10:2953, 10:2982). Even at the base, 18:270d
+                // copies these words and logs the changed current order.
+                leg.task_data = [selector, 0x118]
+                    .into_iter()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+            }
+        }
+    }
     for (armada, events) in [
         (false, &report.cyber_returns),
         (true, &report.cyber_armadas),
@@ -641,6 +681,13 @@ impl PlayerFiles<'_> {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
+                                && previous_hab != 0
+                            {
+                                // Rototill's final capacity calculation also
+                                // saves BP at 34:1c38, read at 21:2cce.
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::Cyber
+                                && slot == 0
                                 && run
                                     .factory_frame
                                     .as_ref()
@@ -928,6 +975,7 @@ impl PlayerFiles<'_> {
                 }
                 let mut fleet_orders = Vec::new();
                 let mut previous = &before.fleets;
+                let mut cleared = report.cleaned.as_slice();
                 for pass in report.fleet_passes.iter().chain([&state.fleets]) {
                     fleet_orders.extend(changes(
                         previous,
@@ -935,8 +983,10 @@ impl PlayerFiles<'_> {
                         number,
                         &report.transfers,
                         &report.return_legs,
+                        cleared,
                     ));
                     previous = pass;
+                    cleared = &[];
                 }
                 if kind == super::AiPersonality::Cyber {
                     write_fleet_orders(&mut log, fleet_orders);
@@ -1047,7 +1097,7 @@ impl PlayerFiles<'_> {
         heap: &mut Vec<u8>,
         seats: usize,
         planets: usize,
-        fleet_heaps: usize,
+        fleet_heaps: FleetHeaps,
         planet_work: &[[u8; 16]],
     ) -> usize {
         fn block(heap: &mut Vec<u8>, end: &mut usize, size: usize) -> usize {
@@ -1251,6 +1301,7 @@ fn changes(
     player: u8,
     transfers: &[stars_formats::CargoTransfer],
     return_legs: &[(u16, crate::fleet::Waypoint)],
+    cleared: &[u16],
 ) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
@@ -1298,15 +1349,26 @@ fn changes(
         }
         // 18:26ea saves the shortened route before 18:2725 writes
         // the replacement order at the fleet's current position.
-        if fleet.waypoints.len() < old.waypoints.len() {
+        // 17:0e06 submits the cleared route even if this fleet gets
+        // a replacement destination before the end of the same pass.
+        let retained = if cleared.contains(&fleet.id) {
+            1
+        } else {
+            fleet.waypoints.len()
+        };
+        if retained < old.waypoints.len() {
             records.push(LogRecord::delete_waypoint(FleetOrderDelete {
                 fleet_id,
-                order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
-                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
+                order_index: u16::try_from(retained).unwrap_or(u16::MAX),
+                delete_extra: old.waypoints.len() == retained + 2,
             }));
         }
         for (waypoint_index, wp) in (0u16..).zip(&fleet.waypoints) {
-            let mut prior = old.waypoints.get(usize::from(waypoint_index));
+            let mut prior = old
+                .waypoints
+                .iter()
+                .take(retained)
+                .nth(usize::from(waypoint_index));
             if waypoint_index == 1 {
                 if let Some((_, leg)) = return_legs.iter().find(|(id, _)| *id == fleet_id) {
                     records.push(waypoint(fleet_id, 1, leg, prior.is_none()));

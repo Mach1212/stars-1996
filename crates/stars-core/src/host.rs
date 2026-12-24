@@ -302,7 +302,7 @@ pub fn next_year(
     state.tutorial = tutorial;
     let universe = Universe::decode(&before.universe)?;
     state.apply_universe(&universe);
-    let mut run = ai::orders::OrderRun::with_host_fleets(seed, state.fleets.len());
+    let mut run = ai::orders::OrderRun::with_host(seed, &state);
     let mut logs = Vec::new();
     let mut histories = vec![None; state.players.len()];
     for (player, control) in state.players.iter_mut().zip(controls) {

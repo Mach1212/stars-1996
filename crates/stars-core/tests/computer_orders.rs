@@ -33,10 +33,7 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
         stars_core::ai::starbases::Catalogue::read(&std::fs::read(path).unwrap()).unwrap()
     });
     let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
-    let mut run = stars_core::ai::orders::OrderRun::with_host_fleets(
-        Rng::DETERMINISTIC_TURN_SEED,
-        host.fleets.len(),
-    );
+    let mut run = stars_core::ai::orders::OrderRun::with_host(Rng::DETERMINISTIC_TURN_SEED, &host);
     let mut log = None;
     for n in 1..=players {
         log = Some(

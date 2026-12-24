@@ -766,6 +766,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let designs = state.designs.get(player).cloned().unwrap_or_default();
 
     // --- The planet pass.
+    let mut armada_flags = 0;
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -795,7 +796,13 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if isb == 0 || (isb == 1 && turn >= 26) {
             continue;
         }
-        if planet.queue.len() >= 24 || planet.queue.iter().any(|q| q.ship && q.item < 16) {
+        if planet.queue.len() >= 24 {
+            continue;
+        }
+        // 26:08bf frees the selected queue, leaving BP at 12:04d0
+        // in the header reused by 20:2c39.
+        armada_flags = 0xa0;
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -1192,7 +1199,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if !has_leg {
                 if (layer_fleets_at_start > 55
                     || (layer_fleets_at_start > 40 && rng.random(3) != 0))
-                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng)
+                    && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
                 {
                     report.merged.push((fleet_id, fleet_id));
                     continue;
@@ -1295,7 +1302,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
             if (miner_fleets > 58 || (miner_fleets > 48 && rng.random(3) != 0))
-                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng)
+                && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1464,6 +1471,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         let fleet_id = fleet.id;
         state.fleets[index].battle_plan = 4;
+        // The hauler search writes its far selector here (20:2966).
+        armada_flags = 0;
         if let Some(to) = target_mac_freighter(
             state,
             player,
@@ -1544,9 +1553,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 let r = i32::from(rng.random(100));
                 buddy = total - 10 < r || rng.random(20) == 0;
             }
-            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng) {
+            if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng).joined {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
+            }
+            // 20:29c5 copies the existing leg before testing whether
+            // to keep it. The following fleet gets the same local word.
+            if let Some(leg) = fleet.waypoints.get(1) {
+                armada_flags = leg.flags & 0xe0;
             }
             if let Some(to) = target_potent_armada(
                 state,
@@ -1560,6 +1574,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 &claims,
                 rng,
             ) {
+                if orbiting.is_some() {
+                    if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                        leg.flags |= armada_flags;
+                    }
+                }
                 if let Some(leg) = state.fleets[index]
                     .waypoints
                     .get(1)
@@ -1583,7 +1602,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if join {
             let big = destroyers.latest.is_some_and(|l| count(l) > 19);
             if !(big && rng.random(20) != 0)
-                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng)
+                && find_buddy_and_join_up(state, me, index, 12, 13, 36, 72, rng).joined
             {
                 report.merged.push((fleet_id, fleet_id));
                 continue;
@@ -1592,7 +1611,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
+        if let Some(super::robotoid::AttackMove::Target(to)) =
+            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
+        {
             report.attacking.push((fleet_id, to));
         }
     }
