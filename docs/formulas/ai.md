@@ -48,6 +48,9 @@ The next player continues the same random stream.
 Cyber creates designs before merging, then retires obsolete groups.
 Splitting off old designs copies the fleet’s route and logs the split
 followed by a negative ship transfer from the source (`18:5ca3`).
+TurinDrone splits after checking old slots, before fitting new ships
+(`17:2551`). At 501 fleets it stops splitting. A mixed fleet with
+a scout still takes the scout branch (`17:325f`).
 When retargeting to the current position, the computer deletes the
 old leg before replacing waypoint zero (`18:26ea`).
 

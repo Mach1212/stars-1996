@@ -807,14 +807,6 @@ pub(super) fn turn_with_colony_count(
             .stacks
             .iter()
             .any(|s| Some(s.design) == colony_design && s.count > 0);
-        let is_starbase = fleet.stacks.iter().any(|s| {
-            designs
-                .get(usize::from(s.design))
-                .is_some_and(crate::design::ShipDesign::is_starbase)
-        });
-        if is_starbase {
-            continue;
-        }
         let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
             .stacks
             .iter()
@@ -995,11 +987,9 @@ pub(super) fn turn_with_colony_count(
         // nothing here — the routine's own ladder of `rgcsh` tests ends
         // at the mine layer — and waits to be merged with bombers
         // (`MergeAllShdefs(0xe0f0)`); `IdTargetArmada` is the Robotoid's.
-        let is_scout = fleet
-            .stacks
-            .iter()
-            .all(|s| matches!(s.design, SCOUT_SLOT | 10 | 11));
-        if !is_scout {
+        // 17:325f–3272 tests presence, including mixed fleets that
+        // could not split at the 501-fleet limit (18:5be2).
+        if ![SCOUT_SLOT, 10, 11].into_iter().any(carries) {
             continue;
         }
         // 17:32ca retires the original Scout hull, not its Frigate replacement.

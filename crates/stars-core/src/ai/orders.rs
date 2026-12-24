@@ -981,6 +981,15 @@ impl PlayerFiles<'_> {
                     };
                 let mut fitted = [false; 32];
                 for (i, &(slot, _)) in report.designed.iter().enumerate() {
+                    // After station fitting, 17:2551 splits old ships.
+                    // The damage balance at 18:5cff pushes zero at
+                    // 10:6e51 across the header read by 9:5815.
+                    if slot < 16
+                        && kind == super::AiPersonality::TurinDrone
+                        && !report.split.is_empty()
+                    {
+                        station_header = 0;
+                    }
                     let design = report
                         .replaced
                         .iter()
@@ -1183,6 +1192,7 @@ impl PlayerFiles<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                let after_scan = early + scanned.len() + report.ship_transfers.len();
                 log.records.splice(early..early, scanned);
                 log.records.splice(early..early, before_fitting);
                 // Cyber draws its ships before the merges; the other
@@ -1220,12 +1230,12 @@ impl PlayerFiles<'_> {
                 }
                 // 18:5ca3 copies the source route. Log the signed stack
                 // transfer before comparing later orders on the new fleet.
+                let mut splits = Vec::new();
                 for ((source, _), split) in report.split.into_iter().zip(report.split_fleets) {
                     let fleet_id = (u16::from(number) << 9) | source;
-                    log.records
-                        .push(LogRecord::split_fleet(stars_formats::FleetSplit {
-                            fleet_id,
-                        }));
+                    splits.push(LogRecord::split_fleet(stars_formats::FleetSplit {
+                        fleet_id,
+                    }));
                     let mut counts = [0; 16];
                     for stack in &split.stacks {
                         counts[usize::from(stack.design)] -= stack.count;
@@ -1243,8 +1253,15 @@ impl PlayerFiles<'_> {
                         transfer.items_mask |= 1 << slot;
                         transfer.quantities.push(n);
                     }
-                    log.records.push(LogRecord::ships(&transfer));
+                    splits.push(LogRecord::ships(&transfer));
                     before.add_fleet(split);
+                }
+                // 17:2551 splits after status checks and before 17:255e
+                // fits ships. Cyber has already fitted before its checks.
+                if kind == super::AiPersonality::Cyber {
+                    log.records.extend(splits);
+                } else {
+                    log.records.splice(after_scan..after_scan, splits);
                 }
                 log.records
                     .splice(early..early, stop.into_iter().chain(select));

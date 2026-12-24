@@ -674,6 +674,28 @@ fn a_blocked_queue_gets_mines_in_front() {
     assert!(report.flung.is_empty());
 }
 
+/// 17:325f checks for a scout even before splitting begins.
+#[test]
+fn a_scout_in_a_mixed_fleet_still_triggers_retirement() {
+    let mut state = tutorial_world();
+    state.turn = 60;
+    state.players[1].research.levels[3] = 6;
+    let scout = state
+        .fleets
+        .iter_mut()
+        .find(|f| f.owner == 1 && f.id == 0)
+        .unwrap();
+    scout.stacks.push(stars_core::fleet::ShipStack {
+        design: 4,
+        count: 1,
+        damage_pct: 0,
+        damaged_pct: 0,
+    });
+    state.designs[1][4] = state.designs[1][0].clone();
+    let report = turindrone::turn(&mut state, 1, &mut stars_core::rng::Rng::randomize(4));
+    assert!(report.scrapped.contains(&0));
+}
+
 /// `SplitOutShdefs`: from turn 61, a fleet carrying both an old design and
 /// a current one is split, the old design's ships going to a fleet of
 /// their own with their share of the cargo.
