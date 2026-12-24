@@ -1006,9 +1006,6 @@ pub(crate) fn target_scout(
         if let Some(mark) = word.map(usize::from).and_then(|i| marks.get_mut(i)) {
             *mark = Mark::Claimed;
         }
-        if word.and_then(|w| i16::try_from(w).ok()) == orbiting {
-            return None;
-        }
     }
     let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
         .stacks
@@ -1034,7 +1031,9 @@ pub(crate) fn target_scout(
         transport: None,
         task_data: Vec::new(),
     });
-    f.warp = Some(warp);
+    // Even when 18:400f picks the current planet, 18:40ab submits
+    // the order. 18:26f7 replaces waypoint zero instead of appending.
+    f.warp = (f.waypoints.len() > 1).then_some(warp);
     word.and_then(|w| i16::try_from(w).ok())
 }
 
@@ -1074,6 +1073,31 @@ pub(super) fn wormhole<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scout_can_rewrite_its_current_waypoint() {
+        let (config, seed) = crate::newgame::tutorial();
+        let mut rng = Rng::randomize(seed);
+        let mut state = crate::newgame::generate(&config, &mut rng).unwrap().state;
+        state.fleets.retain(|f| f.owner == 1 && f.id == 0);
+        state.planets.retain(|p| p.owner == Some(1));
+        state.wormholes.clear();
+        let home = state.planets[0].id;
+        let mut marks = vec![Mark::Ours; usize::try_from(state.galaxy_planets).unwrap()];
+        state.fleets[0].waypoints[0].warp = 0;
+        let target = target_scout(
+            &mut state,
+            1,
+            0,
+            &[],
+            &mut marks,
+            &BTreeSet::new(),
+            &mut rng,
+        );
+        assert_eq!(target, Some(home));
+        assert_eq!(state.fleets[0].waypoints.len(), 1);
+        assert!(state.fleets[0].waypoints[0].warp > 0);
+    }
 
     #[test]
     fn the_fittings_fit_their_hulls() {
