@@ -185,9 +185,9 @@ chances are `5 + 1 = 6` in ten, before turn 100 with a warp under 10.
 `events::tests::a_trader_sets_out_from_an_edge_for_the_opposite_one` checks
 the edge geometry and the message.
 
-## What the file layer already knew
+## In the fixtures
 
-The message ids were seen before the routines were read:
+The message ids are in recorded games:
 `fixtures/games/exodus/*/exodus.m6` carries 132 (`0x84`, a size-1 strike on somebody's
 planet) and 134 (`0x86`, size 3), each with the planet as its one parameter,
 and 299 with `[24576]` and object `−6`. The Trader `THING` layout is in
