@@ -1054,17 +1054,15 @@ queue and factories at the back. Of those:
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
-* `AddMinesToBlockedQueues` (`1090:1792`): at every own planet whose
+* `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
   when the planet's resources after the research share over the years
   until it is due would cover its resource cost — so it is waiting on
   minerals — mines go in front of it: the resources divided by the
-  race's mine cost, at most the operable deficit; none affordable puts
-  one auto alchemy in front instead. The mines are then re-estimated
-  and taken out again when they do not help (`1090:1b7c`–`1090:1c41`;
-  the transcription keeps them only when the head's date comes forward
-  and does not write the count trim).
+  race's mine cost, at most the number of additional mines next year's
+  population can operate. If none fit, it adds one auto alchemy instead.
+  The order is written before the computer compares the two estimates.
 
 #### The starbase history
 

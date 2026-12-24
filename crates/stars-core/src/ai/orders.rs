@@ -311,7 +311,7 @@ impl PlayerFiles<'_> {
                 let mut fleet_orders = Vec::new();
                 let mut previous = &before.fleets;
                 for pass in report.fleet_passes.iter().chain([&state.fleets]) {
-                    fleet_orders.extend(changes(previous, pass, number));
+                    fleet_orders.extend(changes(previous, pass, number, &report.salvage));
                     previous = pass;
                 }
                 if kind == super::AiPersonality::Cyber {
@@ -335,6 +335,13 @@ impl PlayerFiles<'_> {
                         planet.queue = previous;
                     }
                 }
+                let mut blocked = Vec::new();
+                for (id, previous) in report.blocked {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
+                        blocked.push(queue(planet));
+                        planet.queue = previous;
+                    }
+                }
                 for id in report.planet_order {
                     let Some(i) = state.planets.iter().position(|p| p.id == id) else {
                         continue;
@@ -348,7 +355,7 @@ impl PlayerFiles<'_> {
                         write_queue(&mut log, queue(planet));
                     }
                 }
-                for record in final_queues {
+                for record in blocked.into_iter().chain(final_queues) {
                     write_queue(&mut log, record);
                 }
             }
@@ -461,6 +468,7 @@ fn changes(
     before: &[crate::fleet::Fleet],
     after: &[crate::fleet::Fleet],
     player: u8,
+    salvage: &[stars_formats::CargoTransfer],
 ) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
@@ -474,6 +482,14 @@ fn changes(
                 fleet_id,
                 plan: fleet.battle_plan,
             }));
+        }
+        if old.cargo.minerals != fleet.cargo.minerals && old.stacks == fleet.stacks {
+            records.extend(
+                salvage
+                    .iter()
+                    .filter(|s| s.id1 == fleet_id)
+                    .map(LogRecord::cargo),
+            );
         }
         if let Some(planet) = old.orbiting {
             let delta = fleet.cargo.colonists - old.cargo.colonists;
