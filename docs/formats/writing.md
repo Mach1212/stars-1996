@@ -7,11 +7,6 @@
   `stars_formats::StarsFile::build`, `stars_core::save`
 - **Source:** the decoders this inverts, each cited in its own spec
 
-Until this landed, the crate could only write a file it had **read**: a block's
-payload was carried verbatim, so saving an edit replaced a couple of blocks and
-left the rest of the bytes alone. That is enough to save a game the player
-opened, and useless for a game this project generated, which has no original.
-
 ## The contract
 
 `write(read(bytes)) == bytes`, one record at a time, over every record in
@@ -35,33 +30,25 @@ files rebuilt whole from their parsed logs — see `orders-x.md`.
 
 The point of doing it record by record rather than file by file is that a
 whole-file round trip cannot fail: the payloads are kept. Re-encoding from the
-decoded fields is the only thing that proves the decoders lose nothing — and it
-found two places where they did.
+decoded fields is the only thing that proves the decoders lose nothing.
 
-## What the round trip found
+## Fields that are easy to lose
 
-**Planet blocks were dropping the concentration-decay accumulators**
-(`rgpctMinLevel`), which the mining formula reads. The section is a presence
-bitmask followed by one byte per mineral whose accumulator is non-zero. Across
-all 266,403 planet blocks with detail 3 or more, every two-bit field of that
-mask reads only `0` or `1` and no stored byte is `0`, so "present exactly when
-non-zero" is a measured rule rather than a guess. `stars-core` now reads the
-real values instead of assuming every planet is at full concentration.
-
-**The plural race and player name was read to the end of the block** instead of
-being bounded by its own length byte. A block that carries padding after the
-name — 54,185 of them — decoded that padding as trailing spaces in the name.
-
-Smaller things, all now preserved rather than dropped:
-
-- the `unused5` and `unused2` bitfields of a planet's installations word,
-  non-zero in exactly one block in the corpus;
-- bits 13-15 of a file header's `dts` word, set on some `.x` order files
-  (`EXODUS.X6` carries `0xC101`);
-- the tails on `.hN` partial-planet blocks;
-- the four bytes of a player block from offset 82 to 85, which nothing has
-  identified. The 26 after them are the default production queue; see
-  `player.md`.
+- **The concentration-decay accumulators of a planet block** (`rgpctMinLevel`), which
+  the mining formula reads. The section is a presence bitmask followed by one byte per
+  mineral whose accumulator is non-zero. Across all 266,403 planet blocks with detail 3
+  or more, every two-bit field of that mask reads only `0` or `1` and no stored byte is
+  `0`, so "present exactly when non-zero" is a measured rule.
+- **The length of the plural race and player name.** It is bounded by its own length
+  byte and not by the end of the block: 54,185 blocks carry padding after it.
+- The `unused5` and `unused2` bitfields of a planet's installations word, non-zero in
+  exactly one block in the corpus.
+- Bits 13-15 of a file header's `dts` word, set on some `.x` order files
+  (`EXODUS.X6` carries `0xC101`).
+- The tails on `.hN` partial-planet blocks.
+- The four bytes of a player block from offset 82 to 85: the Mystery Trader items at 82
+  and two that nothing has identified. The 26 after them are the default production
+  queue; see `player.md`.
 
 Two fields turned out to be **derivable** rather than worth storing, each
 checked across the whole corpus: a fleet block's word at offset 2 is
@@ -115,8 +102,7 @@ type:
 | `Game.m3` | 20 |
 
 Nothing is excused except the file header — whose version word and cipher salt
-are ours to choose — and the two sections a `GameState` does not carry: the
-**object section** (four wormholes in that game) and **messages**. Every player
+are the writer's to choose: the object section and the messages. Every player
 block, planet block, design, fleet, waypoint, battle plan, production queue and
 footer comes back identical.
 
@@ -140,8 +126,7 @@ measured over the corpus rather than assumed:
   lesser-trait field — *expensive tech starts at level 3* and *factories cost
   one less germanium* — are stored as bits 5 and 7 of the checkbox byte at
   offset 81, at the positions `ibitRaceTech3` (29) and `ibitRaceCheapFact` (31)
-  occupy in the engine's own `grbitAttr`. This corrected a wrong conclusion in
-  `../formulas/new-game.md`.
+  occupy in the original's own `grbitAttr`.
 
 ## What a player's file says of everybody else
 
@@ -216,7 +201,7 @@ files, with nothing yet in range of anybody, rebuild as before.
 - A **fleet's name** *is* written, in the type-21 block after its waypoints, but
   no fixture has one to check against; see `fleet.md`.
 - The `.xN` order log **is** written — see `orders-x.md` — but with a zero
-  registration serial, because this project has none.
+  registration serial, because there is none.
 
 The **`.hN` history file** is the client's, not the host's, and
 `stars_core::save::history_file` writes it from what a player has a record
@@ -226,16 +211,17 @@ where the fixtures do not pin the word down), one partial planet record
 own, the year as a trailing word) per known planet, the message filter
 (type 33) and one history row (type 45, the turn in the rank's place) per
 year of the timeline. `fixtures/incoming/turn1/Game.h1` is rebuilt from its
-turn file byte for byte (`tests/save_files.rs`); the two short player and
-design blocks later histories carry are not written, and the original
-rewrites the file from its own turn file every year regardless. A hosted
-game's save writes one beside each player's turn file.
+turn file byte for byte (`tests/save_files.rs`). `stars_core::history::write` makes one
+from a turn file and the history of the years before, with the players and designs
+known of, as the client and the host's computer players do.
+
 - The player fields nothing has identified: the race emblem is written from
   `Player::logo`, and offsets 82 to 111 are zero.
 
-## This is not the save path for a loaded game
+## Who writes what
 
-A real save file is mostly data this project models partially or not at all. A
-game opened from disk is still written back by replacing only the blocks the
-player edited (`stars_ui::App::to_bytes`), so nothing unmodelled is lost.
-`stars_core::save` is for files that have no original to preserve.
+The host writes every file of a game anew each year: `stars_core::host::next_year` reads
+the `.hst` into a `GameState`, replays the orders, generates the year, and writes the
+`.hst` and every `.mN` with `stars_core::save`. The client writes only the player's
+`.xN` and `.hN`, the second with `stars_core::history::write`, and the host's password
+into the `.hst` (`files::set_host_password`).

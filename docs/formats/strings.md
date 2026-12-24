@@ -1,14 +1,14 @@
 # Format: Stars! packed strings
 
-- **Status:** **decoded & verified** against real files; read-only decoder
-  implemented in `stars-formats::strings` (`decode_field` / `decode_packed`).
+- **Status:** **decoded & verified** against real files; read and written by
+  `stars-formats::strings` (`decode_field`, `encode_field` and their like).
 - **Source of the algorithm:** Rick Steeves' TotalHost `StarsBlock.pm`
-  (`decodeBytesForStarsString` + `nibbleToChar`), referenced by the user. The
+  (`decodeBytesForStarsString` + `nibbleToChar`). The
   scheme was then confirmed by decoding the built-in race names from the real
   `fixtures/r/*.r1` files.
 - **Used by:** race singular/plural names (see `race-r.md`); the same encoding is
-  used for other user-supplied text (player/fleet names, messages) in `.mN` /
-  `.hN` / `.xN`, which are not yet wired up.
+  used for other user-supplied text (player/fleet names, letters) in `.mN` /
+  `.hN` / `.xN`.
 
 ## Overview
 
@@ -59,7 +59,7 @@ cost two nibbles via the `B`–`E` tables; and any other byte falls back to the
 
 The nibble stream always has an even length (two nibbles per byte), so a
 two-nibble (`B`–`E`) or three-nibble (`F`) sequence can run off the end. The
-reference treats an out-of-range nibble read as `0`; the Rust port matches this
+reference treats an out-of-range nibble read as `0`; the Rust code matches this
 (`nibbles.get(i).unwrap_or(0)`), and only emits an `F` literal when at least the
 two following nibbles are notionally present, mirroring `StarsBlock.pm`'s
 `unless ($t+2 > length)` guard.

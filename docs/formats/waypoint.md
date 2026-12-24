@@ -20,10 +20,8 @@ and a 10-byte union of task-specific data (`TASKXPORT`, `TASKLAYMINES`,
 | 20 | `rtOrderB` | 8 | the header alone — **always task 0** |
 | 19 | `rtOrderA` | 18 | header *and* the task union — **always a real task** |
 
-A waypoint with no task is written short. Reading only type 20 therefore finds
-task 0 everywhere and suggests, wrongly, that the fixtures contain no orders at
-all — which is exactly the conclusion an earlier revision of `cargo.md` drew.
-Counted over both types across `all-computer-players` and Exodus:
+A waypoint with no task is written short, so a reader of type 20 alone finds task 0
+everywhere. Counted over both types across `all-computer-players` and Exodus:
 
 | block type | count | tasks |
 |---|---:|---|
@@ -34,8 +32,7 @@ Every type-19 task has `fValidTask` set.
 
 ## Byte 7 is three fields, not one
 
-The NB09 `ORDER` bitfield settles a value this document previously carried as
-an opaque "object type":
+The NB09 `ORDER` bitfield says so:
 
 ```c
 uint16_t grTask : 4;      /* +0x0006 bits 0-3  */
@@ -46,7 +43,7 @@ uint16_t fNoAutoTrack : 1;/*         bit 13    */
 ```
 
 So the familiar `object_type = 17` is `0x11`: `grobj = 1` (a planet target)
-with the task-valid bit set. `WaypointRecord` now exposes `object_class`,
+with the task-valid bit set. `WaypointRecord` exposes `object_class`,
 `valid_task` and `no_auto_track` alongside the raw byte.
 
 **`fValidTask` is the gate.** The task nibble keeps whatever was last chosen
@@ -83,17 +80,15 @@ matching the three homeworlds.
 - stars-4x `starsapi`: `WaypointBlock.java` (warp = high nibble, task = low
   nibble; positionObjectType byte; trailing bytes preserved).
 
-## Open questions
+## The other tasks' payloads
 
-- The full `object type` enumeration (17 confirmed = planet).
-- ~~The other tasks' payloads are not yet decoded.~~ They are the NB09
-  unions, read by `WaypointRecord::lay_mines`, `patrol` and `transfer`:
-  `TASKLAYMINES { cTime, cTimeOld }` (the years still to lay, 5 for ever, 0
-  to stop, and the setting it started from), `TASKPATROL { iWarp, iDist }`
-  (the intercept warp, 0 for the fleet's own, and the range setting,
-  `× 50 + 50` light years, 10 for any distance) and `TASKSELL { iPlrX }`
-  (the recipient counted among the other players). The payload is kept
-  verbatim as well, so a record re-encodes exactly.
+They are the NB09 unions, read by `WaypointRecord::lay_mines`, `patrol` and `transfer`:
+`TASKLAYMINES { cTime, cTimeOld }` (the years still to lay, 5 for ever, 0
+to stop, and the setting it started from), `TASKPATROL { iWarp, iDist }`
+(the intercept warp, 0 for the fleet's own, and the range setting,
+`× 50 + 50` light years, 10 for any distance) and `TASKSELL { iPlrX }`
+(the recipient counted among the other players). The payload is kept
+verbatim as well, so a record re-encodes exactly.
 
 ## The Transport task's payload
 

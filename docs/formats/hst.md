@@ -5,10 +5,8 @@
   **fleet record** (see `fleet.md`), **design record** (see `design.md`),
   **waypoint** (see `waypoint.md`), **battle plan** (see `battleplan.md`),
   **production queue** (see `production.md`), **player-scores** (see
-  `score.md`) and **space objects** (see `thing.md`) records are fully decoded &
-  verified; the only remaining per-record layout is the **message** record
-  (type 12), whose text needs the message-template catalogue (deferred to the
-  simulation phase)
+  `score.md`), **space objects** (see `thing.md`) and **messages** (see
+  `message.md`) records are fully decoded & verified
 - **Original files analysed:** `fixtures/incoming/turn0/Game.{hst,m1,m2,m3}` and
   the matching `turn1/` set (3-player game "A Barefoot JayWalk", 128 planets)
 - **Encoding:** standard Stars! container (see `blocks.md`)
@@ -93,8 +91,7 @@ Humanoid player) the centred environment 50/50/50. The 125 unowned planets are
 the 11-byte record `header(4) + decay-bitmask(1) + concentration(3) +
 environment(3)`.
 
-> The earlier id(10)/flags(6) reading of the first word was **wrong** — the
-> verified split is id(11)/owner(5). `records::PlanetHeader` now exposes `id` +
+> The first word is id(11)/owner(5). `records::PlanetHeader` exposes `id` +
 > `owner`; the full field-by-field view is `planet::PlanetRecord`.
 
 ## Fleet record (`Fleet`, type 16)
@@ -106,13 +103,10 @@ ship counts, an optional cargo hold, and full/partial tails.
 
 **Verified against `Game.hst`:** the 14 starting fleets (6/4/4 per player) each
 orbit their owner's homeworld (planets 69/112/32) with one ship and a fuel
-supply. The earlier "8-byte signature" hypothesis was wrong — that run is just
-the flags/orbit/position of fleets sharing a homeworld.
+supply.
 
-## Open questions / next
+## Open questions
 
-- Decode the `Message` (`rtMsg`, type 12) record body — needs the message-id →
-  text-template catalogue (belongs with the simulation core).
 - Footer (type 0) 2-byte contents (year vs checksum).
 
 ## Derived test vectors
