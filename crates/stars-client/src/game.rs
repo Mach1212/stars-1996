@@ -9,8 +9,8 @@ use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
     battle_records_in_with, order_log, ActionLayout, BattleRecord, DefaultQueue, DesignRecord,
-    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
-    Result, StarsFile, Universe,
+    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlanetRecord,
+    PlayerMessage, Result, StarsFile, Universe,
 };
 
 /// The kinds of things, as the highest bits of their numbers tell.
@@ -199,8 +199,20 @@ impl Game {
             .cloned()
             .collect();
         for block in &mut body {
-            if block.type_id == stars_formats::MESSAGE_FILTER_BLOCK {
-                block.data = self.player().message_filter.history_bytes();
+            match block.type_id {
+                stars_formats::MESSAGE_FILTER_BLOCK => {
+                    block.data = self.player().message_filter.history_bytes();
+                }
+                // A planet has the mark of a route as the orders so far have it.
+                14 => {
+                    if let Some(mut world) = PlanetRecord::decode(&block.data, 14) {
+                        let mut mine = self.own_planets();
+                        let planet = mine.find(|p| p.id.unsigned_abs() == world.id);
+                        world.routing = planet.is_some_and(|p| p.route_dest.is_some());
+                        block.data = world.encode();
+                    }
+                }
+                _ => {}
             }
         }
         StarsFile::build(&segment.header, &body, Vec::new())
@@ -388,7 +400,7 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stars_formats::{PasswordChange, Relations, ResearchOrder};
+    use stars_formats::{PasswordChange, PlanetRoutingOrder, Relations, ResearchOrder};
 
     fn folder() -> Option<std::path::PathBuf> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
@@ -451,6 +463,28 @@ mod tests {
         assert!(again.player().message_filter.hidden(380));
         assert_eq!(again.seen, game.seen);
         assert_eq!(again.state.timeline, game.state.timeline);
+    }
+
+    #[test]
+    fn history_knows_of_a_route_as_soon_as_it_is_set() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let home = game.own_planets().next().unwrap().id;
+        for (to, routed) in [(1, true), (0, false)] {
+            let route = PlanetRoutingOrder {
+                planet_id: home.unsigned_abs(),
+                no_research: false,
+                fling_target: 0,
+                fling_warp: 0,
+                route_target: to,
+                reserved: 0,
+            };
+            assert!(game.give(LogRecord::planet_routing(route)));
+            let history = StarsFile::decode(&game.history_file().unwrap()).unwrap();
+            let worlds = stars_formats::planet_records(&history);
+            let world = worlds.iter().find(|w| w.id == home.unsigned_abs());
+            assert_eq!(world.unwrap().routing, routed);
+        }
     }
 
     #[test]

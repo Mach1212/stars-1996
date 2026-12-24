@@ -658,7 +658,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
         has_installations,
         artifact: planet.artifact,
         has_surface_minerals: has_minerals,
-        routing: owned && planet.route_dest.is_some(),
+        routing: planet.route_dest.is_some(),
         first_year: false,
         concentration: Some(Concentration {
             ironium: planet.min_conc[0],
@@ -734,10 +734,8 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
     }
     partial.terraformed &= partial.detail >= 3;
     partial.has_installations = false;
-    partial.routing = false;
     partial.population = None;
     partial.installations = None;
-    partial.route_dest = None;
     partial.artifact = false;
     partial.has_surface_minerals = partial.detail >= 4 && planet.surface_min.iter().any(|m| *m > 0);
     if !partial.has_surface_minerals {
