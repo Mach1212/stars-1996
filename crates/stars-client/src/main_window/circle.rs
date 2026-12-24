@@ -283,7 +283,7 @@ impl Circle {
                 Answer::Open(window)
             }
             Ok(Opened::Window(window)) => {
-                world.session = None;
+                world.close();
                 Answer::Replace(window)
             }
             Ok(Opened::Locked(salt)) => {
@@ -297,7 +297,7 @@ impl Circle {
 
     /// Leaves the game for the title screen, which may have to say why.
     fn leave(why: Option<String>, world: &mut World) -> Answer {
-        world.session = None;
+        world.close();
         Answer::Replace(Box::new(TitleScreen::after_game(why)))
     }
 

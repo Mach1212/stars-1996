@@ -127,16 +127,22 @@ impl Memory {
     fn save(&self, kind: Kind, world: &mut World) {
         let names = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
         let (window, fields) = (names(WINDOW_NAMES), names(FIELD_NAMES));
-        let sort = sort_setting(kind, world);
         let own = |what: &str| format!("Report{}{what}", kind.setting());
+        self.save_sort(kind, world);
         let settings = &mut world.settings;
         settings.keep_window(&window, self.place, self.size);
         settings.set(&fields, i64::from(self.visible & 0xffff));
-        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
-        settings.set(&sort, sort_word);
-        settings.set(&own("Sub"), self.mineral);
         settings.set(&own("First"), self.first_column);
         settings.set(&own("Row"), self.first_row);
+    }
+
+    /// Keeps the column and direction of the sort, and its mineral.
+    fn save_sort(&self, kind: Kind, world: &mut World) {
+        let sort = sort_setting(kind, world);
+        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
+        world.settings.set(&sort, sort_word);
+        let own = format!("Report{}Sub", kind.setting());
+        world.settings.set(&own, self.mineral);
     }
 
     fn shows(&self, column: usize) -> bool {
@@ -306,6 +312,8 @@ impl ReportWindow {
         if let Some(session) = &world.session {
             self.sort(&session.game, world);
         }
+        // The command pane's Prev and Next walk through the sort at once, open report or not.
+        self.memory.save_sort(self.kind, world);
         self.previous.save(&mut world.settings);
     }
 

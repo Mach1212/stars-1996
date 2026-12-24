@@ -503,7 +503,7 @@ pub fn create_game(world: &mut World, setup: &Setup, file: &str) -> Result<Strin
     let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
     write_new_game(world, &base, &files);
-    world.session = None;
+    world.close();
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
         return Ok(format!("{base}.m{}", me.unwrap_or(0) + 1));

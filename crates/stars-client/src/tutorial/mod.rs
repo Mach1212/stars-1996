@@ -677,6 +677,8 @@ fn complete_turn(world: &mut World, orders: Vec<LogRecord>) {
         }
     }
     read_all(session);
+    // The original takes the orders for ones that are saved already.
+    session.game.changed = false;
 }
 
 /// A dialog tells the tutorial that it is up, or that it closes with this answer.
@@ -883,6 +885,19 @@ mod tests {
     }
 
     #[test]
+    fn the_n_key_walks_the_fleets_by_number_during_the_tutorial() {
+        let Some(mut world) = world() else { return };
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        let order = crate::reports::in_order(&world, crate::reports::Kind::Fleets);
+        let numbers: Vec<u32> = order.iter().map(|word| word & 0x1ff).collect();
+        assert_eq!(
+            numbers,
+            vec![0, 1, 2, 3, 4, 5],
+            "Armed Probe #1 to Cotton Picker #6"
+        );
+    }
+
+    #[test]
     fn the_program_carries_every_year() {
         let Some(world) = world() else { return };
         let years = game::years(&world.art).expect("the years");
@@ -982,6 +997,12 @@ mod tests {
         let _ = tick(&mut world);
         assert_eq!(page(&world), (6, Some(2)));
 
+        // The home planet was in hand for the production dialog, and stays in hand over the
+        // new year, as what is commanded does.
+        if let Some(session) = &mut world.session {
+            let home = session.game.player().home.expect("a home planet");
+            session.view.take_command(Command::Planet(home));
+        }
         game::restart(&mut world, &years[2]).expect("the third year");
         let run = world.tutorial.run.as_mut().expect("a running tutorial");
         run.idt = 48;
