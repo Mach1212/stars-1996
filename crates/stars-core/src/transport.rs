@@ -153,7 +153,8 @@ fn room(state: &GameState, index: usize, kind: usize) -> i32 {
 /// `delta`, as far as it can — a loss no further than what it holds, a
 /// gain on a fleet no further than its room, on a packet no further than
 /// its capacity, and none at all of fuel on a planet or of anything but
-/// minerals on a packet. Returns the change made.
+/// minerals on a packet. Space has nothing, and takes what a planet would.
+/// Returns the change made.
 fn change(state: &mut GameState, target: Target, kind: usize, delta: i32) -> i32 {
     if delta == 0 {
         return 0;
@@ -204,7 +205,8 @@ fn change(state: &mut GameState, target: Target, kind: usize, delta: i32) -> i32
             packet.minerals[kind] = i16::try_from(held + applied).unwrap_or(i16::MAX);
             applied
         }
-        Target::Space => 0,
+        Target::Space if kind == FUEL => 0,
+        Target::Space => delta.max(0),
     }
 }
 
@@ -499,7 +501,7 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                 }
                 XferAction::SetWaypoint => {
                     let delta = available - asked;
-                    if delta <= 0 {
+                    if delta < 0 {
                         if loading {
                             Way::Skip
                         } else {
@@ -801,18 +803,19 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
                             );
                         } else if pass.0 == 2 {
                             let capacity = state.fleets[index].fuel_capacity(&designs);
-                            #[allow(clippy::cast_possible_truncation)]
                             if capacity < need {
+                                let amounts = [Message::long(capacity), Message::long(need)];
                                 tell(
                                     state,
                                     id::FUEL_NEVER_ENOUGH,
-                                    vec![fleet_param, capacity as i16, need as i16],
+                                    [&[fleet_param], amounts.as_flattened()].concat(),
                                 );
                             } else {
+                                let [lo, hi] = Message::long(need - held);
                                 tell(
                                     state,
                                     id::FUEL_NOT_AVAILABLE,
-                                    vec![place.0, place.1, fleet_param, (need - held) as i16],
+                                    vec![place.0, place.1, fleet_param, lo, hi],
                                 );
                             }
                         }
@@ -872,12 +875,10 @@ pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     // An unload pass keeps the task with its done items marked; a load
     // pass keeps it only while something is still waited for.
     if !done || !loading {
-        if let Some(t) = state.fleets[index]
-            .waypoints
-            .first_mut()
-            .and_then(|w| w.transport.as_mut())
-        {
-            t.items = items;
+        if let Some(here) = state.fleets[index].waypoints.first_mut() {
+            let left = stars_formats::TransportTask { items };
+            here.task_data = left.encode();
+            here.transport = Some(left);
         }
         out.keep = true;
     } else {

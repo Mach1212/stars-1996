@@ -2279,13 +2279,13 @@ impl Message {
                 "There is not enough fuel at {} for {} to reach its next waypoint; it is {}mg short.",
                 place_at(0),
                 names.fleet(u16::try_from(i32::from(param(2)) & 0x1ff).unwrap_or(0)),
-                param(3)
+                long(3)
             ),
             id::FUEL_NEVER_ENOUGH => format!(
                 "{} can never reach its next waypoint: its tank holds {}mg and the leg needs about {}mg.",
                 fleet(),
-                param(1),
-                param(2)
+                long(1),
+                long(3)
             ),
             id::BEAM_DOWN_UNINHABITED => format!(
                 "{} tried to put colonists down on {}, but the planet is uninhabited: it has to be colonised first.",

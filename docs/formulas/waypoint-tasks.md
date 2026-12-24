@@ -46,8 +46,9 @@ fights*) performs no task for the rest of the year.
 
 `10b0:686a`–`80f5`, transcribed in `crates/stars-core/src/transport.rs`. The
 far side is the waypoint's object: the planet the fleet orbits, a fleet, a
-mineral packet (minerals only, and no fuel), or deep space (fuel and nothing
-else — and nothing at all can be *loaded* there). What may be **taken** is
+mineral packet (minerals only, and no fuel), or deep space, which has nothing to
+load and takes minerals, that are gone then (`ChgCargo` fills an empty planet it
+forgets, `10:3aec` in 2.60i). What may be **taken** is
 `iSteal`: 3 at the player's own planet, 1 for their own fleet, else zero.
 In 2.60i `SatisfyOrders` passes that zero to `GetFleetScannerRange`
 (`22:3ff4`, `22:4120`), which adds scanner permissions only to a **nonzero**
@@ -74,7 +75,7 @@ Each item is one of the five kinds with an action and a quantity:
 | Wait For % | — | the same, and the task waits while short |
 | Load Dunnage | — | after everything else, whatever room is left (a second round) |
 | Set Amount To | down to the quantity | up to it, saying so (`0x121`/`0x122`) when the far side falls short |
-| Set Waypoint To | give the far side up to the quantity | take its excess |
+| Set Waypoint To | give the far side up to the quantity | take its excess, even if that is nothing: in space the fleet waits for it and gives up (`22:4540`) |
 
 Fuel's Load Dunnage is **load optimal fuel**: once the rest is aboard, the next
 leg's need is found (`EstFuelUse`, asked again until the lighter tank settles)
@@ -91,7 +92,9 @@ the player an enemy takes nothing at all. Whether somebody lives on a planet is
 noted as `DoOrders` begins, before the battles (`PLANET.fWasInhabited`), so
 troops may still land on one that has only just been bombed empty.
 
-An unload pass keeps the task with each item done set to nothing; a load pass
+An unload pass keeps the task with each item done set to nothing, in the
+settings of the order itself, so that they are gone when a patrol takes their
+place; a load pass
 consumes it (`idmHasCompletedAssignedOrders` when nothing lies beyond) unless
 something is still waited for — a "Wait For" not met, a refused load before
 pass 4, fuel short — when the fleet stays put for it. Tests:
