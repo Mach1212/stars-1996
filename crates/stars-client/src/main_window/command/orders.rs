@@ -49,15 +49,28 @@ pub fn change_waypoint(
     if after == *before {
         return false;
     }
-    let order = waypoint_order(fleet, index, &after);
-    game.give(LogRecord::waypoint(&order, false))
+    let mut record = LogRecord::waypoint(&waypoint_order(fleet, index, &after), false);
+    // The original writes a waypoint up to the last byte of it that is not zero.
+    let used = record.data.iter().rposition(|byte| *byte != 0);
+    record.data.truncate(used.map_or(0, |last| last + 1));
+    game.give(record)
 }
 
+/// Takes a waypoint out of a fleet's orders, and the one after it too if the fleet would then
+/// fly to the same place twice in a row.
 pub fn delete_waypoint(game: &mut Game, word: u16, index: usize) -> bool {
+    let Some(fleet) = game.fleet(word) else {
+        return false;
+    };
+    let before = index.checked_sub(1).and_then(|at| fleet.waypoints.get(at));
+    let after = fleet.waypoints.get(index + 1);
+    let twice = before
+        .zip(after)
+        .is_some_and(|(a, b)| a.position == b.position);
     game.give(LogRecord::delete_waypoint(FleetOrderDelete {
         fleet_id: word,
         order_index: u16::try_from(index).unwrap_or(0),
-        delete_extra: false,
+        delete_extra: twice,
     }))
 }
 

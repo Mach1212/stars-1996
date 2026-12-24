@@ -10,7 +10,7 @@ use super::controls::{colored_figure, list_rows, Item, ListLook, Style, BOLD, CA
 use super::starbase::WARP;
 use super::text::fill;
 use super::tile;
-use super::ui::{Ctx, Gauge, Info, List, Ui, Zone};
+use super::ui::{Ctx, Focus, Gauge, Info, List, Ui, Zone};
 use crate::game::Game;
 use crate::gfx::{Color, Point, Rect};
 use crate::view::Object;
@@ -144,6 +144,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
     let look = ListLook {
         style: Style::System,
         selected: Some(ctx.view.waypoint),
+        focused: ui.focus == Some(Focus::List(List::Waypoints)),
         always_bar: true,
     };
     ui.list(list, List::Waypoints, &items, &ctx.state.waypoints, look);
