@@ -2113,7 +2113,9 @@ pub(crate) fn target_freighter(
         }
         let share = (have * 100 / i64::from(capacity)).min(i64::from(100 - fill));
         let score = share * 100 / distance(at);
-        if best.is_none_or(|(b, _, _)| score > b) {
+        // 18:2634 compares against an initial best of zero. A full
+        // hauler gains nothing from salvage, even with no planet chosen.
+        if score > best.map_or(0, |(b, _, _)| b) {
             best = Some((score, -1, at));
             salvage = Some((packet, at));
         }

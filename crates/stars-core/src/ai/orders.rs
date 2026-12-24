@@ -237,7 +237,7 @@ fn history_entries(bytes: &[u8]) -> Vec<StarbaseHistoryEntry> {
 
 impl PlayerFiles<'_> {
     fn load(&self, player: usize) -> Result<(GameState, Vec<i16>), FormatError> {
-        let (mut state, _) = GameState::from_file(self.turn);
+        let (mut state, current) = GameState::from_file(self.turn);
         let me = state.players.get_mut(player).ok_or_else(|| {
             FormatError::Malformed(format!("missing player {player} in turn file"))
         })?;
@@ -251,6 +251,32 @@ impl PlayerFiles<'_> {
         let mut known = Vec::new();
         if let Some(history) = self.history {
             let (past, _) = GameState::from_file(history);
+            // A previous full report still supplies the defending driver
+            // at 21:2a6e, unless this turn shows a replacement hull.
+            for (owner, designs) in past.designs.into_iter().enumerate() {
+                if owner == player {
+                    continue;
+                }
+                for (slot, design) in designs.into_iter().enumerate() {
+                    if design.hull_id < 0
+                        || current.designs_seen.iter().any(|(o, s, d)| {
+                            *o == owner && *s == slot && i16::from(d.hull_id) != design.hull_id
+                        })
+                    {
+                        continue;
+                    }
+                    if state.designs.len() <= owner {
+                        state.designs.resize_with(owner + 1, Vec::new);
+                    }
+                    let known = &mut state.designs[owner];
+                    if known.len() <= slot {
+                        known.resize_with(slot + 1, crate::design::ShipDesign::none);
+                    }
+                    if known[slot].hull_id < 0 {
+                        known[slot] = design;
+                    }
+                }
+            }
             for mut planet in past.known_planets.into_iter().chain(past.planets) {
                 // Only the current turn file can establish that we still own it.
                 if planet.owner.and_then(|id| usize::try_from(id).ok()) == Some(player) {

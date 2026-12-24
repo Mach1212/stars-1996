@@ -22,6 +22,10 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+A full enemy design seen in a previous year stays known until a
+replacement is seen. Cyber checks the remembered driver before firing.
+Freighters ignore zero-score salvage, including when their hold is full.
+
 Macinti searches the shuffled home planets for hauler destinations.
 The first equal score wins. A failed warship strength test leaves its
 output untouched (`20:2d54`). The next launch decision can use the
