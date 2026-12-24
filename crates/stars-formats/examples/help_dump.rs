@@ -56,7 +56,9 @@ fn main() {
                         );
                         for run in &p.runs {
                             match run {
-                                Run::Text { font, text, jump } => match jump {
+                                Run::Text {
+                                    font, text, jump, ..
+                                } => match jump {
                                     Some(Jump::Topic(t)) => print!("{{f{font} >{t:#x} {text:?}}}"),
                                     Some(Jump::Popup(t)) => print!("{{f{font} ^{t:#x} {text:?}}}"),
                                     Some(j) => print!("{{f{font} {j:?} {text:?}}}"),

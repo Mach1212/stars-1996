@@ -6,7 +6,9 @@ use crate::art::Art;
 use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
 use crate::gfx::Point;
+use crate::guide::Guide;
 use crate::online::Online;
+use crate::tutorial::Tutorial;
 use crate::view::View;
 
 /// A game that is open, and what the player looks at in it.
@@ -94,6 +96,9 @@ pub struct World {
     pub files: Box<dyn Files>,
     pub wishes: Vec<Wish>,
     pub online: Online,
+    /// The Player's Guide: what its window shows, so that a Help button finds the window that is open.
+    pub guide: Guide,
+    pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
 }
@@ -108,6 +113,8 @@ impl World {
             files: Box::new(MemoryFiles::new()),
             wishes: Vec::new(),
             online: Online::default(),
+            guide: Guide::default(),
+            tutorial: Tutorial::default(),
             now: 0.0,
         }
     }

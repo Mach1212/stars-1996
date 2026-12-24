@@ -203,8 +203,8 @@ async fn stop_mail(
     site.service.carry_out(work);
     Html(
         "<!doctype html><html lang=en><meta charset=utf-8><title>Stars!</title>\
-         <link rel=stylesheet href=/style.css><body><p id=notice>You get no more email from Stars!. \
-         You can turn it on again in the game, under Multiplayer.</p></body></html>",
+         <link rel=stylesheet href=/style.css><body><p id=notice>There will be no more email from \
+         Stars! You can turn it on again in the game, under Multiplayer.</p></body></html>",
     )
 }
 

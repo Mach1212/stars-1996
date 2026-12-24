@@ -1,0 +1,528 @@
+//! Computer orders from a player's files, not the host's omniscient state.
+
+use super::{Control, StarbaseHistoryEntry};
+use crate::{rng::Rng, save, GameState, Planet};
+use stars_formats::orders::{
+    FleetOrderDelete, LogRecord, OrderLog, ResearchOrder, ShipDesignChange, WaypointOrder,
+};
+use stars_formats::{FormatError, StarsFile, Universe};
+
+/// State shared by all computer players in one orders pass.
+pub struct OrderRun {
+    rng: Rng,
+    factory_frame: Option<FactoryFrame>,
+    design_years: [i16; 16],
+}
+
+/// In 2.60i, two local words in Cyber's factory calculations overlap
+/// the next player's design header. 9:5815 preserves their top three bits.
+struct FactoryFrame {
+    player_pointer: u16,
+    reached_capacity_check: bool,
+}
+
+impl FactoryFrame {
+    fn header_bits(&self) -> u8 {
+        self.player_pointer.to_le_bytes()[1] >> 5
+    }
+}
+
+impl OrderRun {
+    #[must_use]
+    pub fn new(seed: u32) -> Self {
+        Self {
+            rng: Rng::randomize(seed),
+            factory_frame: None,
+            design_years: [0; 16],
+        }
+    }
+}
+
+/// The host supplies only the control word. The map supplies positions even
+/// for worlds the player has never visited.
+pub struct PlayerFiles<'a> {
+    pub universe: &'a Universe,
+    pub turn: &'a StarsFile,
+    pub history: Option<&'a StarsFile>,
+    pub starbases: Option<&'a super::starbases::Catalogue>,
+    pub control: Control,
+}
+
+fn history_entries(bytes: &[u8]) -> Vec<StarbaseHistoryEntry> {
+    let [_, _, lo, hi, rest @ ..] = bytes else {
+        return Vec::new();
+    };
+    let count = usize::from(u16::from_le_bytes([*lo, *hi]));
+    if count > 64 {
+        return Vec::new();
+    }
+    rest.as_chunks::<20>()
+        .0
+        .iter()
+        .take(count)
+        .map(|row| {
+            let n = usize::from(u16::from_le_bytes([row[2], row[3]]));
+            StarbaseHistoryEntry {
+                planet: i16::from_le_bytes([row[0], row[1]]),
+                fleets: row[4..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .take(if n <= 8 { n } else { 0 })
+                    .map(|id| u16::from_le_bytes([id[0], id[1]]) & 511)
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+impl PlayerFiles<'_> {
+    fn load(&self, player: usize) -> Result<GameState, FormatError> {
+        let (mut state, _) = GameState::from_file(self.turn);
+        let me = state.players.get_mut(player).ok_or_else(|| {
+            FormatError::Malformed(format!("missing player {player} in turn file"))
+        })?;
+        me.control = self.control;
+        let mut worlds: Vec<_> = (0..self.universe.game()?.planets)
+            .map(|id| Planet {
+                detail: crate::planet::Detail::Minimal,
+                ..Planet::unowned(id)
+            })
+            .collect();
+        let mut known = Vec::new();
+        if let Some(history) = self.history {
+            let (past, _) = GameState::from_file(history);
+            for mut planet in past.known_planets.into_iter().chain(past.planets) {
+                // Only the current turn file can establish that we still own it.
+                if planet.owner.and_then(|id| usize::try_from(id).ok()) == Some(player) {
+                    planet.owner = None;
+                }
+                known.push(planet);
+            }
+            let bytes = crate::history::memory(history);
+            if !bytes.is_empty() {
+                match self.control {
+                    Control::Computer {
+                        personality: Some(super::AiPersonality::Cyber),
+                        ..
+                    } => {
+                        me.cyber_words = bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .skip(1)
+                            .map(|word| u16::from_le_bytes(*word))
+                            .collect();
+                    }
+                    Control::Computer {
+                        personality: Some(super::AiPersonality::Macinti),
+                        ..
+                    }
+                    | Control::Human => {}
+                    Control::Computer { .. } => me.starbase_history = history_entries(&bytes),
+                }
+            }
+        }
+        known.append(&mut state.known_planets);
+        known.append(&mut state.planets);
+        for world in known {
+            let Some(slot) = worlds.get_mut(usize::from(world.id.unsigned_abs())) else {
+                return Err(FormatError::Malformed(format!(
+                    "invalid planet {}",
+                    world.id
+                )));
+            };
+            if world.detail != crate::planet::Detail::Minimal {
+                me.explored.insert(world.id);
+            }
+            if world.detail >= slot.detail {
+                *slot = world;
+            } else {
+                // A passing fleet can see a new owner without resurveying
+                // the environment remembered in the history.
+                slot.owner = world.owner;
+                slot.starbase = world.starbase;
+                slot.starbase_design = world.starbase_design;
+            }
+        }
+        state.planets = worlds;
+        state.apply_universe(self.universe);
+        Ok(state)
+    }
+
+    /// Play one slot. The same generator continues into the next player's turn.
+    /// The log currently captures research, designs, waypoints and final queues;
+    /// intermediate changes and transfers are not reconstructed by a state diff.
+    pub fn orders(&self, run: &mut OrderRun) -> Result<OrderLog, FormatError> {
+        self.play(run).map(|(log, _)| log)
+    }
+
+    /// Give orders and retain the private memory written after them.
+    ///
+    /// # Errors
+    /// The player's files and the resulting orders must be valid.
+    pub fn play(
+        &self,
+        run: &mut OrderRun,
+    ) -> Result<(OrderLog, crate::history::Memory), FormatError> {
+        let rng = &mut run.rng;
+        let number = self.turn.latest_segment().header.player;
+        let player = usize::from(number);
+        let mut state = self.load(player)?;
+        let mut log = OrderLog::new(0, [0; 11]);
+        if let Control::Computer {
+            personality: Some(kind),
+            ..
+        } = self.control
+        {
+            if !state.players[player].dead {
+                // A missing ship design resets the free bit, not the year
+                // in the shared slot. Macinti reads it even when free (20:1fcd).
+                for (slot, year) in state.designs[player].iter_mut().zip(run.design_years) {
+                    if slot.hull_id < 0 {
+                        slot.designed = year;
+                    }
+                }
+                let mut before = state.clone();
+                let mut profile = super::personality::Profile::of(kind);
+                profile.starbases = self.starbases;
+                profile.colony_holes = &before.wormholes;
+                let report = super::play_one(&mut state, player, &profile, rng);
+                for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
+                    *year = slot.designed;
+                }
+                let me = &state.players[player];
+                let research = (report.research != super::turindrone::PLAN_DONE
+                    || before.players[player].research.current_field != me.research.current_field
+                    || me.research.levels.iter().all(|&l| l >= 24))
+                .then(|| {
+                    LogRecord::research_settings(ResearchOrder {
+                        pct_resources: me.research_pct,
+                        current_field: u8::try_from(me.research.current_field).unwrap_or(0),
+                        next_field: me.research.next_field.raw(),
+                    })
+                });
+                for (slot, (old, current)) in
+                    (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
+                {
+                    if old.hull_id >= 0 && !old.obsolete && current.obsolete {
+                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: 0,
+                            design: None,
+                        })?);
+                    }
+                }
+                let previous = run.factory_frame.take();
+                // 9:48ed is reached only if the queue leaves resources.
+                let inherited = previous
+                    .as_ref()
+                    .filter(|f| {
+                        f.reached_capacity_check
+                            && kind == super::AiPersonality::Macinti
+                            && log.records.is_empty()
+                            && report.designed.iter().all(|&(slot, _)| slot >= 16)
+                    })
+                    .map_or(0, FactoryFrame::header_bits);
+                if kind == super::AiPersonality::Cyber && !report.planet_order.is_empty() {
+                    run.factory_frame = Some(FactoryFrame {
+                        player_pointer: 0x5a64 + u16::from(number) * 0xc0,
+                        reached_capacity_check: report.counted_factories,
+                    });
+                }
+                let mut early = 0;
+                // The direct retirement at 17:39c6 uses the scratch word
+                // where 14:0143 decompressed the last base design name.
+                let retirement = if kind == super::AiPersonality::TurinDrone {
+                    stars_formats::design_records(self.turn)?
+                        .iter()
+                        .rev()
+                        .find(|design| design.starbase)
+                        .and_then(|design| design.name.as_bytes().get(1))
+                        .map_or(0, |byte| byte >> 5)
+                } else {
+                    inherited
+                };
+                for (slot, _) in report.designed {
+                    let design = &state.designs[player][usize::from(slot)];
+                    if before.designs[player]
+                        .get(usize::from(slot))
+                        .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
+                    {
+                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: if slot < 16 { retirement } else { inherited },
+                            design: None,
+                        })?);
+                    }
+                    let mut record = save::design_record(design, slot & 15, slot >= 16, 0);
+                    // The order precedes the host's inclusion pass (14:343d).
+                    record.flags1 &= !1;
+                    // The creation call has one extra frame (18:01d0).
+                    // Automitron reuses 9:4c10, not the deletion's word.
+                    let header_high = if kind == super::AiPersonality::Automitron && slot < 16 {
+                        previous.as_ref().map_or(0, FactoryFrame::header_bits)
+                    } else {
+                        inherited
+                    };
+                    log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                        mode: 1,
+                        player: number,
+                        design_index: slot,
+                        header_high,
+                        design: Some(record),
+                    })?);
+                    if slot >= 16 && kind != super::AiPersonality::Macinti {
+                        early = log.records.len();
+                    }
+                }
+                if let Some(research) = research {
+                    log.records.insert(early, research);
+                }
+                let mut production = Vec::new();
+                for (a, b) in before.planets.iter().zip(&state.planets) {
+                    if a.no_research != b.no_research {
+                        production.push(routing(b));
+                    }
+                }
+                for (id, items) in report.production {
+                    if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
+                        planet.queue = items;
+                        production.push(queue(planet));
+                    }
+                }
+                let mut speed_orders = Vec::new();
+                for (id, previous) in report.speed_changes {
+                    if let Some(fleet) = state
+                        .fleets
+                        .iter_mut()
+                        .find(|f| f.owner == i16::from(number) && f.id == id)
+                    {
+                        speed_orders.push(waypoint(fleet.word(), 1, &fleet.waypoints[1], false));
+                        fleet.waypoints[1].warp = previous;
+                    }
+                }
+                let mut fleet_orders = Vec::new();
+                let mut previous = &before.fleets;
+                for pass in report.fleet_passes.iter().chain([&state.fleets]) {
+                    fleet_orders.extend(changes(previous, pass, number));
+                    previous = pass;
+                }
+                if kind == super::AiPersonality::Cyber {
+                    log.records.extend(fleet_orders);
+                    log.records.extend(production);
+                } else {
+                    log.records.extend(production);
+                    log.records.extend(fleet_orders);
+                }
+                log.records.extend(speed_orders);
+                let mut final_queues = Vec::new();
+                for (id, previous) in report.before_fill {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
+                        final_queues.push(queue(planet));
+                        planet.queue = previous;
+                    }
+                }
+                for id in report.planet_order {
+                    let Some(i) = state.planets.iter().position(|p| p.id == id) else {
+                        continue;
+                    };
+                    let old = &before.planets[i];
+                    let planet = &state.planets[i];
+                    if old.fling_dest != planet.fling_dest || old.fling_warp != planet.fling_warp {
+                        log.records.push(routing(planet));
+                    }
+                    if planet.queue != old.queue {
+                        write_queue(&mut log, queue(planet));
+                    }
+                }
+                for record in final_queues {
+                    write_queue(&mut log, record);
+                }
+            }
+        }
+        // Random parts of the .X and .H headers (14:5478, called from
+        // 9:7da0 and 9:80ec). Both advance the simulation stream.
+        rng.random(2000);
+        // 14:547d adds GetTickCount. Use the reference clock (noon).
+        const NOON_MS: u32 = 12 * 60 * 60 * 1000;
+        let salt =
+            rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
+        let bytes = self.remember(&state.players[player], number);
+        let fleets = u16::try_from(
+            state
+                .fleets
+                .iter()
+                .filter(|f| f.owner == i16::from(number) && !f.is_empty())
+                .count(),
+        )
+        .unwrap_or_default();
+        Ok((
+            log,
+            crate::history::Memory {
+                bytes,
+                salt,
+                fleets,
+            },
+        ))
+    }
+
+    fn remember(&self, me: &crate::Player, number: u8) -> Vec<u8> {
+        let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
+        match self.control {
+            Control::Human
+            | Control::Computer {
+                personality: Some(super::AiPersonality::Macinti),
+                ..
+            } => return Vec::new(),
+            Control::Computer {
+                personality: Some(super::AiPersonality::Cyber),
+                ..
+            } => {
+                bytes = vec![0; 2];
+                bytes.extend(me.cyber_words.iter().flat_map(|w| w.to_le_bytes()));
+            }
+            Control::Computer { .. } => {
+                if self.turn.latest_segment().header.turn < 20 {
+                    return bytes;
+                }
+                let count = me.starbase_history.len().min(64);
+                bytes.resize(4 + 20 * count, 0);
+                bytes[2..4].copy_from_slice(&u16::try_from(count).unwrap_or(0).to_le_bytes());
+                for (entry, row) in me
+                    .starbase_history
+                    .iter()
+                    .zip(bytes[4..].as_chunks_mut::<20>().0)
+                {
+                    row[..2].copy_from_slice(&entry.planet.to_le_bytes());
+                    row[2..4].copy_from_slice(
+                        &u16::try_from(entry.fleets.len().min(8))
+                            .unwrap_or(0)
+                            .to_le_bytes(),
+                    );
+                    for (id, dest) in entry.fleets.iter().zip(row[4..].as_chunks_mut::<2>().0) {
+                        dest.copy_from_slice(&(id | (u16::from(number) << 9)).to_le_bytes());
+                    }
+                }
+            }
+        }
+        let size = u16::try_from(bytes.len()).unwrap_or_default();
+        bytes[..2].copy_from_slice(&size.to_le_bytes());
+        bytes
+    }
+}
+
+fn routing(planet: &Planet) -> LogRecord {
+    let target = |id: Option<i16>| id.map_or(0, |id| id.unsigned_abs() + 1);
+    LogRecord::planet_routing(stars_formats::PlanetRoutingOrder {
+        planet_id: planet.id.unsigned_abs(),
+        no_research: planet.no_research,
+        fling_target: target(planet.fling_dest),
+        fling_warp: planet.fling_warp,
+        route_target: target(planet.route_dest),
+        reserved: 0,
+    })
+}
+
+fn write_queue(log: &mut OrderLog, record: LogRecord) {
+    // 9:5f42 rewinds only an immediately preceding queue for the same planet.
+    if log.records.last().is_some_and(|last| {
+        last.record_type == record.record_type && last.data.get(..2) == record.data.get(..2)
+    }) {
+        log.records.pop();
+    }
+    log.records.push(record);
+}
+
+fn queue(planet: &Planet) -> LogRecord {
+    let mut record = save::queue_record(planet);
+    record.planet_id = Some(planet.id.unsigned_abs());
+    LogRecord::production_queue(&record)
+}
+
+fn changes(
+    before: &[crate::fleet::Fleet],
+    after: &[crate::fleet::Fleet],
+    player: u8,
+) -> Vec<LogRecord> {
+    let mut records = Vec::new();
+    let owner = i16::from(player);
+    for fleet in after.iter().filter(|f| f.owner == owner) {
+        let Some(old) = before.iter().find(|f| f.owner == owner && f.id == fleet.id) else {
+            continue;
+        };
+        let fleet_id = fleet.word();
+        if old.battle_plan != fleet.battle_plan {
+            records.push(LogRecord::fleet_plan(stars_formats::orders::FleetPlan {
+                fleet_id,
+                plan: fleet.battle_plan,
+            }));
+        }
+        if let Some(planet) = old.orbiting {
+            let delta = fleet.cargo.colonists - old.cargo.colonists;
+            if delta != 0 && fleet.stacks == old.stacks {
+                records.push(LogRecord::cargo(&stars_formats::orders::CargoTransfer {
+                    id1: fleet_id,
+                    id2: planet,
+                    grobj1: crate::fleet::grobj::FLEET,
+                    grobj2: crate::fleet::grobj::PLANET,
+                    items_mask: 8,
+                    quantities: vec![delta],
+                    quantity_bytes: Vec::new(),
+                }));
+            }
+        }
+        for (waypoint_index, wp) in (0u16..).zip(&fleet.waypoints) {
+            let prior = old.waypoints.get(usize::from(waypoint_index));
+            if prior == Some(wp) {
+                continue;
+            }
+            records.push(waypoint(fleet_id, waypoint_index, wp, prior.is_none()));
+        }
+        if fleet.waypoints.len() < old.waypoints.len() {
+            records.push(LogRecord::delete_waypoint(FleetOrderDelete {
+                fleet_id,
+                order_index: u16::try_from(fleet.waypoints.len()).unwrap_or(u16::MAX),
+                delete_extra: old.waypoints.len() == fleet.waypoints.len() + 2,
+            }));
+        }
+    }
+    records
+}
+
+fn waypoint(
+    fleet_id: u16,
+    waypoint_index: u16,
+    wp: &crate::fleet::Waypoint,
+    insert: bool,
+) -> LogRecord {
+    let mut task_data = wp.transport.as_ref().map_or_else(
+        || wp.task_data.clone(),
+        stars_formats::TransportTask::encode,
+    );
+    while task_data.last() == Some(&0) {
+        task_data.pop();
+    }
+    LogRecord::waypoint(
+        &WaypointOrder {
+            fleet_id,
+            waypoint_index,
+            x: wp.position.x,
+            y: wp.position.y,
+            target_id: wp
+                .target
+                .map_or(-1, |id| i16::from_le_bytes(id.to_le_bytes())),
+            task: wp.task,
+            warp: wp.warp,
+            grobj: wp.target_class,
+            valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
+            flags_high: (wp.flags >> 5) & 6,
+            task_data,
+        },
+        insert,
+    )
+}

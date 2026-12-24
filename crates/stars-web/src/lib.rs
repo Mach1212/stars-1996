@@ -25,6 +25,14 @@ pub struct App {
     stale: bool,
 }
 
+/// Rows of the screen.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Changed {
+    pub top: i32,
+    /// Four bytes a pixel.
+    pub pixels: Uint8ClampedArray,
+}
+
 /// A picture for the pointer.
 #[wasm_bindgen(getter_with_clone)]
 pub struct Cursor {
@@ -132,17 +140,31 @@ impl App {
         true
     }
 
+    /// Writes a text as if it was typed.
+    pub fn paste(&mut self, text: &str, now: f64) {
+        for letter in text.chars().filter(|letter| !letter.is_control()) {
+            self.tell(Event::Text(letter), now);
+        }
+    }
+
     pub fn tick(&mut self, now: f64) {
         self.tell(Event::Tick, now);
     }
 
-    /// Draws the screen if it may have changed, and gives its pixels.
-    pub fn draw(&mut self) -> Option<Uint8ClampedArray> {
+    /// Draws what has changed on the screen, and gives the rows it is in.
+    #[allow(clippy::cast_sign_loss)]
+    pub fn draw(&mut self) -> Option<Changed> {
         if !std::mem::take(&mut self.stale) {
             return None;
         }
-        self.desk.draw(&mut self.canvas, &self.world);
-        Some(Uint8ClampedArray::from(self.canvas.pixels()))
+        let (desk, world) = (&mut self.desk, &self.world);
+        let changed = self.canvas.redraw(|canvas| desk.draw(canvas, world))?;
+        let row = |y: i32| (y * self.canvas.size().width * 4) as usize;
+        let rows = &self.canvas.pixels()[row(changed.top)..row(changed.bottom)];
+        Some(Changed {
+            top: changed.top,
+            pixels: Uint8ClampedArray::from(rows),
+        })
     }
 
     /// How things stand with the server: `none`, `signed_out`, `connecting` or `open`.

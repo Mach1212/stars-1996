@@ -21,8 +21,10 @@ use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::dialogs::relations::RelationsDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
+use crate::guide;
 use crate::input::{Button, Event, Input, Key};
 use crate::multiplayer::play::Play;
+use crate::tutorial;
 use crate::win::desk::main_title;
 use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
@@ -32,6 +34,13 @@ use crate::world::World;
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
 const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+
+/// The lines of the Help menu.
+const INTRODUCTION: u16 = 0x9c2;
+const PLAYERS_GUIDE: u16 = 0x101;
+const TUTORIAL: u16 = 0x9c5;
+/// The topic of the guide the Introduction opens.
+const WELCOME: u32 = 0x1195;
 
 pub struct MainWindow {
     menu: MenuBar,
@@ -61,7 +70,7 @@ impl MainWindow {
             menu: MenuBar::new(menus.collect()),
             panes: Panes::default(),
             toolbar: Toolbar,
-            command: CommandPane,
+            command: CommandPane::new(world),
             messages: MessagesPane,
             map: MapPane,
             summary: SummaryPane,
@@ -112,6 +121,9 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
+                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                    self.pane(other).blur();
+                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
@@ -123,6 +135,13 @@ impl MainWindow {
 
     /// Hands a key or the time to one pane after the other, until one answers.
     fn everyone(&mut self, input: &Input, world: &mut World) -> Answer {
+        let typing = matches!(input.event, Event::Key(_) | Event::Text(_));
+        let writer = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).has_keyboard());
+        if let (true, Some(part)) = (typing, writer) {
+            return self.tell(part, input, world);
+        }
         for part in Part::ALL {
             let answer = self.tell(part, input, world);
             if !matches!(answer, Answer::Nothing) {
@@ -139,6 +158,9 @@ impl MainWindow {
         }
         let window: Option<Box<dyn Window>> = match command {
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
+            INTRODUCTION => return guide::open(world, Some(WELCOME)),
+            PLAYERS_GUIDE => return guide::open(world, None),
+            TUTORIAL => return tutorial::open(world),
             _ => None,
         };
         window.map_or(Answer::Nothing, Answer::Open)
@@ -229,14 +251,15 @@ impl Window for MainWindow {
             return self.choose(command, world);
         }
         match input.event {
+            Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {
-                let answer = self.play.tick(world);
-                if matches!(answer, Answer::Nothing) {
-                    self.everyone(input, world)
-                } else {
-                    answer
+                for answer in [self.play.tick(world), tutorial::tick(world)] {
+                    if !matches!(answer, Answer::Nothing) {
+                        return answer;
+                    }
                 }
+                self.everyone(input, world)
             }
             Event::Key(_) | Event::Text(_) => self.everyone(input, world),
             _ => self.mouse(input, world),

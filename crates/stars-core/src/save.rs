@@ -749,7 +749,7 @@ fn partial_planet_record(planet: &Planet, detail: Detail) -> PlanetRecord {
 }
 
 /// Build a planet's production queue record.
-fn queue_record(planet: &Planet) -> ProductionQueueRecord {
+pub(crate) fn queue_record(planet: &Planet) -> ProductionQueueRecord {
     use stars_formats::production::{QueueClass, QueueItem};
     ProductionQueueRecord {
         planet_id: None,

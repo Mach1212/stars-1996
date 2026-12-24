@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use stars_core::ai::{AiPersonality, Control};
-use stars_core::host::{self, GameFiles, Standing};
+use stars_core::host::{self, GameFiles, Resources, Standing};
 use stars_core::newgame::{self, NewPlayer, StartDistance};
 use stars_core::rng::Rng;
 use stars_core::{opponents, presets, save};
@@ -14,7 +14,7 @@ use stars_formats::{game_flag, StarsFile};
 use crate::dialogs::host::HostDialog;
 use crate::game::{Game, TurnFiles};
 use crate::new_game::{
-    seed, Setup, Slot, EXPANSION_PLAYER, RANDOM_KIND, RANDOM_NAMES, RANDOM_RACE, RANDOM_STRENGTH,
+    seed, Setup, Slot, EXPANSION_PLAYER, RANDOM_KIND, RANDOM_RACE, RANDOM_STRENGTH,
 };
 use crate::race_wizard::{RaceWizard, Subject};
 use crate::win::Window;
@@ -296,11 +296,20 @@ fn game_files(world: &World, base: &str) -> Result<GameFiles, String> {
             read(&format!("m{player}")).ok_or_else(|| cant_open(&format!("{base}.m{player}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let histories = (1..=players)
+        .map(|player| read(&format!("h{player}")))
+        .collect();
     Ok(GameFiles {
         universe,
         host,
         turns,
+        histories,
     })
+}
+
+/// What the host needs of the original: names and the computer players' starbase plans.
+fn resources(world: &World) -> Result<Resources, String> {
+    Resources::from_pack(world.art.pack()).map_err(|e| e.to_string())
 }
 
 /// Who gave each player's orders, as far as the folder has them, and who has turned in.
@@ -328,7 +337,8 @@ pub fn next_year(
     let before = game_files(world, base)?;
     let orders = orders_in(world, base, &before.turns);
     let (after, standing) =
-        host::next_year(&before, &orders, controls, seed(world)).map_err(|e| e.to_string())?;
+        host::next_year(&before, &orders, controls, seed(world), &resources(world)?)
+            .map_err(|e| e.to_string())?;
     write_game(world, base, &after);
     Ok(standing)
 }
@@ -344,6 +354,12 @@ fn write_game(world: &mut World, base: &str, files: &GameFiles) {
         world
             .files
             .write(&format!("{base}.m{}", player + 1), turn.clone());
+    }
+    let histories = files.histories.iter().enumerate();
+    for (player, history) in histories.filter_map(|(p, h)| Some((p, h.as_ref()?))) {
+        world
+            .files
+            .write(&format!("{base}.h{}", player + 1), history.clone());
     }
 }
 
@@ -381,10 +397,11 @@ pub fn create_game(
         accelerated: setup.flags.accelerated_bbs,
         tutorial_game: false,
         players,
-        random_names: RANDOM_NAMES.iter().map(|n| (*n).to_string()).collect(),
+        random_names: Vec::new(),
         victory: Some(setup.victory),
     };
-    let files = host::new_game(&new, &emblems, seed(world)).map_err(|e| e.to_string())?;
+    let files = host::new_game(&new, &emblems, seed(world), &resources(world)?)
+        .map_err(|e| e.to_string())?;
     write_game(world, &base, &files);
     if people == 1 {
         let me = new.players.iter().position(|p| !p.control.is_computer());
@@ -470,7 +487,8 @@ pub fn tutorial_exists(world: &World) -> bool {
 /// When the game cannot be made.
 pub fn begin_tutorial(world: &mut World) -> Result<(), String> {
     let (config, seed) = newgame::tutorial();
-    let files = host::new_game(&config, &[], seed).map_err(|e| e.to_string())?;
+    let files =
+        host::new_game(&config, &[], seed, &resources(world)?).map_err(|e| e.to_string())?;
     write_game(world, TUTORIAL_BASE, &files);
     open_turn(world, TUTORIAL_BASE, 1, &format!("{TUTORIAL_BASE}.m1"))
 }

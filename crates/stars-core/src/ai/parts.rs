@@ -336,11 +336,18 @@ pub fn pick_part(class: u8, who: &Builder<'_>) -> Option<(u16, u8)> {
 /// The name and picture are `PickANameAndBmp`'s business and are left to
 /// the caller; the design comes back unnamed.
 #[must_use]
-pub fn create_design(hull: i16, fitting: Fitting, who: &Builder<'_>) -> Option<ShipDesign> {
-    let hull_def = HULLS.get(usize::try_from(hull).ok()?)?;
-    if availability(who, slot::HULL, usize::try_from(hull).ok()?)
-        != crate::parts::Availability::Available
-    {
+pub fn create_design(hull: i16, fitting: &[u8], who: &Builder<'_>) -> Option<ShipDesign> {
+    let (category, index, hulls) = if hull >= 32 {
+        (
+            slot::SB_HULL,
+            usize::try_from(hull - 32).ok()?,
+            crate::components::STARBASE_HULLS.as_slice(),
+        )
+    } else {
+        (slot::HULL, usize::try_from(hull).ok()?, HULLS.as_slice())
+    };
+    let hull_def = hulls.get(index)?;
+    if availability(who, category, index) != crate::parts::Availability::Available {
         return None;
     }
     // The hull's slots run to its `chs`; the table pads the rest with empty

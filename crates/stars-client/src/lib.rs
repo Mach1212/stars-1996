@@ -14,6 +14,7 @@ pub mod new_game;
 pub mod online;
 pub mod race_wizard;
 pub mod title;
+pub mod tutorial;
 pub mod view;
 pub mod win;
 pub mod world;

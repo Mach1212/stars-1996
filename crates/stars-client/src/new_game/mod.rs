@@ -90,33 +90,6 @@ pub const RANDOM_STRENGTH: usize = 4;
 /// The player positions, as the wizard's buttons count them: close, moderate, farther, distant.
 pub const MODERATE: usize = 1;
 pub const FARTHER: usize = 2;
-/// The twenty-four names a race may be given when it has none, as the original has them.
-pub const RANDOM_NAMES: [&str; 24] = [
-    "Berserker",
-    "Bulushi",
-    "Golem",
-    "Nulon",
-    "Tritizoid",
-    "Valadiac",
-    "Ubert",
-    "Felite",
-    "Ferret",
-    "House Cat",
-    "Crusher",
-    "Picardi",
-    "Rush'n",
-    "American",
-    "Hawk",
-    "Eagle",
-    "Mensoid",
-    "Loraxoid",
-    "Hicardi",
-    "Nairnian",
-    "Cleaver",
-    "Hooveron",
-    "Nee",
-    "Kurkonian",
-];
 
 /// Everything the New Game dialogs gather.
 #[derive(Debug, Clone, PartialEq, Eq)]

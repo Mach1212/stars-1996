@@ -13,6 +13,7 @@ mod web;
 
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
 
 use stars_formats::resources::pack::Pack;
 use tracing_subscriber::EnvFilter;
@@ -42,7 +43,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if let Some(folder) = &config.extensions {
         assets.add_folder(folder, "/extensions")?;
     }
-    assets.add("/pack", pack(&config.original)?);
+    let pack = pack(&config.original)?;
+    let resources = stars_core::host::Resources::from_pack(&pack)?;
+    assets.add("/pack", pack.to_bytes());
     assets.add(
         "/config.json",
         page_config(&config, &extensions).into_bytes(),
@@ -52,13 +55,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .clerk
         .map(|clerk| Clerk::new(clerk, config.public_url.clone()));
     let mailer = config.smtp.map(Mailer::new).transpose()?;
-    match &mailer {
-        None => tracing::info!("there are no SMTP settings, so nobody gets email"),
-        Some(mailer) => match mailer.check().await {
-            Ok(true) => tracing::info!("the mail server lets us in"),
-            Ok(false) => tracing::error!("the mail server does not answer"),
-            Err(error) => tracing::error!("the mail server: {error}"),
-        },
+    if mailer.is_none() {
+        tracing::info!("there are no SMTP settings, so nobody gets email");
     }
     let store = Store::open(config.place).await?;
     let service = Service::start(
@@ -67,8 +65,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         mailer,
         config.public_url.clone(),
         extensions,
+        resources,
     )
     .await?;
+
+    let checked = Arc::clone(&service);
+    tokio::spawn(async move {
+        let Some(mailer) = &checked.mailer else {
+            return;
+        };
+        match mailer.check().await {
+            Ok(true) => tracing::info!("the mail server lets us in"),
+            Ok(false) => tracing::error!("the mail server does not answer"),
+            Err(error) => tracing::error!("the mail server: {error}"),
+        }
+    });
 
     let app = router(Site {
         service,
@@ -88,13 +99,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 /// The pictures and texts of the original, which whoever runs the server has a copy of.
-fn pack(folder: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
+fn pack(folder: &Path) -> Result<Pack, Box<dyn Error>> {
     let read = |name: &str| {
         let path = folder.join(name);
         std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let pack = Pack::from_original(&read("STARS.exe")?, read("STARS!.HLP")?)?;
-    Ok(pack.to_bytes())
+    Ok(pack)
 }
 
 async fn stopped() {

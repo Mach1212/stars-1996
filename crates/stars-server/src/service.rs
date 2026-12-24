@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest;
-use stars_core::host::GameFiles;
+use stars_core::host::{GameFiles, Resources};
 use stars_protocol::{Answer, Ask, Bytes, FromServer, Id, Lobby, News, Time, Turn};
 use tokio::sync::{mpsc, Notify, Semaphore};
 
@@ -46,6 +46,7 @@ pub struct Service {
     doors: Mutex<HashMap<u64, Door>>,
     next_door: AtomicU64,
     engine: Semaphore,
+    resources: Arc<Resources>,
 }
 
 /// A connection somebody has open.
@@ -82,6 +83,7 @@ impl Service {
         mailer: Option<Mailer>,
         public_url: String,
         extensions: Extensions,
+        resources: Resources,
     ) -> Result<Arc<Self>, StoreError> {
         let mut hall = Hall::default();
         for person in store.records::<Person>("person").await? {
@@ -106,6 +108,7 @@ impl Service {
             doors: Mutex::default(),
             next_door: AtomicU64::new(0),
             engine: Semaphore::new(AT_ONCE),
+            resources: Arc::new(resources),
         });
         let keeper = Arc::clone(&service);
         tokio::spawn(async move {
@@ -410,8 +413,9 @@ impl Service {
         let Some(game) = self.hall().games.get(id).cloned() else {
             return refuse("it is gone");
         };
+        let resources = Arc::clone(&self.resources);
         let (files, made) = if first {
-            work(move || engine::create(&game)).await?
+            work(move || engine::create(&game, &resources)).await?
         } else {
             let Stage::Playing { year, .. } = game.stage else {
                 return refuse("it does not run");
@@ -420,15 +424,19 @@ impl Service {
                 universe: self.need(&format!("{id}/xy")).await?,
                 host: self.need(&format!("{id}/{year}/hst")).await?,
                 turns: Vec::new(),
+                histories: Vec::new(),
             };
             let mut orders = Vec::new();
             for player in 1..=game.seats.len() {
                 before
                     .turns
                     .push(self.need(&format!("{id}/{year}/m{player}")).await?);
+                before
+                    .histories
+                    .push(self.read(&format!("{id}/{year}/h{player}")).await?);
                 orders.push(self.read(&format!("{id}/{year}/x{player}")).await?);
             }
-            work(move || engine::generate(&game, &before, &orders)).await?
+            work(move || engine::generate(&game, &before, &orders, &resources)).await?
         };
         let year = made.year;
         if first {
@@ -436,6 +444,10 @@ impl Service {
         }
         for (i, turn) in files.turns.iter().enumerate() {
             self.write(&format!("{id}/{year}/m{}", i + 1), turn).await?;
+            if let Some(history) = &files.histories[i] {
+                self.write(&format!("{id}/{year}/h{}", i + 1), history)
+                    .await?;
+            }
         }
         self.write(&format!("{id}/{year}/hst"), &files.host).await?;
         Ok(made)
@@ -503,4 +515,152 @@ fn hash(key: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use stars_core::presets;
+    use stars_core::save::race_file;
+    use stars_formats::{FileHeader, FileType, OrderLog, StarsFile};
+    use stars_protocol::{Access, Computer, Pace, Setup, Universe};
+
+    use super::*;
+    use crate::config::Place;
+
+    async fn service(folder: &std::path::Path) -> Arc<Service> {
+        let store = Store::open(Place::Folder(folder.to_path_buf()))
+            .await
+            .unwrap();
+        let site = "https://stars.example.com".to_string();
+        let service = Service::start(
+            store,
+            None,
+            None,
+            site,
+            Extensions::default(),
+            Resources::default(),
+        );
+        service.await.unwrap()
+    }
+
+    /// Waits for the news that a year of a game was generated.
+    async fn year(news: &mut mpsc::Receiver<FromServer>) -> u16 {
+        let next = async {
+            loop {
+                if let Some(FromServer::News(News::Turn { year, .. })) = news.recv().await {
+                    return year;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), next)
+            .await
+            .unwrap()
+    }
+
+    async fn turn(service: &Arc<Service>, who: &str, game: &str) -> Turn {
+        let game = game.to_string();
+        match service.ask(who, Ask::OpenTurn { game }).await.unwrap() {
+            Answer::Turn(turn) => *turn,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Says that a player is done, without giving any orders.
+    async fn finish(service: &Arc<Service>, who: &str, turn: &Turn) -> Result<Answer, Refusal> {
+        let file = StarsFile::decode(&turn.turn.0).unwrap();
+        let of = &file.latest_segment().header;
+        let header = FileHeader::new(of.game_id, FileType::Orders, of.player, of.turn, 0);
+        let orders = OrderLog::new(0, [0; 11]).to_file(&header).unwrap();
+        let ask = Ask::SaveOrders {
+            game: turn.game.clone(),
+            year: turn.year,
+            orders: Bytes(orders),
+            done: true,
+        };
+        service.ask(who, ask).await
+    }
+
+    #[tokio::test]
+    async fn two_people_play() {
+        let folder = std::env::temp_dir().join(format!("stars-service-{}", std::process::id()));
+        let hosted = service(&folder).await;
+        for (id, name) in [("ada", "Ada"), ("ben", "Ben")] {
+            let work = hosted.hall().arrive(id, None, now());
+            hosted.carry_out(work);
+            let name = name.to_string();
+            hosted.ask(id, Ask::SetName { name }).await.unwrap();
+        }
+        let setup = Setup {
+            name: "Rim".into(),
+            note: String::new(),
+            access: Access::Public,
+            pace: Pace::default(),
+            seats: 3,
+            universe: Universe::default(),
+        };
+        let made = hosted.ask("ada", Ask::CreateGame(setup)).await.unwrap();
+        let Answer::Game(made) = made else {
+            panic!("{made:?}");
+        };
+        let game = made.id;
+        let preset = presets::preset(0).unwrap();
+        let race = race_file(&preset.race, preset.name, preset.plural, preset.emblem).unwrap();
+        for who in ["ada", "ben"] {
+            let join = |race: Vec<u8>| Ask::Join {
+                game: game.clone(),
+                race: Bytes(race),
+            };
+            assert!(hosted.ask(who, join(b"nonsense".to_vec())).await.is_err());
+            hosted.ask(who, join(race.clone())).await.unwrap();
+        }
+        let computer = Some(Computer {
+            kind: Some(0),
+            strength: 1,
+        });
+        let seat = Ask::SetSeat {
+            game: game.clone(),
+            seat: 2,
+            computer,
+        };
+        hosted.ask("ada", seat).await.unwrap();
+        let (sender, mut news) = mpsc::channel(32);
+        let door = hosted.enter("ben", sender);
+        let start = Ask::StartGame { game: game.clone() };
+        hosted.ask("ada", start).await.unwrap();
+        assert_eq!(year(&mut news).await, 0);
+
+        let (first, second) = (
+            turn(&hosted, "ada", &game).await,
+            turn(&hosted, "ben", &game).await,
+        );
+        assert_eq!((first.seat, second.seat), (0, 1));
+        assert_ne!(first.turn, second.turn);
+        finish(&hosted, "ada", &first).await.unwrap();
+        assert!(
+            finish(&hosted, "ben", &first).await.is_err(),
+            "Ada's orders"
+        );
+        finish(&hosted, "ben", &second).await.unwrap();
+        assert_eq!(year(&mut news).await, 1);
+        assert!(finish(&hosted, "ada", &first).await.is_err(), "last year's");
+        hosted.left(door);
+
+        // What was decided is written a moment later, one record after the other.
+        let kept = async {
+            loop {
+                let games = hosted.store.records::<Game>("game").await.unwrap();
+                if matches!(games[0].stage, Stage::Playing { year: 1, .. }) {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), kept)
+            .await
+            .unwrap();
+        let again = service(&folder).await;
+        let after = turn(&again, "ada", &game).await;
+        assert_eq!((after.year, after.orders), (1, None));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
