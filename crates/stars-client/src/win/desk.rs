@@ -81,6 +81,12 @@ pub trait Window {
         None
     }
 
+    /// Whether it has the mouse wherever the pointer is, and draws below and right of its frame:
+    /// a dialog does while one of its lists is dropped down.
+    fn captures(&self) -> bool {
+        false
+    }
+
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports.
     fn passes_keys(&self) -> bool {
@@ -435,7 +441,15 @@ impl Desk {
         for (i, open) in self.windows.iter_mut().enumerate() {
             let held = self.held.filter(|_| i == top);
             open.draw_frame(canvas, world, i == active, held);
-            canvas.within(open.inside(), |canvas| open.window.draw(canvas, world));
+            let mut inside = open.inside();
+            if open.window.captures() {
+                (inside.right, inside.bottom) = (SCREEN.width, SCREEN.height);
+            }
+            // A menu or a list never is the window in use, and looks no different for it.
+            let idle = i != active && open.window.activates();
+            canvas.idle(idle, |canvas| {
+                canvas.within(inside, |canvas| open.window.draw(canvas, world));
+            });
         }
     }
 
@@ -478,7 +492,8 @@ impl Desk {
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
         );
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
-        if pointed {
+        let captured = self.windows[at].window.captures();
+        if pointed && !captured {
             at = self.under(input.at).unwrap_or(at);
         }
         // What fills the screen stays below the windows that lie on it.
@@ -494,7 +509,7 @@ impl Desk {
         }
         let open = &self.windows[at];
         let inside = open.inside();
-        if !pointed || inside.contains(input.at) {
+        if !pointed || captured || inside.contains(input.at) {
             if pressed {
                 self.held = Some(Held::Inside(at));
             }
@@ -796,6 +811,10 @@ mod tests {
             !self.on_top && self.name != "menu"
         }
 
+        fn captures(&self) -> bool {
+            self.name == "dropped"
+        }
+
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
 
         fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
@@ -888,6 +907,37 @@ mod tests {
             desk.handle(&input(event, Point::new(5, 300)), &mut world);
             assert_eq!(heard.borrow().join(" "), "menu");
         }
+    }
+
+    #[test]
+    fn a_dialog_with_a_list_dropped_hears_the_mouse_beyond_its_frame() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let open = |desk: &mut Desk, world: &World, name| {
+            let (modal, on_top, heard) = (true, false, Rc::clone(&heard));
+            desk.open(
+                Box::new(Note {
+                    name,
+                    modal,
+                    on_top,
+                    heard,
+                }),
+                world,
+            );
+        };
+        let press = |desk: &mut Desk, world: &mut World| {
+            heard.borrow_mut().clear();
+            let corner = Point::new(5, 300);
+            desk.handle(&input(Event::Press(Button::Left), corner), world);
+            heard.borrow().join(" ")
+        };
+        open(&mut desk, &world, "main");
+        open(&mut desk, &world, "dialog");
+        assert_eq!(press(&mut desk, &mut world), "");
+        desk.keep(1);
+        open(&mut desk, &world, "dropped");
+        assert_eq!(press(&mut desk, &mut world), "dropped");
     }
 
     #[test]

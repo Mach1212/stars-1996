@@ -232,6 +232,8 @@ pub struct Canvas {
     shown: Marks,
     /// What is drawn, while it is only listed.
     listed: Option<Marks>,
+    /// Whether what is drawn belongs to a window that is not in use.
+    idle: bool,
 }
 
 impl Canvas {
@@ -249,6 +251,7 @@ impl Canvas {
             rasterizer: Rasterizer::new(0, 0),
             shown: Marks::default(),
             listed: None,
+            idle: false,
         };
         canvas.resize(width);
         canvas
@@ -318,6 +321,20 @@ impl Canvas {
         let result = draw(self);
         self.clip = clip;
         result
+    }
+
+    /// Draws a window that is in use or, when `idle`, one that is not: Windows shows neither where
+    /// the keyboard is in such a window nor which button Enter presses.
+    pub fn idle<T>(&mut self, idle: bool, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.idle, idle);
+        let result = draw(self);
+        self.idle = before;
+        result
+    }
+
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.idle
     }
 
     /// Draws so that every color goes together with the one under it as `mix` says.
