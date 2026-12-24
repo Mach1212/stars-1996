@@ -24,16 +24,15 @@ use crate::ai::dispatch::ideal_warp;
 use crate::ai::parts::{create_design, Fitting};
 use crate::ai::personality::Profile;
 use crate::ai::turindrone::{
-    basic_tasks, check_status, colony_design, ensure_research, fill_production_queues,
-    install_design, lay_leg, marks, merge_all, mineral_worth, move_to_nearest_starbase,
-    split_out_designs, target_armada, target_freighter, validate_starbase_history, valued_planets,
-    Report, COLONY_SLOT, QUEUE_MIN_POP,
+    basic_tasks, check_status, ensure_research, fill_production_queues, install_design, lay_leg,
+    marks, merge_all, mineral_worth, move_to_nearest_starbase, split_out_designs, target_armada,
+    target_freighter, validate_starbase_history, valued_planets, Report, COLONY_SLOT,
+    QUEUE_MIN_POP,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
 use crate::movement::Point;
 use crate::parts::Builder;
-use crate::production::QueueItem;
 use crate::rng::Rng;
 use crate::GameState;
 
@@ -529,10 +528,31 @@ fn ensure_designs(
     }
 }
 
-/// The Robotoid's turn.
-#[allow(clippy::too_many_lines)]
+/// Run just the personality with a fresh stream. Without the host's
+/// preparation pass, the planet list is shuffled when first used.
 pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profile) -> Report {
-    let mut report = Report::default();
+    run(state, player, rng, profile, None)
+}
+
+pub(super) fn host_turn(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &Profile,
+) -> Report {
+    let prepared = Report::start(state, player, rng);
+    run(state, player, rng, profile, Some(prepared))
+}
+
+fn run(
+    state: &mut GameState,
+    player: usize,
+    rng: &mut Rng,
+    profile: &Profile,
+    prepared: Option<Report>,
+) -> Report {
+    let standalone = prepared.is_none();
+    let mut report = prepared.unwrap_or_default();
     let Some(me) = i16::try_from(player).ok() else {
         return report;
     };
@@ -550,6 +570,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbRobotoidRes, 36, &ishdefSBLatest, pct)`.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
     validate_starbase_history(state, player, me);
     let history_count =
@@ -632,7 +655,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // most six, and one more for a starbase (`vlpbAiPlanet[+10]`); the
     // byte at `+9` says they are somebody's.
     let mut marks = marks(state, player, me, &explored, AiPersonality::Robotoid);
-    let colony_design = colony_design(state, player);
 
     // --- The planet pass: the queue at every planet with a starbase and
     // people enough.
@@ -651,17 +673,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             .map(|s| s.count)
             .sum()
     };
-    let order: Vec<i16> = crate::ai::planet_order(
-        &state
-            .planets
-            .iter()
-            .filter(|p| p.owner == Some(me))
-            .map(|p| p.id)
-            .collect::<Vec<_>>(),
-        rng,
-        true,
-    );
-    for id in order {
+    if standalone {
+        report.planet_order = Report::start(state, player, rng).planet_order;
+    }
+    for position in 0..report.planet_order.len() {
+        let id = report.planet_order[position];
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
@@ -669,7 +685,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if !planet.starbase || planet.pop < QUEUE_MIN_POP {
             continue;
         }
-        if planet.queue.iter().any(|q| q.ship) {
+        if planet.queue.iter().any(|q| q.ship && q.item < 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -703,9 +719,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     n += 1;
                 }
             }
-            if let Some(design) = colony_design {
-                added.push((design, n));
-            }
+            added.push((COLONY_SLOT, n));
         }
         // Mine layers, four at a time: a Frigate in slot 0, one roll in
         // four, the fleet of them here under ten (under seventeen with one
@@ -788,7 +802,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         i16::from(levels[0]),
                     );
                     let committed =
-                        crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+                        crate::ai::production::committed(state, player, &state.planets[index]);
                     let mut paid = true;
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
@@ -839,7 +853,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         i16::from(levels[0]),
                     );
                     let committed =
-                        crate::ai::production::queue_cost(&state.planets[index].queue, &race);
+                        crate::ai::production::committed(state, player, &state.planets[index]);
                     let mut paid = true;
                     for (have, spent) in left.iter_mut().zip(committed.iter()) {
                         *have -= spent;
@@ -881,17 +895,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
-        for (design, count) in added {
-            for _ in 0..count {
-                state.planets[index].queue.push(QueueItem {
-                    count: 1,
-                    item: u16::from(design),
-                    ship: true,
-                    completion: 0,
-                });
-            }
-            report.queued.push((id, design, count));
-        }
+        report.queue(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass.
@@ -1063,6 +1067,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         let f = &mut state.fleets[index];
                         f.waypoints.truncate(1);
                         let first = &mut f.waypoints[0];
+                        first.warp = 0;
                         first.task = stars_formats::task::TRANSPORT;
                         first.transport = Some(TransportTask { items });
                         first.task_data = Vec::new();
@@ -1084,7 +1089,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 .collect();
             let from = fleet.position;
             let target = nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates);
-            let Some(target) = target else {
+            let diverted = super::colonise::divert(state, profile.colony_holes, index, target, rng);
+            if target.is_none() && !diverted {
                 // Nowhere to settle: broken up where it sits.
                 if orbiting.is_some() {
                     let f = &mut state.fleets[index];
@@ -1093,7 +1099,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     report.scrapped.push(fleet_id);
                 }
                 continue;
-            };
+            }
             // A thousand colonists from the planet it sits at, when ours.
             if let Some(planet) = orbiting
                 .and_then(|p| state.planets.iter().position(|q| q.id == p))
@@ -1108,13 +1114,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 state.planets[planet].pop -= take;
                 state.fleets[index].cargo.colonists += take;
             }
-            if let Some(at) = position_of(target) {
+            if diverted {
+                continue;
+            }
+            if let Some((target, at)) = target.and_then(|id| position_of(id).map(|at| (id, at))) {
                 let stacks: Vec<(&crate::design::ShipDesign, i32)> = state.fleets[index]
                     .stacks
                     .iter()
                     .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
                     .collect();
-                let warp = ideal_warp(&stacks, false);
+                let warp = ideal_warp(&stacks, true);
                 lay_leg(
                     &mut state.fleets[index],
                     at,
@@ -1133,6 +1142,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // --- The haulers, once there is a starbase to work from: every
     // transport with no orders is put on battle plan 4 and sent by
     // `IdTargetFreighter` from its starbase-history planet.
+    let owned_fleets = |s: &GameState| s.fleets.iter().filter(|f| f.owner == me).cloned().collect();
+    report.fleet_passes.push(owned_fleets(state));
     let first_starbase = state
         .planets
         .iter()
@@ -1166,6 +1177,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The last pass: old ships home to be scrapped, war fleets to
     // their targets, the armada ships after the enemy.
+    report.fleet_passes.push(owned_fleets(state));
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1249,7 +1261,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         rng,
         &mut report,
     );
-    fill_production_queues(state, player, me, AiPersonality::Robotoid, rng, &mut report);
+    fill_production_queues(state, player, AiPersonality::Robotoid, &mut report);
     report
 }
 

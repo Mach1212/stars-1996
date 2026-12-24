@@ -61,6 +61,7 @@ pub mod fleet;
 mod flight;
 pub mod ground;
 pub mod hab;
+pub mod history;
 pub mod host;
 pub mod load;
 pub mod message;

@@ -41,22 +41,7 @@ const RAMSCOOPS: [i16; 2] = [14, 15];
 /// `ignore_scoops` is the routine's second argument: set, it skips the fuel
 /// economy back-off entirely.
 ///
-/// # Not verified
-///
-/// The corpus offers almost nothing to score this against. A fleet recorded in
-/// a host file has already arrived, so its warp is clear and its orders are
-/// spent; across 101 turns only **36** AI waypoint legs still carry a warp.
-///
-/// On those 36, this matches 3 with the back-off applied and 19 with it
-/// skipped. Every disagreement in the first case is an under-prediction of one
-/// or two, which is exactly what an unwanted back-off looks like. That points
-/// at `fIgnoreScoops` being set at the call sites — `FColonizeAiFleet` passes a
-/// second argument the decompiler renders as a planet id, so what actually
-/// reaches the flag is unresolved.
-///
-/// 36 samples is not enough to settle it either way, and picking the mode that
-/// scores better would be choosing a reading to fit 19 data points. Both modes
-/// are therefore exposed and neither is asserted.
+/// Scouts and colonizers skip the back-off (18:4086 and 18:08c0).
 #[must_use]
 pub fn ideal_warp(designs: &[(&ShipDesign, i32)], ignore_scoops: bool) -> u8 {
     let mut warp = MAX_WARP;
@@ -71,13 +56,15 @@ pub fn ideal_warp(designs: &[(&ShipDesign, i32)], ignore_scoops: bool) -> u8 {
             .slots
             .iter()
             .find(|s| s.category == slot::ENGINE)
-            .map(|s| i16::from(s.item))
+            .map(|s| s.item)
         else {
             return 0;
         };
-        let Some(engine) = ENGINES.iter().find(|e| e.id == engine_id) else {
+        // 2:50a5 indexes the table, not the one-based component id.
+        let Some(engine) = ENGINES.get(usize::from(engine_id)) else {
             continue;
         };
+        let engine_id = i16::from(engine_id);
 
         while warp > 0 {
             let fuel = engine
@@ -114,6 +101,105 @@ pub fn ideal_warp(designs: &[(&ShipDesign, i32)], ignore_scoops: bool) -> u8 {
         }
     }
     warp
+}
+
+/// The second speed decision, after the personality has assigned a leg
+/// (18:12ba and 11:5650). A change here is a separate waypoint update.
+pub(super) fn leg_warp(
+    state: &crate::GameState,
+    fleet: &crate::fleet::Fleet,
+    rng: &mut crate::rng::Rng,
+) -> Option<u8> {
+    use crate::race::{lrt, Prt};
+    let leg = fleet.waypoints.get(1)?;
+    let player = usize::try_from(fleet.owner).ok()?;
+    let race = &state.players[player].race;
+    let designs = state.designs.get(player)?;
+    if let Some(field) = state
+        .minefields
+        .iter()
+        .find(|m| m.owner != fleet.owner && m.kind != 2 && m.contains(fleet.position))
+    {
+        let safe = if field.kind == 1 {
+            6
+        } else {
+            4 + u8::from(rng.random(10) >= 4)
+        };
+        return Some(safe + u8::from(race.prt() == Some(Prt::Ss)));
+    }
+    let stacks: Vec<_> = fleet
+        .stacks
+        .iter()
+        .filter(|s| s.count > 0)
+        .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
+        .collect();
+    let cruise = ideal_warp(&stacks, false);
+    let destination = state
+        .planets
+        .iter()
+        .find(|p| p.position == Some(leg.position));
+    let flat_out = matches!(
+        leg.task,
+        stars_formats::task::COLONIZE | stars_formats::task::SCRAP
+    ) || stacks.iter().any(|(d, _)| {
+        d.slots
+            .iter()
+            .any(|s| s.category == slot::SPECIAL_M && s.item < 2)
+    }) || destination.is_some_and(|p| {
+        p.owner == Some(fleet.owner)
+            && designs
+                .get(16 + usize::from(p.starbase_design.unwrap_or(0)))
+                .is_some_and(|d| d.hull_id != 32)
+    });
+    let dx = i64::from(leg.position.x) - i64::from(fleet.position.x);
+    let dy = i64::from(leg.position.y) - i64::from(fleet.position.y);
+    let square = dx * dx + dy * dy;
+    let distance = i32::try_from(square.isqrt()).ok()?;
+    let fuel_distance = distance + i32::from(i64::from(distance).pow(2) < square);
+    let limit = if cruise >= 9 {
+        cruise
+    } else if flat_out {
+        9
+    } else {
+        ideal_warp(&stacks, true).min(9)
+    };
+    let mut warp = limit;
+    while warp > cruise {
+        // 10:6aac takes the larger estimate: one burn for the entire
+        // distance or separately rounded burns for each year's travel.
+        let burn = |span| fleet.fuel_use(designs, warp, span, race.has_lrt(lrt::IFE));
+        let year = i32::from(warp).pow(2);
+        let full = fuel_distance / year;
+        let yearly =
+            i64::from(burn(year)) * i64::from(full) + i64::from(burn(fuel_distance % year));
+        if yearly.max(i64::from(burn(fuel_distance))) <= i64::from(fleet.cargo.fuel) {
+            break;
+        }
+        warp -= 1;
+    }
+    if leg.target_class != crate::fleet::grobj::FLEET {
+        warp = u8::try_from(crate::movement::settle_warp(i16::from(warp), distance)).ok()?;
+    }
+    if (leg.target_class == crate::fleet::grobj::FLEET || distance > i32::from(warp).pow(2))
+        && destination.is_some_and(|dst| {
+            state
+                .planets
+                .iter()
+                .find(|p| p.position == Some(fleet.position))
+                .is_some_and(|src| {
+                    crate::stargate::is_safe_leg(
+                        fleet,
+                        designs,
+                        race.prt() == Some(Prt::It),
+                        src,
+                        dst,
+                    )
+                })
+        })
+    {
+        return Some(11);
+    }
+    Some(warp)
 }
 
 /// Whether a fleet counts as a warship, by the hull of anything it carries.

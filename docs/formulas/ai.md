@@ -1,5 +1,64 @@
 # The computer players
 
+## Writing orders
+
+The host remembers each player's control word. It visits computer players in
+slot order and skips slots with an order file (`4:39f8`). Each plays from
+its own `.mN` and `.hN`, with positions from `.xy`. It shuffles its planets
+once before choosing orders (`17:00fb`). Cyber keeps a word per planet in
+history block 41. Robotoid keeps starbases and their haulers there.
+
+Replacing a live design writes a deletion before the new design (`18:070e`).
+Scouts and colony ships start with the engine's raw ideal warp. The engine
+slot counts from zero. An orbiting scout looking for an unknown planet rolls
+for a wormhole even if none is visible (`18:0ee7`). The speed pass may write
+another order for the same leg. It checks fuel and slows the fleet if this
+costs no time (`11:5650`).
+
+An existing ship order blocks more ship orders. An upgrade in a starbase
+slot does not (`17:0832`). The AI reserves the full price of each queued
+item, including ships already under construction (`18:3600`).
+
+The order and history headers each draw `Random(2000)` at `14:5478`.
+The next player continues the same random stream.
+
+A current owner replaces the remembered owner even when the new sighting
+has no environment data. An empty ship slot keeps the previous design
+year. Macinti checks this year when choosing cruisers (`20:1fcd`).
+
+Robotoid handles colony fleets before haulers. The latter take battle
+plan 4. Their first leg starts at warp 4. When checking fuel the speed
+pass compares the full trip with the sum of separately rounded yearly
+burns and takes the larger estimate. Cyber freighters look for planets
+up to 400 light years away (`21:27a7`).
+
+Haulers compare the lowest mineral stock with the previous low, not
+the second lowest. If ironium is lowest, even in a tie, they treat it
+as very scarce and collect only ironium (`18:1a49`).
+
+TurinDrone turns off research on habitable colonies below 20,000 people.
+Robotoid, Rototill and Macinti can send a colony ship through a wormhole
+from an owned planet before turn 120. Macinti measures how full a colony
+is against the hull of its starbase. Its haulers unload all three minerals
+and colonists, not fuel.
+
+The starbase builder takes its fittings and names from the executable.
+It uses the first unused picture for the hull. When all four are taken it
+draws one. It then draws from thirteen names, avoiding names already on
+the same hull (`18:041e`). Macinti replaces unused designs in two groups of
+three. It spends spare resources on terraforming, rounding up at 70
+resources per step (`21:2139`).
+
+The design header keeps three bits of the previous stack word (`9:5815`).
+Cyber's factory calculations can leave a player pointer there for
+Macinti's next starbase order (`9:48ed`) or Automitron's next ship
+creation (`9:4c10`). A deletion and a creation can use different words.
+
+Each production pass submits its own queue. Only consecutive queue
+records for the same planet combine (`9:5f42`). A scanner packet goes at
+the front. Cyber uses the one-based destination as a cooldown index.
+Waypoint orders omit trailing zero bytes (`9:5c7b`, `9:5d12`).
+
 Status: **identification, the planet list and the terraform decision verified;
 mine/factory decision reproduces the choice but not the amounts; the seven
 personalities' research, designs, colony-ship targets and unrolled queue
