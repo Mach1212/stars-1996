@@ -3198,7 +3198,7 @@ fn ai_fling(
 /// The queue is submitted at 18:110c before the selected copy is used
 /// to compare the delivery dates with mines and with alchemy.
 fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, report: &mut Report) {
-    use crate::production::{eta, item, planetary_item_cost, QueueItem};
+    use crate::production::{eta_with_orbit, item, planetary_item_cost, QueueItem};
     use crate::race::RaceStat;
 
     let race = state.players[player].race.clone();
@@ -3225,7 +3225,9 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         {
             continue;
         }
-        let due = eta(&planet, &who, research_pct, &designs, 0).first;
+        let mines: Vec<_> =
+            crate::mining::orbital_mines(&planet, &race, &designs, &state.fleets).collect();
+        let due = eta_with_orbit(&planet, &who, research_pct, &designs, 0, &mines).first;
         if due == 1 {
             continue;
         }
