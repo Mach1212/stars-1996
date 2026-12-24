@@ -738,7 +738,10 @@ fn show_next_waypoint(session: &mut Session, word: u16) {
     let going = game.fleet(word).filter(|fleet| !stays(fleet));
     if let Some(next) = going.and_then(|fleet| fleet.waypoints.get(1)) {
         view.waypoint = 1;
-        view.selected = waypoint_object(next);
+        view.selected = match object_at(game, view, next.position) {
+            Object::Planet(id) => Object::Planet(id),
+            _ => Object::Space(next.position),
+        };
         view.reveal = Some(next.position);
     }
 }
@@ -783,17 +786,6 @@ fn next_row(chosen: Option<usize>, below: bool, count: usize) -> Option<usize> {
     Some(if row > last { 0 } else { row })
 }
 
-/// What a waypoint points at, for the map's selection.
-fn waypoint_object(waypoint: &stars_core::fleet::Waypoint) -> Object {
-    use stars_core::fleet::grobj;
-    match (waypoint.target, waypoint.target_class) {
-        (Some(id), grobj::PLANET) => Object::Planet(i16::try_from(id).unwrap_or(-1)),
-        (Some(id), grobj::FLEET) => Object::Fleet(id),
-        (Some(id), grobj::THING) => Object::Thing(id),
-        _ => Object::Space(waypoint.position),
-    }
-}
-
 impl ReportWindow {
     fn tell_tutorial(&self, world: &mut World, answer: &Answer) {
         let number = |at: usize| i16::try_from(at).unwrap_or(0);
@@ -834,6 +826,9 @@ impl Window for ReportWindow {
     fn passes_keys(&self, input: &Input) -> bool {
         let letter = match input.event {
             Event::Key(Pressed::Char(letter)) | Event::Text(letter) => letter,
+            Event::Key(Pressed::Enter | Pressed::Tab | Pressed::PageUp | Pressed::PageDown) => {
+                return false;
+            }
             _ => return true,
         };
         let plain = !input.mods.ctrl && !input.mods.alt;

@@ -12,7 +12,8 @@ Source: `MineWndProc` (`1028:0000`), `DrawMineSurvey` (`1028:065a`),
 
 `"<name> Summary"` — the planet's, the fleet's or the object's name with
 `Summary` appended — or **`Deep Space`** when the selection is empty
-(`idsDeepSpace`).
+(`idsDeepSpace`). While a stop of a fleet is what is selected, the pane tells of what
+else is there: the planet, a fleet or a thing in space.
 
 At the right end of the title bar is an arrow that goes on to what else is at
 the place — the planet, then the fleets, then the space objects, and round

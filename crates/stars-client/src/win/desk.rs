@@ -617,6 +617,17 @@ impl Desk {
 
     /// Hands something the player did to the window it is meant for.
     pub fn handle(&mut self, input: &Input, world: &mut World) {
+        let before = (self.opened, self.windows.len());
+        self.hand_on(input, world);
+        // When windows came or went, Windows tells what now lies under the pointer of it: a menu takes
+        // that line, and the toolbar shows its tip.
+        if input.event != Event::Move && before != (self.opened, self.windows.len()) {
+            let event = Event::Move;
+            self.hand_on(&Input { event, ..*input }, world);
+        }
+    }
+
+    fn hand_on(&mut self, input: &Input, world: &mut World) {
         world.in_dialog = self.in_dialog();
         world.producing = self.is_busy(Busy::Production);
         world.transferring = self.is_busy(Busy::Transfer);
@@ -631,7 +642,6 @@ impl Desk {
         if self.windows.is_empty() {
             return;
         }
-        let opened = self.opened;
         let mut at = self.hears();
         let pointed = matches!(
             input.event,
@@ -682,11 +692,7 @@ impl Desk {
         // A press closes a menu or a list only beside it, and is for what lies there too. So is a key
         // that closed a list and that the list passes on.
         if goes_on && self.windows.len() < count {
-            self.handle(input, world);
-        } else if pressed && self.opened != opened {
-            // Windows tells what opens under the pointer of it at once: a menu takes that line.
-            let event = Event::Move;
-            self.handle(&Input { event, ..*input }, world);
+            self.hand_on(input, world);
         }
     }
 
@@ -1250,7 +1256,7 @@ mod tests {
         }
         let keys = [
             (Key::Down, "list main", 2),
-            (Key::F(4), "list reply main main", 1),
+            (Key::F(4), "list reply main main main", 1),
         ];
         for (key, who, left) in keys {
             heard.borrow_mut().clear();
@@ -1282,7 +1288,7 @@ mod tests {
             heard.borrow_mut().clear();
             desk.handle(&input(event, corner), &mut world);
         }
-        assert_eq!(heard.borrow().join(" "), "panic reply main");
+        assert_eq!(heard.borrow().join(" "), "panic reply main main");
     }
 
     #[test]
@@ -1332,7 +1338,7 @@ mod tests {
         assert_eq!(tell(&mut desk, press, dialog), "left browser panic");
         tell(&mut desk, release, dialog);
         let escape = Event::Key(Key::Escape);
-        assert_eq!(tell(&mut desk, escape, main), "panic reply main");
+        assert_eq!(tell(&mut desk, escape, main), "panic reply main main");
         tell(&mut desk, press, browser);
         tell(&mut desk, release, browser);
         assert_eq!(
@@ -1363,7 +1369,7 @@ mod tests {
             (Event::Key(Key::Down), "menu"),
             (Event::Press(Button::Middle), ""),
             (Event::Release(Button::Middle), ""),
-            (Event::Press(Button::Left), "menu reply main main"),
+            (Event::Press(Button::Left), "menu reply main main main"),
             (Event::Release(Button::Left), "main"),
             (Event::Press(Button::Middle), "main"),
             (Event::Release(Button::Middle), "main"),
@@ -1390,7 +1396,7 @@ mod tests {
         }
         for (key, hears) in [
             (Key::Char('a'), "dialog dialog"),
-            (Key::Escape, "dialog reply main"),
+            (Key::Escape, "dialog reply main main"),
             (Key::Char('a'), "main main"),
         ] {
             heard.borrow_mut().clear();
@@ -1549,7 +1555,7 @@ mod tests {
         );
         assert_eq!(
             tell(&mut desk, &mut world, Event::Key(Key::Escape), middle),
-            "panic reply tutor",
+            "panic reply tutor tutor",
             "and answers to the tutor"
         );
         assert_eq!(tell(&mut desk, &mut world, key, middle), "dialog");

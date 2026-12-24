@@ -346,7 +346,7 @@ included, while the production queue is up — `MessageBeep` and nothing else
 * With no dialog open, a report in use still leaves the main window its accelerators
   and the keys `FHandleKey` and `FHandleChar` read before any window does: the function
   keys, Escape, the digits, `,` `.` `[` `]`, the arrows, Home, End, Backspace, Delete,
-  `+`, `-` and `V`. The letters of the tiles, `Q` for the queue among them, do nothing
+  `+`, `-` and `V`. Enter is not among them. The letters of the tiles, `Q` for the queue among them, do nothing
   until the main window is in use again.
 
 Two things go wrong when one dialog lies on the other. The queue's dialog never

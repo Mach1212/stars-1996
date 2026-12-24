@@ -672,12 +672,19 @@ impl Form {
             }
             Kind::List(list) => {
                 let changed = list.press(input, area);
-                let what = if input.event == Event::Double(Button::Left) && list.held_item() {
-                    What::Double
-                } else {
-                    What::Changed
-                };
-                (changed || what == What::Double).then_some(Act { id, what })
+                let on_item = list.item_at(input.at, area).is_some();
+                if input.event == Event::Double(Button::Left) && on_item {
+                    // It is done with the press: the list does not follow the mouse after that.
+                    self.held = None;
+                    return Some(Act {
+                        id,
+                        what: What::Double,
+                    });
+                }
+                changed.then_some(Act {
+                    id,
+                    what: What::Changed,
+                })
             }
             Kind::Combo(combo) => {
                 combo.drop_down();
@@ -1273,10 +1280,6 @@ impl List {
         (inside && index < self.items.len()).then_some(index)
     }
 
-    fn held_item(&self) -> bool {
-        !self.scroll.is_held() && self.selected.is_some()
-    }
-
     fn press(&mut self, input: &Input, area: Rect) -> bool {
         if let Some(bar) = self.bar(area).filter(|bar| bar.contains(input.at)) {
             self.scroll.handle(input, bar);
@@ -1723,6 +1726,27 @@ mod tests {
             }
             assert_eq!(form.text(id), text);
         }
+    }
+
+    #[test]
+    fn a_list_acts_on_the_second_press_and_lets_the_mouse_go() {
+        let mut form = Form::new(&template(&[(Class::ListBox, 0, 30, "")]));
+        form.fill(30, ["One", "Two", "Three"].map(String::from).to_vec(), None);
+        let line = form.list(30).line;
+        let left = Button::Left;
+        form.handle(&input(Event::Press(left), 5, 5));
+        form.handle(&input(Event::Release(left), 5, 5));
+        let act = form.handle(&input(Event::Double(left), 5, 5));
+        let what = What::Double;
+        assert_eq!(act, Some(Act { id: 30, what }));
+        form.fill(30, ["Two", "Three"].map(String::from).to_vec(), None);
+        for event in [Event::Move, Event::Release(left)] {
+            assert_eq!(form.handle(&input(event, 5, 5 + line)), None);
+        }
+        assert_eq!(form.selected(30), None);
+        form.fill(30, vec!["One".to_string()], Some(0));
+        let below = input(Event::Double(left), 5, 5 + line);
+        assert_eq!(form.handle(&below), None, "there is no item");
     }
 
     fn dropped_list() -> Form {

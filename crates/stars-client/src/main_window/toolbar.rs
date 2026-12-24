@@ -253,6 +253,12 @@ impl Toolbar {
             }
             return Answer::Nothing;
         }
+        // What lies between the field and its button is theirs too, and gives the field the keyboard.
+        let between = Rect::new(field.right, field.top, drop.left, field.bottom);
+        if between.contains(input.at) && !self.field.focused {
+            self.field.focus(view.coverage_percent);
+            return Answer::Nothing;
+        }
         let Some((tool, _)) = tool_at(input.at).filter(|(tool, _)| tool.image().is_some()) else {
             return Answer::Nothing;
         };
