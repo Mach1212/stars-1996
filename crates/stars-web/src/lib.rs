@@ -140,6 +140,13 @@ impl App {
         true
     }
 
+    /// Writes a text as if it was typed.
+    pub fn paste(&mut self, text: &str, now: f64) {
+        for letter in text.chars().filter(|letter| !letter.is_control()) {
+            self.tell(Event::Text(letter), now);
+        }
+    }
+
     pub fn tick(&mut self, now: f64) {
         self.tell(Event::Tick, now);
     }

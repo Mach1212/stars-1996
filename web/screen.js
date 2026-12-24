@@ -143,14 +143,18 @@ export class Screen {
       if (!this.isForBrowser(event) && app.key(event.key, event.timeStamp)) event.preventDefault();
     });
     canvas.addEventListener("keyup", modifiers);
+    document.addEventListener("paste", (event) => {
+      app.paste(event.clipboardData?.getData("text") ?? "", event.timeStamp);
+    });
   }
 
   /**
-   * Keys that stay the browser's: full screen, the developer's tools, and reloading with Ctrl.
+   * Keys that stay the browser's: full screen, the developer's tools, reloading and pasting.
    * @param {KeyboardEvent} event
    */
   isForBrowser(event) {
     const command = event.ctrlKey || event.metaKey;
-    return event.key === "F11" || event.key === "F12" || (command && event.key.toLowerCase() === "r");
+    const own = ["F11", "F12"].includes(event.key);
+    return own || (command && ["r", "v"].includes(event.key.toLowerCase()));
   }
 }
