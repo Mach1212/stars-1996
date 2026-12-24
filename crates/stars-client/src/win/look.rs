@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -123,8 +123,8 @@ pub fn push_button_with(
     let y = area.top + (area.height() - font.height()) / 2 + shift;
     let at = Point::new(x, y);
     if state.disabled {
-        let grayed = canvas.grayed(at, TEXT);
-        marked_text(canvas, at, label, font, grayed);
+        // Windows grays a text by every other pixel, counted from its corner.
+        marked_text(canvas, at, label, font, Pattern::every_other(at, TEXT));
     } else {
         marked_text(canvas, at, label, font, TEXT);
     }
@@ -150,7 +150,7 @@ pub fn push_button_with(
             }
         }
         // Where the dots lie on the letters, those have the color of the paper.
-        let on_letters = canvas.grayed(Point::new(corner.x + 1, corner.y), paper);
+        let on_letters = Pattern::every_other(Point::new(corner.x + 1, corner.y), paper);
         canvas.on_edge(around, |canvas| {
             marked_text(canvas, at, label, font, on_letters);
         });

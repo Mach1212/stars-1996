@@ -286,8 +286,14 @@ impl Open {
                 }
             }
         }
+        // The last pixel before a dialog's frame is its light line, which Windows leaves out when
+        // it centers the title.
+        let mut middle = writing;
+        if self.window.frame() == Frame::Dialog {
+            middle.right -= 1;
+        }
         let text = self.window.title(world);
-        canvas.clipped(writing, |canvas| write_title(canvas, writing, &text));
+        canvas.clipped(writing, |canvas| write_title(canvas, middle, &text));
     }
 }
 
