@@ -228,16 +228,13 @@ impl MainWindow {
                 return Answer::Nothing;
             }
         }
-        let captor = Part::ALL
-            .into_iter()
-            .find(|part| self.pane(*part).captures());
-        let part = match (self.held, captor, &world.session) {
-            (Some((part, _)), _, _) | (None, Some(part), _) => Some(part),
-            (None, None, Some(session)) => {
+        let part = match (self.held, &world.session) {
+            (Some((part, _)), _) => Some(part),
+            (None, Some(session)) => {
                 let place = Point::new(input.at.x, input.at.y - TOP);
                 self.panes.places(&session.view).at(place)
             }
-            (None, None, None) => None,
+            (None, None) => None,
         };
         if input.is_middle() && part != Some(Part::Map) {
             return Answer::Nothing;
@@ -469,7 +466,7 @@ impl Window for MainWindow {
                 }
                 self.panes.draw_drag(canvas, &session.view);
             });
-            self.toolbar.draw_over(canvas, world);
+            self.toolbar.draw_tip(canvas, world);
         }
         self.menu.draw_open(canvas);
     }

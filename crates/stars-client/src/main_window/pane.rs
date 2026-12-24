@@ -41,12 +41,6 @@ pub trait Pane {
         false
     }
 
-    /// Whether the mouse is for this pane wherever the pointer is, as it is while a list of it is
-    /// dropped over the others.
-    fn captures(&self) -> bool {
-        false
-    }
-
     /// The name of the pointer over a place, or nothing for the arrow.
     fn pointer(&self, _at: Point, _size: Size, _world: &World) -> Option<&'static str> {
         None
