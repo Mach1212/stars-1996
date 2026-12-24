@@ -59,16 +59,9 @@ fn course(sight: &Sight, scan: &Scan) -> Option<(Place, (i32, i32), i32)> {
             let owner = i16::try_from(word >> 9 & 0xf).ok()?;
             let mut packets = state.packets.iter();
             let packet = packets.find(|p| p.owner == owner && p.id == word & 0x1ff)?;
-            let target = sight.game.planet(i16::try_from(packet.target).ok()?);
-            let target = target.and_then(|planet| planet.position);
-            let target = target.or_else(|| {
-                let places = sight.game.universe.planets_resolved();
-                let place = places.get(usize::from(packet.target))?;
-                Some(Place::new(
-                    i16::try_from(place.x).ok()?,
-                    i16::try_from(place.y).ok()?,
-                ))
-            })?;
+            let target = sight
+                .game
+                .planet_place(i16::try_from(packet.target).ok()?)?;
             let warp = if packet.warp == 0 { 0 } else { packet.speed() };
             (packet.position, toward(packet.position, target), warp)
         }
@@ -214,21 +207,13 @@ fn targets(canvas: &mut Canvas, sight: &Sight, id: i16) {
         return;
     };
     let Some(from) = planet.position else { return };
-    let place = |id: i16| {
-        let places = game.universe.planets_resolved();
-        let place = places.get(usize::try_from(id).ok()?)?;
-        Some(Place::new(
-            i16::try_from(place.x).ok()?,
-            i16::try_from(place.y).ok()?,
-        ))
-    };
     let flung = planet.fling_dest.filter(|_| planet.starbase);
     let lines = [
         (flung, Color::PURPLE),
         (planet.route_dest, Color::DARK_GREEN),
     ];
     for (target, color) in lines {
-        if let Some(to) = target.and_then(place) {
+        if let Some(to) = target.and_then(|id| game.planet_place(id)) {
             let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(to));
             canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, color));
         }

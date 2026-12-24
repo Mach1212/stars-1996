@@ -317,6 +317,15 @@ impl Game {
         self.planets().find(|p| p.id == id)
     }
 
+    /// Where a planet is, whether the player knows anything of it or not.
+    #[must_use]
+    pub fn planet_place(&self, id: i16) -> Option<Point> {
+        let places = self.universe.planets.get(..=usize::try_from(id).ok()?)?;
+        let across: u32 = places.iter().map(|place| u32::from(place.x_offset)).sum();
+        let x = i16::try_from(stars_formats::xy::X_BASE + across).ok()?;
+        Some(Point::new(x, i16::try_from(places.last()?.y).ok()?))
+    }
+
     /// The player's own planets, in the order of their numbers.
     pub fn own_planets(&self) -> impl Iterator<Item = &Planet> {
         let me = Some(self.owner());

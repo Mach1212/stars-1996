@@ -190,7 +190,7 @@ impl View {
     #[must_use]
     pub fn position(&self, game: &Game, object: Object) -> Option<Point> {
         match object {
-            Object::Planet(id) => game.planet(id)?.position,
+            Object::Planet(id) => game.planet_place(id),
             Object::Fleet(word) => Some(game.fleet(word)?.position),
             Object::Space(at) => Some(at),
             Object::Thing(word) => {
