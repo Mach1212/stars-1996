@@ -41,7 +41,7 @@ pub(crate) use self::messages::first as first_message;
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
-const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
+pub const TOP: i32 = MENU_TOP + MenuBar::HEIGHT;
 /// The lines of the View menu, by the numbers the original gives them: the toolbar, the first of the
 /// zooms and of the layouts, and the players' colors.
 const SHOW_TOOLBAR: u16 = 179;

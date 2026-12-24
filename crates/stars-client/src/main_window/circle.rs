@@ -3,7 +3,7 @@
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::PasswordDialog;
-use crate::dialogs::save_turn::SaveTurnDialog;
+use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{
     begin_tutorial, is_single_player, next_year, open_base, open_file, save_turn, tutorial_exists,
     Opened, TUTORIAL_AGAIN,
@@ -36,24 +36,23 @@ pub const TUTORIAL: u16 = 0x9c5;
 /// `Unable to open the new turn file \t.`
 const CANT_OPEN_NEW_TURN: u16 = 0x01b;
 
-/// What is done once the open turn was left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What is done once the question about saving the open turn is answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Then {
-    New,
-    Open,
+    /// The file chosen in Open.
+    Open(String),
     Close,
-    Exit,
     Tutorial,
 }
 
 /// What a window above is being waited for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
-    /// Whether to leave the tutorial that runs.
-    LeavingTutorial(Then),
-    Leaving(Then),
+    /// Whether to leave the tutorial that runs, for a command of the menu.
+    LeavingTutorial(u16),
     /// Whether to destroy the tutorial's game that was played before.
     TutorialAgain,
+    Saving(Then),
     File,
     Password(String),
     /// A window that took the game's place: when it closes without one, the title screen comes.
@@ -105,12 +104,32 @@ impl Circle {
     }
 
     pub fn choose(&mut self, command: u16, world: &mut World, play: &mut Play) -> Answer {
+        if command == TUTORIAL && world.tutorial.is_running() {
+            return tutorial::open(world);
+        }
+        if [NEW, OPEN, CLOSE, EXIT].contains(&command) {
+            let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
+            if let Some(text) = world.tutorial.asks_before_leaving(turn) {
+                self.asked = Some(Asked::LeavingTutorial(command));
+                return MessageBox::new(world.text(text), Buttons::YesNo)
+                    .with_icon(Icon::Question)
+                    .open();
+            }
+            Self::end_tutorial(world);
+        }
         let owner = Point::new(0, super::TOP);
         match command {
-            NEW => self.leave(Then::New, world),
-            OPEN => self.leave(Then::Open, world),
-            CLOSE => self.leave(Then::Close, world),
-            EXIT => self.leave(Then::Exit, world),
+            NEW => {
+                self.asked = Some(Asked::Other);
+                Answer::Open(Box::new(NewGameDialog::new(world)))
+            }
+            OPEN => {
+                self.asked = Some(Asked::File);
+                FileDialog::open(world, &GAME_FILTERS, owner)
+            }
+            // The original's Exit asks the same question as it closes its window and quits; here
+            // there is nothing to quit to but the title screen.
+            CLOSE | EXIT => self.ask_saving(Then::Close, world),
             SAVE => Self::save(world, play, false),
             SAVE_AND_SUBMIT => Self::save(world, play, true),
             RACE_WIZARD => {
@@ -133,8 +152,7 @@ impl Circle {
                 None => Answer::Nothing,
             },
             GENERATE => Self::generate(world, play),
-            TUTORIAL if world.tutorial.is_running() => tutorial::open(world),
-            TUTORIAL => self.leave(Then::Tutorial, world),
+            TUTORIAL => self.ask_saving(Then::Tutorial, world),
             _ => Answer::Nothing,
         }
     }
@@ -185,29 +203,9 @@ impl Circle {
         }
     }
 
-    /// Leaves the open turn for something else, after the tutorial's question if it runs, and the one
-    /// about saving the turn if it changed.
-    fn leave(&mut self, then: Then, world: &mut World) -> Answer {
-        let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
-        if let Some(text) = world.tutorial.asks_before_leaving(turn) {
-            self.asked = Some(Asked::LeavingTutorial(then));
-            return MessageBox::new(world.text(text), Buttons::YesNo)
-                .with_icon(Icon::Question)
-                .open();
-        }
-        self.leave_turn(then, world)
-    }
-
-    fn leave_turn(&mut self, then: Then, world: &mut World) -> Answer {
+    fn end_tutorial(world: &mut World) {
         let view = world.session.as_mut().map(|s| &mut s.view);
         world.tutorial.end(view);
-        let changed = world.session.as_ref().is_some_and(|s| s.game.changed);
-        if changed {
-            self.asked = Some(Asked::Leaving(then));
-            let with_submit = !is_single_player(world);
-            return Answer::Open(Box::new(SaveTurnDialog::new(world, with_submit)));
-        }
-        self.go_on(then, world)
     }
 
     /// Begins the tutorial afresh, or goes on with the one played before.
@@ -223,21 +221,25 @@ impl Circle {
         }
     }
 
+    /// Asks whether to save the open turn when it changed, as the original does once the game is
+    /// about to go, then goes on.
+    fn ask_saving(&mut self, then: Then, world: &mut World) -> Answer {
+        match SaveTurnDialog::ask(world) {
+            Some(question) => {
+                self.asked = Some(Asked::Saving(then));
+                Answer::Open(Box::new(question))
+            }
+            None => self.go_on(then, world),
+        }
+    }
+
     fn go_on(&mut self, then: Then, world: &mut World) -> Answer {
         match then {
-            Then::New => {
-                self.asked = Some(Asked::Other);
-                Answer::Open(Box::new(NewGameDialog::new(world)))
-            }
-            Then::Open => {
-                self.asked = Some(Asked::File);
-                FileDialog::open(world, &GAME_FILTERS, Point::new(0, super::TOP))
+            Then::Open(name) => {
+                let opened = open_file(world, &name, false);
+                self.opened(opened, &name, world)
             }
             Then::Close => {
-                world.session = None;
-                Answer::Nothing
-            }
-            Then::Exit => {
                 world.session = None;
                 Answer::Replace(Box::new(TitleScreen::new()))
             }
@@ -265,7 +267,8 @@ impl Circle {
             }
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
+                let owner = Point::new(0, super::TOP);
+                Answer::Open(Box::new(PasswordDialog::new(world, salt, owner)))
             }
             Err(message) => MessageBox::answer(message, Buttons::Ok),
         }
@@ -275,22 +278,17 @@ impl Circle {
     pub fn reply(&mut self, reply: &Reply, world: &mut World, play: &mut Play) -> Option<Answer> {
         let asked = self.asked.take()?;
         Some(match (asked, reply) {
-            (Asked::LeavingTutorial(then), Reply::Yes) => self.leave_turn(then, world),
+            (Asked::LeavingTutorial(command), Reply::Yes) => {
+                Self::end_tutorial(world);
+                self.choose(command, world, play)
+            }
             (Asked::LeavingTutorial(_), _) => Answer::Nothing,
             (Asked::TutorialAgain, reply) => Self::tutorial(world, *reply == Reply::Yes),
-            (Asked::Leaving(then), Reply::Yes) => {
-                Self::save(world, play, false);
-                self.go_on(then, world)
-            }
-            (Asked::Leaving(then), Reply::Ok) => {
-                Self::save(world, play, true);
-                self.go_on(then, world)
-            }
-            (Asked::Leaving(then), _) => self.go_on(then, world),
-            (Asked::File, Reply::Text(name)) => {
-                let opened = open_file(world, name, false);
-                self.opened(opened, name, world)
-            }
+            (Asked::Saving(then), reply) => match save_as_answered(world, reply) {
+                Ok(()) => self.go_on(then, world),
+                Err(message) => MessageBox::answer(message, Buttons::Ok),
+            },
+            (Asked::File, Reply::Text(name)) => self.ask_saving(Then::Open(name.clone()), world),
             (Asked::Password(name), Reply::Ok) => {
                 let opened = open_file(world, &name, true);
                 self.opened(opened, &name, world)

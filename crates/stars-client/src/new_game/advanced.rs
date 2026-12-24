@@ -5,8 +5,8 @@ use stars_core::presets;
 use stars_formats::{game_flag, victory};
 
 use super::{
-    around, ask_name, begin, CustomRace, Setup, Slot, EXPANSION_PLAYER, NAME_LIMIT, PLACE,
-    RANDOM_RACE,
+    around, ask_name, ask_saving, begin, saved_as_answered, CustomRace, Setup, Slot,
+    EXPANSION_PLAYER, NAME_LIMIT, PLACE, RANDOM_RACE,
 };
 use crate::dialogs::file::{FileDialog, RACE_FILTERS};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size as Pixels};
@@ -21,7 +21,7 @@ use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
 
 const TEMPLATES: [u16; 3] = [390, 391, 392];
-const TOPICS: [u32; 3] = [1001, 1002, 1003];
+const TOPICS: [u32; 3] = [1012, 1020, 1021];
 const BACK: u16 = 1070;
 const NEXT: u16 = 1071;
 const FINISH: u16 = 1072;
@@ -98,7 +98,7 @@ pub const KINDS: [&str; 7] = [
 pub const STRENGTHS: [&str; 5] = ["Easy", "Standard", "Tough", "Expert", "Random"];
 
 /// What the wizard is waiting for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
     Menu(usize),
     NewRace(usize),
@@ -106,6 +106,8 @@ enum Asked {
     Password(usize),
     EditRace(usize),
     Name,
+    /// Whether to save the open turn, before the game under this name is made.
+    Saving(String),
 }
 
 /// One of the sixteen players of a game being looked at, for the read-only wizard.
@@ -205,9 +207,16 @@ impl AdvancedWizard {
             customs: Vec::new(),
             after_deal: None,
         };
+        // The original names all of a known race's people, and a player it knows nothing of as
+        // unknown.
         let shown = (0..game.state.players.len())
             .map(|player| Shown {
-                name: game.race_name(player, true),
+                name: if game.state.players[player].name.trim().is_empty() {
+                    world.text(UNKNOWN_PLAYER).to_string()
+                } else {
+                    let people = game.race_name(player, true);
+                    world.text(THE).replacen("%s", &people, 1)
+                },
                 dead: game.state.players[player].dead,
             })
             .collect();
@@ -235,7 +244,7 @@ impl AdvancedWizard {
         if self.read_only && step != 2 {
             let ids: Vec<u16> = self.form.controls.iter().map(|c| c.id).collect();
             for id in ids {
-                if ![CANCEL, HELP, BACK, NEXT, FINISH].contains(&id) {
+                if ![CANCEL, HELP, BACK, NEXT, FINISH, 0xffff].contains(&id) {
                     self.form.enable(id, false);
                 }
             }
@@ -483,24 +492,8 @@ impl AdvancedWizard {
         PopupMenu::answer(items, at)
     }
 
-    /// Seats a player, and everybody before them who was nobody; nobody empties the seats after.
     fn seat(&mut self, seat: usize, slot: Slot) {
-        if self.setup.slots[seat] == slot {
-            return;
-        }
-        self.setup.slots[seat] = slot;
-        if slot == Slot::Nobody {
-            for later in &mut self.setup.slots[seat + 1..] {
-                *later = Slot::Nobody;
-            }
-        } else {
-            for earlier in self.setup.slots[..seat].iter_mut().rev() {
-                if *earlier != Slot::Nobody {
-                    break;
-                }
-                *earlier = slot;
-            }
-        }
+        self.setup.seat(seat, slot);
     }
 
     /// Keeps a race that was made or opened, in a free place of the custom races.
@@ -572,7 +565,11 @@ impl AdvancedWizard {
         match self.subject(seat) {
             Ok(subject) if subject.salt != 0 => {
                 self.asked = Some(Asked::Password(seat));
-                Answer::Open(Box::new(PasswordDialog::new(world, subject.salt)))
+                Answer::Open(Box::new(PasswordDialog::new(
+                    world,
+                    subject.salt,
+                    self.corner,
+                )))
             }
             Ok(subject) => {
                 self.asked = Some(Asked::EditRace(seat));
@@ -834,12 +831,41 @@ impl Window for AdvancedWizard {
                 self.edited(seat, &file, world);
                 Answer::Nothing
             }
-            (Some(Asked::Name), Reply::Text(file)) => begin(world, &self.setup, &file),
+            (Some(Asked::Name), Reply::Text(file)) => match ask_saving(world) {
+                Some(question) => {
+                    self.asked = Some(Asked::Saving(file));
+                    question
+                }
+                None => begin(world, &self.setup, &file),
+            },
             (Some(Asked::Name), _) => {
                 self.turn_to(1, world);
                 Answer::Nothing
             }
+            (Some(Asked::Saving(file)), reply) => match saved_as_answered(world, &reply) {
+                Ok(()) => begin(world, &self.setup, &file),
+                Err(trouble) => trouble,
+            },
             _ => Answer::Nothing,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_read_as_the_dialog_shows_them() {
+        let bytes = stars_core::newgame::default_victory(Size::Large);
+        assert_eq!(setting(&bytes, victory::PLANET_CONTROL), 60);
+        assert_eq!(setting(&bytes, victory::TECH_LEVEL), 22);
+        assert_eq!(setting(&bytes, victory::TECH_FIELDS), 4);
+        assert_eq!(setting(&bytes, victory::SCORE), 11000);
+        assert_eq!(setting(&bytes, victory::LEAST_YEARS), 90);
+        // Must meet never counts more conditions than are on.
+        let mut all = bytes;
+        all[victory::MUST_MEET] = 7;
+        assert_eq!(setting(&all, victory::MUST_MEET), 3);
     }
 }

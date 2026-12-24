@@ -10,9 +10,11 @@
 //! **Only a person's balance is ever asked for.** A computer player's homeworld
 //! is stocked with the full fifty points whatever its race costs, so the
 //! built-in opponents — several of which this function prices well below zero —
-//! never go through it. That leaves the stock Humanoid's 25, confirmed twice
-//! over by the turn-0 fixture, as the one independent check there is; see the
-//! open question in `docs/formulas/new-game.md`.
+//! never go through it. The turn-0 fixture confirms the stock Humanoid's 25
+//! twice over; beyond that the check is the original's race wizard, which
+//! shows this function's result as "Advantage Points Left": it agrees on forty
+//! random races and on single-change variants of them (see the note in
+//! `docs/formulas/new-game.md`).
 //!
 //! Sources: `CAdvantagePoints` (`10e0:444c`) and `LInnateRaceHabitability`
 //! (`10e0:4cb2`), cross-checked against `race.c` in the reconstructed NB09
@@ -285,53 +287,53 @@ pub fn advantage_points(race: &Race) -> i16 {
         points += 120 * (res_gen - 10);
     }
 
-    // 2.60i (28:2f52) prices the economy even for Alternate Reality.
-    {
-        // Factory efficiency.
-        let d = [
-            10 - stat(RaceStat::FactProd),
-            10 - stat(RaceStat::FactBuild),
-            10 - stat(RaceStat::FactOperate),
-        ];
-        let mut cur = if d[0] > 0 { d[0] * 100 } else { d[0] * 121 };
-        cur -= if d[1] < 0 {
-            d[1] * 55
-        } else {
-            d[1] * d[1] * 60
-        };
-        cur += if d[2] > 0 { d[2] * 40 } else { d[2] * 35 };
-        if cur > 700 {
-            cur = 700 + (cur - 700) / 3;
-        }
-        if d[2] <= -7 {
-            if d[2] >= -11 {
-                cur -= 30 * (-6 - d[2]);
-            } else if d[2] >= -14 {
-                cur -= 75 * 3 + 45 * (-12 - d[2]);
-            } else {
-                cur -= 120 * 3;
-            }
-        }
-        if d[0] <= -3 {
-            cur -= (-2 - d[0]) * 20 * 3;
-        }
-        points += cur;
-
-        if race.has_lrt(lrt::CHEAP_FACT) {
-            points -= 175;
-        }
-
-        // Mine efficiency.
-        let d = [
-            10 - stat(RaceStat::MineProd),
-            3 - stat(RaceStat::MineBuild),
-            10 - stat(RaceStat::MineOperate),
-        ];
-        let mut cur = if d[0] > 0 { d[0] * 100 } else { d[0] * 169 };
-        cur -= if d[1] <= 0 { -80 + d[1] * 65 } else { 360 };
-        cur += if d[2] > 0 { d[2] * 40 } else { d[2] * 35 };
-        points += cur;
+    // Factory efficiency. 2.60i prices an Alternate Reality race's factory and
+    // mine settings like everybody's, although its wizard never shows them
+    // (2.6j replaces both terms by the 210 the defaults come to); checked
+    // against the original's wizard on four AR races with other settings.
+    let d = [
+        10 - stat(RaceStat::FactProd),
+        10 - stat(RaceStat::FactBuild),
+        10 - stat(RaceStat::FactOperate),
+    ];
+    let mut cur = if d[0] > 0 { d[0] * 100 } else { d[0] * 121 };
+    cur -= if d[1] < 0 {
+        d[1] * 55
+    } else {
+        d[1] * d[1] * 60
+    };
+    cur += if d[2] > 0 { d[2] * 40 } else { d[2] * 35 };
+    if cur > 700 {
+        cur = 700 + (cur - 700) / 3;
     }
+    if d[2] <= -7 {
+        if d[2] >= -11 {
+            cur -= 30 * (-6 - d[2]);
+        } else if d[2] >= -14 {
+            cur -= 75 * 3 + 45 * (-12 - d[2]);
+        } else {
+            cur -= 120 * 3;
+        }
+    }
+    if d[0] <= -3 {
+        cur -= (-2 - d[0]) * 20 * 3;
+    }
+    points += cur;
+
+    if race.has_lrt(lrt::CHEAP_FACT) {
+        points -= 175;
+    }
+
+    // Mine efficiency.
+    let d = [
+        10 - stat(RaceStat::MineProd),
+        3 - stat(RaceStat::MineBuild),
+        10 - stat(RaceStat::MineOperate),
+    ];
+    let mut cur = if d[0] > 0 { d[0] * 100 } else { d[0] * 169 };
+    cur -= if d[1] <= 0 { -80 + d[1] * 65 } else { 360 };
+    cur += if d[2] > 0 { d[2] * 40 } else { d[2] * 35 };
+    points += cur;
 
     if let Some(prt) = major {
         points -= PRIMARY_TRAIT_POINTS[prt as usize];
