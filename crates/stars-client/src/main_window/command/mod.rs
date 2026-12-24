@@ -15,7 +15,6 @@ mod production;
 mod starbase;
 mod status;
 mod task;
-mod text;
 mod tile;
 mod ui;
 pub(super) mod waypoints;

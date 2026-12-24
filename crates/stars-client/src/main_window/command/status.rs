@@ -9,11 +9,11 @@ use stars_core::Planet;
 
 use super::controls::{BOLD, LINE};
 use super::minerals::{NOT_APPLICABLE, OF};
-use super::text::{fill, with_commas};
 use super::tile;
 use super::ui::{Ctx, Info, Ui, Zone};
 use crate::game::Game;
 use crate::gfx::Rect;
+use crate::win::text::{fill, with_commas};
 
 pub const TITLE: u16 = 0x378;
 const POPULATION: u16 = 0x314;
