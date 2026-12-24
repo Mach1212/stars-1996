@@ -4,7 +4,7 @@ use stars_formats::resources::Name;
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::PasswordDialog;
-use crate::files::{open_file, Opened, LAST_FILE};
+use crate::files::{file_exists, is_race, open_file, recent_files, Opened};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Event, Input, Key};
 use crate::main_window::MainWindow;
@@ -59,13 +59,19 @@ impl Button {
 /// What the title screen is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
+    NewGame,
     File,
     Password(String),
 }
 
+#[derive(Default)]
 pub struct TitleScreen {
     held: Option<(Button, bool)>,
     asked: Option<Asked>,
+    /// Whether a game was open before. The original offers to go on only when it starts.
+    after_game: bool,
+    /// What the player is told as soon as it shows.
+    news: Option<String>,
 }
 
 /// Where the buttons go: as wide as an eighth of the screen, in a row with equal gaps, a button's
@@ -85,45 +91,49 @@ fn places() -> [Rect; 5] {
 }
 
 impl TitleScreen {
+    /// As the program starts.
     #[must_use]
     pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// In place of a game, with what is to be said about that.
+    #[must_use]
+    pub fn after_game(news: Option<String>) -> Self {
         Self {
-            held: None,
-            asked: None,
+            after_game: true,
+            news,
+            ..Self::default()
         }
     }
 
-    fn enabled(button: Button, world: &World) -> bool {
-        match button {
-            Button::Continue => Self::last_file(world).is_some(),
-            _ => true,
-        }
+    fn enabled(&self, button: Button, world: &World) -> bool {
+        button != Button::Continue || self.last_file(world).is_some()
     }
 
     /// The file the last game was played from, when it is still there.
-    fn last_file(world: &World) -> Option<String> {
-        let name: String = world.settings.get(LAST_FILE)?;
-        world.files.read(&name).map(|_| name)
+    fn last_file(&self, world: &World) -> Option<String> {
+        let last = recent_files(world).into_iter().next()?;
+        (!self.after_game && file_exists(world, &last)).then_some(last)
     }
 
-    fn at(point: Point, world: &World) -> Option<Button> {
+    fn at(&self, point: Point, world: &World) -> Option<Button> {
         let mut hit = Button::ALL.into_iter().zip(places());
-        let hit =
-            hit.find(|(button, place)| place.contains(point) && Self::enabled(*button, world));
+        let hit = hit.find(|(button, place)| place.contains(point) && self.enabled(*button, world));
         hit.map(|(button, _)| button)
     }
 
     fn press(&mut self, button: Button, world: &mut World) -> Answer {
         match button {
             Button::New => {
-                self.asked = Some(Asked::File);
+                self.asked = Some(Asked::NewGame);
                 Answer::Open(Box::new(NewGameDialog::new(world)))
             }
             Button::Open => {
                 self.asked = Some(Asked::File);
                 FileDialog::open(world, &GAME_FILTERS, Point::default())
             }
-            Button::Continue => match Self::last_file(world) {
+            Button::Continue => match self.last_file(world) {
                 Some(name) => self.open(&name, world),
                 None => Answer::Nothing,
             },
@@ -135,10 +145,12 @@ impl TitleScreen {
     fn open(&mut self, name: &str, world: &mut World) -> Answer {
         match open_file(world, name) {
             Ok(Opened::Turn) => Answer::Replace(Box::new(MainWindow::new(world))),
-            Ok(Opened::Window(window)) => Answer::Open(window),
+            // A race opens over the title; the host's desktop takes its place.
+            Ok(Opened::Window(window)) if is_race(name) => Answer::Open(window),
+            Ok(Opened::Window(window)) => Answer::Replace(window),
             Ok(Opened::Locked(salt)) => {
                 self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
+                Answer::Open(Box::new(PasswordDialog::new(world, salt, Point::default())))
             }
             Err(message) => MessageBox::stop(message),
         }
@@ -153,12 +165,6 @@ pub fn version(world: &World) -> String {
         .replacen("%d", "2", 1)
         .replacen("%02d", "60", 1)
         .replacen("%c", "i", 1)
-}
-
-impl Default for TitleScreen {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl Window for TitleScreen {
@@ -191,7 +197,7 @@ impl Window for TitleScreen {
         for (button, place) in Button::ALL.into_iter().zip(places) {
             let state = State {
                 down: self.held == Some((button, true)),
-                disabled: !Self::enabled(button, world),
+                disabled: !self.enabled(button, world),
                 ..State::default()
             };
             push_button_in(canvas, place, &button.label(world), Font::System, state);
@@ -202,18 +208,22 @@ impl Window for TitleScreen {
         match input.event {
             Event::Press(_) | Event::Double(_) => {
                 if input.pressed() {
-                    self.held = Self::at(input.at, world).map(|button| (button, true));
+                    self.held = self.at(input.at, world).map(|button| (button, true));
                 }
             }
             Event::Move => {
-                if let Some((button, on)) = &mut self.held {
-                    *on = Self::at(input.at, world) == Some(*button);
+                if let Some((button, _)) = self.held {
+                    self.held = Some((button, self.at(input.at, world) == Some(button)));
                 }
             }
             Event::Release(_) => {
                 if let Some((button, true)) = self.held.take() {
                     return self.press(button, world);
                 }
+            }
+            Event::Tick => {
+                let news = self.news.take();
+                return news.map_or(Answer::Nothing, MessageBox::stop);
             }
             Event::Key(Key::Char(letter)) if input.mods.alt || input.mods.ctrl => {
                 let shortcut = |button: &Button| match (input.mods.ctrl, button) {
@@ -223,7 +233,7 @@ impl Window for TitleScreen {
                     (false, button) => mark(&button.label(world)) == Some(letter),
                 };
                 let chosen = Button::ALL.into_iter().find(shortcut);
-                if let Some(button) = chosen.filter(|b| Self::enabled(*b, world)) {
+                if let Some(button) = chosen.filter(|b| self.enabled(*b, world)) {
                     return self.press(button, world);
                 }
             }
@@ -237,6 +247,9 @@ impl Window for TitleScreen {
             return Answer::Replace(Box::new(MainWindow::new(world)));
         }
         match (self.asked.take(), reply) {
+            (Some(Asked::NewGame), Reply::Text(name)) => {
+                Answer::Replace(Box::new(MainWindow::opening(world, name)))
+            }
             (Some(Asked::File), Reply::Text(name)) | (Some(Asked::Password(name)), Reply::Ok) => {
                 self.open(&name, world)
             }

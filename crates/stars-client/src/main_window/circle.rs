@@ -1,14 +1,16 @@
 //! The File and Turn menus: new games, opening and saving turns, leaving them, and the next year
 //! when the player hosts the game alone. The password the player's turns are under, too.
 
+use std::ops::RangeInclusive;
+
 use stars_formats::{password, LogRecord, PasswordChange};
 
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
-use crate::dialogs::password::{NewPasswordDialog, PasswordDialog};
+use crate::dialogs::password::{NewPasswordDialog, PasswordDialog, IN_MAIN_WINDOW};
 use crate::dialogs::save_turn::{save_as_answered, SaveTurnDialog};
 use crate::files::{
-    begin_tutorial, is_single_player, next_year, open_base, open_file, save_turn, tutorial_exists,
-    Opened, TUTORIAL_AGAIN,
+    begin_tutorial, cant_open, file_exists, is_race, is_single_player, next_year, open_base,
+    open_file, path_of, recent_files, save_turn, split, tutorial_exists, Opened, TUTORIAL_AGAIN,
 };
 use crate::gfx::Point;
 use crate::input::{Event, Input, Key};
@@ -29,6 +31,8 @@ pub const CLOSE: u16 = 113;
 pub const SAVE: u16 = 3802;
 pub const SAVE_AND_SUBMIT: u16 = 3803;
 pub const EXIT: u16 = 3810;
+/// The files of the last turns, at the end of the File menu.
+pub const RECENT: RangeInclusive<u16> = 4300..=4308;
 pub const VIEW_RACE: u16 = 156;
 pub const GAME_PARAMETERS: u16 = 158;
 pub const GENERATE: u16 = 105;
@@ -42,7 +46,7 @@ const CANT_OPEN_NEW_TURN: u16 = 0x01b;
 /// What is done once the question about saving the open turn is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Then {
-    /// The file chosen in Open.
+    /// The file chosen in Open, or a recent one.
     Open(String),
     Close,
     Tutorial,
@@ -70,9 +74,24 @@ enum Asked {
 #[derive(Default)]
 pub struct Circle {
     asked: Option<Asked>,
+    /// The first turn of a new game, which opens at once.
+    first: Option<String>,
 }
 
 impl Circle {
+    #[must_use]
+    pub fn opening(file: String) -> Self {
+        Self {
+            first: Some(file),
+            asked: None,
+        }
+    }
+
+    pub fn tick(&mut self, world: &mut World) -> Option<Answer> {
+        let file = self.first.take()?;
+        Some(self.open(file, world))
+    }
+
     /// The command a key stands for.
     #[must_use]
     pub fn shortcut(input: &Input) -> Option<u16> {
@@ -109,13 +128,14 @@ impl Circle {
             TUTORIAL,
         ]
         .contains(&command)
+            || RECENT.contains(&command)
     }
 
     pub fn choose(&mut self, command: u16, world: &mut World, play: &mut Play) -> Answer {
         if command == TUTORIAL && world.tutorial.is_running() {
             return tutorial::open(world);
         }
-        if [NEW, OPEN, CLOSE, EXIT].contains(&command) {
+        if [NEW, OPEN, CLOSE, EXIT].contains(&command) || RECENT.contains(&command) {
             let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
             if let Some(text) = world.tutorial.asks_before_leaving(turn) {
                 self.asked = Some(Asked::LeavingTutorial(command));
@@ -157,10 +177,22 @@ impl Circle {
                 }
                 None => Answer::Nothing,
             },
-            GENERATE => self.generate(world, play),
+            GENERATE if is_single_player(world) => self.generate(world, play),
+            // With others in the game both hand the turn in. The original then waits as an icon until
+            // the host has the next one ready.
+            GENERATE | WAIT_FOR_NEW => Self::save(world, play, true),
             CHANGE_PASSWORD => self.change_password(world),
             TUTORIAL => self.ask_saving(Then::Tutorial, world),
-            _ => Answer::Nothing,
+            recent => {
+                let at = usize::from(recent - RECENT.start());
+                match recent_files(world).into_iter().nth(at) {
+                    Some(file) if file_exists(world, &file) => {
+                        self.ask_saving(Then::Open(file), world)
+                    }
+                    Some(file) => MessageBox::stop(cant_open(world, &file)),
+                    None => Answer::Nothing,
+                }
+            }
         }
     }
 
@@ -183,9 +215,6 @@ impl Circle {
     /// The next year of a game the player hosts alone: the orders are written, the year generated,
     /// and the new turn opened.
     fn generate(&mut self, world: &mut World, play: &mut Play) -> Answer {
-        if !is_single_player(world) {
-            return Answer::Nothing;
-        }
         if let Err(text) = world.tutorial.may_generate() {
             return MessageBox::stop(world.text(text));
         }
@@ -204,10 +233,7 @@ impl Circle {
         if let Err(message) = next_year(world, &base, &vec![None; players]) {
             return MessageBox::stop(message);
         }
-        // The new turn may be under a new password.
-        let cant_open = world.text(CANT_OPEN_NEW_TURN).replacen("\\t", &name, 1);
-        let opened = open_file(world, &name).map_err(|_| cant_open);
-        self.opened(opened, &name, world)
+        self.open(name, world)
     }
 
     /// Begins the tutorial afresh, or goes on with the one played before: opening its game starts
@@ -238,14 +264,8 @@ impl Circle {
 
     fn go_on(&mut self, then: Then, world: &mut World) -> Answer {
         match then {
-            Then::Open(name) => {
-                let opened = open_file(world, &name);
-                self.opened(opened, &name, world)
-            }
-            Then::Close => {
-                world.session = None;
-                Answer::Replace(Box::new(TitleScreen::new()))
-            }
+            Then::Open(file) => self.open(file, world),
+            Then::Close => Self::leave(None, world),
             Then::Tutorial if tutorial_exists(world) => {
                 self.asked = Some(Asked::TutorialAgain);
                 MessageBox::question(world.text(TUTORIAL_AGAIN))
@@ -254,25 +274,31 @@ impl Circle {
         }
     }
 
-    fn opened(&mut self, opened: Result<Opened, String>, name: &str, world: &mut World) -> Answer {
-        match opened {
+    /// Opens a file. What was open goes, unless the file is a race's.
+    fn open(&mut self, file: String, world: &mut World) -> Answer {
+        match open_file(world, &file) {
             Ok(Opened::Turn) => Answer::Nothing,
-            Ok(Opened::Window(window)) => {
-                if name.to_ascii_lowercase().ends_with(".hst") {
-                    world.session = None;
-                }
+            Ok(Opened::Window(window)) if is_race(&file) => {
                 self.asked = Some(Asked::Other);
                 Answer::Open(window)
             }
+            Ok(Opened::Window(window)) => {
+                world.session = None;
+                Answer::Replace(window)
+            }
             Ok(Opened::Locked(salt)) => {
-                self.asked = Some(Asked::Password(name.to_string()));
-                Answer::Open(Box::new(PasswordDialog::new(world, salt)))
+                self.asked = Some(Asked::Password(file));
+                Answer::Open(Box::new(PasswordDialog::new(world, salt, IN_MAIN_WINDOW)))
             }
-            Err(message) => {
-                self.asked = Some(Asked::Other);
-                MessageBox::stop(message)
-            }
+            Err(message) if is_race(&file) => MessageBox::stop(message),
+            Err(message) => Self::leave(Some(message), world),
         }
+    }
+
+    /// Leaves the game for the title screen, which may have to say why.
+    fn leave(why: Option<String>, world: &mut World) -> Answer {
+        world.session = None;
+        Answer::Replace(Box::new(TitleScreen::after_game(why)))
     }
 
     /// Asks for a new password, after the one the turn is under when that was not typed yet.
@@ -281,7 +307,7 @@ impl Circle {
         let salt = turn.map_or(0, |s| s.game.player().password);
         if world.is_locked(salt) {
             self.asked = Some(Asked::OldPassword);
-            return Answer::Open(Box::new(PasswordDialog::new(world, salt)));
+            return Answer::Open(Box::new(PasswordDialog::new(world, salt, IN_MAIN_WINDOW)));
         }
         self.asked = Some(Asked::NewPassword);
         Answer::Open(Box::new(NewPasswordDialog::new(world, None)))
@@ -301,9 +327,18 @@ impl Circle {
                 Ok(()) => self.go_on(then, world),
                 Err(message) => MessageBox::stop(message),
             },
-            (Asked::File, Reply::Text(name)) => self.ask_saving(Then::Open(name.clone()), world),
-            (Asked::New, Reply::Text(name)) => self.go_on(Then::Open(name.clone()), world),
-            (Asked::Password(name), Reply::Ok) => self.go_on(Then::Open(name), world),
+            (Asked::File, Reply::Text(file)) if !is_race(file) => {
+                self.ask_saving(Then::Open(file.clone()), world)
+            }
+            (Asked::File | Asked::New, Reply::Text(file)) => self.open(file.clone(), world),
+            (Asked::Password(file), Reply::Ok) => self.open(file, world),
+            (Asked::Password(file), _) if !is_race(&file) => {
+                // A new game has no turn before it to leave.
+                let new = world.session.is_none();
+                let why = world.text(CANT_OPEN_NEW_TURN);
+                let host = format!("{}.hst", path_of(&split(&file).0));
+                Self::leave(new.then(|| why.replacen("\\t", &host, 1)), world)
+            }
             (Asked::OldPassword, Reply::Ok) => self.change_password(world),
             (Asked::NewPassword, Reply::Text(typed)) => {
                 let salt = password::salt(typed);
@@ -314,7 +349,7 @@ impl Circle {
                 Answer::Nothing
             }
             // With no game left to show, the title screen comes.
-            _ if world.session.is_none() => Answer::Replace(Box::new(TitleScreen::new())),
+            _ if world.session.is_none() => Self::leave(None, world),
             _ => Answer::Nothing,
         })
     }

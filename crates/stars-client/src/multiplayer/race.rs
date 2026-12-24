@@ -68,7 +68,8 @@ impl RaceDialog {
             .collect();
         let mut names: Vec<String> = presets::ALL.iter().map(|r| r.plural.to_string()).collect();
         names.extend(self.kept.iter().map(|k| k.name.clone()));
-        let at = chosen.and_then(|file| self.kept.iter().position(|k| k.file == file));
+        let chosen = |kept: &Kept| chosen.is_some_and(|file| kept.file.eq_ignore_ascii_case(file));
+        let at = self.kept.iter().position(chosen);
         let selected = at.map_or(0, |at| presets::ALL.len() + at);
         self.form.fill(RACES, names, Some(selected));
     }
