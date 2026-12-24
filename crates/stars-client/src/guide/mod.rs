@@ -6,7 +6,7 @@ mod history;
 mod index;
 mod layout;
 mod popup;
-mod search;
+pub(crate) mod search;
 mod window;
 
 use std::rc::Rc;
