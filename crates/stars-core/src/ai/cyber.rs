@@ -1980,12 +1980,8 @@ fn cyber_packets(
         let committed = crate::ai::production::committed(state, player, &planet);
         let mut done = false;
         let (my_warp, my_paired) = driver_warp(state, &planet);
-        // A starbase without a mass driver cannot fling. The original
-        // queues its packets regardless and production never builds
-        // them; they are not queued here.
-        if my_warp == 0 {
-            continue;
-        }
+        // Even a base with no driver takes part. 21:1b1c adds three
+        // to the zero speed for the scanner search.
 
         // 1. Supplies.
         if word & lasting::MORE == 0 {
@@ -2310,7 +2306,8 @@ fn cyber_packets(
                     state.players[player].cyber_words[idx] &= !lasting::SENT;
                 }
                 let p = &mut state.planets[index];
-                p.fling_warp = u8::try_from((my_warp - 1).clamp(0, 15)).unwrap_or(0);
+                // 21:1970 decrements before masking the four-bit field.
+                p.fling_warp = u8::try_from((my_warp - 1) & 15).expect("four bits");
                 if more {
                     state.players[player].cyber_words[idx] &= !lasting::MORE;
                 } else {

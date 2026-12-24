@@ -108,6 +108,7 @@ pub struct Report {
     pub designed: Vec<(u8, i16)>,
     /// Earlier iterations of a slot fitted more than once in a single pass.
     pub(super) replaced: Vec<(usize, crate::design::ShipDesign)>,
+    pub(super) name_retries: Vec<(usize, u8)>,
     /// Slots already retired by the status scan before ship fitting starts.
     pub(crate) retired_before_fitting: Vec<u8>,
     pub(super) retired_after_merges: Vec<u8>,
@@ -179,18 +180,13 @@ impl Report {
         self.production.push((planet.id, planet.queue.clone()));
     }
 
-    pub(super) fn queue(
-        &mut self,
-        planet: &mut crate::Planet,
-        ships: &[(u8, i32)],
-        items: &[(u16, i32)],
-    ) {
-        if ships.is_empty() && items.is_empty() {
+    pub(super) fn queue(&mut self, planet: &mut crate::Planet, ships: &[(u8, i32)]) {
+        if ships.is_empty() {
             return;
         }
         for &(design, count) in ships {
             // TurinDrone pushes layers and bombers as one group
-            // (17:29ca, 17:2db9). Rototill uses only slots 0 and 1.
+            // (17:29ca, 17:2db9). Rototill submits only slot 1.
             let grouped = matches!(design, 12..=14);
             for _ in 0..if grouped { 1 } else { count } {
                 planet.queue.push(QueueItem {
@@ -201,14 +197,6 @@ impl Report {
                 });
             }
             self.queued.push((planet.id, design, count));
-        }
-        for &(item, count) in items {
-            planet.queue.push(QueueItem {
-                count,
-                item,
-                ship: false,
-                completion: 0,
-            });
         }
         self.production.push((planet.id, planet.queue.clone()));
     }
@@ -629,7 +617,7 @@ pub(super) fn turn_with_colony_count(
             }) {
                 // 17:2db9 submits a group of four and ends this queue pass.
                 added.push((latest, 4));
-                report.queue(&mut state.planets[index], &added, &[]);
+                report.queue(&mut state.planets[index], &added);
                 continue;
             }
         }
@@ -701,7 +689,7 @@ pub(super) fn turn_with_colony_count(
                 added.push((latest, n));
             }
         }
-        report.queue(&mut state.planets[index], &added, &[]);
+        report.queue(&mut state.planets[index], &added);
     }
 
     // --- The fleet pass: every fleet of ours with no orders.
@@ -1393,7 +1381,7 @@ pub(crate) fn install_design(
     rng: &mut Rng,
     report: &mut Report,
 ) {
-    use crate::ai::parts::pick_name;
+    use crate::ai::parts::pick_name_in_buffer;
 
     let hull = design.hull_id;
     let taken: Vec<String> = state
@@ -1420,7 +1408,11 @@ pub(crate) fn install_design(
                 .any(|d| !d.obsolete && d.hull_id == hull && d.picture == picture)
         })
         .unwrap_or_else(|| first + u8::try_from(rng.random(4)).unwrap_or(0));
-    design.name = pick_name(hull, &taken, rng);
+    let (name, previous) = pick_name_in_buffer(hull, &taken, rng);
+    if let Some(byte) = previous.filter(|_| name.len() < 9) {
+        report.name_retries.push((report.designed.len(), byte));
+    }
+    design.name = name;
     store_design(state, player, slot, design, report);
 }
 
@@ -2901,8 +2893,8 @@ pub(crate) fn basic_tasks(
             continue;
         };
         let planet = state.planets[index].clone();
-        // Maid does not set the hostile-world byte tested at 18:5acf.
-        let hostile = personality != AiPersonality::Maid
+        // Neither Maid nor Macinti sets the hostile-world byte at 18:5acf.
+        let hostile = !matches!(personality, AiPersonality::Maid | AiPersonality::Macinti)
             && crate::hab::pct_planet_desirability(&planet, &race) < 0;
         let robotoid = personality == AiPersonality::Robotoid;
         let minimum = if robotoid {

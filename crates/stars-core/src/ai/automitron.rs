@@ -730,12 +730,6 @@ pub(crate) fn drop_pass(
     is_attack: &dyn Fn(&GameState, usize, &crate::fleet::Fleet) -> bool,
     report: &mut Report,
 ) -> Vec<u16> {
-    let positions: Vec<(i16, Point)> = state
-        .planets
-        .iter()
-        .filter_map(|p| p.position.map(|at| (p.id, at)))
-        .collect();
-    let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
@@ -749,7 +743,6 @@ pub(crate) fn drop_pass(
             .stacks
             .iter()
             .any(|s| skip_with_orders.contains(&s.design) && s.count > 0)
-            && !fleet.waypoints.is_empty()
             && fleet.waypoints.len() > 1;
         if skipped {
             continue;
@@ -805,26 +798,12 @@ pub(crate) fn drop_pass(
             // The order goes on the leg to the planet, or on the current
             // waypoint when the fleet stands there.
             let f = &mut state.fleets[index];
-            let at = if has_leg && f.waypoints[1].target == u16::try_from(dest).ok() {
-                1
-            } else if !has_leg {
-                0
-            } else {
-                let at = position_of(dest).unwrap_or(f.position);
-                f.waypoints.truncate(2);
-                f.waypoints.push(crate::fleet::Waypoint {
-                    position: at,
-                    target: u16::try_from(dest).ok(),
-                    target_class: grobj::PLANET,
-                    flags: stars_formats::waypoint_flags::VALID_TASK,
-                    warp: 1,
-                    task: stars_formats::task::NONE,
-                    transport: None,
-                    task_data: Vec::new(),
-                });
-                2
-            };
+            // 19:1acd compares the current target with the destination;
+            // 19:1ad8 writes the next order, never a third waypoint.
+            let at = usize::from(has_leg && f.waypoints[0].target != Some(dest.unsigned_abs()));
             let w = &mut f.waypoints[at];
+            // 19:1a6a clears a fresh order before copying it over the leg.
+            w.flags = stars_formats::waypoint_flags::VALID_TASK;
             w.warp = 0;
             w.task = stars_formats::task::TRANSPORT;
             w.transport = Some(TransportTask { items });

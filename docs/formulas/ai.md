@@ -1213,7 +1213,9 @@ of the mode word (`Control::skill_bits`). In order:
     within 180 ly; further off, a fleet under half fuel goes home to a
     starbase, else the nearest planet to that fleet none of ours is
     bound for; with no enemy fleet in view, the nearest planet of
-    somebody else's, the nearest nobody holds, or one at random. The leg
+    somebody else's, then the nearest not marked foreign (even our
+    own world), then one at random. Both searches stop short of
+    1,000 ly (`18:17d2`, `18:188c`). The leg
     is laid at warp 4 (`FMoveAiFleet`).
 12. `HandleBasicAiTasks`, `FillProductionQueue`.
 
@@ -1589,7 +1591,9 @@ not Packet Physics, with a starbase that has no driver — never settles a
 second planet: its colony ship finds nothing colonisable in scanner
 range in year 0 (the nowhere mark it sets lands past the homeworld, so
 another colony ship is queued all the same), its scouts are scrapped,
-and no packet flies to scan for it.
+and no packet flies to scan for it. Even a base without a driver
+chooses a scanner destination at warp 3 and can queue a packet.
+The four-bit routing speed then reads 15 (`21:1970`).
 
 ### The Rototill's turn
 

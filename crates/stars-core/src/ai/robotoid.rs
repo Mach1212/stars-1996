@@ -1674,7 +1674,7 @@ pub(crate) enum AttackMove {
     Refuel,
 }
 
-/// The nearest planet somebody else holds, else the nearest nobody holds,
+/// The nearest foreign planet, else the nearest without a foreign mark,
 /// else one at random — the tail of `IdTargetAttack`.
 fn nearest_planet_of_anyone(
     state: &GameState,
@@ -1695,13 +1695,15 @@ fn nearest_planet_of_anyone(
             let wanted = if theirs {
                 planet.owner.is_some_and(|o| o != me)
             } else {
-                planet.owner.is_none()
+                // 18:18b9 tests byte nine. Only foreign worlds get
+                // that mark (17:077a, 20:068d), so home also qualifies.
+                planet.owner.is_none_or(|o| o == me)
             };
             if !wanted {
                 continue;
             }
             let d = d2(p);
-            if best.is_none_or(|(b, _, _)| d < b) {
+            if d < best.map_or(1_000_000, |(b, _, _)| b) {
                 best = Some((d, planet.id, p));
             }
         }
@@ -1728,6 +1730,23 @@ fn nearest_planet_of_anyone(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_foreign_sighting_the_attack_fallback_can_pick_home() {
+        let (config, seed) = crate::newgame::tutorial();
+        let mut rng = Rng::randomize(seed);
+        let mut state = crate::newgame::generate(&config, &mut rng).unwrap().state;
+        let fleet = state.fleets.iter().find(|f| f.owner == 1).unwrap();
+        for planet in &mut state.planets {
+            if planet.owner != Some(1) {
+                planet.owner = None;
+            }
+        }
+        assert_eq!(
+            nearest_planet_of_anyone(&state, 1, fleet, &mut rng),
+            Some((fleet.position, fleet.orbiting, grobj::PLANET))
+        );
+    }
 
     #[test]
     fn the_fittings_fit_their_hulls() {

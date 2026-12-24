@@ -1091,7 +1091,14 @@ impl PlayerFiles<'_> {
                         } else {
                             &design.name
                         };
-                        retirement = buffer.as_bytes().get(9).map_or(0, |b| b >> 5);
+                        retirement = report
+                            .name_retries
+                            .iter()
+                            .find(|&&(at, _)| at == i)
+                            .map(|&(_, byte)| byte)
+                            .or_else(|| buffer.as_bytes().get(9).copied())
+                            .unwrap_or(0)
+                            >> 5;
                     }
                     if slot >= 16 && kind == super::AiPersonality::Automitron {
                         // Base fitting saves SI (10:7a97), a stack pointer,

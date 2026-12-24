@@ -607,6 +607,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
     let miners = check_status(state, player, me, 14, 15, 5000, &mut old);
+    for status in [destroyers, miners] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // The older miner design is retired once the best mining robot can be
     // built, so that `EnsureMacintiShdefs` redraws it.
     let slot_item = |state: &GameState, slot: usize, at: usize| -> Option<u8> {
@@ -640,6 +643,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if !exists {
                 if let Some(d) = state.designs[player].get_mut(pick) {
                     d.obsolete = true;
+                    // 20:0264 retires the miner before the freighter
+                    // and cruiser status scans, not during fitting.
+                    report
+                        .retired_before_fitting
+                        .push(u8::try_from(pick).expect("miner slot"));
                 }
             }
         }
@@ -648,14 +656,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let bombers = check_status(state, player, me, 8, 9, recycle, &mut old);
     let cruisers = check_status(state, player, me, 2, 4, recycle, &mut old);
     let battleships = check_status(state, player, me, 5, last_warship, recycle, &mut old);
-    for status in [
-        destroyers,
-        miners,
-        freighters,
-        bombers,
-        cruisers,
-        battleships,
-    ] {
+    for status in [freighters, bombers, cruisers, battleships] {
         report.retired_before_fitting.extend(status.retirements());
     }
     // `SplitOutShdefs` from turn 81: the old designs, the mine layers,
@@ -786,7 +787,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The planet pass.
     let mut armada_flags = 0;
-    let mut miner_flags = 0;
+    // The part lookup at 20:05de leaves its return word (2:583b)
+    // under the miner order unless queue costing overwrites it.
+    let mut miner_flags = if turn > 120 { 0x40 } else { 0 };
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -1362,6 +1365,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if (miner_fleets > 58 || (miner_fleets > 48 && rng.random(3) != 0))
                 && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng).joined
             {
+                // 18:5f50 leaves the fleet index in the word reused
+                // by 20:2373. No legal index occupies the high bits.
+                miner_flags = 0;
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1562,6 +1568,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     );
     // --- The last pass: old ships home; warships to the armada or a
     // buddy; Destroyers after the enemy.
+    let mut buddy_flags = 0;
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1619,6 +1626,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 buddy = total - 10 < r || rng.random(20) == 0;
             }
             if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng).joined {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= buddy_flags;
+                }
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1627,6 +1637,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if let Some(leg) = fleet.waypoints.get(1) {
                 armada_flags = leg.flags & 0xe0;
             }
+            // 20:2cbc saves BP on the weight check. The planet and
+            // enemy searches leave a return offset there (20:2c60).
+            buddy_flags = if orbiting.is_some() { 0x20 } else { 0xa0 };
             if let Some(to) = target_potent_armada(
                 state,
                 player,

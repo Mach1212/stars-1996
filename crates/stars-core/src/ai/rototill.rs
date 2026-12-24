@@ -127,7 +127,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             colony_queued = true;
             added.push((COLONY_SLOT, 1));
         }
-        report.queue(&mut state.planets[index], &added, &[]);
+        report.queue(&mut state.planets[index], &added);
     }
 
     // --- The first fleet pass: `drop_pass` with `FIsTurinDroneAiAttack`
