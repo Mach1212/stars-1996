@@ -109,6 +109,34 @@ fn a_fleet_lays_mines_where_it_sits() {
     );
 }
 
+#[test]
+fn munitions_lay_standard_mines_and_layer_hulls_double_their_load() {
+    // Field sizes from single-stack turns in 2.60i.
+    for (hull, category, item, fitted, ships, kind, mines) in [
+        (4, slot::BEAM, 18, 1, 3, 0, 120),
+        (27, slot::MINES, 0, 2, 2, 0, 320),
+        (28, slot::MINES, 4, 2, 3, 1, 600),
+        (27, slot::MINES, 7, 2, 1, 2, 80),
+        (28, slot::MINES, 3, 16, 30_000, 0, 100_000_000),
+    ] {
+        let mut state = a_layer(5, Prt::Sd);
+        let design = &mut state.designs[0][0];
+        design.hull_id = hull;
+        design.slots[1] = DesignSlot {
+            category,
+            item,
+            count: fitted,
+        };
+        state.fleets[0].stacks[0].count = ships;
+        let report = generate_turn(&mut state, &mut Rng::from_seeds(1, 2));
+        assert_eq!(
+            report.mines_laid,
+            [(1, kind, mines)],
+            "hull {hull}, item {item}"
+        );
+    }
+}
+
 /// A countdown of years runs out and the order clears itself.
 #[test]
 fn a_counted_order_runs_out() {
