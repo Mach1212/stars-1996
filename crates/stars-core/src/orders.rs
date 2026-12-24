@@ -1819,6 +1819,52 @@ mod tests {
             .any(|m| m.id == crate::message::id::REROUTED));
     }
 
+    /// A routed leg is as slow as the years over it stay the same, each
+    /// division cut off: 72 light years are 72 / 5 / 5 = 2 at warp 5, as at 6.
+    /// A gate is for a jump unharmed over the light years begun, not 260 of 250.
+    #[test]
+    fn a_routed_leg_is_as_slow_as_its_years_allow() {
+        use crate::components::slot;
+
+        let fitted = |hull_id, category, item| ShipDesign {
+            hull_id,
+            slots: vec![crate::design::DesignSlot {
+                category,
+                item,
+                count: 1,
+            }],
+            ..ShipDesign::none()
+        };
+        for (away, gated, warp) in [
+            (Point::new(166, 127), false, 5),
+            (Point::new(359, 100), true, crate::stargate::WARP),
+            (Point::new(359, 117), true, 6),
+        ] {
+            let mut state = game();
+            state.designs[0] = vec![fitted(1, slot::ENGINE, 3)];
+            state.designs[0].resize_with(16, ShipDesign::none);
+            state.designs[0].push(fitted(32, slot::SPECIAL_SB, 0));
+            let planet = |id, at| {
+                let mut planet = Planet::unowned(id);
+                (planet.owner, planet.position) = (Some(0), Some(at));
+                planet.starbase = gated;
+                planet.starbase_design = gated.then_some(0);
+                planet
+            };
+            let home = Point::new(100, 100);
+            state.planets = vec![planet(1, home), planet(4, away)];
+            state.planets[0].route_dest = Some(4);
+            let mut mine = fleet(0, 3, Cargo::default());
+            mine.cargo.fuel = 500;
+            mine.position = home;
+            mine.waypoints[0].task = stars_formats::task::ROUTE;
+            state.fleets = vec![mine];
+
+            execute_arrival_tasks(&mut state);
+            assert_eq!(state.fleets[0].waypoints[1].warp, warp, "to {away:?}");
+        }
+    }
+
     /// A routed fleet that arrives with mining robots at a planet nobody
     /// owns and no route on is put to work (`AutoFleetOrder`): merged into
     /// another of the owner's miners there, else set to remote mining.

@@ -1015,16 +1015,16 @@ pub fn update_populations(planets: &mut [Planet], players: &[Player]) {
     }
 }
 
-/// `AutoRouteFleet` (`1080:1e52`): a ship built at a planet with a
-/// **route** leaves the yard with a leg to the route's end — a Route task,
-/// at a warp found thus: `IFindIdealWarp`'s cruising warp; "Use Stargate"
-/// instead when both planets are the owner's, both starbases carry a gate,
-/// the fleet carries nothing and its heaviest design would jump undamaged
+/// `AutoRouteFleet` (`1080:1e52`; `16:13f8` in 2.60i): a ship built at a
+/// planet with a **route** leaves the yard with a leg to the route's end — a
+/// Route task, at a warp found thus: `IFindIdealWarp`'s cruising warp; "Use
+/// Stargate" instead when both planets are the owner's, both starbases carry a
+/// gate, the fleet carries nothing and its heaviest design would jump undamaged
 /// (`MdCalcStargateDamage`); else, below warp 9 with a **dock** at the far
 /// end to refuel at, the fastest warp up to 9 whose range covers the leg;
-/// then, down to warp 3, the slowest warp that takes no more years over
-/// the leg than that one; then lower still while the tank will not cover
-/// the leg.
+/// then the slowest warp from 2 up that takes no more years over the leg than
+/// that one, counted as the light years divided by the warp twice, cut off each
+/// time; then lower still while the tank will not cover the leg.
 pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16) {
     let owner = state.fleets[index].owner;
     let Some(destination) = state
@@ -1056,8 +1056,8 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
         .is_some_and(|p| p.race.has_lrt(crate::race::lrt::IFE));
     let fleet = &state.fleets[index];
     #[allow(clippy::cast_possible_truncation)]
-    let distance = crate::movement::distance(fleet.position, to).ceil() as i32;
-    let years = |warp: i32| (distance + warp * warp - 1) / (warp * warp);
+    let distance = (crate::movement::distance(fleet.position, to) + 0.999) as i32;
+    let years = |warp: i32| distance / warp / warp;
     let mut warp = i32::from(crate::movement::ideal_warp(&fleet.stacks, &designs, false));
     // The gate, and the dock, at the route's end.
     let here = state.planets.iter().find(|p| p.id == planet);
@@ -1082,10 +1082,8 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
                     .filter_map(crate::design::ShipDesign::mass)
                     .max()
                     .unwrap_or(0);
-                #[allow(clippy::cast_possible_truncation)]
-                let straight = crate::movement::distance(fleet.position, to) as i32;
                 if empty
-                    && crate::stargate::verdict(src, dst, straight, heaviest)
+                    && crate::stargate::verdict(src, dst, distance, heaviest)
                         == crate::stargate::Verdict::Damage(0)
                 {
                     warp = i32::from(crate::stargate::WARP);

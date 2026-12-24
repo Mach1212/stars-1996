@@ -169,7 +169,10 @@ are the owner's with a gate on the starbase, the fleet carries nothing and its
 heaviest design would jump undamaged (`stargates.md`); below warp 9 with a dock
 at the far end, the fastest warp up to 9 whose range covers the leg; then
 walked down while it costs no more years, and lower while the tank will not
-stretch. The new leg carries the Route task on, so the chain continues, and
+stretch. The light years are the distance plus 0.999, cut off, also for the
+gate, and the years are those divided by the warp twice, cut off each time:
+72 light years take 2 at warp 5 as at 6 (`16:1667` in 2.60i). The new leg
+carries the Route task on, so the chain continues, and
 the player is told (`0x127`, or `0x128` when the warp came out 0 for want of
 fuel). `crate::turn::auto_route_fleet`.
 
