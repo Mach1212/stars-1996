@@ -1098,9 +1098,11 @@ fn route_fleet(state: &mut GameState, index: usize) -> bool {
 /// that has run out of route, at a planet nobody owns — or its own, for an
 /// Alternate Reality race — that carries mining robots is put to work: merged into another
 /// fleet of the owner's standing on the same spot that mines less than
-/// 4,000 kT a year, or set to Remote Mining on its own. Returns the task
-/// given, if any.
+/// 4,000 kT a year, or set to Remote Mining on its own. With work or without,
+/// it fights by the default battle plan from then on (`16:1934` in 2.60i).
+/// Returns the task given, if any.
 pub(crate) fn auto_fleet_order(state: &mut GameState, index: usize) -> Option<u8> {
+    state.fleets[index].battle_plan = 0;
     let fleet = &state.fleets[index];
     let owner = fleet.owner;
     let owner_index = usize::try_from(owner).ok()?;
@@ -1896,11 +1898,16 @@ mod tests {
         mine.orbiting = Some(4);
         mine.waypoints[0].target = Some(4);
         mine.waypoints[0].task = task::ROUTE;
+        mine.battle_plan = 2;
         state.fleets = vec![mine];
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert_eq!(done, vec![(3, task::ROUTE)]);
         assert_eq!(state.fleets[0].waypoints[0].task, task::REMOTE_MINING);
+        assert_eq!(
+            state.fleets[0].battle_plan, 0,
+            "the default one from now on"
+        );
 
         // With another miner of ours already there, it merges instead.
         let mut state2 = game();
@@ -1935,11 +1942,13 @@ mod tests {
         state.planets = vec![home];
         let mut mine = fleet(0, 3, Cargo::default());
         mine.waypoints[0].task = task::ROUTE;
+        mine.battle_plan = 2;
         state.fleets = vec![mine];
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert!(done.is_empty());
         assert_eq!(state.fleets[0].waypoints.len(), 1);
+        assert_eq!(state.fleets[0].battle_plan, 0);
     }
 
     /// A Colonize task settles the planet the fleet is orbiting.
