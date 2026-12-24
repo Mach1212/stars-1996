@@ -87,6 +87,13 @@ pub trait Window {
         false
     }
 
+    /// Whether it can be used while a dialog is open that it did not open itself: Windows keeps
+    /// the player from no more than a dialog's owner, and the original's own windows beside its
+    /// main one have that for their owner too.
+    fn beside_dialogs(&self) -> bool {
+        false
+    }
+
     /// Whether a key it has no use for goes on to the window it lies on, as the keys of the
     /// original's menu work over its reports.
     fn passes_keys(&self, _input: &Input) -> bool {
@@ -137,8 +144,8 @@ struct Open {
     corner: Point,
     /// What a [`Frame::Sizable`] window was before it was made as large as it gets.
     before: Option<(Point, Size)>,
-    /// The window in use when this modal one opened, to go back to.
-    came_from: Option<usize>,
+    /// The window in use when this modal one opened, to go back to, by its number.
+    came_from: Option<u32>,
     /// Lies above the windows that do not stay on top: it stays on top itself, or was opened for one
     /// that does, and goes on lying over it when it is raised again.
     on_top: bool,
@@ -372,7 +379,7 @@ impl Desk {
         let (modal, activates) = (open.window.is_modal(), open.window.activates());
         let at = self.put(open);
         if modal {
-            self.windows[at].came_from = Some(self.used);
+            self.windows[at].came_from = Some(self.windows[self.used].number);
         }
         if activates {
             self.used = at;
@@ -398,12 +405,23 @@ impl Desk {
     /// Windows gives the use to a window's owner.
     fn take(&mut self, at: usize) -> Open {
         let open = self.windows.remove(at);
-        self.used = match open.came_from {
-            Some(from) if from > at => from - 1,
-            Some(from) if from < at => from,
-            _ if self.used > at => self.used - 1,
-            _ if self.used == at => self.opener(&open, at).unwrap_or(0),
-            _ => self.used,
+        let numbered = |number: Option<u32>| {
+            let mut windows = self.windows.iter();
+            windows.position(|other| Some(other.number) == number)
+        };
+        let owner = numbered(open.opener).filter(|at| self.windows[*at].window.activates());
+        // A dialog leaves its owner in use. A menu, a list or a window of one that never is in
+        // use changed nothing about which window was.
+        let back = match (open.window.is_modal(), open.window.activates()) {
+            (true, true) => owner.or_else(|| numbered(open.came_from)),
+            (true, false) => numbered(open.came_from),
+            (false, _) => None,
+        };
+        self.used = match back {
+            Some(to) => to,
+            None if self.used > at => self.used - 1,
+            None if self.used == at => self.opener(&open, at).unwrap_or(0),
+            None => self.used,
         };
         open
     }
@@ -417,30 +435,44 @@ impl Desk {
         }
     }
 
-    /// The lowest window that can be used: the highest modal one, or the first.
-    fn floor(&self) -> usize {
-        self.windows
-            .iter()
-            .rposition(|open| open.window.is_modal())
-            .unwrap_or(0)
+    /// Whether a window keeps the player from one below it. A menu, a list or a note has the
+    /// mouse and the keys to itself; a dialog leaves a window to them that can be used beside
+    /// dialogs and did not open this one.
+    fn blocks(&self, above: usize, below: usize) -> bool {
+        let (by, of) = (&self.windows[above], &self.windows[below]);
+        let dialog = by.window.frame() != Frame::Bare;
+        let beside = of.window.beside_dialogs() && by.opener != Some(of.number);
+        by.window.is_modal() && !(dialog && beside)
+    }
+
+    /// The highest window that keeps the player from another, if any does.
+    fn blocker(&self, of: usize) -> Option<usize> {
+        let above = of + 1..self.windows.len();
+        above.rev().find(|by| self.blocks(*by, of))
+    }
+
+    /// Whether a dialog is open: in the original such a one reads the mouse and the keys in a loop
+    /// of its own, and the keys of the game do nothing.
+    fn in_dialog(&self) -> bool {
+        let dialog = |open: &Open| open.window.is_modal() && open.window.frame() != Frame::Bare;
+        self.windows.iter().any(dialog)
     }
 
     /// The window whose title shows that it is in use: the one pressed last, unless a modal one has
     /// opened above it that takes that look.
     fn active(&self) -> usize {
         let used = self.used.min(self.windows.len().saturating_sub(1));
-        let floor = self.floor();
-        if used < floor && self.windows[floor].window.activates() {
-            return floor;
+        match self.blocker(used) {
+            Some(by) if self.windows[by].window.activates() => by,
+            _ => used,
         }
-        used
     }
 
     /// The window that keys and a button let go are for: the one pressed last, unless a modal one
     /// has opened above it. A menu or a list is such a one, whatever the window below looks like.
     fn hears(&self) -> usize {
         let used = self.used.min(self.windows.len().saturating_sub(1));
-        used.max(self.floor())
+        self.blocker(used).unwrap_or(used)
     }
 
     #[must_use]
@@ -490,17 +522,16 @@ impl Desk {
         None
     }
 
-    /// The window under a place, among those that can be used.
+    /// The window under a place, if it can be used.
     fn under(&self, at: Point) -> Option<usize> {
-        let floor = self.floor();
-        let over = self.windows[floor..]
-            .iter()
-            .rposition(|open| open.area().contains(at))?;
-        Some(floor + over)
+        let mut windows = self.windows.iter();
+        let over = windows.rposition(|open| open.area().contains(at))?;
+        self.blocker(over).is_none().then_some(over)
     }
 
     /// Hands something the player did to the window it is meant for.
     pub fn handle(&mut self, input: &Input, world: &mut World) {
+        world.in_dialog = self.in_dialog();
         if let Some(held) = self.held {
             self.go_on(held, input, world);
             return;
@@ -545,6 +576,10 @@ impl Desk {
             while !self.tell(at, input, world) && key && at > 0 {
                 let open = &self.windows[at].window;
                 if open.is_modal() || !open.passes_keys(input) {
+                    break;
+                }
+                // Beside a dialog nothing reads the keys of the game.
+                if open.beside_dialogs() && world.in_dialog {
                     break;
                 }
                 at -= 1;
@@ -848,6 +883,18 @@ mod tests {
             self.name == "dropped"
         }
 
+        fn place(&self, _world: &World) -> Option<Point> {
+            (self.name == "browser").then_some(Point::new(500, 300))
+        }
+
+        fn beside_dialogs(&self) -> bool {
+            self.name == "browser"
+        }
+
+        fn passes_keys(&self, _input: &Input) -> bool {
+            self.name == "browser"
+        }
+
         fn draw(&mut self, _canvas: &mut Canvas, _world: &World) {}
 
         fn reply(&mut self, _reply: Reply, _world: &mut World) -> Answer {
@@ -951,6 +998,59 @@ mod tests {
             desk.handle(&input(event, corner), &mut world);
         }
         assert_eq!(heard.borrow().join(" "), "panic reply main");
+    }
+
+    #[test]
+    fn a_window_beside_the_main_one_is_used_while_a_dialog_is_open() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for name in ["main", "browser"] {
+            let note = Note {
+                name,
+                modal: false,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        let mut tell = |desk: &mut Desk, event, at| {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, at), &mut world);
+            heard.borrow().join(" ")
+        };
+        // Where only the main window is, only the dialog it opens, and only the browser.
+        let (main, dialog, browser) = (
+            Point::new(5, 300),
+            Point::new(450, 400),
+            Point::new(650, 400),
+        );
+        let (press, release) = (Event::Press(Button::Left), Event::Release(Button::Left));
+        let key = Event::Key(Key::F(4));
+        tell(&mut desk, Event::Double(Button::Left), main);
+        tell(&mut desk, release, main);
+        assert_eq!(tell(&mut desk, key, main), "panic");
+        assert_eq!(
+            tell(&mut desk, press, main),
+            "",
+            "the dialog's owner hears nothing"
+        );
+        tell(&mut desk, release, main);
+        assert_eq!(tell(&mut desk, press, browser), "browser");
+        tell(&mut desk, release, browser);
+        assert_eq!(desk.active(), 2, "it lies above the dialog now");
+        assert_eq!(tell(&mut desk, key, main), "browser", "and no key goes on");
+        assert_eq!(tell(&mut desk, press, dialog), "panic");
+        tell(&mut desk, release, dialog);
+        let escape = Event::Key(Key::Escape);
+        assert_eq!(tell(&mut desk, escape, main), "panic reply main");
+        tell(&mut desk, press, browser);
+        tell(&mut desk, release, browser);
+        assert_eq!(
+            tell(&mut desk, key, main),
+            "browser main",
+            "without a dialog one does"
+        );
     }
 
     #[test]

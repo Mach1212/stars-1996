@@ -171,6 +171,9 @@ pub struct World {
     pub guide: Guide,
     /// The report that is open, so that F3 goes on to the next one from anywhere.
     pub report: Option<crate::reports::Kind>,
+    /// Whether a dialog is open that keeps the player from the main window. The original's
+    /// dialogs read the keys in a loop of their own, where those of the game do nothing.
+    pub in_dialog: bool,
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
@@ -190,6 +193,7 @@ impl World {
             online: Online::default(),
             guide: Guide::default(),
             report: None,
+            in_dialog: false,
             tutorial: Tutorial::default(),
             now: 0.0,
             chance: 0,

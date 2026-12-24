@@ -10,7 +10,8 @@ use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
 
-/// A note above and to the left of the pointer, gone when the button is let go, or with Escape.
+/// A note above and to the left of the pointer, gone when the button is let go, or with Escape
+/// where no dialog is open.
 pub struct Popup {
     pointer: Point,
     size: Size,
@@ -77,9 +78,11 @@ impl Window for Popup {
         canvas.within(area.grow(-1, -1), |canvas| (self.draw)(canvas, world));
     }
 
-    fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
+    fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
         match input.event {
-            Event::Release(_) | Event::Key(Key::Escape) => Answer::Close(Reply::Ok),
+            Event::Release(_) => Answer::Close(Reply::Ok),
+            // The game reads this key for its notes, which the loop of a dialog does not.
+            Event::Key(Key::Escape) if !world.in_dialog => Answer::Close(Reply::Ok),
             _ => Answer::Nothing,
         }
     }

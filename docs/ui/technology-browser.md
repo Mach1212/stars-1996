@@ -12,7 +12,9 @@ In this project: `stars_core::browser` is the walk, `stars_client::dialogs::brow
 
 ## The window
 
-It is **modeless**: it stays open beside the main window, which can be used as before.
+It is **modeless**: it stays open beside the main window, which can be used as before. It can also be
+used while a dialog of the main window is open, the designer for one: Windows keeps the player only from
+the window a dialog belongs to. A dialog that closes leaves the main window in use, not the browser.
 
 * **F2** (command `0x088`) and **Help > Technology Browser** (`0x100`) open it, or close it when it is open.
   The line of the menu has a check mark while it is.
@@ -41,7 +43,11 @@ The list has string `0x42e`, `All`, and the sixteen kinds after it, `0x42f` to `
 
 The main loop has no dialog manager for this window, so **Tab** and **Enter** do nothing, a button is
 pressed with **Space**, and the list takes the keys of a list. **Escape** closes the window while it is in
-use (`FHandleKey`, `stars.c`).
+use (`FHandleKey`, `stars.c`). The same routine closes a note with Escape and, when neither is there, an
+open report, whichever window is in use.
+
+While a dialog is open its own loop reads the keys, and none of this happens: Escape does not close the
+browser, and the keys of the menu do nothing in it.
 
 The keys of the menu work over it. So do those that the game hears in any window of its own: the digits,
 `,`, `.`, `[`, `]`, Backspace, Delete, Up, Down, Home and End, unless the list has the keyboard, and `+`,
@@ -88,7 +94,7 @@ of the part that is shown, which after Goto need not be the list's.
 
 | kind | what the box says |
 |------|-------------------|
-| Engines | the graph of the fuel used at each warp; a yellow column where warp 10 harms it; the last warp that uses no more than 120% is blue |
+| Engines | the graph of the fuel used at each warp; a column of yellow dots where warp 10 harms it; the last warp that uses no more than 120% is blue |
 | Scanners, planetary scanners | how far away fleets are seen, and what is seen of planets |
 | Ship hulls | fuel, cargo, armor, initiative, and what the fuel transports and mine layers do |
 | Starbase hulls | whether it has a dock and how large, armor, initiative |
@@ -104,6 +110,10 @@ of the part that is shown, which after Goto need not be the list's.
 
 The texts are the program's own strings, read from the player's copy at run time. A few words are not among
 the strings but in the program: `Bleeding Edge`, `Num`, `Standard`, `Smart`.
+
+The yellow dots are the map's brush for standard minefields (`rghbrPat[0]`), which the map lays anew
+whenever it paints minefields, so that they stay on the universe as it scrolls. The column has them
+wherever the map left them when the page was painted.
 
 ### A hull's picture
 
@@ -132,3 +142,9 @@ Missile Batteries.
 * Lines of the two graphs are smoothed, as those of the map are.
 * The slanted words lie up to three pixels off the original's, whose letters are turned one by one by
   Windows.
+* The yellow dots always lie as the map lays its brush when it paints itself whole at full size, which
+  is how four games showed them as they opened. In the original they lie elsewhere after the map was
+  painted at another zoom, and after it painted only a small part of itself: that goes through a picture
+  in memory, for which it moves the brush by the map's place on the screen.
+* Escape while a note of a dialog shows closes that dialog in the original, and the note with it. Here
+  it does nothing.

@@ -107,6 +107,7 @@ fn hull_under(place: Place, at: Point) -> Option<&'static Hull> {
 
 impl Browser {
     fn answer(&mut self, input: &Input, world: &mut World) -> Answer {
+        let in_dialog = world.in_dialog;
         let Some(session) = &mut world.session else {
             return Answer::Close(Reply::Cancel);
         };
@@ -115,7 +116,8 @@ impl Browser {
             return Answer::Close(Reply::Cancel);
         };
         match input.event {
-            Event::Key(Key::Escape) => {
+            // The game closes it for this key, which beside a dialog the game does not hear.
+            Event::Key(Key::Escape) if !in_dialog => {
                 *browser = None;
                 return Answer::Close(Reply::Cancel);
             }
@@ -175,6 +177,10 @@ impl Window for Browser {
 
     fn only_one(&self) -> Option<&'static str> {
         Some("browser")
+    }
+
+    fn beside_dialogs(&self) -> bool {
+        true
     }
 
     /// The keys of the menu, and those that the game hears in whatever window of its own: all but
