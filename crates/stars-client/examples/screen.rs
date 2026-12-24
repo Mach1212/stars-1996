@@ -284,6 +284,7 @@ fn key(name: &str) -> Result<Key, Failure> {
         "Right" => Key::Right,
         "Up" => Key::Up,
         "Down" => Key::Down,
+        "Alt" => Key::Alt,
         name if name.len() == 1 => Key::Char(name.chars().next().unwrap_or(' ')),
         name => match name.strip_prefix('F') {
             Some(number) => Key::F(number.parse()?),

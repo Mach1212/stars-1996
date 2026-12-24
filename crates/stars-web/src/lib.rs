@@ -338,6 +338,7 @@ fn key(name: &str) -> Option<Key> {
         "ArrowRight" => Key::Right,
         "ArrowUp" => Key::Up,
         "ArrowDown" => Key::Down,
+        "Alt" => Key::Alt,
         _ => {
             let mut letters = name.chars();
             let letter = letters.next()?;

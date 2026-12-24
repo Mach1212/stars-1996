@@ -31,6 +31,8 @@ pub enum Key {
     Right,
     Up,
     Down,
+    /// Alt pressed and let go with nothing else in between.
+    Alt,
     F(u8),
     /// A key with a letter, a digit or a sign on it, in lower case.
     Char(char),
