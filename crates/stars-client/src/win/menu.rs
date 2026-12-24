@@ -1,6 +1,6 @@
 //! The menu bar and the menus that open from it, or anywhere else.
 
-use super::look::{mark, marked_text, without_mark, ACTIVE, HILITE, SHADOW, TEXT};
+use super::look::{mark, marked_text, without_mark, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, SCREEN};
 use crate::input::{Event, Input, Key};
 
@@ -117,6 +117,9 @@ impl Menu {
         let area = self.area();
         canvas.fill(area, HILITE);
         canvas.frame(area, TEXT);
+        // Windows lays a pale line beside the frame, to the right and below.
+        canvas.fill(Rect::at(area.right, area.top + 1, 1, area.height()), FACE);
+        canvas.fill(Rect::at(area.left + 1, area.bottom, area.width(), 1), FACE);
         let shortcuts = area.left + self.columns().0;
         for (i, place) in self.places() {
             let item = &self.items[i];
