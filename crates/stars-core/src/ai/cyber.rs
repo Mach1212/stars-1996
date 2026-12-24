@@ -1845,6 +1845,10 @@ fn cyber_packets(
         .iter()
         .filter_map(|&id| state.planets.iter().position(|p| p.id == id && p.starbase))
         .collect();
+    // The repeat path skips 21:18de but still reads the last routing
+    // word at 21:18f5. Before the first scan this local overlaps the
+    // fleet-class word in the blocked-queue build list (26:031a).
+    let mut cooldown = (!report.blocked.is_empty()).then_some(usize::from(grobj::FLEET) << 1);
     for index in order {
         let planet = state.planets[index].clone();
         let Ok(idx) = usize::try_from(planet.id) else {
@@ -2105,12 +2109,12 @@ fn cyber_packets(
                 let w = &mut state.players[player].cyber_words[idx];
                 *w = (*w & !lasting::DIRECTION) | (u16::try_from(dir).unwrap_or(0) & 7);
                 dest = best_scanner_dest(state, me, &planet, my_warp, dir, rng);
+                cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
             }
             let more = state.players[player].cyber_words[idx] & lasting::MORE != 0;
             if more || dest.is_some() {
                 // The scanner returns the one-based routing word (21:1d71).
                 // 21:18f5 also uses it, unadjusted, as the cooldown index.
-                let cooldown = dest.and_then(|d| usize::try_from(d + 1).ok());
                 let cool = cooldown
                     .and_then(|i| state.players[player].cyber_words.get(i))
                     .is_some_and(|word| word & lasting::COOLDOWN != 0);

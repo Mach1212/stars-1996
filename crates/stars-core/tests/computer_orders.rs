@@ -22,7 +22,10 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
         stars_core::ai::starbases::Catalogue::read(&std::fs::read(path).unwrap()).unwrap()
     });
     let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
-    let mut run = stars_core::ai::orders::OrderRun::new(Rng::DETERMINISTIC_TURN_SEED);
+    let mut run = stars_core::ai::orders::OrderRun::with_host_fleets(
+        Rng::DETERMINISTIC_TURN_SEED,
+        host.fleets.len(),
+    );
     let mut log = None;
     for n in 1..=players {
         log = Some(
@@ -72,6 +75,23 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
     };
     let lay = log.records[12].as_waypoint().unwrap();
     assert_eq!(lay.task_data, [5, 0, 5]);
+}
+
+#[test]
+fn cyber_return_leg_keeps_the_lookup_frame_before_the_pickup_order() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 14) else {
+        return;
+    };
+    let leg = log.records[13].as_waypoint().unwrap();
+    assert_eq!((leg.fleet_id, leg.target_id), (0x1a3b, 79));
+    assert_eq!(
+        leg.task_data,
+        [0xba, 0x93, 0x50, 5, 0x18, 1, 0x54, 0xa3, 0x96, 0x0d]
+    );
+    assert_eq!(log.records.len(), 38);
 }
 
 #[test]
