@@ -2,6 +2,6 @@ apiVersion: v2
 name: stars
 description: Stars!, the space strategy game of 1996, for a browser, with multiplayer.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.1
+appVersion: "0.1.1"
 home: https://github.com/Mach1212/stars-1996
