@@ -662,6 +662,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // `IroEnsureAi(vrgbCyberRes, 42, &ishdefSBLatest, 17)`. The Cybertron
     // keeps no starbase history.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
     ensure_designs(state, player, skill, rng, &mut report);
     // `MergeAllShdefs`, every year: the mine layers, the Destroyers, the

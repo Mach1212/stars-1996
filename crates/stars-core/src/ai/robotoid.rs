@@ -571,6 +571,9 @@ fn run(
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbRobotoidRes, 36, &ishdefSBLatest, pct)`.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
     validate_starbase_history(state, player, me);
     let history_count =

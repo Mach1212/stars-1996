@@ -7,12 +7,29 @@ use stars_formats::orders::{
 };
 use stars_formats::{FormatError, StarsFile, Universe};
 
+/// State shared by all computer players in one orders pass.
+pub struct OrderRun {
+    rng: Rng,
+    design_scratch: u16,
+}
+
+impl OrderRun {
+    #[must_use]
+    pub fn new(seed: u32) -> Self {
+        Self {
+            rng: Rng::randomize(seed),
+            design_scratch: 0,
+        }
+    }
+}
+
 /// The host supplies only the control word. The map supplies positions even
 /// for worlds the player has never visited.
 pub struct PlayerFiles<'a> {
     pub universe: &'a Universe,
     pub turn: &'a StarsFile,
     pub history: Option<&'a StarsFile>,
+    pub starbases: Option<&'a super::starbases::Catalogue>,
     pub control: Control,
 }
 
@@ -115,7 +132,8 @@ impl PlayerFiles<'_> {
     /// Play one slot. The same generator continues into the next player's turn.
     /// The log currently captures research, designs, waypoints and final queues;
     /// intermediate changes and transfers are not reconstructed by a state diff.
-    pub fn orders(&self, rng: &mut Rng) -> Result<OrderLog, FormatError> {
+    pub fn orders(&self, run: &mut OrderRun) -> Result<OrderLog, FormatError> {
+        let rng = &mut run.rng;
         let number = self.turn.latest_segment().header.player;
         let player = usize::from(number);
         let mut state = self.load(player)?;
@@ -127,19 +145,51 @@ impl PlayerFiles<'_> {
         {
             if !state.players[player].dead {
                 let before = state.clone();
-                let report = super::play_one(&mut state, player, kind, rng);
+                let mut profile = super::personality::Profile::of(kind);
+                profile.starbases = self.starbases;
+                let report = super::play_one(&mut state, player, &profile, rng);
                 let me = &state.players[player];
-                if report.research != super::turindrone::PLAN_DONE
+                let research = (report.research != super::turindrone::PLAN_DONE
                     || before.players[player].research.current_field != me.research.current_field
-                    || me.research.levels.iter().all(|&l| l >= 24)
+                    || me.research.levels.iter().all(|&l| l >= 24))
+                .then(|| {
+                    LogRecord::research_settings(ResearchOrder {
+                        pct_resources: me.research_pct,
+                        current_field: u8::try_from(me.research.current_field).unwrap_or(0),
+                        next_field: me.research.next_field.raw(),
+                    })
+                });
+                for (slot, (old, current)) in
+                    (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
-                    log.records
-                        .push(LogRecord::research_settings(ResearchOrder {
-                            pct_resources: me.research_pct,
-                            current_field: u8::try_from(me.research.current_field).unwrap_or(0),
-                            next_field: me.research.next_field.raw(),
-                        }));
+                    if old.hull_id >= 0 && !old.obsolete && current.obsolete {
+                        log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: 0,
+                            design: None,
+                        })?);
+                    }
                 }
+                // 9:5815 changes only five bits of the slot byte. Macinti's
+                // starbase call frame overlaps Cyber's factory count at
+                // 9:48ed. A ship change can overwrite it in between.
+                let inherited = if kind == super::AiPersonality::Macinti
+                    && log.records.is_empty()
+                    && report.designed.iter().all(|&(slot, _)| slot >= 16)
+                {
+                    u8::try_from(run.design_scratch >> 13).unwrap_or(0)
+                } else {
+                    0
+                };
+                run.design_scratch =
+                    if kind == super::AiPersonality::Cyber && report.counted_factories {
+                        0x5a64 + u16::from(number) * 0xc0
+                    } else {
+                        0
+                    };
+                let mut early = 0;
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
                     if before.designs[player]
@@ -150,7 +200,7 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: 0,
+                            header_high: inherited,
                             design: None,
                         })?);
                     }
@@ -161,9 +211,15 @@ impl PlayerFiles<'_> {
                         mode: 1,
                         player: number,
                         design_index: slot,
-                        header_high: 0,
+                        header_high: inherited,
                         design: Some(record),
                     })?);
+                    if slot >= 16 && kind != super::AiPersonality::Macinti {
+                        early = log.records.len();
+                    }
+                }
+                if let Some(research) = research {
+                    log.records.insert(early, research);
                 }
                 let mut speed_orders = Vec::new();
                 for (id, previous) in report.speed_changes {

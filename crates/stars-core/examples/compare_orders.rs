@@ -3,9 +3,10 @@
 //! Use the uppercase names the oracle expects. AFTER is a copy of BEFORE
 //! processed with `oracle ... orders SEED`. Neither folder is modified.
 //! Exit 1 on a record or draw-limit mismatch.
+//! Set STARS_EXE to the 2.60i executable for starbase fittings and names.
 
 use stars_core::ai::{orders::PlayerFiles, Control};
-use stars_core::rng::{Rng, DRAWS};
+use stars_core::rng::DRAWS;
 use stars_core::GameState;
 use stars_formats::{order_log, StarsFile, Universe};
 use std::{fs, path::Path, process::ExitCode};
@@ -55,9 +56,15 @@ fn main() -> Result<ExitCode, Failure> {
         return Err("too many arguments".into());
     }
     let input = |ext: &str| Path::new(before).join(format!("{base}.{ext}"));
-    let mut rng = Rng::randomize(seed.parse()?);
+    let mut run = stars_core::ai::orders::OrderRun::new(seed.parse()?);
     let (host, _) = GameState::from_file(&StarsFile::decode(&fs::read(input("HST"))?)?);
     let universe = Universe::decode(&fs::read(input("XY"))?)?;
+    let starbases = std::env::var_os("STARS_EXE")
+        .map(|path| -> Result<_, Failure> {
+            stars_core::ai::starbases::Catalogue::read(&fs::read(path)?)
+                .ok_or_else(|| "invalid 2.60i catalogue".into())
+        })
+        .transpose()?;
     let mut same = true;
     let mut owners = Vec::new();
     for (i, player) in host.players.iter().enumerate() {
@@ -84,12 +91,13 @@ fn main() -> Result<ExitCode, Failure> {
             None
         };
         let files = PlayerFiles {
+            starbases: starbases.as_ref(),
             universe: &universe,
             turn: &turn,
             history: history.as_ref(),
             control: player.control,
         };
-        let ours = files.orders(&mut rng)?.records;
+        let ours = files.orders(&mut run)?.records;
         let end = DRAWS.with_borrow(Vec::len);
         let count = end - owners.len();
         owners.resize(end, n);

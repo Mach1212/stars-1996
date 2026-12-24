@@ -64,6 +64,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // `IroEnsureAi(0, 0, 0, pct)`: no plan, so the lowest field.
     // `EnsureCAShdefs` does nothing.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
     validate_starbase_history(state, player, me);
 

@@ -14,22 +14,57 @@ fn opening(game: &str, players: usize) -> Option<OrderLog> {
     }
     let read = |ext: &str| std::fs::read(folder.join(format!("Game.{ext}"))).unwrap();
     let universe = Universe::decode(&read("xy")).unwrap();
+    let starbases = std::env::var_os("STARS_EXE").map(|path| {
+        stars_core::ai::starbases::Catalogue::read(&std::fs::read(path).unwrap()).unwrap()
+    });
     let (host, _) = GameState::from_file(&StarsFile::decode(&read("hst")).unwrap());
-    let mut rng = Rng::for_deterministic_turn();
+    let mut run = stars_core::ai::orders::OrderRun::new(Rng::DETERMINISTIC_TURN_SEED);
     let mut log = None;
     for n in 1..=players {
         log = Some(
             PlayerFiles {
+                starbases: starbases.as_ref(),
                 universe: &universe,
                 turn: &StarsFile::decode(&read(&format!("m{n}"))).unwrap(),
                 history: Some(&StarsFile::decode(&read(&format!("h{n}"))).unwrap()),
                 control: host.players[n - 1].control,
             }
-            .orders(&mut rng)
+            .orders(&mut run)
             .unwrap(),
         );
     }
     log
+}
+
+#[test]
+fn macinti_replaces_unused_stations_in_three_strengths() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = opening("no-random-events", 16) else {
+        return;
+    };
+    let changes: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_ship_design_change())
+        .collect();
+    assert_eq!(changes.len(), 14);
+    assert_eq!(changes[0].header_high, 3);
+    let armor: Vec<_> = changes
+        .iter()
+        .filter_map(|c| c.design.as_ref()?.armor)
+        .collect();
+    assert_eq!(armor, [900, 900, 1300, 2100, 900, 1300, 2100]);
+    assert_eq!(
+        log.records
+            .last()
+            .unwrap()
+            .as_production_queue()
+            .unwrap()
+            .planet_id,
+        Some(22)
+    );
 }
 
 #[test]

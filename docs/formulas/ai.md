@@ -22,6 +22,17 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+The starbase builder takes its fittings and names from the executable.
+It uses the first unused picture for the hull. When all four are taken it
+draws one. It then draws from thirteen names, avoiding names already on
+the same hull (`18:041e`). Macinti replaces unused designs in two groups of
+three. It spends spare resources on terraforming, rounding up at 70
+resources per step (`21:2139`).
+
+The design header keeps three bits of the previous stack word (`9:5815`).
+In particular, Cyber's last factory count can leave a player pointer
+there (`9:48ed`) for Macinti's next starbase order.
+
 Status: **identification, the planet list and the terraform decision verified;
 mine/factory decision reproduces the choice but not the amounts; the seven
 personalities' research, designs, colony-ship targets and unrolled queue

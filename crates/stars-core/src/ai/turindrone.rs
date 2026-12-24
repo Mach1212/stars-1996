@@ -62,6 +62,8 @@ pub const PLAN_DONE: usize = 0x39e;
 pub struct Report {
     /// The single shuffled list used by all the planet passes (17:00fb).
     pub planet_order: Vec<i16>,
+    /// Whether the last planet reached the factory count in the final pass.
+    pub counted_factories: bool,
     /// Where the research plan stands: the index of the entry being worked
     /// toward, or [`PLAN_DONE`].
     pub research: usize,
@@ -204,6 +206,9 @@ pub fn turn_as(
 
     // `IroEnsureAi(vrgbTurinDroneRes, 31, &ishdefSBLatest, 15)`: the field
     // under study, from the personality's plan.
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(
         state,
         player,
@@ -1052,6 +1057,17 @@ pub(crate) fn install_design(
         .get(usize::try_from(hull).unwrap_or(0))
         .and_then(|h| u8::try_from(h.picture).ok())
         .unwrap_or(0);
+    store_design(state, player, slot, design, report);
+}
+
+pub(super) fn store_design(
+    state: &mut GameState,
+    player: usize,
+    slot: u8,
+    mut design: crate::design::ShipDesign,
+    report: &mut Report,
+) {
+    let hull = design.hull_id;
     design.designed = state.turn;
     design.built = 0;
     let regenerating = state.players[player]
@@ -1063,18 +1079,8 @@ pub(crate) fn install_design(
         .unwrap_or(0);
     let designs = &mut state.designs[player];
     let at = usize::from(slot);
-    while designs.len() <= at {
-        designs.push(crate::design::ShipDesign {
-            hull_id: -1,
-            slots: Vec::new(),
-            name: String::new(),
-            picture: 0,
-            stored_armor: 0,
-            obsolete: true,
-            designed: 0,
-            built: 0,
-            gift: false,
-        });
+    if designs.len() <= at {
+        designs.resize_with(at + 1, crate::design::ShipDesign::none);
     }
     designs[at] = design;
     report.designed.push((slot, hull));
@@ -2882,12 +2888,21 @@ pub(crate) fn fill_production_queues(
         let Some(index) = state.planets.iter().position(|p| p.id == id) else {
             continue;
         };
-        let decision = crate::ai::production::fill_queue(
-            &state.planets[index],
-            &race,
-            &ctx,
-            crate::ai::production::committed(state, player, &state.planets[index]),
-        );
+        let planet = &state.planets[index];
+        let committed = crate::ai::production::committed(state, player, planet);
+        let left = crate::ai::production::remaining(planet, &race, &ctx, committed);
+        report.counted_factories = left[3] >= 0;
+        let queued: i32 = planet
+            .queue
+            .iter()
+            .filter(|q| !q.ship && q.item == crate::production::item::TERRAFORM)
+            .map(|q| q.count)
+            .sum();
+        let ctx = crate::ai::production::Context {
+            terraform_steps: crate::terraform::terraform_steps(planet, &race, ctx.tech) - queued,
+            ..ctx
+        };
+        let decision = crate::ai::production::fill_queue(planet, &race, &ctx, left);
         if !decision.changed() {
             continue;
         }

@@ -51,6 +51,18 @@ pub fn string(exe: &[u8], ids: u16) -> Option<String> {
     nibble_string(seg, LENGTHS, BLOCKS, CHARACTERS, usize::from(ids))
 }
 
+/// 2.60i keeps the same coding in segment 8, with block offsets relative
+/// to the first compressed byte (8:8e1a).
+#[must_use]
+pub fn string_260i(exe: &[u8], id: u16) -> Option<String> {
+    let (base, len) = segment_offset(exe, 0x1038)?;
+    let seg = exe.get(base..base + len)?;
+    if id >= 0x521 {
+        return None;
+    }
+    decode_entry(seg, 0xb6, 0x8c, 0x38, usize::from(id), 0x5d7)
+}
+
 /// The version line as the About box shows it.
 #[must_use]
 pub fn version(exe: &[u8]) -> Option<String> {
@@ -104,6 +116,17 @@ pub(crate) fn nibble_string(
     characters: usize,
     index: usize,
 ) -> Option<String> {
+    decode_entry(seg, lengths, blocks, characters, index, 0)
+}
+
+fn decode_entry(
+    seg: &[u8],
+    lengths: usize,
+    blocks: usize,
+    characters: usize,
+    index: usize,
+    origin: usize,
+) -> Option<String> {
     let (block, index) = (index / 64, index % 64);
 
     // Where this string's nibbles start, counted in nibbles from the
@@ -115,7 +138,7 @@ pub(crate) fn nibble_string(
     let mut count = usize::from(*seg.get(lengths + index)?);
 
     let word = seg.get(blocks + block * 2..blocks + block * 2 + 2)?;
-    let mut at = usize::from(u16::from_le_bytes([word[0], word[1]])) + start / 2;
+    let mut at = origin + usize::from(u16::from_le_bytes([word[0], word[1]])) + start / 2;
     let mut high = start.is_multiple_of(2);
 
     let mut out = String::new();

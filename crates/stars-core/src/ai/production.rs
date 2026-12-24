@@ -258,23 +258,32 @@ fn affordable(resources: i32, unit: i32) -> i32 {
 /// of these.
 #[must_use]
 pub fn fill_prod_mines_and_factories(planet: &Planet, race: &Race, ctx: &Context) -> Decision {
-    fill_queue(planet, race, ctx, queue_cost(&planet.queue, race))
+    let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race));
+    fill_queue(planet, race, ctx, left)
 }
 
-pub(super) fn fill_queue(
+pub(super) fn remaining(
     planet: &Planet,
     race: &Race,
     ctx: &Context,
     committed: [i32; COST_PARTS],
-) -> Decision {
-    let mut decision = Decision::default();
-
+) -> [i32; COST_PARTS] {
     let available = resources_available(planet, race, ctx.research_pct, ctx.tech[0].into());
     let mut left = [0i32; COST_PARTS];
     for i in 0..COST_PARTS {
         left[i] = available[i].saturating_sub(committed[i]);
     }
 
+    left
+}
+
+pub(super) fn fill_queue(
+    planet: &Planet,
+    race: &Race,
+    ctx: &Context,
+    left: [i32; COST_PARTS],
+) -> Decision {
+    let mut decision = Decision::default();
     if left[3] <= 0 {
         return decision;
     }

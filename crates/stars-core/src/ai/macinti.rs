@@ -654,6 +654,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
     ensure_designs(state, player, skill, rng, &mut report);
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     state.players[player].mac_starbase_recycle = starbase_recycle_table(state, player);
     let (build_colonizers, mut colony_fleets) =
         should_build_colonizers(state, player, me, skill, rng);
