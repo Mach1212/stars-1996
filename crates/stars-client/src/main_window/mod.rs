@@ -9,6 +9,7 @@ pub mod pane;
 mod summary;
 mod toolbar;
 
+use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
@@ -52,6 +53,10 @@ const PLAYER_COLORS: u16 = 2445;
 
 /// File > Print Map, and the lines of Report > Dump to Text File.
 const PRINT_MAP: u16 = 213;
+/// Research has one number in the menu and another for its key.
+const RESEARCH: u16 = 126;
+const RESEARCH_KEY: u16 = 135;
+const SHIP_DESIGN: u16 = 0x7d;
 const DUMP_UNIVERSE: u16 = 85;
 const DUMP_PLANETS: u16 = 84;
 const DUMP_FLEETS: u16 = 83;
@@ -74,8 +79,23 @@ pub struct MainWindow {
     held: Option<(Part, Button)>,
     /// What opened the window above this one.
     asked: Option<Part>,
+    /// The line of the menu that opened it, when no pane did, and what the player researched then.
+    chosen: Option<(u16, Option<Researching>)>,
     play: Play,
     circle: Circle,
+}
+
+/// What the research dialog can change: the share of the resources, the field and the one after.
+type Researching = (u8, usize, NextField);
+
+fn researching(world: &World) -> Option<Researching> {
+    let player = world.session.as_ref()?.game.player();
+    let research = &player.research;
+    Some((
+        player.research_pct,
+        research.current_field,
+        research.next_field,
+    ))
 }
 
 impl MainWindow {
@@ -98,6 +118,7 @@ impl MainWindow {
             summary: SummaryPane::default(),
             held: None,
             asked: None,
+            chosen: None,
             play: Play::default(),
             circle: Circle::default(),
         }
@@ -211,8 +232,8 @@ impl MainWindow {
             return self.circle.choose(command, world, &mut self.play);
         }
         let window: Option<Box<dyn Window>> = match command {
-            126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
-            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
+            RESEARCH | RESEARCH_KEY => ResearchDialog::new(world).map(|w| Box::new(w) as _),
+            SHIP_DESIGN => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
@@ -233,6 +254,7 @@ impl MainWindow {
                 }
             },
         };
+        self.chosen = window.is_some().then(|| (command, researching(world)));
         window.map_or(Answer::Nothing, Answer::Open)
     }
 
@@ -379,8 +401,8 @@ impl Window for MainWindow {
                     .map_or(reports::Kind::Planets, reports::Kind::next);
                 self.choose(kind.command(), world)
             }
-            Event::Key(Key::F(5)) => self.choose(135, world),
-            Event::Key(Key::F(4)) => self.choose(0x7d, world),
+            Event::Key(Key::F(5)) => self.choose(RESEARCH_KEY, world),
+            Event::Key(Key::F(4)) => self.choose(SHIP_DESIGN, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {
@@ -400,6 +422,19 @@ impl Window for MainWindow {
             return answer;
         }
         let Some(part) = self.asked.take() else {
+            // The original fills the queue's list anew when the designer closes, and after
+            // research only when that was changed.
+            let refilled = self
+                .chosen
+                .take()
+                .is_some_and(|(command, before)| match command {
+                    SHIP_DESIGN => true,
+                    RESEARCH | RESEARCH_KEY => before != researching(world),
+                    _ => false,
+                });
+            if refilled {
+                self.command.queue_refilled(world, false);
+            }
             self.play.reply(&reply, world);
             return Answer::Nothing;
         };

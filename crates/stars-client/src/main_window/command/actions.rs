@@ -937,6 +937,21 @@ impl CommandPane {
         PopupMenu::answer(items, input.screen)
     }
 
+    /// The original fills the list of the queue anew at several ends, and from then on no line of
+    /// it is chosen: when the queue was cleared, when the production dialog, a transfer or
+    /// research was accepted, and when the ship designer closes. The last two leave an empty
+    /// queue's line alone, which is what `even_empty` is not set for.
+    pub fn queue_refilled(&mut self, world: &World, even_empty: bool) {
+        let session = world.session.as_ref();
+        let planet = session.and_then(|session| match session.view.command {
+            Command::Planet(id) => session.game.planet(id),
+            Command::Fleet(_) => None,
+        });
+        if planet.is_some_and(|planet| even_empty || !planet.queue.is_empty()) {
+            self.state.queue.0 = None;
+        }
+    }
+
     pub(super) fn answered(&mut self, reply: Reply, world: &mut World) -> Answer {
         let asked = self.asked.take();
         let number = match &reply {
@@ -982,12 +997,12 @@ impl CommandPane {
             }
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
-                self.state.queue.0 = None;
+                self.queue_refilled(world, true);
             }
-            (Some(Asked::Production), Reply::Ok, _) => self.state.queue.0 = None,
-            // The original fills its lists anew then, which leaves no line chosen in them.
+            (Some(Asked::Production), Reply::Ok, _) => self.queue_refilled(world, true),
             (Some(Asked::Cargo), Reply::Ok, _) => {
-                (self.state.queue.0, self.state.ships.0) = (None, None);
+                self.state.ships.0 = None;
+                self.queue_refilled(world, true);
             }
             (Some(Asked::Ships), Reply::Ok, _) => {
                 self.state.other = 0;

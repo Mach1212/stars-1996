@@ -29,6 +29,20 @@ const BOTH_RANGES: u16 = 0x317;
 const LIGHT_YEARS: u16 = 0x318;
 const SHORT_LIGHT_YEARS: u16 = 0x319;
 
+/// The share of bombs that the defenses stop, as the original writes it: the whole percents, a
+/// point, and what is left in hundredths of a percent without a zero before them, so that 69.01
+/// reads "69.1%". The share is kept as a single-precision number and cut off, not rounded.
+#[must_use]
+pub fn coverage_text(survive: f64) -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    let stopped = f64::from(1.0 - survive as f32);
+    #[allow(clippy::cast_possible_truncation)]
+    let whole = (stopped * 100.0) as i32;
+    #[allow(clippy::cast_possible_truncation)]
+    let rest = ((stopped - f64::from(whole) / 100.0) * 10_000.0) as i32;
+    format!("{whole}.{rest}%")
+}
+
 /// What a planet makes in a year, and how much of it is left after research has had its share.
 #[must_use]
 pub fn resources(game: &Game, planet: &Planet) -> (i32, i32) {
@@ -92,13 +106,7 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
         fill(ctx.text(OF), &[&planet.defenses, &most])
     };
     let part = best_defence_part(levels).filter(|_| planet.defenses > 0);
-    let coverage = part.map_or_else(no, |_| {
-        // The share that is stopped, as hundredths of a percent cut off, not rounded.
-        let stopped = 1.0 - pct_survive(planet, race, levels).0 as f32;
-        #[allow(clippy::cast_possible_truncation)]
-        let (whole, rest) = ((stopped * 100.0) as i32, (stopped * 10_000.0) as i32 % 100);
-        format!("{whole}.{rest:02}%")
-    });
+    let coverage = part.map_or_else(no, |_| coverage_text(pct_survive(planet, race, levels).0));
     let rows = [
         (
             POPULATION,
@@ -138,5 +146,17 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, planet: &Planet) {
         ui.label(left, y, ctx.text(name));
         ui.figure(right, y, &value, room);
         y += LINE;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::coverage_text;
+
+    #[test]
+    fn coverage_drops_the_zero_after_the_point_and_is_cut_off() {
+        assert_eq!(coverage_text(0.99_f64.powi(10)), "9.56%");
+        assert_eq!(coverage_text(0.98_f64.powi(58)), "69.1%");
+        assert_eq!(coverage_text(0.3), "69.99%");
     }
 }
