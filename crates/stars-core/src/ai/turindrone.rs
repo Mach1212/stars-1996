@@ -540,10 +540,11 @@ pub(super) fn turn_with_colony_count(
             }
         } else if let Some(scout) = scout_design.as_ref().filter(|d| d.hull_id == 5) {
             // A Frigate scout, while fewer than `min(cPlanMax/4, 32)` exist
-            // and ten times the built count is under the existing count.
+            // and the built count divided by ten is below the live
+            // count (unsigned DIV at 17:2806, compare at 17:2809).
             let limit = (planet_count / 4).min(32);
             let existing = ships_of(state, SCOUT_SLOT);
-            if existing < limit && i64::from(scout.built) * 10 < i64::from(existing) {
+            if existing < limit && i64::from(scout.built / 10) < i64::from(existing) {
                 added.push((SCOUT_SLOT, 1));
             }
         }

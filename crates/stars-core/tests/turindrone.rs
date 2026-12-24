@@ -165,6 +165,25 @@ fn the_fittings_wait_for_an_engine() {
     );
 }
 
+#[test]
+fn the_last_frigate_gets_a_replacement_until_ten_have_been_built() {
+    use stars_core::ai::parts::{create_design, fitting};
+    let mut state = tutorial_world();
+    state.turn = 20;
+    state.players[1].research.levels = [10; 6];
+    let who = stars_core::parts::Builder::player(&state.players[1]);
+    state.designs[1][0] = create_design(5, fitting::SCOUT, &who).unwrap();
+    for (built, expected) in [(9, true), (10, false)] {
+        let mut trial = state.clone();
+        trial.designs[1][0].built = built;
+        let report = turindrone::turn(&mut trial, 1, &mut stars_core::rng::Rng::randomize(4));
+        assert_eq!(
+            report.queued.iter().any(|&(_, slot, _)| slot == 0),
+            expected
+        );
+    }
+}
+
 /// `EnsureTurinDroneShdefs` on the Berserkers over the years: once
 /// Propulsion 2 admits the Fuel Mizer and Construction 6 the Frigate, the
 /// scout and colony slots are refilled with designs of the personality's

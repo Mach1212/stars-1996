@@ -491,13 +491,10 @@ fn move_fleet(
     task: u8,
     task_data: Vec<u8>,
 ) {
-    fleet.waypoints.truncate(1);
-    if fleet.waypoints[0].position == at {
-        fleet.waypoints[0].task = task;
-        fleet.waypoints[0].task_data = task_data;
-        fleet.waypoints[0].transport = None;
-        return;
-    }
+    // 18:26c3 chooses the index by position; 18:270d copies all
+    // eighteen bytes, even for an enemy fleet at the current position.
+    let onward = fleet.waypoints[0].position != at;
+    fleet.waypoints.truncate(usize::from(onward));
     fleet.waypoints.push(crate::fleet::Waypoint {
         position: at,
         target,
@@ -508,7 +505,7 @@ fn move_fleet(
         transport: None,
         task_data,
     });
-    fleet.warp = Some(warp);
+    fleet.warp = onward.then_some(warp);
 }
 
 /// `FShouldPlanetBuildColonizer` (`1090:9f30`): always before turn 60;

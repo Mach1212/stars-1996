@@ -843,8 +843,8 @@ this order:
 1. **turn 0**: one scout per thirty planets in the universe (per hundred
    past 190);
 2. otherwise, while slot 0 is a Frigate and not obsolete: a scout when
-   fewer than `min(cPlanMax/4, 32)` exist and ten times the built count is
-   under the existing count;
+   fewer than `min(cPlanMax/4, 32)` exist and the built count divided
+   by ten is under the existing count (`17:2806`);
 3. a **cruiser** (slots 8–9) when Propulsion > 4 and the count is under
    `max(planets/10, 2 × the starbase history's entries)` (see *The
    starbase history* below), or under ten sevenths of that with a
