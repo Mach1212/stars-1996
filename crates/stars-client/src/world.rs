@@ -13,6 +13,12 @@ use crate::online::Online;
 use crate::tutorial::Tutorial;
 use crate::view::{Command, Object, View};
 
+/// The settings that keep what was commanded in a game when it closed, by their names in the
+/// original's string table: `Selection` is a letter for the kind, one for the player and the id,
+/// as `SB12` for the second player's fleet 12; `GameID` says which game, in hex.
+const SELECTION: u16 = 0x098;
+const GAME_ID: u16 = 0x0ac;
+
 /// A game that is open, and what the player looks at in it.
 pub struct Session {
     /// What the title of the main window calls the file.
@@ -205,7 +211,10 @@ impl World {
         Some(kept.and_then(|t| t.queue).unwrap_or_default())
     }
 
+    /// Opens a game, closing the one that was open: the map looks as the player left it, and
+    /// commands what was commanded when this game was last open.
     pub fn start(&mut self, name: String, mut game: Game) {
+        self.close();
         game.default_queue = self.default_queue();
         game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
@@ -216,6 +225,67 @@ impl World {
             view,
             origin: Origin::default(),
         });
+        self.restore_selection();
+    }
+
+    /// Closes the game that is open, keeping what was commanded in it and which game it was, as
+    /// the original's `CloseGame` does for `RestoreSelection`.
+    pub fn close(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let (kind, id) = match session.view.command {
+            Command::Planet(id) => ('P', i32::from(id)),
+            Command::Fleet(word) => ('S', i32::from(word)),
+        };
+        let player = char::from(b'B' + u8::try_from(session.game.me).unwrap_or(0));
+        let (selection, game_id) = (
+            self.text(SELECTION).to_string(),
+            self.text(GAME_ID).to_string(),
+        );
+        self.settings.set(&selection, format!("{kind}{player}{id}"));
+        self.settings
+            .set(&game_id, format!("{:x}", session.game.info.id));
+    }
+
+    /// Commands again what was commanded when this game was last open, if it is still the
+    /// player's, else the home planet, and brings it to the middle of the map: the original's
+    /// `RestoreSelection`, which runs whenever a turn is opened.
+    fn restore_selection(&mut self) {
+        let kept: String = self.settings.get(self.text(SELECTION)).unwrap_or_default();
+        let game_id: Option<String> = self.settings.get(self.text(GAME_ID));
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let game = &session.game;
+        let mut letters = kept.chars();
+        let kind = letters.next();
+        let player = letters
+            .next()
+            .map(|c| u32::from(c).wrapping_sub(u32::from('B')));
+        let id: Option<i32> = letters.as_str().parse().ok();
+        let same_game = game_id == Some(format!("{:x}", game.info.id));
+        let mine = same_game && player == u32::try_from(game.me).ok();
+        let fleet = id.and_then(|id| u16::try_from(id).ok());
+        let planet = id.and_then(|id| i16::try_from(id).ok());
+        let kept = match kind {
+            Some('S') if mine => fleet
+                .filter(|word| game.fleet(*word).is_some())
+                .map(Object::Fleet),
+            Some('P') if mine => planet
+                .filter(|id| game.planet(*id).is_some_and(|p| game.is_mine(p)))
+                .map(Object::Planet),
+            _ => None,
+        };
+        match kept {
+            Some(Object::Fleet(word)) => session.show_fleet(word),
+            Some(Object::Planet(id)) => session.show_planet(id),
+            _ => {
+                if let Some(home) = game.player().home {
+                    session.show_planet(home);
+                }
+            }
+        }
     }
 
     /// A text of the original by its number.

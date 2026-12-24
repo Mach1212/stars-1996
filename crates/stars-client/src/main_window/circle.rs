@@ -241,7 +241,7 @@ impl Circle {
                 self.opened(opened, &name, world)
             }
             Then::Close => {
-                world.session = None;
+                world.close();
                 Answer::Replace(Box::new(TitleScreen::new()))
             }
             Then::Tutorial if tutorial_exists(world) => {
@@ -259,7 +259,7 @@ impl Circle {
             Ok(Opened::Turn) => Answer::Nothing,
             Ok(Opened::Window(window)) => {
                 if name.to_ascii_lowercase().ends_with(".hst") {
-                    world.session = None;
+                    world.close();
                     self.asked = Some(Asked::Instead);
                 } else {
                     self.asked = Some(Asked::Other);
