@@ -135,6 +135,20 @@ fn cyber_loads_the_colony_ship_before_departure() {
 }
 
 #[test]
+fn automitron_creation_and_deletion_use_different_header_words() {
+    let Some(log) = opening("all-computer-players", 14) else {
+        return;
+    };
+    let headers: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_ship_design_change())
+        .map(|d| (d.mode, d.header_high))
+        .collect();
+    assert_eq!(headers, [(0, 0), (1, 3)]);
+}
+
+#[test]
 fn automitron_replaces_the_colony_design_before_sending_the_scout() {
     let Some(log) = opening("no-random-events", 10) else {
         return;

@@ -10,7 +10,20 @@ use stars_formats::{FormatError, StarsFile, Universe};
 /// State shared by all computer players in one orders pass.
 pub struct OrderRun {
     rng: Rng,
-    design_scratch: u16,
+    factory_frame: Option<FactoryFrame>,
+}
+
+/// In 2.60i, two local words in Cyber's factory calculations overlap
+/// the next player's design header. 9:5815 preserves their top three bits.
+struct FactoryFrame {
+    player_pointer: u16,
+    reached_capacity_check: bool,
+}
+
+impl FactoryFrame {
+    fn header_bits(&self) -> u8 {
+        self.player_pointer.to_le_bytes()[1] >> 5
+    }
 }
 
 impl OrderRun {
@@ -18,7 +31,7 @@ impl OrderRun {
     pub fn new(seed: u32) -> Self {
         Self {
             rng: Rng::randomize(seed),
-            design_scratch: 0,
+            factory_frame: None,
         }
     }
 }
@@ -172,23 +185,23 @@ impl PlayerFiles<'_> {
                         })?);
                     }
                 }
-                // 9:5815 changes only five bits of the slot byte. Macinti's
-                // starbase call frame overlaps Cyber's factory count at
-                // 9:48ed. A ship change can overwrite it in between.
-                let inherited = if kind == super::AiPersonality::Macinti
-                    && log.records.is_empty()
-                    && report.designed.iter().all(|&(slot, _)| slot >= 16)
-                {
-                    u8::try_from(run.design_scratch >> 13).unwrap_or(0)
-                } else {
-                    0
-                };
-                run.design_scratch =
-                    if kind == super::AiPersonality::Cyber && report.counted_factories {
-                        0x5a64 + u16::from(number) * 0xc0
-                    } else {
-                        0
-                    };
+                let previous = run.factory_frame.take();
+                // 9:48ed is reached only if the queue leaves resources.
+                let inherited = previous
+                    .as_ref()
+                    .filter(|f| {
+                        f.reached_capacity_check
+                            && kind == super::AiPersonality::Macinti
+                            && log.records.is_empty()
+                            && report.designed.iter().all(|&(slot, _)| slot >= 16)
+                    })
+                    .map_or(0, FactoryFrame::header_bits);
+                if kind == super::AiPersonality::Cyber && !report.planet_order.is_empty() {
+                    run.factory_frame = Some(FactoryFrame {
+                        player_pointer: 0x5a64 + u16::from(number) * 0xc0,
+                        reached_capacity_check: report.counted_factories,
+                    });
+                }
                 let mut early = 0;
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
@@ -207,11 +220,18 @@ impl PlayerFiles<'_> {
                     let mut record = save::design_record(design, slot & 15, slot >= 16, 0);
                     // The order precedes the host's inclusion pass (14:343d).
                     record.flags1 &= !1;
+                    // The creation call has one extra frame (18:01d0).
+                    // Automitron reuses 9:4c10, not the deletion's word.
+                    let header_high = if kind == super::AiPersonality::Automitron && slot < 16 {
+                        previous.as_ref().map_or(0, FactoryFrame::header_bits)
+                    } else {
+                        inherited
+                    };
                     log.records.push(LogRecord::ship_design(&ShipDesignChange {
                         mode: 1,
                         player: number,
                         design_index: slot,
-                        header_high: inherited,
+                        header_high,
                         design: Some(record),
                     })?);
                     if slot >= 16 && kind != super::AiPersonality::Macinti {

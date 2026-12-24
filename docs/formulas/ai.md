@@ -30,8 +30,14 @@ three. It spends spare resources on terraforming, rounding up at 70
 resources per step (`21:2139`).
 
 The design header keeps three bits of the previous stack word (`9:5815`).
-In particular, Cyber's last factory count can leave a player pointer
-there (`9:48ed`) for Macinti's next starbase order.
+Cyber's factory calculations can leave a player pointer there for
+Macinti's next starbase order (`9:48ed`) or Automitron's next ship
+creation (`9:4c10`). A deletion and a creation can use different words.
+
+Each production pass submits its own queue. Only consecutive queue
+records for the same planet combine (`9:5f42`). A scanner packet goes at
+the front. Cyber uses the one-based destination as a cooldown index.
+Waypoint orders omit trailing zero bytes (`9:5c7b`, `9:5d12`).
 
 Status: **identification, the planet list and the terraform decision verified;
 mine/factory decision reproduces the choice but not the amounts; the seven
