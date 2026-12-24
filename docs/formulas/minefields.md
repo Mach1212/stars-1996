@@ -140,7 +140,7 @@ Then, design by design (`10b0:5a19`–`10b0:5c60`):
 
 ```
 damage   = (damage a ship × ships + top-up) × engines on the hull
-absorbed = min(damage, shields a ship × ships)
+absorbed = min(damage / 2, shields a ship × ships)
 damage   = damage − absorbed
          + armour × damaged ships × damage‰ / 500     (what they carried)
 share    = damage / ships
@@ -166,8 +166,11 @@ detonation leaves no salvage. A fleet left with nothing is gone.
 **Detonation** (`ThingDecay`, `10b8:70c6`) runs the same routine with no roll
 over **every** fleet inside the field — the owner's own included, all but its
 ships on the Mini Mine Layer and Super Mine Layer hulls (`10b0:58f4`) — once
-a year however many fields go off (`det` bit 12), and a detonation that does
-no damage is not a hit at all (`10b0:5cf0`). It costs the field nothing extra
+a year however many fields go off (`det` bit 12). In 2.60i a fleet consisting
+only of immune layers escapes a damaging detonation (`22:3847`). A speed bump
+skips that test (`22:357a`): it causes no damage but still sends the hit
+notices. Every hit prevents repairs that year (`22:3eb1`), even when the
+fleet was stationary. A detonation costs the field nothing extra
 and grants no visibility.
 
 **Messages** (`10b0:6174` on): the fleet's owner gets `0xc5` (no damage),

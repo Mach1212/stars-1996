@@ -672,7 +672,7 @@ const MINE_LAYER_HULLS: [i16; 2] = [27, 28];
 ///
 /// The top-up is paid once, by the first design with ships. In a
 /// **detonation** the field's owner's own ships are hit too, all but the
-/// mine-layer hulls, and a detonation that does nothing is not a hit at all.
+/// mine-layer hulls. Speed bumps skip the damage calculation entirely.
 ///
 /// Damage is dealt to `fleet`'s stacks; cargo and salvage are the caller's.
 #[must_use]

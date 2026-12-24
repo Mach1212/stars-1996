@@ -218,7 +218,6 @@ fn fly(
         let almost = (d - 0.99999) as i32;
         if let Some((hit, at)) = cross_minefields(state, index, to, travel.min(almost), rng) {
             report.mine_hits.push((key.1, hit));
-            state.fleets[index].marks.no_heal = true;
             progress[index].left = 0;
             if state.fleets[index].is_empty() {
                 return;

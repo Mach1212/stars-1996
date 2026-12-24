@@ -434,3 +434,35 @@ fn an_armed_field_detonates() {
     // An armed field decays 25 points faster than an unarmed one.
     assert_eq!(state.minefields[0].mines, 10_000 - 3_100);
 }
+
+#[test]
+fn detonations_prevent_repairs_even_for_speed_bumps() {
+    for (kind, damage, notice) in [
+        (0, 62, stars_core::message::id::MINE_DETONATED_ON),
+        (2, 0, stars_core::message::id::MINE_HIT_NO_DAMAGE),
+    ] {
+        let mut state = a_layer(5, Prt::Joat);
+        state.designs[0][0].slots.push(DesignSlot {
+            category: slot::ARMOR,
+            item: 5,
+            count: 11,
+        });
+        state.fleets[0].waypoints[0].task = stars_formats::task::NONE;
+        state.players.push(Player::new(Race::humanoid()));
+        state.minefields.push(Minefield {
+            id: 0,
+            owner: 1,
+            position: state.fleets[0].position,
+            mines: 900,
+            kind,
+            detonating: true,
+            detected_by: 0,
+            visible_to: 0,
+            turn: 0,
+        });
+        generate_turn(&mut state, &mut Rng::from_seeds(11, 22));
+        assert!(state.fleets[0].marks.no_heal);
+        assert_eq!(state.fleets[0].stacks[0].damage_pct, damage);
+        assert!(state.messages.iter().any(|m| m.id == notice));
+    }
+}
