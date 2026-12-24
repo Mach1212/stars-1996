@@ -159,7 +159,8 @@ impl Player {
                 self.desk.open(Box::new(window), &self.world);
             }
             "key" => {
-                let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
+                let split = how.rsplit_once('+').filter(|(_, name)| !name.is_empty());
+                let (mods, name) = split.unwrap_or(("", how));
                 let mods = Mods {
                     shift: mods.contains("shift"),
                     ctrl: mods.contains("ctrl"),

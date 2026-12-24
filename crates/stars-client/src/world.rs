@@ -184,6 +184,8 @@ pub struct World {
     pub score_sheet: crate::dialogs::score::Sheet,
     /// The password typed last. What is under the same one opens without asking again.
     pub password: String,
+    /// The row chosen last in the report of others' fleets, from which `[` and `]` go on.
+    pub others_row: Option<usize>,
     pub tutorial: Tutorial,
     /// Milliseconds on a clock that never goes back.
     pub now: f64,
@@ -206,6 +208,7 @@ impl World {
             in_dialog: false,
             score_sheet: crate::dialogs::score::Sheet::default(),
             password: String::new(),
+            others_row: None,
             tutorial: Tutorial::default(),
             now: 0.0,
             chance: 0,
