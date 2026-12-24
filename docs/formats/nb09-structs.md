@@ -7,20 +7,19 @@ file offset `0x35e0c0`). The debug build carries the compiler's original symbol
 and type database, so the struct/enum/field **names and offsets** below are the
 game's *actual* declarations rather than a reconstruction.
 
-> Note: our shipped `binary/STARS!.EXE` (3.15 MB, the retail 2.7 build) contains
+> Note: the retail `STARS!.EXE` of 2.7 (3.15 MB) contains
 > **no** NB09/NB10 debug data — it is stripped. `stars-asm`'s `stars.exe` is a
 > different, larger image with symbols. The two are the same program lineage, so
-> its recovered types apply to our files.
+> its recovered types apply to the game's files.
 
 This supersedes the earlier third-party references (`starsapi`, TotalHost's
 `Stars*.pl/pm`, the stars-4x `Structures/*.xml`) as the **top authoritative
 format reference**. Those remain useful cross-checks; where they disagree with
 the NB09 structs, the NB09 structs win.
 
-The full headers live (git-ignored) in `tmp/stars-asm/decompiled/structs.h` and
-`enums.h`. This doc captures the structs relevant to the **on-disk file
+The full headers are `decompiled/structs.h` and `enums.h` of `stars-asm`. This doc captures the structs relevant to the **on-disk file
 formats**, each mapped to the module that implements it and flagged as
-`confirmed` (matches our verified decoder) or `new` (previously open).
+`confirmed` where the decoder agrees with them.
 
 ---
 
@@ -29,7 +28,7 @@ formats**, each mapped to the module that implements it and flagged as
 The header's `dt` byte (`RTBOF.dt`, low byte of payload `+0x0e`) selects the
 file kind:
 
-| `dt` | name (`enums.h`) | extension | our [`FileType`](../../crates/stars-formats/src/header.rs) |
+| `dt` | name (`enums.h`) | extension | [`FileType`](../../crates/stars-formats/src/header.rs) |
 |-----:|------------------|-----------|-----------|
 | 0 | `dtXY`   | `.xy`  | `Universe` |
 | 1 | `dtLog`  | `.xN`  | `Orders`   |
@@ -40,8 +39,7 @@ file kind:
 
 The `DtFileType` enum in the debug symbols only enumerates 0–4 (the values its
 decompiled code paths reference). **Race files really do carry `dt = 5`** — every
-`fixtures/r/*.r1` header decodes to 5 — so our `FileType::Race => 5` mapping is
-correct and verified against real files. `confirmed`.
+`fixtures/r/*.r1` header decodes to 5.
 
 ## Block header (`HDR`)
 
@@ -102,7 +100,7 @@ typedef struct _rtplanet {
 ```
 
 Matches [`PlanetRecord`](../../crates/stars-formats/src/planet.rs) bit-for-bit
-(the `id:11 | iPlayer:5` split we corrected earlier, and every `fInc*`/flag bit),
+(the `id:11 | iPlayer:5` split and every `fInc*`/flag bit),
 and matches [`PlanetHeader`](../../crates/stars-formats/src/records.rs).
 `confirmed`.
 
@@ -185,7 +183,6 @@ planet blocks the file carries (the planets that player knows), **not** the
 universe total. Implemented as
 [`HistoryHeader`](../../crates/stars-formats/src/history.rs) and verified:
 `cPlanet` equals the planet-block count in `Game.h1/2/3` and `tutorial.h1`.
-`new` (previously an open item).
 
 ## Order/log records (`.xN`, `dtLog`)
 
@@ -253,20 +250,19 @@ typedef struct _rtxferl { uint16_t id1, id2; uint8_t grobj1:4, grobj2:4; uint8_t
 typedef struct _rtxferx { uint16_t id1, id2; uint8_t grobj1:4, grobj2:4; uint8_t  grbitItems; int16_t rgcQuan[1]; } RTXFERX; /* size=0x8 */
 ```
 
-`new` (this pass) — the `.xN` log format is now **decoded & verified** against
+The `.xN` log format is **decoded & verified** against
 the 40-turn `EXODUS.X6` fixtures in
 [`stars-formats::orders`](../../crates/stars-formats/src/orders.rs): the log
 header, the record-type classification, and typed views for waypoint
 insert/update (`RTWAYPT`), fleet-order-delete (`RTSHIPINT`), research,
 planet-routing (`RTCHGPLANETLONG`) and the cargo-transfer prefix (`RTXFER*`).
-See `orders-x.md`. Remaining: cargo quantity lists, ship-design/prod-queue change
-wrappers, and the fleet-rename string.
+See `orders-x.md`.
 
 ---
 
-## Status against our decoders
+## The decoders
 
-| Record | NB09 struct | our module | status |
+| Record | NB09 struct | module | status |
 |--------|-------------|-----------|--------|
 | block header | `HDR` | `block` | confirmed |
 | file header  | `RTBOF` | `header` | confirmed |
@@ -276,11 +272,8 @@ wrappers, and the fleet-rename string.
 | waypoint | (written field-by-field) | `waypoint` | confirmed elsewhere |
 | battle plan | (`btlplan`) | `battleplan` | confirmed elsewhere |
 | scores | `SCORE`/`SCOREX` | `score` | confirmed |
-| history header | `RTHISTHDR` | `history` | **new (this pass)** |
-| order-log header | `RTLOGHDR` | `orders` | **new (this pass)** |
-| orders/log | `rtLog*` ops + `RTWAYPT`/`RTSHIPINT`/`RTCHGPLANETLONG`/`RTXFER*` | `orders` | **new (this pass)** |
-
-Still not typed anywhere: messages (`rtMsg` 12 / `rtMsgFilt` 33) and the
-tagged-union `THING`/object records (`rt = 43`). A few `.xN` op bodies remain
-partial (cargo quantity lists, the ship-design/prod-queue change wrappers, and
-the fleet-rename string) — see `orders-x.md`.
+| history header | `RTHISTHDR` | `history` | confirmed |
+| order-log header | `RTLOGHDR` | `orders` | confirmed |
+| orders/log | `rtLog*` ops + `RTWAYPT`/`RTSHIPINT`/`RTCHGPLANETLONG`/`RTXFER*` | `orders` | confirmed |
+| messages and their filter | (`rtMsg` 12, `rtMsgFilt` 33) | `message` | confirmed elsewhere |
+| space objects | `THING` | `thing` | confirmed |

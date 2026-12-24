@@ -110,9 +110,3 @@ clamp is `2 *` and not `3 *`.
 - `resources = 15000 / 10 = 1500`
 
 Captured at: `../vectors/planetary-economy.json` (`resources`).
-
-## Open questions
-
-- ~~The Alternate Reality resource formula, and the `rgTech[iEnergy]` term it
-  uses, are unimplemented.~~ `resources_at_planet_with_starbase` takes the
-  starbase hull and the Energy level.

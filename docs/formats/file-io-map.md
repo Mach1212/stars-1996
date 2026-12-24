@@ -1,7 +1,7 @@
 # Stars! file I/O — binary map (`STARS!.EXE`)
 
 Where the container / block / cipher logic lives in the original binary, recovered
-from the Ghidra project (`ghidra/Stars`, `STARS!.EXE`). This grounds every
+by decompiling `STARS!.EXE` with Ghidra. This grounds every
 `stars-formats` claim in the **actual shipped code** rather than third-party
 reconstructions. Addresses are `seg:off`; the file's data segment (DGROUP) is NE
 segment 36 (selector `0x1118`), so its globals show up as `DAT_1118_*`.
@@ -23,7 +23,7 @@ holds the cipher/PRNG plus a bulk copy helper.
 
 ## Recovered functions
 
-| function | address | role | our code |
+| function | address | role | here |
 |----------|---------|------|----------|
 | `FUN_1068_2d52` | `1068:2d52` | `ReadBytes(buf, len)` — copy `len` bytes from the in-memory image (`DAT_1118_08ac`, when a file was slurped whole) else `_lread` | `StarsFile::decode` input cursor |
 | `FUN_1068_54be` | `1068:54be` | `WriteBytes(buf, len)` — `_lwrite` with error handling | `StarsFile::encode` output |
@@ -90,4 +90,4 @@ byte-for-byte on every fixture). See `../rng/prng.md` for the seeding math.
   runtime, so it cannot be dumped from the file. `crypt::PRIMES` reproduces its
   effect (byte-verified).
 
-**Source:** `ghidra/Stars` / `STARS!.EXE`, decompiled via the Ghidra MCP bridge.
+**Source:** `STARS!.EXE`, decompiled with Ghidra.

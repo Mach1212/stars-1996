@@ -270,7 +270,7 @@ fn every_name_round_trips_through_the_string_codec() {
 /// Every order-log record re-encodes, and every `.xN` file rebuilds whole.
 ///
 /// The order log is the one format whose records are *operations* rather than
-/// state, and the one this project has to be able to write for a game to be
+/// state, and the one a client has to be able to write for a game to be
 /// playable against a real host. The per-record check is the same contract as
 /// everywhere else; the whole-file check additionally exercises `cbLog`, which
 /// the writer recomputes rather than copying.

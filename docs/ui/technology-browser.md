@@ -1,13 +1,13 @@
 # The Technology Browser and the note about a part
 
-Status: **rebuilt as 2.60i has them**, compared page by page with the original. The addresses are those
-of 2.7j unless a line says otherwise.
+The pages are compared one by one with those of 2.60i. The addresses are those of 2.7j unless a line says
+otherwise.
 
 `BrowserDlg` (`10d8:1ed8`) is the window, `DisplayComponentInfo` (`10d8:2ac6`) draws the panel in it, and
 `Popup` (`10c0:0c7c`) shows the same panel as a note about a part. `MANUAL.PDF` pp. 8-2..8-3 describes the
 browser.
 
-In this project: `stars_core::browser` is the walk, `stars_client::dialogs::browser` the window,
+`stars_core::browser` is the walk, `stars_client::dialogs::browser` the window,
 `stars_client::part` the panel and the note.
 
 ## The window

@@ -45,7 +45,7 @@ The server sends each address a `POST` when a game starts (`"event": "started"`)
 ## Programs that play
 
 A program can do whatever a player can, so a computer player of your own is a program that takes a seat. It
-signs in with a key: `Multiplayer > Account > New Key` makes one for its account.
+signs in with a key: `Multiplayer > Account > New Key...` makes one for its account.
 
 ```sh
 curl https://stars.example.com/api/ask --header "Authorization: Bearer stars_..." \

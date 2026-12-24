@@ -125,7 +125,7 @@ fleet that is gone before anything moves is chased: `../formulas/movement.md`,
   for a fleet that has not flown.
 - **mass** (4 bytes, little-endian) — total estimated fleet mass.
 
-## Related blocks (documented, not yet typed here)
+## Related blocks
 
 - **Waypoint (19 `rtOrderA` / 20 `rtOrderB`):** `x`(u16), `y`(u16),
   `targetId`(u16), then a byte `warp = hi nibble`, `task = lo nibble`, and a byte
@@ -146,27 +146,14 @@ fleet that is gone before anything moves is chased: `../formulas/movement.md`,
 - an empty cargo hold except **fuel** (50–530 depending on the hull)
 - battle plan 0, waypoint count 1, no damage, not dead
 
-This corrects the earlier `hst.md` guess that the shared 8-byte run
-`07 09 45 00 a4 05 1c 06` was a signature: those bytes are simply the flags word,
-orbit planet, and x/y position of fleets that happen to share a homeworld.
+The 8-byte run `07 09 45 00 a4 05 1c 06` that some of them share is the flags word,
+the orbited planet and the position of fleets at the same homeworld.
 
-## Open questions / next
+The waypoint blocks are in `waypoint.md` and the designs in `design.md`.
 
-- Type the waypoint (19/20) and fleet-name (21) blocks in `stars-formats`.
-- Decode the ship-design block (26) — hull, slots, items — per `StarsFleet.pl`
-  (see the RTSHDEF layout notes there).
+## Who writes a fleet
 
-## What the save path writes back
-
-A game **loaded** from a file is written back by replacing only what the player
-changed, so nothing unmodelled is lost. Two fields inside the fleet block can be
-changed — the **battle plan** and the **repeat-orders flag** — and for a fleet
-the player touched, the block is decoded, those two fields are overwritten, and
-it is re-encoded. Everything else in it, including the damage table and the flag
-bits nothing has identified, comes through untouched.
-
-Structural changes — a fleet split off, fleets merged away — are **not** written
-into a loaded state file, and the game does not write them either: a player's
-client submits a `.xN` order log and the host regenerates the state files after
-replaying it. The log is the authoritative record of a turn; see
-`orders-x.md`.
+The host writes every fleet anew each year, from its `GameState`
+(`stars_core::save`). A player's client changes no state file, neither the original's
+nor this one: it submits a `.xN` order log, and the host regenerates the state files
+after replaying it. The log is the authoritative record of a turn; see `orders-x.md`.

@@ -1,8 +1,5 @@
 # The Ship and Starbase Designer
 
-Status: **layout, rules and wording recovered**; the parts and slots are
-reimplemented, the pieces that need the game's bitmaps are named below.
-
 `ShipBuilder` (`10c8:008c`) opens dialog resource `0x5c` and `SlotDlg`
 (`10c8:0550`) runs it. The player reaches it with **F4** or the Commands (Ship
 Design…) menu item. `MANUAL.PDF` chapter 9 describes the same screen from the
@@ -83,8 +80,8 @@ reach 16 designs" (p. 9-6).
 
 ## The schematic
 
-The interesting discovery. The hull schematic is **not drawn by code**: every
-hull carries its own layout, and the designer reads it.
+The hull schematic is **not drawn by code**: every hull carries its own layout, and
+the designer reads it.
 
 `HULDEF.rgbrc[16]` (`+0x7F`) is one byte per slot — **low nibble the column,
 high nibble the row** — on a grid of 32-pixel half-cells, and every slot is two
@@ -135,15 +132,14 @@ The category's bitmap is a cell of bitmap 119 chosen by `IEmptyBmpFromGrhst`
 (`10c8:6716`) — see `../formats/resources.md`, *The empty design slots*, for
 the table and the four byte-swapped entries that leave an empty Elect, Mech,
 Orbital-or-Elect or Mine-Elect-Mech slot wearing the *Combo* picture. The
-component's is its `ibmp` cell of the seven component sheets. Both are drawn
-here, scaled with the grid, and the line is printed over the picture's foot as
-the original prints it (`bottom − dyArial6 − 4`).
+component's is its `ibmp` cell of the seven component sheets. The line is printed over
+the picture's foot (`bottom − dyArial6 − 4`).
 
 The cargo space reads three lines: `Cargo` / `<n>kT` / `max` on a ship, and
 `<n>kT` (or `Unlimited`) / `Space` / `Dock` on a starbase. Its figure is the
 *design's* capacity, cargo pods included, not the bare hull's.
 
-**A quirk kept on purpose.** The dock is drawn as a circle for the Space Dock
+**A quirk of the original's**, which the client keeps: the dock is drawn as a circle for the Space Dock
 and the Death Star and as a rectangle for everything else — including the Space
 Station and the Ultra Station, which also have docks. The binary really does
 compare against those two ids and nothing else:
@@ -164,9 +160,8 @@ prints `%ld of %ld` on it: how many ships built to the design still exist, and
 how many were ever built (`SHDEF.cExist` and `SHDEF.cBuilt`). The manual
 explains it on p. 9-5.
 
-This project does not keep either counter, so the first figure is counted off
-the fleets in play and the second shows the same number rather than an invented
-one.
+The client counts the first off the fleets in play, and takes the second from the
+design's record (`ShipDesign::built`).
 
 ## Dragging parts
 
@@ -177,13 +172,10 @@ state completely.
 carries the component's 64-pixel picture, offset by where it was grabbed,
 setting the cursor from `IDropPart`'s answer as it goes — the trash can where
 letting go would take the part off, the no-way cursor where the slot would
-refuse it. Here the picture rides **centred on the pointer** (the pointer is
-what the drop is judged by, so the part stays visibly under it) and a slot
-that would refuse the drop shows the not-allowed cursor.
+refuse it.
 
 **How many a drag carries.** Checked with `GetAsyncKeyState` at the moment of
-the drop, not the pick-up — read here at the drop too
-(`App::designer_drag_at_drop`):
+the drop, not the pick-up:
 
 | held | from the parts list | off a slot |
 |------|---------------------|------------|
@@ -210,15 +202,11 @@ dropping an engine back on the parts list takes the whole stack off whatever
 the drag was carrying.
 
 **Dropping anywhere else** removes the component, if the pointer is on the left
-half of the window — which is where the parts list is while editing. Both are
-done here: a stack let go over the parts list, or anywhere on the left half of
-the dialog, comes off the design.
+half of the window, which is where the parts list is while editing.
 
-**One addition the original does not have:** with a slot selected, **Delete**
-or **Backspace** empties it (`App::designer_clear_slot`), so a design can be
-cleared without a drag. The original has no key for it — `SlotDlg` handles
-no key messages, and `FTrackSlot` (`10c8:306a`) is reached only from the
-mouse; its right button raises the component's pop-up, not a removal.
+There is no key for it: `SlotDlg` handles no key messages, and `FTrackSlot`
+(`10c8:306a`) is reached only from the mouse. Its right button raises the component's
+pop-up.
 
 ## What OK and Cancel do
 
@@ -312,63 +300,50 @@ hull past the Orbital Fort; `Initiative/Moves:` is `InitFromHuldef` over the
 battle speed as quarter-squares a round, the three-byte strings at
 `1120:0ca0` — `--` for a hull with no engine, then `½` to `2½`; and an
 Alternate Reality race's starbase shows `Max Population:` (`rglPopMac`) in
-place of the scanner range. A bare hull shows only its fuel and armour. The
-800x600 gate is not reproduced: every row is always drawn.
+place of the scanner range. A bare hull shows only its fuel and armour.
 
-## What is reproduced
+## The two faces, laid out
 
-The two faces and the swap between them, both radio groups and all four views,
-the dropdown's four different fillings, the three buttons and exactly when each
-is enabled, the sixteen and ten design limits, the schematic laid out from each
-hull's own `rgbrc` table with the cargo box and its wording, the empty-slot
-`needs`/`up to` labels and the `%d of %d` on a filled one, the plaque, the
-whole of `IDropPart` including Ctrl and Shift and the engine special case, the
-engineless-ship refusal, `MakeNewName`, the foreign-design strip, the delete
-warning, and the cost and statistics panel with true costs.
+`ShipBuilder` is called with a client of 610 by 450 (`CommandHandler`, `1020:4e14`).
 
-## What is not
+**The editor.** `SlotDlg`'s edit branch (`10c8:1f67`) moves the parts list to (16, 32)
+with the category filter at (16, 8), the column the radios had, both 240 wide, the
+list 266 tall, and the name field to (610 − 264, 8). `DrawSlotDlg` draws the hull's
+picture at (610 − 338, 6) with the two arrows under it at (610 − 317, 75) and 14 to
+the right (`rgrcBuildSpin`). `UpdateSlotGlobals` starts the slot grid at
+(610 − 330, 32), the same origin, so each hull's `rgbrc` table keeps its slots clear
+of the picture. The numbers panel (`DrawBuildSelHull`) fills the left half of the
+client from `yBuildInfoSum` (340) down, under the list. OK, Cancel and Help sit along
+the foot at 610 − 226, − 148 and − 74, 68 wide. On the way out of the editor the list
+goes back to the right (610 − 256, 32) and is hidden unless the view is Components.
 
-* **The pictures without the game's own sheets.** The slot pictures, the
-  **hull picture** and the **parts list** are drawn from the game's own
-  sheets when a copy of the original has been found — see
-  `../formats/resources.md` — and fall back to a slot naming the categories
-  it accepts, a box with the picture number in it, and plain rows, when it
-  has not.
+**The browser** keeps the same client: the two radio groups in their 3-D frames and
+the three buttons at the template's own positions down the left; the dropdown at
+(610 − 264, 8), eight further right in Components view, over the list; the picture,
+grid, plaque (grid origin plus `(0x102, 0x111)`, the top-left 60 by 30 of
+`hdibPlaque`) and numbers panel where the editor has them; and Done in Cancel's place
+along the foot.
 
-  The two arrows under the hull picture are real: every hull owns **four**
-  pictures and `BuildDlg` walks those four. It splits the index into the hull's
-  base and a variant, steps the variant with `(iCur + 4 ± 1) & 3`, and puts the
-  base back, so the choice wraps inside the hull's own group and can never land
-  on another hull's ship. A new design starts on the first of its hull's four —
-  which is why a hull's `ibmp` is a *base*, not a picture.
-* `SHDEF.cBuilt`, so the plaque's second figure repeats the first.
-* The starbase **upgrade** credit: building a new starbase over an existing one
-  costs less, part by part, and that is `GetProductionCosts` rather than the
-  designer.
-* Nothing of the dialog's geometry any more: both faces are laid out on
-  the original's client. `ShipBuilder` is called with a client of 610 by 450
-  (`CommandHandler`,
-  `1020:4e14`), and `SlotDlg`'s edit branch (`10c8:1f67`) moves the parts
-  list to (16, 32) with the category filter at (16, 8) — the column the
-  radios had, both 240 wide, the list 266 tall — and the name field to
-  (610 − 264, 8); `DrawSlotDlg` draws the hull's picture at (610 − 338, 6)
-  with the two arrows under it at (610 − 317, 75) and 14 to the right
-  (`rgrcBuildSpin`), and `UpdateSlotGlobals` starts the slot grid at
-  (610 − 330, 32) — the same origin, so each hull's `rgbrc` table keeps
-  its slots clear of the picture — in 32-pixel half-cells; the numbers
-  panel (`DrawBuildSelHull`) fills the left half of the client from
-  `yBuildInfoSum` (340) down, under the list; OK, Cancel and Help sit
-  along the foot at 610 − 226, − 148 and − 74, 68 wide. On the way out of
-  the editor the list goes back to the right (610 − 256, 32) and is hidden
-  unless the view is Components. The **browser** keeps the same client: the
-  two radio groups in their 3-D frames and the three buttons at the
-  template's own positions down the left, the dropdown at (610 − 264, 8)
-  — eight further right in Components view, over the list — the picture,
-  grid, plaque (grid origin plus `(0x102, 0x111)`, the top-left 60 by 30
-  of `hdibPlaque`) and numbers panel where the editor has them, and Done
-  in Cancel's place along the foot. Both take the 610 by 450 client scaled
-  with the width the window has.
-* Tutorial gating (`FTutorialEnabledShipBuilder`) and the sticky dialog
-  position. Help is there: `0x42a` from the browser, `0xbdf` — the page on
-  designing a ship from scratch — from the editor (`SlotDlg`, `10c8:25be`;
-  `help.md`).
+**The arrows under the picture.** Every hull owns **four** pictures and `BuildDlg`
+walks those four. It splits the index into the hull's base and a variant, steps the
+variant with `(iCur + 4 ± 1) & 3`, and puts the base back, so the choice wraps inside
+the hull's own group. A new design starts on the first of its hull's four, which is
+why a hull's `ibmp` is a *base*, not a picture.
+
+**Help** asks for `0x42a` in the browser and for `0xbdf`, the page on designing a ship
+from scratch, in the editor (`SlotDlg`, `10c8:25be`; `help.md`).
+
+The starbase **upgrade** credit, for a new starbase over an existing one, is
+`GetProductionCosts` rather than the designer; see `../formulas/design.md`.
+
+## In the client
+
+`crates/stars-client/src/dialogs/designer/`: `mod.rs` is the window with both faces,
+`catalog.rs` what its lists hold, `drop.rs` the rules of `IDropPart`, and `panel.rs`
+the lower left. `crates/stars-client/src/hull.rs` draws the schematic, the plaque and
+the two columns of figures, for the designer and for the pop-ups that show a design.
+The pictures are the original's.
+
+The window always has the size and the rows of a screen of 800 by 600 and above.
+While the tutorial runs, `Tutorial::designer_allows` and `Tutorial::design_accepted`
+hold it to the pages, as `FTutorialEnabledShipBuilder` does.

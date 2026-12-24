@@ -8,8 +8,10 @@ A message is how the host narrates a turn to one player: a fleet stopped by
 mines, an order it could not carry out, a colony founded. What the file carries
 is a numeric **id** choosing a line of text, an **object** the line is about,
 and up to seven **parameters**. The text itself is a format string in the
-executable's resources, which this project does not read and does not copy;
-`stars_core::message::Message::summary` says the same things in its own words.
+executable's resources, which nothing here copies: the client reads it from the
+original at run time (`crates/stars-client/src/main_window/messages/wording.rs`).
+`stars_core::message::Message::summary` says the same things in its own words, for tests
+and tools.
 
 ## Layout
 
@@ -180,5 +182,4 @@ with the original's parameters; a record carries exactly as many as
 `PARAMETER_COUNT` gives the id (`Message::record` pads or trims to it,
 which is what `PackageUpMsg` does with whatever it is handed), and
 `tests/messages.rs` checks a decade of a real game sends no id with the
-wrong count. What the original narrates and this engine does not is
-whatever no transcribed routine sends.
+wrong count.

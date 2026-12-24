@@ -2,7 +2,7 @@
 
 - **Status:** framing, file-header, and payload **encryption recovered &
   verified byte-for-byte** on real files from **two independent games** (turns
-  0, 1 **and** 3, all file types); per-format record layouts pending
+  0, 1 **and** 3, all file types). The records are in documents of their own
 - **Original files analysed:**
   - one 3-player game captured at two points —
     `fixtures/incoming/turn0/Game.{xy,m1,m2,m3,hst}` (fresh game, turn 0 / year
@@ -14,7 +14,7 @@
 - **Encoding/compression:** framing is plaintext; non-header/footer block
   payloads use the Stars! PRNG **stream cipher** (recovered — see below)
 - **Checksum/CRC:** footer block (type 0) carries a year (`.m`/`.hst`) or
-  checksum (`.r`); not yet decoded per-format
+  checksum (`.r`)
 - **Implemented in:** `stars-formats::{block, header, crypt, file}`
 - **Cross-checked against:** `stars-4x/starsapi` and `ricks03/TotalHost`
   (`StarsBlock.pm`), both derived from analysis of `STARS!.EXE`
@@ -138,10 +138,6 @@ and decrypts (`StarsRng::apply`).
 |    |                                   | 45 | PlayerScoresBlock             |
 |    |                                   | 46 | SaveAndSubmitBlock            |
 
-Only types 8 (header) and 0 (footer) are anchored against our own files so far;
-the rest are used to *interpret* decrypted payloads and are validated as each
-per-format record layout is decoded.
-
 ## Verified round-trips
 
 `crates/stars-formats/tests/real_files.rs` asserts `encode(decode(bytes)) ==
@@ -157,19 +153,14 @@ second game with a different `game_id`, whose `.m1`/`.h1`/`.x1` were saved at
 game independently confirms the seeding is game-agnostic and correct on a third
 distinct turn value.
 
-## Open questions / next
+## The rest of a file
 
-- Per-format **record layouts** for each decrypted block (players, planets,
-  fleets, designs, production queues, …). The `.hst`/`.mN` **block inventory** is
-  now decoded and the **planet-id word** verified — see `hst.md`; the per-field
-  planet/fleet/design layouts remain.
 - `.xy` **planet array** — **fully decoded** (see `xy.md`): `planet_count`
   plaintext 4-byte records (`xoffset:10 | y:12 | nameid:10`, x is a running
   sum) directly after the game-info block + a trailer (2 bytes in-game, 4
   standalone); coordinates and **names** (via the embedded master name table)
   are recovered, and the whole `.xy` round-trips byte-for-byte via
-  `xy::Universe` across six universes (24–540 planets, two games). Only the x/y
-  axis order and the trailer's `02 00` prefix remain open.
+  `xy::Universe` across six universes (24–540 planets, two games).
 - Footer contents per extension (year vs checksum).
 - `.rN` race file layout — **decoded** from `fixtures/r/` (see `race-r.md`): a
   single type-6 block holding habitability, growth, economy, research, PRT and
@@ -190,15 +181,10 @@ turn and player. **Each segment must be decrypted with its own keystream.**
 Decrypting the whole stream from the first header produces correct bytes for
 the first segment and noise for everything after it.
 
-That bug survived in this project until delivery Step 4 because it is invisible
-to a round-trip test: re-encrypting the noise with the same wrong keystream
-reproduces the input byte-for-byte. It was found only when the battle records —
-which happen to sit at the very start of a segment — decoded as high-entropy
-garbage in exactly those files that carry two turns.
-
-The lesson generalises: `write(read(x)) == x` proves the container is
-*reversible*, not that it was *understood*. Semantic checks on decoded content
-are what catch this class of error.
+A round-trip test does not see this: re-encrypting the noise with the same wrong
+keystream reproduces the input byte for byte. `write(read(x)) == x` proves that the
+container is *reversible*, not that it was *understood*, so the tests also check what
+the decoded content says.
 
 `StarsFile::segments` exposes the boundaries; `StarsFile::latest_segment` is
 the current turn. `planet_records_in` and `player_records_in` take a block

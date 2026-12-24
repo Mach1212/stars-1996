@@ -140,8 +140,7 @@ contains **no Mystery Traders at all** — 85 appear in the first, none in the
 second — which is what that option removes, and which also means
 `ITechLearnATech`'s Mystery Trader half never fires there.
 
-Figures below quoting a single corpus were measured before the second was
-added; those quoting both say so.
+Figures below are for the first game unless they say both.
 
 ## Identifying a computer player
 
@@ -232,8 +231,7 @@ mainly in which ships they build and when they decide to attack.
 
 ### The seven personalities — what is each one's own
 
-**Status:** the research plans and shares recovered for all seven, and
-every turn transcribed: the Maid's in `turindrone::basic_turn`; the
+Every turn is transcribed: the Maid's in `turindrone::basic_turn`; the
 TurinDrone's in `turindrone.rs`; the Robotoid's in `robotoid.rs` (*The
 Robotoid's turn*, below); the Automitron's in `automitron.rs` (*The
 Automitron's turn*); the Cybertron's in `cyber.rs` (*The Cybertron's
@@ -463,25 +461,12 @@ decision and the year's building are the same quantity:
 | *chance control* — same predictions, another clean planet's outcome | 2,312 (28%) |
 | *predict-nothing control* | 3,982 (49%) |
 
-85% against a 49% floor and a 28% chance rate is a materially different reading
-of the routine from "right about a third of the time". The headline figure is a
-real number about *whole-turn outcomes* and is the right thing to quote when
-asking how well the pipeline reproduces a year; it is the wrong thing to quote
-when asking whether `FFillProdMinesAndFactories` is transcribed correctly.
+That is 85% against a 49% floor and a 28% chance rate.
 
 ### The population the cap is measured against
 
-Isolating the decision this way also made a real transcription error visible,
-which the contaminated figure had buried. The first measurement of the clean
-subset gave 72%, with a lopsided error: mine over-prediction outnumbered
-under-prediction roughly ten to one, and the commonest wrong answer was **one
-mine too many**. Splitting those cases by which limit was binding showed 379 of
-487 bound by the operable-mine cap rather than by affordability — so the cap was
-one too high, not the resource estimate.
-
 `CMaxOperableMines(lppl, iplr, fNextYear)` takes a flag saying whether to
-advance the planet's population by this year's growth first. The implementation
-passed `true`. Both call sites in `FFillProdMinesAndFactories` push a literal
+advance the planet's population by this year's growth first. Both call sites in `FFillProdMinesAndFactories` push a literal
 zero:
 
 ```asm
@@ -494,14 +479,10 @@ zero:
 
 and the same shape at `10a8:308b` before `CMaxOperableFactories` at
 `10a8:3099`. The decompiler mangles this argument list — the far planet pointer
-takes two slots, so it reports `fNextYear` where `iplr` belongs — which is why
-the flag had been read wrongly in the first place.
+takes two slots, so it reports `fNextYear` where `iplr` belongs.
 
 **The AI sizes its order against the population the planet has now, not the one
-it will have after growing.** With that corrected the clean subset went 72% →
-85%, mines 75% → 92%, and the cap-bound over-predictions fell from 379 to 4. It
-lifted every headline figure too: exact-where-it-built 34% → 56%, precision 72%
-→ 76%, recall unchanged.
+it will have after growing.**
 
 `cargo run --release -p stars-core --example ai_production --
 fixtures/games/all-computer-players` reproduces every figure here.
@@ -1089,7 +1070,7 @@ five units of mineral alchemy each. The alchemy goes in front of the
 defences and both in front of the queue (`AddItemToQueue`, mode 0).
 `turindrone::fix_planets_under_attack` and `planets_under_attack`, with
 `tests/turindrone.rs::a_planet_under_bombers_rushes_its_defences`. The
-differential runs over the two corpus games come out as before with it in.
+differential runs over the two corpus games cover it.
 
 The first pass clears `det` bit 15. Colonization and armada targeting
 set it. Rust does not store this bit separately because the TurinDrone
@@ -1100,7 +1081,7 @@ bombers, scouts and destroyers, mine layers) has no rung for one, and it
 waits at its starbase to be merged with bombers; `IdTargetArmada`
 (`1088:288e`) is called only from `DoRobotoidAiTurn`.
 
-### The Robotoid's turn — transcribed
+### The Robotoid's turn
 
 `DoRobotoidAiTurn` (`1088:0312`) is `ai::robotoid::turn`, run for a
 Robotoid player in place of the TurinDrone's. Its skill is bits 10–12
@@ -1240,7 +1221,7 @@ and sent out, nothing scouting, the designs drawn on the hulls the table
 names. `compare_orders` checks the submitted Robotoid records against
 2.60i on the player's own files.
 
-### The Automitron's turn — transcribed
+### The Automitron's turn
 
 `DoAutomitronAiTurn` (`1098:01e0`) is `ai::automitron::turn`. In order:
 
@@ -1372,7 +1353,7 @@ the player began with there.
 world: the starting colony ship scrapped, the scouts sent out, the
 Medium Freighter colony design drawn and sent to settle.
 
-### The Cybertron's turn — transcribed
+### The Cybertron's turn
 
 `DoCyberAiTurn` (`10a8:002a`) is `ai::cyber::turn`. The Cybertron is the
 Packet Physics opponent and plays unlike the others: it spreads its
@@ -1584,7 +1565,7 @@ range in year 0 (the nowhere mark it sets lands past the homeworld, so
 another colony ship is queued all the same), its scouts are scrapped,
 and no packet flies to scan for it.
 
-### The Rototill's turn — transcribed
+### The Rototill's turn
 
 `DoRototillAiTurn` (`1098:1e22`) is `ai::rototill::turn`, the simplest
 of the five middles. It hands `IroEnsureAi` no plan and 15 % from turn
@@ -1633,7 +1614,7 @@ with; it merges nothing, rates no armada and recycles nothing. In order:
 `tests/rototill.rs` runs it in the Berserkers' seat: no design drawn in
 forty years, scouts out, colony ships settling and replaced.
 
-### The Macinti's turn — transcribed
+### The Macinti's turn
 
 `DoMacintiAiTurn` (`10a0:0008`) is `ai::macinti::turn`. The Macinti is
 the Alternate Reality opponent: its colony ships carry an Orbital
@@ -1827,20 +1808,17 @@ measure agreement with later outcomes, not seeded order parity.
 | Starting scouts broken up by turn 21, 6, 11 (Robotoid, Cybertron, Macinti); the Automitron's colony ship in year 0 | every case |
 | Lay Mines, Remote Mining, Colonize on the slots each personality gives them to | 15,000 waypoints, none astray |
 
-Three things the comparison corrected:
+Three things that are easy to miss:
 
 * `EnsureTurinDroneShdefs` runs **after** `CheckAiShdefStatus` and
-  `SplitOutShdefs` (`1088:3936`, `1088:3942`), not before: a slot the
-  status check retires that year is redrawn the same year. Running it
-  first missed the TurinDrone's turn-99 design in slot 10.
-* The research share is only carried by a logged field record (above):
-  the Rototill's 15 % stands from year 0.
-* The Cybertron's yearly planet words are written through a stale pointer
-  (above): nothing a colony ship, a freighter or a defender fleet marks
-  is read back, so a colony ship is queued in the year one found nowhere
-  to go, and the freighters' bound and unloaded counts never build up.
-  Modelling the skew took the Cybertron's covered queue items from 88 to
-  133 of 302, its colony ships to 75 of 75.
+  `SplitOutShdefs` (`1088:3936`, `1088:3942`), not before: a slot the status check
+  retires that year is redrawn the same year.
+* The research share is only carried by a logged field record (above): the Rototill's
+  15 % stands from year 0.
+* The Cybertron's yearly planet words are written through a stale pointer (above):
+  nothing a colony ship, a freighter or a defender fleet marks is read back, so a
+  colony ship is queued in the year one found nowhere to go, and the freighters' bound
+  and unloaded counts never build up.
 
 To check choices made by `Random`, run both engines from the same
 pre-order files with the same seed. Compare the resulting `.xN` records

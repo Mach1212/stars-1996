@@ -1,11 +1,7 @@
 # Wormholes and the Mystery Trader
 
-Status: **carried, moved, travelled and traded with, as far as the fixtures
-allow.** A Trader's whole life is now modelled — it crosses, it arrives, it
-turns round or it leaves.
-
 Two things in a Stars! galaxy move without anybody ordering them to. Both are
-`THING`s ([`thing.md`](../formats/thing.md)) and both are now in the model:
+`THING`s ([`thing.md`](../formats/thing.md)), and both are in
 [`stars_core::wormhole`](../../crates/stars-core/src/wormhole.rs).
 
 ## Wormholes
@@ -64,7 +60,7 @@ far.grbitPlr      |= player       and the far end is now in view
 ```
 
 The two masks are easy to mistake for one another, and the field names invite
-it. What our binary does with them:
+it. What 2.7j does with them:
 
 | Field | Set by | Cleared by |
 |-------|--------|------------|
@@ -73,7 +69,7 @@ it. What our binary does with them:
 
 So `grbitPlr` is who can see it *now* and `grbitPlrTrav` is who has ever been
 through it. The community reconstruction has the scanner setting `grbitPlrTrav`
-instead; `SetVisPFPlanets` in our binary sets `grbitPlr`, and the fixtures
+instead; `SetVisPFPlanets` in the binary sets `grbitPlr`, and the fixtures
 agree — of the 1,309 ends that record somebody having been through them, **713
 are not in that traveller's view now**, which could not happen if one mask
 implied the other.

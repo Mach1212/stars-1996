@@ -1,7 +1,5 @@
 # The scanner's toolbar
 
-Status: **recovered and reimplemented**.
-
 `TbWndProc` (`1068:0000`) and `DrawToolbar` (`1068:06f0`). A single row above
 the scanner holding **eighteen buttons and one combo box**, hidden and shown
 with View (Toolbar). `MANUAL.PDF` p. 5-12: *"There are six exclusive scanner
@@ -75,8 +73,8 @@ The sheet's background is keyed **magenta** (`FF00FF`, colour-table entry
 253), and nothing in the blit is transparent: what makes it disappear is
 `FGetSystemColors` (`1018:08d2`), which writes `COLOR_BTNFACE` straight into
 that entry of the DIB's colour table when the system colours are read — and
-entry 249 of the designer's plaque (id 449) with it. `Art` does the same at
-load, with the 3.1 face (`art::SYSTEM_COLOURED`, `read_bitmap_recoloured`).
+entry 249 of the designer's plaque (id 449) with it. `Art::image` does the same with
+the 3.1 face (`art::SYSTEM_COLOURED`, `Pack::bitmap_recoloured`).
 
 ## How a button is drawn
 
@@ -93,8 +91,7 @@ over**.
 
 The three colours come from Windows: `GetSysColor(15)`, `(20)` and `(16)` —
 `COLOR_BTNFACE`, `COLOR_BTNHIGHLIGHT`, `COLOR_BTNSHADOW`, kept in
-`crButtonFace` and friends. A modern desktop has no such colours to hand over,
-so this project uses the **3.1 defaults**: `C0C0C0`, `FFFFFF`, `808080`. The
+`crButtonFace` and friends. The client uses the **3.1 defaults**: `C0C0C0`, `FFFFFF`, `808080`. The
 same face fills the whole strip (`WM_ERASEBKGND`), and the largest window
 layout draws a **black line down the strip's left edge**.
 
@@ -219,7 +216,7 @@ thing to get right is that **they apply to different fleets**. `CShipsScanVis`
   player's own* fleets, and picks by **design slot** — bit `n` is design `n`;
 * the **Enemy Ship Class filter** (`0x800`, mask `grbitScanEShip`) narrows only
   *everybody else's*, and picks by the hull's **class**, which it reads from
-  `(huldef.wFlags >> 10) & 0xf` — the field this project transcribes as
+  `(huldef.wFlags >> 10) & 0xf` — which the engine has as
   `Hull::category`;
 * a fleet neither applies to is counted whole.
 
@@ -243,7 +240,7 @@ overlay on**, because there is no sense in choosing a design and seeing nothing
 change. Unticking the last one does *not* turn it off again, and the "none"
 command does not either — the original only ever switches it on.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/toolbar.rs`, and `win/menu.rs` for the menus.
 

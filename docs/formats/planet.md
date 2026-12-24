@@ -5,20 +5,6 @@
   byte through `PlanetRecord::decode`/`encode` (see `writing.md`). Implemented in
   `stars-formats::planet` (`PlanetRecord`, `planet_records`)
 
-## What the round trip added
-
-Making the decoder lossless recovered a field it had been skipping: the
-**concentration-decay accumulators** (`rgpctMinLevel`), which the mining formula
-reads and which the decoder previously stepped over. They are stored as a
-presence bitmask followed by one byte per mineral whose accumulator is non-zero;
-across all 266,403 planet blocks with detail 3 or more, each two-bit field of
-that mask reads only `0` or `1` and no stored byte is `0`. `stars-core` now
-reads the real values rather than assuming every planet is at full
-concentration.
-
-Two bitfields in the installations word — the NB09 `unused5` (bits 17-21) and
-`unused2` (bits 24-31) — are also kept now. They are zero in every planet block
-in the corpus but one, which carries 22 and 11.
 - **Reference used:** TotalHost `StarsPlanet.pl` (Rick Steeves), itself derived
   from the `starsapi` project; offsets cross-checked against
   `fixtures/incoming/turn0/Game.hst` and `fixtures/games/tutorial/tutorial.hst`
@@ -54,10 +40,7 @@ word 1 (offset 2):  bits 0..6   det (detail)   (0,1,3,4,7)
                     bit 15       fFirstYear
 ```
 
-> **Correction:** an earlier revision of `records::PlanetHeader` split this first
-> word as id(10)/flags(6). The verified split is **id(11)/owner(5)**; the "flags"
-> live in the *second* word. Ids below 1024 decoded the same either way, which is
-> why the bug went unnoticed until the owner field was needed.
+The first word is **id(11)/owner(5)**, and the flags live in the *second* word.
 
 `det` values seen: `1` = minimal, `3` = some, `4` = more (adds surface
 minerals), `7` = all. Bits 3–6 of the flags word are always zero in samples.
@@ -157,13 +140,16 @@ All three homeworlds decode to the canonical Stars! starting state:
 
 Tutorial host file: 24 planets, 2 homeworlds, all decode without error.
 
-## Open questions / next
+## Details
 
-- The concentration-decay countdown bytes are skipped (not surfaced): confirm
-  the two-bit encoding on a later-turn save where concentrations are dropping.
-- Decode the `.x` **Planet Change** block (type 35): `planetId` (u16) + a 32-bit
-  bitfield `fNoResearch / idFling / iWarpFling / idRoute` (per `StarsPlanet.pl`).
-- Fleet (16), Design (26) and full Player (6) records still to be decoded.
+- The concentration-decay accumulators (`rgpctMinLevel`) are a presence bitmask
+  followed by one byte per mineral whose accumulator is non-zero. Across all 266,403
+  planet blocks with detail 3 or more, each two-bit field of that mask reads only `0` or
+  `1` and no stored byte is `0`.
+- Two bitfields of the installations word, the NB09 `unused5` (bits 17-21) and
+  `unused2` (bits 24-31), are zero in every planet block of the corpus but one, which
+  carries 22 and 11. The decoder keeps them.
+- The `.x` **Planet Change** block (type 35) is in `orders-x.md`.
 
 
 ## Partial records in `stars-core`
@@ -175,10 +161,9 @@ header.
 
 `stars-core` keeps the two apart. `GameState::planets` holds only planets that
 can be simulated; `GameState::known_planets` holds the rest, and
-`Planet::detail` says which is which (`Full`, `Scanned`, `Minimal`). Mixing
-them was tried and rejected: every consumer that iterates planets then has to
-know not to trust a population that was never recorded, and the whole-turn
-replay silently grew from 438 planet-years to 457 as a result.
+`Planet::detail` says which is which (`Full`, `Scanned`, `Minimal`). In one list,
+every consumer that iterates planets would have to know not to trust a population
+that was never recorded.
 
 The practical value of the partials is the environment of **unowned** planets,
 which appears nowhere else. A host file for a 360-planet galaxy carries around
@@ -187,4 +172,4 @@ which appears nowhere else. A host file for a 360-planet galaxy carries around
 Note what a player file does *not* contain: any record of the galaxy beyond its
 own planets. A player's file holds full records for exactly what it owns plus a
 handful more, and there is no planet-knowledge block. What a player knows about
-distant planets is not recoverable from these files.
+distant planets is in their history file.

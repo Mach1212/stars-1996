@@ -1,17 +1,13 @@
 # The battle VCR
 
-Status: **playback, transport, layout, the board's drawing, the text
-panel and Help recovered**.
-
 `BattleVCR` (`10e8:0000`) opens it and `VCRDlg` (`10e8:0e90`) runs it, with
 `DrawVCR` (`10e8:1c62`) painting the board and `SetVCRBoard` (`10e8:08d8`)
 winding the recording to a step. A player reaches it from a battle message's
 **View** button, or from the Battles report.
 
-The playback model is `docs/formulas/combat.md`'s business and
-`crates/stars-ui/src/vcr.rs`'s: the VCR **plays the recording** rather than
-re-simulating it, because the gameplay generator's state is not in the save
-files. This spec is about the screen.
+The VCR **plays the recording** rather than fighting the battle again, because the
+state of the random numbers is not in the save files. What the recording holds is in
+`../formats/battle.md`, and what it means in `../formulas/combat.md`.
 
 ## The controls
 
@@ -98,60 +94,49 @@ and last, on every target, icon 2 where ships were destroyed and icon 0 where
 not. The seven icons are `rghiconVCR`, loaded by name in `FCreateStuff`:
 `BANG1ICO`, `BANG2ICO`, `BANG3ICO` — bursts of growing size — and `TORP1ICO`
 to `TORP4ICO`, the torpedo's four frames. All are 32 pixels square with an AND
-mask; `stars_formats::resources::read_icon` reads them and
-`art::VCR_ICONS` names them. The recordings in `fixtures/games` carry the
+mask; `stars_formats::resources::art::VCR_ICONS` names them. The recordings in `fixtures/games` carry the
 flags 1, 4, 12, 196 and 204 — a beam, a torpedo, a torpedo with bit 3, and
 torpedoes deflected (`0xc4`, `0xcc`: bits 6 and 7 together).
 
-## What this project does
+## The text beside the board
 
-`crates/stars-ui/src/views/battles.rs` over `crates/stars-ui/src/vcr.rs`.
+`DrawVCR` writes, from the top:
 
-Reproduced: the transport's five buttons with the resource's own captions and
-order, and `EnableVCRButtons`' rule for which are alive and where the focus
-lands, tested against a real recording; play stopping of its own accord at the
-last frame, which is what the forward buttons dying amounts to; the playback
-itself, which is the module's own business; the board as `DrawVCR` paints it,
-with the game's pictures, emblems and icons when a copy of the original is at
-hand (coloured squares and red bursts when not); the shots as `AnimateAttack`
-draws them, the torpedoes flying from the moment a frame is entered —
-stepped to or played — at fifteen milliseconds a step, the bursts landing
-when they arrive, and a played frame held until they have; and the focus,
-picked by clicking a square.
+* `Phase n/N, Round r/R`, the step and its count both counted from one, so that the
+  board before anything has happened reads phase 1;
+* `Playback speed: s` with its two spin buttons (`viSpeedVCR`, shown one higher);
+* once a step stands on the board, whose token acted: the owner's name, and the
+  design with its ship count when there is more than one, blue when it is the focus;
+* for a shot `attacks` and the target's owner, the target's design (red when ships
+  were damaged), `at x,y doing`, the shield damage, the armour damage, `no damage.`
+  for torpedoes that all missed, how many ships it destroyed, and the deflection line
+  in red.
 
-The transport's captions are the resource's ASCII marks in the dialog font.
-They are drawn here as the same marks in shapes — a bar and a triangle or two;
-the play button carries both halves of `>/||`, the triangle and the two bars,
-with the half a press would do next in ink and the other faint, so it is told
-from the step button's lone triangle — on push buttons in the Windows
-face with its bevel, engraved when disabled, which reads as the original's
-intent rather than its lettering.
+From 200 pixels down comes the selection: `Selection: x,y`, the focus token's owner,
+its design (with the ships lost) in blue, `Dead` or its initiative and moves on one
+line, armour and damage on the next, shields, jamming when it has any, the tactic, and
+the primary and secondary target classes.
 
-The text panel beside the board follows `DrawVCR`'s lines: `Phase n/N,
-Round r/R` (the step and its count both counted from one, so the board
-before anything has happened reads phase 1); `Playback speed: s` with its
-two spin buttons (`viSpeedVCR` 0 to 3, shown one higher; here it scales
-the hold of a played frame from twice the resting six tenths of a second
-down to half); then, once a step stands on the board, whose token acted —
-the owner's name in the possessive, the design with its ship count when
-more than one, blue when it is the focus — and for a shot `attacks
-<owner's>`, the target's design (red when ships died), `at x,y doing`, the
-shield damage, the armour damage, `no damage.` for torpedoes that all
-missed, `destroying n ship(s).` and the deflection line in red; and, from
-200 pixels down, the selection: `Selection: x,y`, the focus token's owner
-and design (the ships lost since the start after a plus) in blue, `Dead`
-or its initiative and moves on one line, armour (from the design, when the
-player holds it) and damage on the next, shields, jamming when it has
-any, tactic, and the primary and secondary target classes. The original's
-dark blue and dark red are lifted to read on this shell's dark ground.
-Four pixels under the selection's last line sits a `dyArial8 + 4` square
-push button captioned `?` (`DrawBtn` style 8 with the string at
-`DS:0x1430`, `10e8:3392`); `VCRDlg`'s `WM_LBUTTONDOWN` answers a press
-on the panel while a token is the focus with the `grPopupShdef` pop-up —
-the token's design drawn with the designer's own panel, read-only,
-`iPlanMin` set when the design is another player's. Reproduced: the
-button, recorded as `?` in the `vcr` scope, raises `Popup::Design` of the
-focus token's design. The Help button (`0x76`) is `WINHELP(HELP_CONTEXT,
-0x43a)` (`10e8:18b3`), the Battle VCR page of the guide (`help.md`), and
-sits with the transport buttons. Below the original's lines this project
-adds its own list of the tokens, to pick one out by name.
+Four pixels under the selection's last line sits a `dyArial8 + 4` square push button
+captioned `?` (`DrawBtn` style 8 with the string at `DS:0x1430`, `10e8:3392`).
+`VCRDlg`'s `WM_LBUTTONDOWN` answers a press on the panel while a token is the focus
+with the `grPopupShdef` pop-up: the token's design drawn with the designer's own
+panel, `iPlanMin` set when the design is another player's.
+
+The Help button (`0x76`) is `WINHELP(HELP_CONTEXT, 0x43a)` (`10e8:18b3`), the Battle
+VCR page of the guide (`help.md`).
+
+## In the client
+
+`crates/stars-client/src/battle/`: `board.rs` winds the recording forward and back,
+and `mod.rs` is the window with its buttons, the board, the shots and the text. The
+pictures, icons and texts are the original's.
+
+* The window keeps the resource's captions on its buttons.
+* There are five speeds. A phase lasts 570 ms at the lowest and 120 less for each
+  step up; a frame of a torpedo 35 ms and 10 less. At the highest speed torpedoes
+  do not fly.
+* Shift moves the step buttons by ten phases, Ctrl by a hundred.
+* The `?` button is drawn, and a press on it does nothing.
+* The place of the window and the speed are kept in the settings (`VCRWin`,
+  `VCRSpeed`).

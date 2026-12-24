@@ -74,7 +74,7 @@ return (int)(sqrt(pctPos / 3.0) + 0.9) * pctMod / 10000
 
 The two floating-point constants are read straight out of the data segment:
 `3.0` at `DS:0x1d2e` and `0.9` at `DS:0x1d36` (verified by reading those eight
-bytes from our binary: `0000000000000840` and `cdccccccccccec3f`). The tail of
+bytes from the binary: `0000000000000840` and `cdccccccccccec3f`). The tail of
 the routine at `1048:702a..7080` is
 `FILD; FLD [1d2e]; FDIVP; sqrt; FLD [1d36]; FADDP; ftol`, so the bias is added
 **after** the square root and the result is then truncated, not rounded.
@@ -109,8 +109,8 @@ must be the player's own with a starbase up (`det` bit 9), else nobody:
 `MANUAL.PDF` p. 22-1 gives the two ends, 250,000 and 3,000,000. The OBRM
 tenth is added on top as for everyone else; the PRT adjustments are not
 reached. Implemented as `hab::calc_planet_max_pop_with_starbase`, which the
-turn and the frontend call with the hull from the owner's designs; the
-plain `calc_planet_max_pop` still answers `None` for AR, not knowing it.
+turn and the client call with the hull from the owner's designs; the
+plain `calc_planet_max_pop` answers `None` for AR, not knowing it.
 
 ## Edge cases & clamps
 
@@ -122,8 +122,8 @@ plain `calc_planet_max_pop` still answers `None` for AR, not knowing it.
   giving the 500-unit (50,000 colonist) floor.
 - `d == 0` would divide by zero. It is unreachable for a race the wizard can
   build (a zero-width half-range on the side the planet sits requires the
-  planet to be simultaneously inside and outside the range), and our
-  implementation treats it as ideal rather than trapping.
+  planet to be simultaneously inside and outside the range), and the
+  engine treats it as ideal rather than trapping.
 
 ## Worked example (becomes a test vector)
 

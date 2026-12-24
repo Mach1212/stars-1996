@@ -1,8 +1,5 @@
 # The planet pane
 
-Status: **layout and text recovered**; the tiles are reimplemented in the
-client and compared with 2.60i on its own screen.
-
 The addresses and string numbers in this document are release 2.7j's. Where
 2.60i was seen to differ, the text says so; the client's constants carry
 2.60i's string numbers.
@@ -223,7 +220,7 @@ The tile table has no room for it: the environment gauges belong to
 `DrawMineSurvey` (`1028:065a`), which fills a different pane of the frame. That
 pane is its own spec.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/command/`, a file to a tile: `tile.rs` has
 the two tables, the arrangement and the frame; `picture.rs`, `minerals.rs`,

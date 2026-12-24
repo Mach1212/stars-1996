@@ -411,7 +411,7 @@ pub struct Landing {
 /// [`GameState::revealed_designs`](crate::GameState::revealed_designs), for
 /// their file this year to describe it in full.
 ///
-/// The messages are the original's ids with wordings of this project's:
+/// The messages, by the original's ids:
 /// `0xd5`/`0x146` caught or harmless, `0xd6`–`0xd9` damage with or
 /// without a driver and with or without defences lost, `0xda` a planet
 /// wiped out, and `0x131`–`0x134` the terraforming, to the thrower.

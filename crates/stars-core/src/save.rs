@@ -3,18 +3,8 @@
 //!
 //! This is the mirror of [`crate::load`]. Where that turns a decoded file into
 //! a [`GameState`], this turns a [`GameState`] back into records and assembles
-//! them into files, so a game this project **generated** can be saved and
-//! opened again rather than living only in memory.
-//!
-//! ## What it is not
-//!
-//! It is **not** the path a loaded game saves through. A real save file is
-//! mostly data this project models partially or not at all — messages, battle
-//! recordings, scores, per-player scan history — and re-deriving a file from
-//! the simulation would quietly drop all of it. A game opened from disk is
-//! still written back by replacing only the blocks the player edited (see
-//! `stars_ui::App::to_bytes`). This module is for files that have no original
-//! to preserve.
+//! them into files. The host writes a game anew this way every year, a new game
+//! as well as one that was read from its files ([`crate::host`]).
 //!
 //! ## What a written file contains
 //!

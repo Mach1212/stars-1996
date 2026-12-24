@@ -1,8 +1,8 @@
 # Stargates
 
-Status: **transcribed and unit-tested** — the fixtures hold no jump to check it
-against: no fleet in the corpus has a leg at warp 11, and a jump leaves no
-record of its own beyond the messages.
+The constructed jumps of the [rule audit](rule-audit.md), through all seven kinds of
+gate, matched 2.60i. The fixtures hold no jump: no fleet in the corpus has a leg at
+warp 11.
 
 - **Ghidra routine(s):** `10b0:354f`–`3d0d` (the stargate branch of
   `MoveFleets`), `1080:0cfe` `FStargateJump`, `1080:152e`
@@ -148,8 +148,3 @@ and, the quarry being out of sight, turns the leg into the gate planet with
 the "outrun" word (`0x2a`) — see `movement.md`, *The year's end*. The mark
 is a bit of the leg's flags (`../formats/waypoint.md`) and lasts the one
 generation.
-
-## Open questions
-
-- Nothing in the fixtures jumps, so none of this is checked against the
-  original's arithmetic beyond the transcription.

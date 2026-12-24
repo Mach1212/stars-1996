@@ -1460,9 +1460,7 @@ impl OrderLog {
     /// wrote the file** (`vSerialNumber`), and `config` an eleven-byte
     /// fingerprint of the machine it was written on (`vrgbEnvCur`). The host
     /// uses the pair to notice two players submitting from one registration.
-    /// An unregistered copy carries zero, which is what this project writes
-    /// unless a caller passes something it copied from a file the real client
-    /// produced.
+    /// An unregistered copy carries zero, and so does what the client here writes.
     #[must_use]
     pub fn new(serial_number: i32, config: [u8; 11]) -> Self {
         Self {

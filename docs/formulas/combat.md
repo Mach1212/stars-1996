@@ -82,9 +82,8 @@ minimised depends on the battle plan's tactic
 The **stored** column is the tactic byte, and it is not in the order the pairs
 above suggest: the six are stored in the order the Battle Plans dialog lists
 them (`Disengage`, `Disengage if challenged`, `Minimize damage to self`,
-`Maximize net damage`, `Maximize damage ratio`, `Maximize damage`). This
-project had the last three shuffled until that dialog was built, so values 3
-and 5 were scored by each other's rule; see `../ui/battle-plans.md`. The manual
+`Maximize net damage`, `Maximize damage ratio`, `Maximize damage`); see
+`../ui/battle-plans.md`. The manual
 describes the same pairing from the other side: "Disengage if challenged
 behaves like Maximize damage until the token takes damage" (p. 15-14).
 
@@ -173,9 +172,7 @@ A weapon's firing initiative is **its own plus its hull's base**, capped at 63.
 The token loop is `itokScan = vctok - 1; while (itokScan >= 0) … itokScan--`.
 Where two tokens fire at the same initiative, the one later in the array shoots
 first. In a symmetric duel — two identical scouts, same initiative, both in
-range — that single detail decides which one survives. Replaying the recordings
-with the loop running forwards gets those battles exactly backwards; running it
-the right way fixed five of them at once.
+range: that single detail decides which one survives.
 
 The array order is not arbitrary either: `RandomizeTokOrder` shuffles it at the
 start of the battle with the game's PRNG, and a recording stores it
@@ -285,8 +282,7 @@ The second branch matters more than it looks: when nothing is in reach the
 token **does not score squares at all**. `DxyMoveTokTo` overrides its chosen
 destination with the remembered enemy square and simply steps toward it. That
 is why fleets close across an empty board in a straight line instead of
-dithering, and it is the single largest reason an earlier version of this
-scoring looked flat — most opening moves never go through the scorer.
+dithering. Most opening moves never go through the scorer.
 
 ### The target-class filter
 
@@ -316,24 +312,8 @@ The chance rate is what makes the second number mean anything: a scorer that
 rated every square identically would hit 100% on the first figure and 100% on
 the second.
 
-For reference, as the pieces landed:
-
-| | hit rate | chance rate | gap |
-|-|---------:|------------:|----:|
-| shape only, default tactics | 86% | 78% | 8 |
-| scoring transcribed, real tactics | 86% | 71% | 15 |
-| plus search radius and class filter | 92% | 81% | 11 |
-| `DpFromPtokBrcToBrc` re-read from the disassembly | 84% | 72% | 12 |
-| the replay kept the board current (see below) | 94% | 72% | 22 |
-| unarmed tokens no longer armed from the wrong design | **95%** | 72% | **23** |
-
-That last row is the one to be careful about. Transcribing the damage estimate
-faithfully from the disassembly, rather than from the decompilation, **lowered**
-the hit rate from 92% to 84% — and lowered the chance rate with it, so the gap
-barely moved. An earlier revision of this document reported the 92% row as the
-current state; it is not, and the faithful version was kept deliberately
-because a number that improves while the transcription gets less faithful is
-measuring the wrong thing.
+The damage estimate follows the disassembly of `DpFromPtokBrcToBrc`, not its
+decompilation, which scores a higher rate for a less faithful reading.
 
 ### What has been checked
 
@@ -350,56 +330,30 @@ line, and the structure matches in every respect that could be compared:
 - a Disengage token adds 2 to a square for each of its own tokens already
   there, and subtracts 1 for staying put.
 
-One difference was found and fixed: the original's crowd count does not check
-whether a token still has ships, and this crate was filtering the dead out. It
-makes no difference to the measured rate on this corpus, so it is a
-faithfulness fix rather than an improvement.
+The original's crowd count does not check whether a token still has ships, so the
+dead count too.
 
-### Where the gap was: the replay, not the model
+### What a replay has to keep up
 
-The residual was 6 beeline moves and 71 scored ones, and an earlier revision of
-this document recorded it as unexplained after clearing both `DxyMoveTokTo` and
-the damage estimate. It was in neither. **It was in the harness**, which fed the
-scorer a battle that had stopped being the one the engine was fighting.
+The scorer has to see the battle as the engine saw it. Two things change as a
+recording is replayed:
 
-Two things were never updated as a recording was replayed:
+- **Casualties.** Firing records carry `ships_killed`, `shield_damage` and the
+  packed remaining damage, and they are applied as they happen. (`shields` is per
+  ship while the recorded figure is the whole pool, so it goes through the pool
+  exactly as `apply_damage` does, recomputing the per-ship value against the ship
+  count *before* the casualties.)
+- **`moves_left`.** This is what a token has left to spend *in the current round*,
+  and the scorer reads it twice: `DzMoveRangeToConsider` sizes the search box from
+  the mover's, and `ScoreGuessBattleDamage` compares each enemy's against it to
+  decide whether that enemy can close the distance. It is set at the head of every
+  round from `movement_this_round` and spent one per step. A stale allowance gives
+  the wrong search radius, and so the wrong branch.
 
-- **Casualties.** Only actions carrying a destination were processed; firing
-  records were skipped outright, so no token ever lost a ship, shields or
-  armour. Every round after the first was scored against a board at full
-  strength. The recording carries what is needed — `ships_killed`,
-  `shield_damage` and the packed remaining damage — so it is applied as it
-  happens. (`shields` is per ship while the recorded figure is the whole pool,
-  so it has to go through the pool exactly as `apply_damage` does, recomputing
-  the per-ship value against the ship count *before* the casualties.)
-- **`moves_left`.** This is what a token has left to spend *in the current
-  round*, and the scorer reads it twice: `DzMoveRangeToConsider` sizes the
-  search box from the mover's, and `ScoreGuessBattleDamage` compares each
-  enemy's against it to decide whether that enemy can close the distance. Read
-  once from the token record it stayed at the starting allowance forever. It is
-  now reset at the head of every round from `movement_this_round` and spent one
-  per step.
-
-The second was the larger error by far, and it was mis-scoring *which branch a
-move took*: a stale allowance gives the wrong search radius, so moves fell into
-the beeline path that the engine scored, and vice versa. Correcting it moved 29
-moves out of the beeline path and into the scored one.
-
-| | beeline | scored | chance | gap |
-|-|--------:|-------:|-------:|----:|
-| as recorded before | 105/111 (94%) | 379/450 (84%) | 72% | 12 |
-| casualties applied | 103/112 (91%) | 395/449 (87%) | 75% | 12 |
-| plus `moves_left` maintained | **83/83 (100%)** | **450/478 (94%)** | 72% | **22** |
-
-Applying casualties alone barely moved the gap — the hit rate and the chance
-rate rose together — and it was kept because it is what the engine does, not
-because of the number. Maintaining `moves_left` is what actually separated the
-scorer from chance.
-
-What remains is 28 scored moves and no beeline ones. That residual is genuinely
-unexplained, and it is now small enough that the RNG is a plausible share of it:
-`DxyMoveTokTo` breaks ties by reservoir sampling, so where several squares tie
-on score the engine's choice among them is not reproducible at all.
+23 scored moves and no beeline ones are not among the best-rated. The random numbers
+are a plausible share of that: `DxyMoveTokTo` breaks ties by reservoir sampling, so
+where several squares tie on score the engine's choice among them cannot be told from
+a recording.
 
 ## Armour and shields
 
@@ -417,12 +371,8 @@ several.
 
 ## Playing a recording back
 
-`stars_ui::vcr` prepares a recording for playback: one frame per action, each
-carrying the board as it stood immediately after it, steppable forwards and
-back. `stars <file> --vcr [id]` renders it as text.
-
-It **plays the recording** rather than re-deriving it, and that is a
-correctness decision rather than a convenience. Every movement tie-break and
+The Battle VCR (`crates/stars-client/src/battle/board.rs`, `../ui/battle-vcr.md`)
+**plays the recording** rather than fighting the battle again. Every movement tie-break and
 every torpedo draws from a generator whose state is not in the save files, so a
 re-simulation cannot help disagreeing with the battle it is meant to be showing.
 The recording already carries every move, shot and casualty.
@@ -434,8 +384,9 @@ is a token leaving the battle rather than a square; and `initMin == 0xFF` is the
 only thing the file says about whether an opponent's ship is armed.
 
 Played to the end, all **47** Exodus recordings reproduce the casualty totals
-the recording states independently of its action list — over 746 moves, 164
-shots and 31 disengages, the same figures this document reports above.
+the recording states independently of its action list, over 746 moves, 164
+shots and 31 disengages. `crates/stars-core/examples/battle_dump.rs` prints a
+recording as text.
 
 ## Verification
 
@@ -472,8 +423,8 @@ accuracy, the starting-square table and Chebyshev distance against
 sixteen-player computer game from its host file — the one corpus whose host
 file carries every player's designs — and sets the battles the engine fought
 beside the recordings the original wrote into the players' files for the
-following year. The computer players' turns are this project's own
-transcription and send their fleets along paths of their own, so most of the
+following year. The generator starts from a seed of its own there, so the computer
+players send their fleets along other paths, and most of the
 1,514 recorded battles are never joined; the test measures what happens
 where they are:
 
@@ -486,40 +437,30 @@ where they are:
 | tokens alike — mass, shields, initiative, speed, cloak | **371 of 377** |
 
 The six tokens apart carry cargo the year's diverging orders left different.
-Two faults came out of the first run: a fleet's colonists were loaded as
-people rather than hundreds, so every colony ship weighed a hundred times too
-much on the board; and a finished starbase was launched as a ship. Both are
-fixed and the test holds the figures.
 
 ## Open questions
 
-- 28 scored moves are unexplained and no beeline ones. The RNG is a plausible
-  share of that: `DxyMoveTokTo` breaks ties by reservoir sampling.
-- Even complete, movement cannot be reproduced exactly without the RNG, because
-  every tie-break draws from it.
+- The scored moves that are not among the best-rated, above.
+- A recorded battle's movement cannot be reproduced exactly without the state of the
+  random numbers, because every tie-break draws from them.
 - Two of the thirteen replayable battles over-kill: one armed ship against
   several unarmed ones, where the game records a single casualty and the replay
   computes four or seven. The cause is the limitation described under "Whose
   design is it?" — an opponent's armour is not in the file.
-- **The recordings alone cannot establish torpedo accuracy.** The firing loop is now
-  implemented and the recording marks hits apart from misses, but only 8 of 100
+- **The recordings alone cannot establish torpedo accuracy.** The recording marks hits apart from misses, but only 8 of 100
   recorded volleys yield a clean count — 24 shots, which decides nothing. A
   corpus with more torpedo fire would settle it without needing the RNG.
 - Gatling weapons are absent from this sample: the only
   battle recordings in this repository are Exodus's, and no Exodus design
   carries one.
-- Target selection now honours the primary and secondary classes (see below).
-  What is still unverified is whether the preference ever changes a *recorded*
-  outcome: on this corpus it does not.
-- `grfWeapon` is now mapped: `bitFBeamLow` 0x01, `bitFBeamHigh` 0x02,
+- Target selection honours the primary and secondary classes (see below). On this
+  corpus the preference never changes a *recorded* outcome.
+- `grfWeapon`: `bitFBeamLow` 0x01, `bitFBeamHigh` 0x02,
   `bitFTorp` 0x04, `bitFMissile` 0x08, `bitFDeflected` 0x80, plus the unnamed
   `0xC0` `FDamageTok` adds to a torpedo record that stopped at the shields.
-- The within-phase order is randomised and so unreproducible; the jitter is
-  implemented (see "The movement round") but cannot be checked without the
-  generator.
-- Bombing is covered in `bombing.md`: transcribed and unit-tested, but
-  unverifiable here — a bombing run leaves no record of its own. Ground combat
-  is in `ground.md`.
+- The order within a phase is random (see "The movement round"), so a recording
+  cannot check it.
+- Bombing is in `bombing.md` and ground combat in `ground.md`.
 
 
 ## Whose design is it?
@@ -535,34 +476,25 @@ all** — the firing loop gates on `initMin <= init <= initMac`, so such a token
 never fires. That is enough to tell an armed ship from an unarmed one without
 knowing its design.
 
-### What that fixed
+### What the sentinels say
 
-An earlier revision recorded three of eleven battles as coming out inverted, and
-explained them as "symmetric duels where both ships can destroy the other in one
-volley, so the result turns on exactly when in the round each closed to range".
-They were not symmetric and the explanation was wrong. All three have the same
-shape:
+Three of the recorded battles have this shape:
 
 | | tactic | class | targets | initiative |
 |-|--------|-------|---------|-----------|
 | token 0 | Maximise net damage | Armed ships | Armed ships / Any | 10..10 |
 | token 1 | **Disengage** | **Unarmed ships** | None / Any | **255..255** |
 
-Token 1 is an unarmed ship running away. The replay armed it from the owner's
-design table, so it shot first and won — inverting a battle the engine never
-treated as a contest. Honouring `initMin == 0xFF` took the replay from **8 of
-11 to 11 of 13**: the three inverted battles resolve, and two more become
-replayable, having previously been rejected for carrying torpedoes they did not
-have. It also moved movement scoring from 94% to 95%, since an unarmed token's
-weapon reach is zero.
+Token 1 is an unarmed ship running away. Armed from the wrong design table it would
+shoot first and win, so a replay has to honour `initMin == 0xFF`. An unarmed token's
+weapon reach is zero, which matters to the movement scoring too.
 
-The disengage sentinel is honoured too: `brcDest = 0xFF` is not a square but the
-record of a token leaving the battle, which the replay now applies rather than
-leaving a fleeing ship on the board to be shot at.
+The disengage sentinel counts as well: `brcDest = 0xFF` is not a square but the
+record of a token leaving the battle.
 
-### What it does not fix
+### What a recording does not say
 
-Two battles remain, both one armed ship against several unarmed ones, where the
+Two of the battles do not replay, both one armed ship against several unarmed ones, where the
 engine records a single casualty and the replay computes four or seven. The
 recording gives a token's ships and shields but **not its armour**, and armour
 is what decides whether a 26-point beam kills a ship or scratches it. Taken from
@@ -593,7 +525,8 @@ final step happens together. `dMovesLeft` is a two-bit field, which is why the
 allowance never exceeds three. **A starbase's allowance is zeroed outright**
 rather than computed from its speed.
 
-Implemented as `battle::move_round`.
+Implemented in `fight` (`combat.rs`), with `battle::move_search` and
+`battle::choose_move`.
 
 ### Heaviest first — but jittered every round
 
@@ -611,11 +544,8 @@ changing every round: the manual's "heaviest first", deliberately blurred.
 
 `10f0:91f0`: `dwt − 7` is sign-extended to a long, shifted left by **one**
 (`__aFlshl` with `CX = 1`), multiplied by `wt` (`__aFlmul`) and divided by 100
-(`__aFldiv`). An earlier reading of this had the shift's operands crossed —
-`1 << (dwt − 7)` — and this project left the jitter out for want of a
-confident reading; it is implemented now as [`battle::jittered_mass`], with
-the draw in its place in the stream, and the order still cannot be
-reproduced without the generator in the original's state.
+(`__aFldiv`). `battle::jittered_mass` is this rule, with the draw in its place in the
+stream.
 
 ### Checked against every recorded round
 
@@ -739,13 +669,14 @@ Two things separate it from an ordinary beam, and both are easy to miss:
   each one, so the damage is not shared out between them, and nothing spills
   over the way ordinary beam overkill does.
 
-Implemented as `battle::gattling_damage` and the gattling arm of `fire_weapon`.
+Implemented as `battle::gattling_damage` and `fire_gattling`. The constructed battles
+of the [rule audit](rule-audit.md) matched 2.60i with every beam, gattlings
+included.
 
-**Not verified against a recording.** Battle recordings exist only in the Exodus
+No recording shows one. Battle recordings exist only in the Exodus
 fixtures, and no Exodus design carries a gattling — the 149 gattling slots in
 this repository are all in the sixteen-player AI games, whose host files hold no
-battle records at all. The behaviour is transcribed and unit-tested; confirming
-it needs a recorded battle in which one is fired.
+battle records at all.
 
 ## Torpedoes
 
@@ -777,8 +708,7 @@ scaling always pushes the count past the threshold, so **the estimate never
 rolls** — movement scoring is deterministic even though torpedo combat is not.
 ### Damage, and the volley split
 
-The `hstTorp` arm of the firing loop is now transcribed in full, and two rules
-in it were not previously written down.
+Two rules of the `hstTorp` arm of the firing loop:
 
 **A hit does `dp/2` twice.** `FDamageTok(target, &dpT, dpT, ...)` is called with
 the same figure in both the shield and the armour argument, where
@@ -858,24 +788,16 @@ against the 56% the accuracy formula predicts. At that sample the difference is
 about one standard deviation, so it neither confirms the formula nor challenges
 it. `examples/torp_check` reproduces the figure.
 
-Worth separating the three states this subsystem is now in:
-
-| | state |
-|-|-------|
-| volley split, damage, missile bonus | transcribed from the firing loop; unit-tested |
-| accuracy formula | transcribed from `CTorpHit`; **unverified** — 24 shots is no sample |
-| replaying a recorded torpedo battle | needs the RNG, and that needs tutorial-mode turns |
-
-Only the third is an acquisition problem. The second would be settled by any
-game with more torpedo fire in it, tutorial mode or not.
+The constructed turns of the [rule audit](rule-audit.md) settle it: with the random
+numbers in step, all twelve torpedoes and missiles matched 2.60i.
 
 ## The battle around the board
 
 `DoOrders(1)` (`10b0:179a`) runs `DoBattles` (`10f0:3a26`) after movement
 and before the arrival tasks, with `idBattle = (turn & 0xf) * 0x100 + 1`;
 `DoBombing` follows it. `crates/stars-core/src/combat.rs` is the
-transcription; nothing in it is verified against a corpus battle, for the
-reason the replay section gives.
+transcription, and the constructed battles of the [rule audit](rule-audit.md) matched
+the original.
 
 ### Who fights — `CplrBattle` (`10f0:2952`)
 

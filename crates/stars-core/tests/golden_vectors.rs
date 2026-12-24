@@ -1,4 +1,4 @@
-//! The Step 3 formulas checked against the golden vectors in
+//! The planetary formulas checked against the golden vectors in
 //! `docs/vectors/planetary-economy.json`.
 //!
 //! Every case in that file is a rule stated in the original game manual, so

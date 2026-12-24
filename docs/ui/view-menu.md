@@ -1,7 +1,6 @@
 # The View menu
 
-Status: **reproduced**. Toolbar, Zoom, Window Layout and Player Colors are
-compared with release 2.60i.
+Toolbar, Zoom, Window Layout and Player Colors are compared with release 2.60i.
 
 Menu resource, submenu 1, in the original's own order:
 
@@ -105,8 +104,7 @@ appears."*
 ### What the option checkboxes settle
 
 The seven on page 1 are read straight from the game's flags word by
-`NewGameDlg` (`1078:7f60` onwards), and pairing each checkbox with the bit it
-is set from corrects one of them:
+`NewGameDlg` (`1078:7f60` onwards):
 
 | checkbox | bit | caption |
 |----------|-----|---------|
@@ -118,20 +116,12 @@ is set from corrects one of them:
 | `0x3fd` | 6 | `Public Player Scores` |
 | `0x41a` | 8 | `Galaxy Clumping` |
 
-Bit 4 is `fAisBand` in the NB09 symbols, which reads like a handicap band and
-was taken that way here. The dialog says it makes the computer players **form
-alliances**. The two flags with no checkbox on this page — `fSinglePlr` and
+Bit 4 is `fAisBand` in the NB09 symbols, which reads like a handicap band. The dialog
+says it makes the computer players **form alliances**. The two flags with no checkbox on this page — `fSinglePlr` and
 `fTutorial` — belong to the New Game dialog in front of it.
 
-What the game was set up with, and — on page 3 — what has
-to be done to win it. `MANUAL.PDF` p. 2-3 sends a player there for exactly
-that: *"To view the winning conditions once the game has begun, choose the View
-(Race) menu item, then turn to page 3 of the View Game Parameters dialog that
-appears."*
-
 Everything on it comes out of the `.xy`'s game block, which is the only place
-it is kept: a `.mN` or `.hst` alone knows none of it, and the window then says
-so rather than inventing anything.
+it is kept: a `.mN` or `.hst` alone knows none of it.
 
 **With one exception: the year.** The `.xy` is written once when the game is
 created and its `turn` counter stays at zero for ever after — all four years of
@@ -141,7 +131,8 @@ save's own header instead. See `../formats/xy.md`.
 The victory conditions are the Score sheet's, listed the same way, with a
 condition the game is not playing for shown greyed beside its setting.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/layout.rs` divides the window and moves the
-bars; `main_window/mod.rs` does what the menu says.
+bars; `main_window/mod.rs` does what the menu says. The Game Parameters are
+`AdvancedWizard::view` in `new_game/advanced.rs`.

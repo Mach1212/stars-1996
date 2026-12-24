@@ -1,25 +1,6 @@
-# The About box — Help (About Stars!...)
+# The About box: Help (About Stars!...)
 
-Status: **recovered**: the template, the version line, the rolling
-credits and the ordering box — behind a box of this project's own.
-
-## This project's box first
-
-Help (About Stars!...) opens **this project's** About box, not a copy
-of the original's: the same template (resource 90, its geometry and its
-roll) with the captions replaced — *Stars-re for Windows, macOS and
-Linux*, *A reverse-engineered rewrite of Stars!*, this crate's version
-beside the original's (*Version 0.0.1 — rebuilt from Stars! 2.60j*), the
-original's copyright as a reference, *Not affiliated with its authors or
-publisher*, and a roll that opens with how this program was made (the
-reverse engineering in Ghidra with the NB09 symbols, the rewrite in
-Rust and egui, the assets read from the player's own copy) before it
-goes on to the original's seventy-seven credit lines under *Stars!
-2.60j, by*. Its **About Stars!...** button opens the original's box,
-described below, which is where its **Order Info...** lives.
-`crate::dialog::ABOUT_PROJECT`; `App::about_project_version`,
-`App::about_project_credits`; `views::about::view`. The original's box
-is `views::about::original`.
+The addresses, string numbers and counts below are release 2.7j's. The client has 2.60i's.
 
 `CommandHandler` answers menu id `0x63` (`1020:3050`) with
 `DialogBox(hInst, 90, hwnd, About)`; `About` is at `1018:1252`.
@@ -27,7 +8,7 @@ is `views::about::original`.
 ## The template
 
 Dialog resource 90, `About Stars!`, 192 by 175 dialog units in MS Sans
-Serif 8 (`crate::dialog::ABOUT`):
+Serif 8:
 
 | id | class | at | text |
 |----|-------|----|------|
@@ -71,33 +52,20 @@ line nothing shows for it.
   bottom.
 - `WM_COMMAND`: `1` or `2` (OK, Esc) kills the timer and ends the dialog;
   `0x76` runs dialog **97** — `empire Interactive Ordering Information`,
-  172 by 124, six centred lines and an OK (`crate::dialog::ORDER_INFO`),
+  172 by 124, six centred lines and an OK,
   with `OrderInfo` at `1018:151e` — over it.
 
-## What this project does
+## In the client
 
-`views::about::draw_box` draws either template control by control: the icon
-from the executable's resources (`StarsIco`, through `Art::icon`), the
-statics centred on their top line, the version from
-`stars_formats::resources::text::version` (the string table, decoded at
-run time from the player's copy — `../formats/resources.md`), and the
-credits from `text::credits`, rolled by egui's clock rather than a
-timer: `About::position` turns the seconds since the box opened into
-`(iAbout1st, iAboutPartial)` by the rule above, so a redraw at any
-moment lands where the timer would have. Bold is painted as a second
-pass a hair to the right, egui's set having no bold face. Without the
-executable the roll is empty and the version line is the template's
-`Demo Version`, which is what the resource holds before `SzVersion`
-writes over it.
+`crates/stars-client/src/dialogs/about.rs` lays the box out from the original's own
+template, 90, with its icon, its texts and its version line, and opens template 97
+over it with **Order Info...**. All of that is read from a copy of the original at
+run time; none of it is in this repository.
 
-`Order Info...` puts the second box up as its own window; OK on either,
-or the window's close, takes it down. `tests/about.rs` checks the roll's
-arithmetic tick by tick, the strings against the executable, and the
-buttons through a real egui pass.
+The credits roll two pixels every 55 milliseconds, which is what a timer of 50
+comes to on Windows 3.1. 2.60i has 69 lines of them, from string `0x270`. The first
+line of the place where they roll is taken by a sentence of the client's own, which
+says that this is a rebuild and not the original program; the credits go by below
+it.
 
-## What is not
-
-* Modality: the original blocks the frame while the box is up; here it
-  is a window like the rest.
-* The strings are the game's own and are not in this repository; the
-  template captions, which are the resource's, are.
+OK and Escape close either box, and the frame can't be used while one is open.

@@ -89,8 +89,7 @@ typedef struct _thtrader { /* ith=3 */
   wormholes (`ith=2`) whose `idPartner` cross-references the sibling endpoint:
   id 0 ↔ id 1 (`idPartner = 0x4001`/`0x4000` = `idFull` of the partner with
   `ith=2`), id 2 ↔ id 3. Their positions lie inside the universe bounds.
-- **Mystery-trader `grbitTrader` is a technology, not a player mask.** This was
-  read the other way here — in exodus (`.m6`, player index 5) the Trader decodes
+- **Mystery-trader `grbitTrader` is a technology, not a player mask.** In exodus (`.m6`, player index 5) the Trader decodes
   with `grbitTrader = 0x20`, which looks exactly like "player 6 has met the
   trader" and is not. `0x20` is `grbitTraderBomb`: the Trader is carrying a bomb.
   `DoThingInteractions` (`1110:1180`) tests this field against the **player's**
@@ -108,15 +107,12 @@ typedef struct _thtrader { /* ith=3 */
 - **Mineral packets** decode plausible cargo (e.g. `[69, 0, 0]` kt ironium) with
   a target-planet field.
 
-## Status & open items
+## Sub-fields
 
-- Section framing (count + N×18) and all four subtype layouts: **verified**.
 - The exact meaning of a few sub-fields (packet `iDecayRate` classes, minefield
   `iType` beyond the three known classes, wormhole `iStable` scale) is documented
-  from the struct names but not yet tied to worked gameplay vectors — those
-  belong to the simulation phase (`stars-core`).
-- The decoder is a read-only interpreted view; byte-exact write-back still goes
-  through the cipher container in `file.rs`.
+  from the struct names here; what the game does with them is in
+  `../formulas/packets.md`, `../formulas/minefields.md` and `../formulas/wanderers.md`.
 
 **Source:** NB09 debug structs (`stars-asm/decompiled/structs.h`,
 `enums.h::ThingType`); `sirgwain/stars-decompile` `file.c` / `save.c`.

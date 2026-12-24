@@ -174,8 +174,8 @@ fn the_battles_fought_are_the_ones_recorded() {
     );
     assert!(recorded_total > 0, "the fixtures record battles");
 
-    // The computer players' own turns are this project's transcription and
-    // send their fleets along paths of their own, so most recorded battles
+    // The seed of the recorded turns is not known, so the computer players
+    // send their fleets along other paths and most recorded battles
     // are never joined; what matters is that when the engine fights where
     // the original fought, it is between the same sides — and that the
     // tokens it builds from the fleets are the ones the original built.
