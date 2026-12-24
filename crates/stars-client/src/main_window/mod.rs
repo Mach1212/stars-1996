@@ -278,7 +278,7 @@ impl Window for MainWindow {
         let game = &session.game;
         let race = game.race_name(game.me, true);
         let (title, file) = (&game.info.name, &session.name);
-        format!("Stars! \u{2013} {title} \u{2013} {race} \u{2013} {file}")
+        format!("Stars! -- {title} -- {race} -- {file}")
     }
 
     fn size(&self) -> Size {

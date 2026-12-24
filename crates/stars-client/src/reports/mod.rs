@@ -661,10 +661,6 @@ impl Window for ReportWindow {
         true
     }
 
-    fn activates(&self) -> bool {
-        false
-    }
-
     fn place(&self, _world: &World) -> Option<Point> {
         let place = self.memory.place;
         (place != Point::new(-1, -1)).then_some(place)
