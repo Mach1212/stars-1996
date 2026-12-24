@@ -1,6 +1,5 @@
 //! What the presses, drags and keys in the tiles do.
 
-use stars_core::bombing::best_defence_part;
 use stars_core::components::{best_planetary_scanner, slot, PLANETARY};
 use stars_core::fleet::{grobj, Fleet, Waypoint};
 use stars_core::production::mass_driver;
@@ -38,7 +37,6 @@ const MOST_AMOUNT: i32 = 4000;
 const MOST_PERCENT: i32 = 100;
 /// The first mass driver among the parts of starbases is two below the warp it throws at.
 const DRIVER_BELOW_WARP: usize = 2;
-const FIRST_DEFENSE: usize = 9;
 /// The settings the planet and fleet reports keep their order in, and the bit for rising order.
 const PLANET_SORT: u16 = 0x0b6;
 const FLEET_SORT: u16 = 0x0b8;
@@ -71,10 +69,7 @@ pub fn part(ctx: &Ctx, info: Info, planet: &Planet) -> Option<(u16, usize)> {
             let best = best_planetary_scanner(&player.race, &levels)?;
             Some((slot::PLANETARY, number(best)?))
         }
-        Info::Defense => {
-            let best = best_defence_part(&player.race, levels)?;
-            Some((slot::PLANETARY, number(best).unwrap_or(FIRST_DEFENSE)))
-        }
+        Info::Defense => Some(crate::part::best_defense(player)),
         Info::Driver => {
             let warp = mass_driver(planet, ctx.game.designs()).warp;
             let item = usize::try_from(warp).ok()? + DRIVER_BELOW_WARP;

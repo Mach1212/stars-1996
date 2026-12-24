@@ -34,6 +34,7 @@ use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::hull::{design_popup_with, Damage};
 use crate::input::{Button, Event, Input, Mods};
 use crate::main_window::pane::Pane;
+use crate::part;
 use crate::view::{Aim, Command, Layout, Object};
 use crate::win::{Answer, Reply, Window};
 use crate::world::World;
@@ -164,11 +165,6 @@ pub fn open_design_note(world: &World, slot: usize, pointer: Point) -> Answer {
             }),
     };
     design_popup_with(world, game.me, slot, damage, pointer)
-}
-
-/// The note about a part, by its category and number.
-pub fn open_part_note(_world: &World, _category: u16, _item: usize, _pointer: Point) -> Answer {
-    Answer::Nothing
 }
 
 /// What a press on a planet of the map sets for the commanded planet instead of selecting it: what
@@ -544,7 +540,7 @@ impl CommandPane {
                 let part = actions::part(&ctx, info, planet);
                 part.map_or_else(
                     || popups::open(&ctx, info, input.screen),
-                    |(category, item)| open_part_note(world, category, item, input.screen),
+                    |(category, item)| part::popup(world, category, item, input.screen),
                 )
             }
             _ => popups::open(&ctx, info, input.screen),

@@ -25,6 +25,7 @@ use crate::hull::{
     draw_slots, picture, plaque, plaque_corner, properties, slot_areas, Shown, SlotLook, Whose,
 };
 use crate::input::{Button, Event, Input, Key};
+use crate::part;
 use crate::tutorial::{Deed, DesignerAction, DesignerState, Dialog};
 use crate::win::form::{plain_item, Item, CANCEL, HELP, OK};
 use crate::win::look::{group_frame, triangle_button, Arrow, FACE, HILITE, TEXT};
@@ -636,7 +637,7 @@ impl Designer {
             let part = *self.parts.get(index)?;
             self.selection = Selection::Part(index);
             if right || self.editing.is_none() {
-                return Some(component_popup(part, input.screen));
+                return Some(part::popup(world, part.category, part.item, input.screen));
             }
             if let Some(words) = self.refusal(world, part) {
                 return Some(words_popup(words, input.screen));
@@ -657,7 +658,7 @@ impl Designer {
             return Some(Answer::Nothing);
         }
         if button != Button::Left {
-            return self.press_slot(input, true);
+            return self.press_slot(input, true, world);
         }
         if self.editing.is_some() {
             if let Some(i) = SPIN.iter().position(|area| area.contains(at)) {
@@ -666,7 +667,7 @@ impl Designer {
                 return Some(Answer::Nothing);
             }
         }
-        self.press_slot(input, false)
+        self.press_slot(input, false, world)
     }
 
     /// Three parts go only on some hulls, and the list says so instead of letting them go.
@@ -681,7 +682,7 @@ impl Designer {
         Some(world.text(text).to_string())
     }
 
-    fn press_slot(&mut self, input: &Input, right: bool) -> Option<Answer> {
+    fn press_slot(&mut self, input: &Input, right: bool, world: &World) -> Option<Answer> {
         if self.view == View::Components && self.editing.is_none() {
             return None;
         }
@@ -697,7 +698,7 @@ impl Designer {
         }
         let part = stars_core::design::slot_part(&fitted)?;
         if right {
-            return Some(component_popup(part, input.screen));
+            return Some(part::popup(world, part.category, part.item, input.screen));
         }
         if self.editing.is_none() {
             return Some(Answer::Nothing);
@@ -948,24 +949,6 @@ fn queued(game: &Game, slot: usize) -> (u32, bool) {
         }
     }
     (count, progress)
-}
-
-/// A pop-up that tells of a component while the mouse button is held. It is the size the
-/// original gives it; what it says is drawn by the component's own module.
-fn component_popup(part: Part, pointer: Point) -> Answer {
-    let line = Font::Arial8.height();
-    let size = Size::new(344, Font::Arial10.height() + 72 + 12 * line + 6);
-    let cell = picture_cell(part.category, part.picture, 0);
-    let name = part.name;
-    Popup::answer(pointer, size, FACE, move |canvas, world| {
-        let top = Font::Arial10.height() + 5;
-        if let Some(cell) = cell {
-            world
-                .art
-                .draw(canvas, cell, Rect::at(5, top, PART_PICTURE, PART_PICTURE));
-        }
-        canvas.text(5, 3, name, Font::Arial10Bold, TEXT);
-    })
 }
 
 /// A pop-up with a few words, wrapped to [`WORDS_WIDTH`].

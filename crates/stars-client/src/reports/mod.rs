@@ -18,6 +18,7 @@ use crate::battle::BattleWindow;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key as Pressed};
+use crate::part;
 use crate::tutorial::{self, Dialog};
 use crate::view::{Object, View};
 use crate::win::look::{thin_frame, BAR, FACE, SHADOW, TEXT};
@@ -529,7 +530,7 @@ impl ReportWindow {
     }
 
     /// What clicking a row does: it selects what the row is about, and more for some columns.
-    fn click(&mut self, row: usize, column: usize, world: &mut World) -> Answer {
+    fn click(&mut self, row: usize, column: usize, pointer: Point, world: &mut World) -> Answer {
         let Some(session) = &mut world.session else {
             return Answer::Nothing;
         };
@@ -537,7 +538,16 @@ impl ReportWindow {
             return Answer::Nothing;
         };
         match self.kind {
-            Kind::Planets => session.show_planet(i16::try_from(id).unwrap_or(-1)),
+            Kind::Planets => {
+                let id = i16::try_from(id).unwrap_or(-1);
+                session.show_planet(id);
+                let game = &session.game;
+                let defended = game.planet(id).is_some_and(|planet| planet.defenses > 0);
+                if defended && column == planets::DEFENSES {
+                    let (category, item) = part::best_defense(game.player());
+                    return part::popup(world, category, item, pointer);
+                }
+            }
             Kind::Fleets => {
                 let word = u16::try_from(id).unwrap_or(0);
                 session.show_fleet(word);
@@ -770,11 +780,8 @@ impl ReportWindow {
                 }
                 match self.hit(input.at) {
                     Some((None, column)) => return self.open_menu(column, input.screen, world),
-                    Some((Some(row), column)) if button == Button::Left => {
-                        return self.click(row, column, world);
-                    }
                     Some((Some(row), column)) => {
-                        return self.click(row, column, world);
+                        return self.click(row, column, input.screen, world);
                     }
                     None => {}
                 }

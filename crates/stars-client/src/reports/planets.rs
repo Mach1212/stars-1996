@@ -14,6 +14,9 @@ use crate::gfx::{Color, Font};
 use crate::view::{Command, View};
 use crate::win::look::TEXT;
 
+/// The column of the defenses.
+pub const DEFENSES: usize = 8;
+
 /// The widest figures of the Value and Resources columns, which their first figure ends at.
 const FULL_VALUE: u16 = 0x458;
 const FULL_RESOURCES: u16 = 0x45a;
@@ -286,7 +289,7 @@ pub fn cell(game: &Game, art: &Art, view: &View, row: u32, column: usize) -> Cel
             let (have, most) = (i64::from(planet.factories), i64::from(most));
             Cell::right(with_commas(have), staffed(have, most))
         }
-        8 => {
+        DEFENSES => {
             let race = &game.player().race;
             let most = stars_core::resources::max_operable_defenses(planet, race);
             let (have, most) = (i64::from(planet.defenses), i64::from(most));
@@ -357,7 +360,7 @@ pub fn key(game: &Game, art: &Art, row: u32, column: usize, mineral: usize) -> K
         5 => Key::Text(queue_top(game, planet, art).chars().skip(6).collect()),
         6 => Key::Number(i64::from(planet.mines)),
         7 => Key::Number(i64::from(planet.factories)),
-        8 => {
+        DEFENSES => {
             let coverage = if planet.defenses > 0 {
                 coverage(game, planet)
             } else {
