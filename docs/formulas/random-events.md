@@ -188,7 +188,7 @@ the edge geometry and the message.
 ## What the file layer already knew
 
 The message ids were seen before the routines were read:
-`fixtures/exodus/*.m6` carries 132 (`0x84`, a size-1 strike on somebody's
+`fixtures/games/exodus/*/exodus.m6` carries 132 (`0x84`, a size-1 strike on somebody's
 planet) and 134 (`0x86`, size 3), each with the planet as its one parameter,
 and 299 with `[24576]` and object `−6`. The Trader `THING` layout is in
 `docs/formats/thing.md`, and its later life — moving, being met, trading —
