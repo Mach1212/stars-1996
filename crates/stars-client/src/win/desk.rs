@@ -263,8 +263,6 @@ struct Moving {
     number: u32,
     outline: Rect,
     sizing: Option<[bool; 4]>,
-    /// Where the pointer was last seen, as the outline follows it too when it is sized.
-    pointer: Option<Point>,
     /// Whether a key was pressed since: the title follows the pointer only then.
     keyed: bool,
 }
@@ -879,7 +877,6 @@ impl Desk {
                     number,
                     outline: open.area(),
                     sizing: (line == SIZE).then_some([false; 4]),
-                    pointer: None,
                     keyed: false,
                 });
             }
@@ -1360,19 +1357,27 @@ impl Desk {
             Event::Key(Key::Up) => dy = -STEP,
             Event::Key(Key::Down) => dy = STEP,
             Event::Move => {
-                // Windows puts the pointer on the middle of the title with every key.
-                let title = Point::new(
-                    moving.outline.center().x,
-                    moving.outline.top + TITLE / 2 + 4,
-                );
-                let from = match moving.sizing {
-                    None => moving.keyed.then_some(title),
-                    Some(_) => moving.pointer,
+                // Windows puts the pointer on the middle of the title with every key, or on the sides
+                // that the keys chose, which follow it from there.
+                let outline = moving.outline;
+                let title = Point::new(outline.center().x, outline.top + TITLE / 2 + 4);
+                let on = match moving.sizing {
+                    None if moving.keyed => title,
+                    None => input.at,
+                    Some([left, top, right, bottom]) => Point::new(
+                        match (left, right) {
+                            (true, _) => outline.left,
+                            (_, true) => outline.right,
+                            _ => input.at.x,
+                        },
+                        match (top, bottom) {
+                            (true, _) => outline.top,
+                            (_, true) => outline.bottom,
+                            _ => input.at.y,
+                        },
+                    ),
                 };
-                if let Some(last) = from {
-                    (dx, dy) = (input.at.x - last.x, input.at.y - last.y);
-                }
-                moving.pointer = Some(input.at);
+                (dx, dy) = (input.at.x - on.x, input.at.y - on.y);
             }
             _ => return,
         }

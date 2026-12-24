@@ -315,7 +315,8 @@ leave it; the first arrow of Size picks the side. A double click on the box clos
 window. In a window with a menu bar the box belongs to the round of the arrows, to the
 left of the first title and the right of the last, and Space opens it from a title; in a
 dialog or a report F10 or Alt takes it in hand. After Move and a key
-the middle of the title follows the pointer; before any key the pointer moves nothing. The client has all of this but Switch To..., which stays gray as there is no
+the middle of the title follows the pointer, and after Size the side the arrow chose;
+before any key the pointer moves nothing. The client has all of this but Switch To..., which stays gray as there is no
 other program.
 
 The client keeps the same settings under the same names. It also keeps what the
