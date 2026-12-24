@@ -24,6 +24,7 @@ use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
 use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
+use crate::reports;
 use crate::tutorial::Deed;
 use crate::view::{Command, Layout, Object, View};
 use crate::win::message::{Buttons, Icon, MessageBox};
@@ -40,10 +41,6 @@ const MOST_PERCENT: i32 = 100;
 /// The first mass driver among the parts of starbases is two below the warp it throws at.
 const DRIVER_BELOW_WARP: usize = 2;
 const FIRST_DEFENSE: usize = 9;
-/// The settings the planet and fleet reports keep their order in, and the bit for rising order.
-const PLANET_SORT: u16 = 0x0b6;
-const FLEET_SORT: u16 = 0x0b8;
-const RISING: i32 = 0x100;
 
 /// Scrolls a list as little as brings one of its rows into sight.
 fn show_row(scroll: &mut Scroll, row: usize) {
@@ -151,30 +148,20 @@ fn merge_target(game: &Game, fleet: &Fleet, waypoint: &Waypoint) -> Option<u16> 
     best.map(Fleet::word)
 }
 
-/// Puts names in the order of a report, which Prev and Next go through: by name, falling unless
-/// the report's setting has the bit for rising order. The setting is named by a text of the
-/// original, and what else a report can be sorted by is the report's to know.
-fn in_report_order<T>(world: &World, setting: u16, mut named: Vec<(String, T)>) -> Vec<T> {
-    let sort: i32 = world.settings.get(world.text(setting)).unwrap_or(0);
-    named.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    if sort & RISING == 0 {
-        named.reverse();
-    }
-    named.into_iter().map(|(_, item)| item).collect()
+/// The player's planets in the order of the planet report, which Prev and Next go through.
+fn planets_in_order(world: &World) -> Vec<i16> {
+    let rows = reports::order(world, reports::Kind::Planets);
+    rows.into_iter()
+        .filter_map(|id| id.try_into().ok())
+        .collect()
 }
 
-fn planets_in_order(world: &World, game: &Game) -> Vec<i16> {
-    let known = game.own_planets().filter(|planet| planet.detail.is_full());
-    let named = known.map(|planet| (game.planet_name(planet.id).to_string(), planet.id));
-    in_report_order(world, PLANET_SORT, named.collect())
-}
-
-fn fleets_in_order(world: &World, game: &Game) -> Vec<u16> {
-    let named = game.own_fleets().map(|fleet| {
-        let word = fleet.word();
-        (game.fleet_name(word, &world.art), word)
-    });
-    in_report_order(world, FLEET_SORT, named.collect())
+/// The player's fleets in the order of the fleet report.
+fn fleets_in_order(world: &World) -> Vec<u16> {
+    let rows = reports::order(world, reports::Kind::Fleets);
+    rows.into_iter()
+        .filter_map(|id| id.try_into().ok())
+        .collect()
 }
 
 fn neighbor<T: Copy + PartialEq>(all: &[T], of: T, step: i32) -> Option<T> {
@@ -263,10 +250,10 @@ impl CommandPane {
                 starbase_neighbor(game, id, step > 0).map(Command::Planet)
             }
             Command::Planet(id) => {
-                neighbor(&planets_in_order(world, game), id, step).map(Command::Planet)
+                neighbor(&planets_in_order(world), id, step).map(Command::Planet)
             }
             Command::Fleet(word) => {
-                neighbor(&fleets_in_order(world, game), word, step).map(Command::Fleet)
+                neighbor(&fleets_in_order(world), word, step).map(Command::Fleet)
             }
         };
         if let Some(next) = next {

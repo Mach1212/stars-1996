@@ -126,16 +126,22 @@ impl Memory {
     fn save(&self, kind: Kind, world: &mut World) {
         let names = |ids: [u16; 4]| world.text(ids[index(kind)]).to_string();
         let (window, fields) = (names(WINDOW_NAMES), names(FIELD_NAMES));
-        let sort = sort_setting(kind, world);
         let own = |what: &str| format!("Report{}{what}", kind.setting());
+        self.save_sort(kind, world);
         let settings = &mut world.settings;
         settings.keep_window(&window, self.place, self.size);
         settings.set(&fields, i64::from(self.visible & 0xffff));
-        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
-        settings.set(&sort, sort_word);
-        settings.set(&own("Sub"), self.mineral);
         settings.set(&own("First"), self.first_column);
         settings.set(&own("Row"), self.first_row);
+    }
+
+    /// Keeps the column and direction of the sort, and its mineral.
+    fn save_sort(&self, kind: Kind, world: &mut World) {
+        let sort = sort_setting(kind, world);
+        let sort_word = i32::try_from(self.sort).unwrap_or(0) | (i32::from(self.ascending) << 8);
+        world.settings.set(&sort, sort_word);
+        let own = format!("Report{}Sub", kind.setting());
+        world.settings.set(&own, self.mineral);
     }
 
     fn shows(&self, column: usize) -> bool {
@@ -163,6 +169,76 @@ impl Previous {
         let text = format!("{sort} {} {}", self.mineral, u8::from(self.ascending));
         settings.set("ReportSortPrev", text);
     }
+}
+
+/// What a report lists, in the order of the game.
+fn rows(kind: Kind, game: &Game) -> Vec<u32> {
+    match kind {
+        Kind::Planets => planets::rows(game),
+        Kind::Fleets => fleets::rows(game),
+        Kind::Others => others::rows(game),
+        Kind::Battles => battles::rows(game),
+    }
+}
+
+fn key(kind: Kind, game: &Game, world: &World, row: u32, column: usize, mineral: usize) -> Key {
+    let art = &world.art;
+    match kind {
+        Kind::Planets => planets::key(game, art, row, column, mineral),
+        Kind::Fleets => fleets::key(game, art, row, column, mineral),
+        Kind::Others => others::key(game, art, row, column),
+        Kind::Battles => battles::key(game, art, row, column),
+    }
+}
+
+/// Two rows in the order of the sort, and of the sort before it where that leaves them equal.
+fn compare(
+    kind: Kind,
+    memory: &Memory,
+    previous: Previous,
+    game: &Game,
+    world: &World,
+    a: u32,
+    b: u32,
+) -> Ordering {
+    let order = |sort: usize, mineral: usize, ascending: bool| {
+        let order = key(kind, game, world, a, sort, mineral)
+            .compare(&key(kind, game, world, b, sort, mineral));
+        if ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    };
+    let first = order(memory.sort, memory.mineral, memory.ascending);
+    let Some(before) = previous.sort else {
+        return first;
+    };
+    let same = before == memory.sort && previous.mineral == memory.mineral;
+    if first != Ordering::Equal || same {
+        return first;
+    }
+    order(before, previous.mineral, previous.ascending)
+}
+
+/// What a report lists, in the order of its sort.
+fn sorted(kind: Kind, memory: &Memory, previous: Previous, game: &Game, world: &World) -> Vec<u32> {
+    let mut rows = rows(kind, game);
+    rows.sort_by(|a, b| compare(kind, memory, previous, game, world, *a, *b));
+    rows
+}
+
+/// The rows of a report in the order it is sorted, window or no window: the command pane's Prev
+/// and Next walk the planets and the fleets through it, as the original takes them from the
+/// report's cache (`SelectAdjFleet`, `SelectAdjPlanet`).
+#[must_use]
+pub fn order(world: &World, kind: Kind) -> Vec<u32> {
+    let Some(session) = &world.session else {
+        return Vec::new();
+    };
+    let memory = Memory::load(kind, world);
+    let previous = Previous::load(&world.settings);
+    sorted(kind, &memory, previous, &session.game, world)
 }
 
 /// Which bar of the window the mouse is held on.
@@ -225,22 +301,7 @@ impl ReportWindow {
 
     /// What the report lists.
     fn list(&self, game: &Game) -> Vec<u32> {
-        match self.kind {
-            Kind::Planets => planets::rows(game),
-            Kind::Fleets => fleets::rows(game),
-            Kind::Others => others::rows(game),
-            Kind::Battles => battles::rows(game),
-        }
-    }
-
-    fn key(&self, game: &Game, world: &World, row: u32, column: usize, mineral: usize) -> Key {
-        let art = &world.art;
-        match self.kind {
-            Kind::Planets => planets::key(game, art, row, column, mineral),
-            Kind::Fleets => fleets::key(game, art, row, column, mineral),
-            Kind::Others => others::key(game, art, row, column),
-            Kind::Battles => battles::key(game, art, row, column),
-        }
+        rows(self.kind, game)
     }
 
     fn cell(&self, game: &Game, world: &World, view: &View, row: u32, column: usize) -> Cell {
@@ -253,35 +314,9 @@ impl ReportWindow {
         }
     }
 
-    /// Two rows in the order of the sort, and of the sort before it where that leaves them equal.
-    fn compare(&self, game: &Game, world: &World, a: u32, b: u32) -> Ordering {
-        let memory = &self.memory;
-        let order = |sort: usize, mineral: usize, ascending: bool| {
-            let order = self
-                .key(game, world, a, sort, mineral)
-                .compare(&self.key(game, world, b, sort, mineral));
-            if ascending {
-                order
-            } else {
-                order.reverse()
-            }
-        };
-        let first = order(memory.sort, memory.mineral, memory.ascending);
-        let Some(before) = self.previous.sort else {
-            return first;
-        };
-        let same = before == memory.sort && self.previous.mineral == memory.mineral;
-        if first != Ordering::Equal || same {
-            return first;
-        }
-        order(before, self.previous.mineral, self.previous.ascending)
-    }
-
     /// Lists what the report shows anew, in order.
     fn sort(&mut self, game: &Game, world: &World) {
-        let mut rows = self.list(game);
-        rows.sort_by(|a, b| self.compare(game, world, *a, *b));
-        self.rows = rows;
+        self.rows = sorted(self.kind, &self.memory, self.previous, game, world);
     }
 
     /// Takes up a sort the player chose, remembering the one before.
@@ -297,6 +332,8 @@ impl ReportWindow {
         if let Some(session) = &world.session {
             self.sort(&session.game, world);
         }
+        // The command pane's Prev and Next walk through the sort at once, open report or not.
+        self.memory.save_sort(self.kind, world);
         self.previous.save(&mut world.settings);
     }
 
