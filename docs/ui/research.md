@@ -40,7 +40,9 @@ What the coming levels **of the chosen field** will bring. The dialog walks
 every part of every kind, asks how far off it is for a player who researches
 that field, and lists those between one and nine levels away, the nearest
 first. A part that waits for any other field as well is not counted down and
-does not appear, and neither does one that a racial trait forbids.
+does not appear, and neither does one that a racial trait forbids. A race with
+Total Terraforming is not told of the parts that change gravity, temperature or
+radiation alone.
 
 The next level is green, the three after it are dark blue, and the rest is
 black. As many lines show as fit between the fields and the foot of the dialog.
