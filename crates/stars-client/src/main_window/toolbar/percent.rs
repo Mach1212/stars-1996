@@ -2,6 +2,7 @@
 //! it: a combo box of Windows 3.1. The game takes the percentage from it when the list closes or
 //! Enter is pressed, and gives up what is written for Escape.
 
+use super::{field_places, Tips};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
 use crate::win::look::{arrow_button, Arrow, ACTIVE, HILITE, TEXT};
@@ -70,6 +71,11 @@ impl Field {
     fn select_all(&mut self) {
         (self.other_end, self.cursor) = (0, self.text.len());
         self.show_caret();
+    }
+
+    /// Loses the keyboard: what is written stays, and shows from its start.
+    pub fn blur(&mut self) {
+        (self.focused, self.first) = (false, 0);
     }
 
     /// Moves a text too long for the field by whole letters, as far as it takes to show the caret.
@@ -245,8 +251,11 @@ pub fn draw(canvas: &mut Canvas, (field, button): (Rect, Rect), state: &Field, p
 /// replies with what is written there as [`Reply::Text`], or with [`Reply::Cancel`] for Escape.
 pub struct PercentList {
     field: Field,
-    /// Where the field and its button are on the screen.
+    /// Where the bar's corner is on the screen, and the field and its button.
+    bar: Point,
     places: (Rect, Rect),
+    /// The tips of the bar's buttons, which go on showing while the list is dropped.
+    tips: Tips,
     held: bool,
     /// Whether the pointer was on the list since the button went down: letting go closes it then.
     tracked: bool,
@@ -258,13 +267,16 @@ pub struct PercentList {
 }
 
 impl PercentList {
-    /// `places` are the field and its button on the screen, and `held` says that the button of the
-    /// mouse is down, which dropped the list.
-    pub fn new(mut field: Field, places: (Rect, Rect), held: bool) -> Self {
+    /// `bar` is the bar's corner on the screen, and `held` says that the button of the mouse is
+    /// down, which dropped the list.
+    pub fn new(mut field: Field, bar: Point, held: bool, tips: Tips) -> Self {
         field.drop_down();
+        let (place, button) = field_places();
         Self {
             field,
-            places,
+            bar,
+            places: (place.shift(bar.x, bar.y), button.shift(bar.x, bar.y)),
+            tips,
             held,
             tracked: false,
             selecting: false,
@@ -306,7 +318,7 @@ impl Window for PercentList {
         false
     }
 
-    fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
+    fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         draw(canvas, self.places, &self.field, self.field.percent());
         let area = self.area();
         canvas.fill(area, HILITE);
@@ -323,12 +335,20 @@ impl Window for PercentList {
             let text: String = line_text(at).into_iter().collect();
             canvas.text(inside.left + 2, top, &text, FONT, TEXT);
         }
+        self.tips.draw(canvas, world);
     }
 
     fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
         let line = self.line_at(input.screen);
         let field = self.places.0;
         let on_field = field.contains(input.screen);
+        match input.event {
+            Event::Press(_) | Event::Double(_) => self.tips.hide(input.now),
+            Event::Move | Event::Tick if !self.held && !self.selecting => {
+                self.tips.follow(&input.relative_to(self.bar));
+            }
+            _ => {}
+        }
         match input.event {
             // The field stays what it is while the list is dropped.
             Event::Press(Button::Left) | Event::Double(Button::Left) if on_field => {
@@ -439,21 +459,15 @@ mod tests {
 
     #[test]
     fn the_dropped_list_takes_the_line_that_begins_with_what_is_written() {
-        let places = (Rect::at(250, 7, 36, 21), Rect::at(293, 7, 17, 21));
         let mut field = Field::default();
         field.focus(80);
         field.write('3');
-        let list = PercentList::new(field.clone(), places, false);
-        assert_eq!(
-            (written(&list.field).as_str(), list.field.line),
-            ("30%", Some(7))
-        );
+        field.drop_down();
+        assert_eq!((written(&field).as_str(), field.line), ("30%", Some(7)));
         field.write('3');
-        let list = PercentList::new(field, places, false);
-        assert_eq!(
-            (written(&list.field).as_str(), list.field.line),
-            ("33", Some(0))
-        );
+        field.write('3');
+        field.drop_down();
+        assert_eq!((written(&field).as_str(), field.line), ("33", Some(0)));
     }
 
     #[test]
@@ -478,6 +492,13 @@ mod tests {
         field.key(Key::Home, false);
         assert_eq!(field.first, 0);
         field.key(Key::End, false);
+        assert_eq!(field.first, 2);
+        field.blur();
+        assert_eq!(
+            field.first, 0,
+            "without the keyboard it shows from its start"
+        );
+        field.focus(100);
         assert_eq!(field.first, 2);
         field.key(Key::Down, false);
         assert_eq!((written(&field).as_str(), field.first), ("100%", 0));

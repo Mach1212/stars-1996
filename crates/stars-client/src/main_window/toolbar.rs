@@ -214,15 +214,23 @@ pub struct Toolbar {
     /// The list of percentages has just closed. A press that closed it is not for its button as
     /// well, which would drop it again.
     list_gone: bool,
+    tips: Tips,
+}
+
+/// The tips of the buttons: the one that waits or shows, and what its timing goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Tips {
     tip: Option<Tip>,
     /// When a tip was last seen, and when the bar last heard of the time.
-    tip_gone: f64,
+    gone: f64,
     heard: f64,
+    /// Where the pointer last moved to on the bar. Only another place begins a tip.
+    seen: Point,
 }
 
 impl Toolbar {
     fn press(&mut self, input: &Input, list_gone: bool, world: &mut World) -> Answer {
-        self.hide_tip(input.now);
+        self.tips.hide(input.now);
         let (art, Some(session)) = (&world.art, &mut world.session) else {
             return Answer::Nothing;
         };
@@ -264,10 +272,9 @@ impl Toolbar {
     fn open_list(&mut self, input: &Input, view: &View, held: bool) -> Answer {
         self.field.focus(view.coverage_percent);
         self.asked = Some(Tool::CoveragePercent);
-        let (x, y) = (input.screen.x - input.at.x, input.screen.y - input.at.y);
-        let (field, drop) = field_places();
-        let places = (field.shift(x, y), drop.shift(x, y));
-        Answer::Open(Box::new(PercentList::new(self.field.clone(), places, held)))
+        let bar = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
+        let list = PercentList::new(self.field.clone(), bar, held, self.tips);
+        Answer::Open(Box::new(list))
     }
 
     /// What a button does when the mouse is let go on it.
@@ -363,12 +370,16 @@ impl Toolbar {
         }
         Answer::Nothing
     }
+}
 
-    /// Shows, moves and hides the tip as the pointer moves and time goes by.
-    fn follow_tip(&mut self, input: &Input) {
+impl Tips {
+    /// Shows, moves and hides the tip as the pointer moves and time goes by. The pointer's place is
+    /// counted from the bar's corner.
+    fn follow(&mut self, input: &Input) {
         let now = input.now;
         self.heard = now;
-        if input.event == Event::Move {
+        if input.event == Event::Move && input.at != self.seen {
+            self.seen = input.at;
             let over = tool_at(input.at).and_then(|(tool, place)| {
                 let over = Rect::new(place.left, place.top, place.right, HEIGHT);
                 Some((tool.tip()?, over))
@@ -376,7 +387,7 @@ impl Toolbar {
             let known = self.tip.map(|tip| (tip.text, tip.over));
             if let Some((text, over)) = over.filter(|over| Some(*over) != known) {
                 let seen = self.tip.is_some_and(|tip| tip.shown.is_some());
-                let at_once = seen || now <= self.tip_gone + SOON;
+                let at_once = seen || now <= self.gone + SOON;
                 self.tip = Some(Tip {
                     text,
                     over,
@@ -389,7 +400,7 @@ impl Toolbar {
         let inside = tip.over.contains(input.at);
         match tip.shown {
             Some((_, first)) => {
-                self.tip_gone = now;
+                self.gone = now;
                 if !inside || first + STAY < now {
                     self.tip = None;
                 }
@@ -405,14 +416,14 @@ impl Toolbar {
         }
     }
 
-    fn hide_tip(&mut self, now: f64) {
+    fn hide(&mut self, now: f64) {
         if self.tip.take().is_some_and(|tip| tip.shown.is_some()) {
-            self.tip_gone = now;
+            self.gone = now;
         }
     }
 
-    /// Draws the tip of a button over whatever is below the bar. The screen's corner is the origin.
-    pub fn draw_tip(&self, canvas: &mut Canvas, world: &World) {
+    /// Draws the tip over whatever is below the bar. The screen's corner is the origin.
+    fn draw(&self, canvas: &mut Canvas, world: &World) {
         let Some((tip, (at, _))) = self.tip.and_then(|tip| Some((tip, tip.shown?))) else {
             return;
         };
@@ -437,6 +448,13 @@ impl Toolbar {
         canvas.fill(area, TIP);
         canvas.frame(area, TEXT);
         canvas.text(area.left + 3, area.top + 3, text, font, TEXT);
+    }
+}
+
+impl Toolbar {
+    /// Draws the tip of a button over whatever is below the bar. The screen's corner is the origin.
+    pub fn draw_tip(&self, canvas: &mut Canvas, world: &World) {
+        self.tips.draw(canvas, world);
     }
 }
 
@@ -531,7 +549,8 @@ impl Pane for Toolbar {
 
     fn handle(&mut self, input: &Input, _size: Size, world: &mut World) -> Answer {
         match input.event {
-            Event::Move | Event::Tick => self.follow_tip(input),
+            // While a button is held no tip shows, whatever the pointer passes.
+            Event::Move | Event::Tick if self.held.is_none() => self.tips.follow(input),
             _ => {}
         }
         let list_gone = std::mem::take(&mut self.list_gone);
@@ -563,9 +582,14 @@ impl Pane for Toolbar {
             }
             _ if input.released() => {
                 self.selecting = false;
-                if let Some((tool, true)) = self.held.take() {
-                    Self::push(tool, view);
-                    view.remember(&mut world.settings);
+                if let Some((tool, inside)) = self.held.take() {
+                    if inside {
+                        Self::push(tool, view);
+                        view.remember(&mut world.settings);
+                    }
+                    // With the button up Windows tells the bar where the pointer is by now.
+                    let event = Event::Move;
+                    self.tips.follow(&Input { event, ..*input });
                 }
             }
             _ => {}
@@ -580,7 +604,8 @@ impl Pane for Toolbar {
 
     /// What was written stays in the field, and counts for nothing until Enter is pressed there.
     fn blur(&mut self) {
-        (self.field.focused, self.selecting) = (false, false);
+        self.field.blur();
+        self.selecting = false;
     }
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {

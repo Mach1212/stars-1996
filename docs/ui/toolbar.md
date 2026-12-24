@@ -162,7 +162,10 @@ All else is the combo box's own. This is what 2.60i was seen to do:
   though the map goes on with the percentage as it was, until the field has the
   keyboard again and Enter takes what stands there or Escape gives it up;
 * a text too long for the field moves **by whole letters**, as far as it takes to
-  show the caret.
+  show the caret, and only letters that fit whole are drawn: five digits fit.
+  Without the keyboard it shows from its start again;
+* at the first and the last line Up and Down change nothing, and what is
+  selected stays selected.
 
 The manual explains what it is for (p. 5-13): the overlay is drawn as though
 every scanner were only that effective, so a player can see how close a ship
@@ -202,7 +205,12 @@ like the program's own rather than the toolkit's:
   reads every button without waiting again;
 * a 50ms timer watches the pointer: the tooltip goes when it leaves the
   button's rectangle, and in any case after **ten seconds**;
-* any click takes it away, and so does a mouse move over the tooltip itself.
+* any click takes it away, and so does a mouse move over the tooltip itself;
+* while a button of the bar is **held** no tip shows, whatever the pointer
+  passes: the bar follows the mouse itself then. Once the button is up, a tip
+  begins for what the pointer is on, unless it is still where the bar last saw
+  it move, as after a plain click;
+* the tips go on showing while the list of percentages is dropped.
 
 **The window**: `dxTip + 6` by `dyArial8 + 6`, so the text has a three-pixel
 margin; filled with `hbrTooltip` — `HbrGet(0x9fffff)`, the pale yellow —
