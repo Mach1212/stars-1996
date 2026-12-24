@@ -540,7 +540,11 @@ impl PlayerFiles<'_> {
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
-                    if old.hull_id >= 0 && !old.obsolete && current.obsolete {
+                    if old.hull_id >= 0
+                        && !old.obsolete
+                        && current.obsolete
+                        && !report.retired_before_fitting.contains(&slot)
+                    {
                         // Cyber fits ships at 21:006e, then merges, then
                         // retires old groups in the checks from 21:01a6.
                         let late = kind == super::AiPersonality::Cyber && slot != 0;
@@ -555,7 +559,19 @@ impl PlayerFiles<'_> {
                             design_index: slot,
                             // Robotoid's direct retirement at 17:05c6
                             // overlaps the BP saved by 7:1d74.
-                            header_high: if kind == super::AiPersonality::TurinDrone && slot <= 2 {
+                            header_high: if kind == super::AiPersonality::Macinti
+                                && slot == 2
+                                && state.turn < 20
+                                && run
+                                    .factory_frame
+                                    .as_ref()
+                                    .is_some_and(|f| f.reached_capacity_check)
+                            {
+                                // The direct retirement at 20:1fb3 reuses the
+                                // pointer saved by 28:21f1 during Cyber's
+                                // final production costing (21:20c8).
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
@@ -648,9 +664,10 @@ impl PlayerFiles<'_> {
                     .map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
-                    if before.designs[player]
-                        .get(usize::from(slot))
-                        .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
+                    if !report.retired_before_fitting.contains(&slot)
+                        && before.designs[player]
+                            .get(usize::from(slot))
+                            .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
                     {
                         log.records.push(LogRecord::ship_design(&ShipDesignChange {
                             mode: 0,
@@ -727,6 +744,21 @@ impl PlayerFiles<'_> {
                         early = log.records.len();
                     }
                 }
+                // 18:5dd4 retires the old design before 17:2561 fits ships.
+                let scanned = report
+                    .retired_before_fitting
+                    .into_iter()
+                    .map(|slot| {
+                        LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: if merged { STACK_POINTER_HIGH } else { 0 },
+                            design: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                log.records.splice(early..early, scanned);
                 // Cyber draws its ships before the merges; the other
                 // personalities merge immediately after research.
                 let merge_at = if kind == super::AiPersonality::Cyber {
@@ -1134,7 +1166,7 @@ fn waypoint(
             warp: wp.warp,
             grobj: wp.target_class,
             valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
-            flags_high: (wp.flags >> 5) & 6,
+            flags_high: wp.flags >> 5,
             task_data,
         },
         insert,
