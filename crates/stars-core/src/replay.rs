@@ -736,6 +736,7 @@ fn new_fleet(state: &mut GameState, player: usize, id: u16, beside: usize) -> Op
         waypoints: source.waypoints.clone(),
         name: None,
         repeat_orders: source.repeat_orders,
+        marks: Default::default(),
         direction: None,
     };
     Some(state.add_fleet(fleet))
@@ -859,6 +860,8 @@ fn set_waypoint(state: &mut GameState, player: usize, order: &WaypointOrder, ins
         position: Point::new(order.x, order.y),
         target: Some(order.target_id as u16),
         target_class: order.grobj,
+        flags: (u8::from(order.valid_task) * stars_formats::waypoint_flags::VALID_TASK)
+            | (order.flags_high & 0b110) << 5,
         warp: order.warp,
         task: order.task,
         transport: (order.task == stars_formats::task::TRANSPORT)
@@ -1041,6 +1044,7 @@ mod tests {
         state.fleets.push(Fleet {
             name: None,
             repeat_orders: false,
+            marks: Default::default(),
             direction: None,
             id: 3,
             owner: 0,
@@ -1059,6 +1063,7 @@ mod tests {
                 position: Point::new(1100, 1200),
                 target: Some(7),
                 target_class: 1,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 0,
                 task: 0,
                 transport: None,
@@ -1566,6 +1571,7 @@ mod tests {
             position: Point::new(1300, 1400),
             target: Some(9),
             target_class: 1,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 6,
             task: 0,
             transport: None,
@@ -1819,6 +1825,7 @@ mod tests {
                 position: Point::new(1300, 1400),
                 target: Some(9),
                 target_class: 1,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 6,
                 task: 0,
                 transport: None,

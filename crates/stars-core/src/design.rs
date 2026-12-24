@@ -751,6 +751,24 @@ impl crate::GameState {
 }
 
 impl ShipDesign {
+    /// Whether a player can build it (`FCanBuildShdef`): the hull and every part
+    /// have to be theirs by now, which plans from others need not be.
+    #[must_use]
+    pub fn can_be_built(&self, who: &crate::parts::Builder<'_>) -> bool {
+        use crate::components::slot;
+        let hull = if self.is_starbase() {
+            (slot::SB_HULL, self.hull_id - 32)
+        } else {
+            (slot::HULL, self.hull_id)
+        };
+        let has = |category: u16, item: usize| {
+            crate::parts::availability(who, category, item).is_available()
+        };
+        let mut parts = self.slots.iter().filter(|s| s.count > 0);
+        usize::try_from(hull.1).is_ok_and(|item| has(hull.0, item))
+            && parts.all(|s| has(s.category, usize::from(s.item)))
+    }
+
     /// What this design costs the player who is building it.
     ///
     /// [`ShipDesign::cost`] adds up the list prices; this is the figure the

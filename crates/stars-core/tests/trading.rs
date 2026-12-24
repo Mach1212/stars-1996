@@ -44,6 +44,7 @@ fn a_fleet(at: Point) -> Fleet {
     Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -65,6 +66,7 @@ fn a_fleet(at: Point) -> Fleet {
             position: at,
             target: None,
             target_class: 4,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: stars_formats::task::NONE,
             transport: None,
@@ -130,6 +132,7 @@ fn a_fleet_goes_through_a_wormhole() {
         target: Some(1 | (2 << 13)),
         // `grobj` 8: the waypoint names a thing, not a planet.
         target_class: 8,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 8,
         task: stars_formats::task::NONE,
         transport: None,
@@ -164,6 +167,7 @@ fn a_fleet_that_has_not_arrived_stays_put() {
         position: near,
         target: Some(1 | (2 << 13)),
         target_class: 8,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 4,
         task: stars_formats::task::NONE,
         transport: None,
@@ -407,6 +411,7 @@ fn a_trader_that_arrives_turns_round_or_leaves() {
             // 3 is the Mystery Trader.
             target: Some(1 | (3 << 13)),
             target_class: 8,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 1,
             task: stars_formats::task::NONE,
             transport: None,

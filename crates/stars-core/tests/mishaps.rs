@@ -46,6 +46,7 @@ fn a_fleet(engine: u8, ships: i32, fuel: i32, colonists: i32, far: i16, warp: u8
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -69,6 +70,7 @@ fn a_fleet(engine: u8, ships: i32, fuel: i32, colonists: i32, far: i16, warp: u8
                 position: Point::new(1000, 1000),
                 target: Some(1),
                 target_class: 1,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 0,
                 task: 0,
                 transport: None,
@@ -78,6 +80,7 @@ fn a_fleet(engine: u8, ships: i32, fuel: i32, colonists: i32, far: i16, warp: u8
                 position: Point::new(1000 + far, 1000),
                 target: None,
                 target_class: 0,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp,
                 task: 0,
                 transport: None,

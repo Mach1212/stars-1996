@@ -409,6 +409,9 @@ fn a_queued_ship_is_paid_for_and_joins_the_fleet() {
     planet.factories = 50;
     planet.surface_min = [5_000, 5_000, 5_000];
 
+    // Ships are built at a starbase, whichever.
+    planet.starbase = true;
+
     // A scout: the smallest hull with an engine in it.
     let design = ShipDesign {
         name: String::new(),
@@ -437,11 +440,13 @@ fn a_queued_ship_is_paid_for_and_joins_the_fleet() {
 
     let mut state = GameState::new(1);
     state.players = vec![stars_core::Player::new(race)];
+    state.players[0].research.levels = [26; 6];
     state.designs = vec![vec![design]];
     state.planets = vec![planet];
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -1303,7 +1308,9 @@ fn a_queued_starbase_goes_up_over_the_planet() {
     use stars_core::Point;
     use stars_core::{generate_turn, GameState};
 
-    let race = Race::humanoid();
+    // A Space Dock takes Improved Starbases.
+    let mut race = Race::humanoid();
+    race.lrt_bits |= 1 << stars_core::race::lrt::ISB;
     let mut planet = Planet::unowned(7);
     planet.position = Some(Point { x: 0, y: 0 });
     planet.owner = Some(0);
@@ -1348,6 +1355,7 @@ fn a_queued_starbase_goes_up_over_the_planet() {
     let mut state = GameState::new(0x1234);
     state.turn = 20;
     state.players = vec![stars_core::Player::new(race)];
+    state.players[0].research.levels = [26; 6];
     state.designs = vec![designs];
     state.planets = vec![planet];
 

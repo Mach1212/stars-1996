@@ -43,12 +43,19 @@ pub fn combine_ranges(ranges: &[i32]) -> i32 {
     sum.powf(0.25) as i32
 }
 
+/// The first starbase hull that lets an Alternate Reality race see through
+/// planets.
+const ULTRA_STATION: i16 = 35;
+
 /// The scanning range of a planet, given the best planetary scanner its owner
 /// has researched.
 ///
 /// `best_scanner` is that part's stored range: a **negative** value marks a
 /// penetrating scanner, whose penetrating range is half its magnitude. Pass
 /// `None` when the planet has no scanner at all.
+///
+/// An Alternate Reality race scans from where its people live, and through
+/// planets from an Ultra Station or a Death Star (`starbase_hull`).
 ///
 /// No Advanced Scanners doubles conventional range and gives up penetration
 /// entirely (`MANUAL.PDF` p. 20-13).
@@ -57,9 +64,10 @@ pub fn planet_scanner_range(
     planet: &Planet,
     race: &Race,
     best_scanner: Option<i32>,
+    starbase_hull: Option<i16>,
 ) -> ScannerRange {
     if race.is_ar() {
-        // Alternate Reality planets scan from their starbase, by population.
+        // Alternate Reality planets scan by population.
         let range = (f64::from(planet.pop) * 10.0).sqrt() as i32;
         if race.has_lrt(lrt::NO_ADV_SCANNER) {
             // The original scales by 1412/1000 — the fourth root of 4, i.e.
@@ -69,12 +77,10 @@ pub fn planet_scanner_range(
                 penetrating: 0,
             };
         }
-        // A sufficiently advanced starbase penetrates at half range; that
-        // depends on the starbase hull, which the ship-design layer owns, so
-        // only the normal range is reported here.
+        let deep = starbase_hull.is_some_and(|hull| hull >= ULTRA_STATION);
         return ScannerRange {
             normal: range,
-            penetrating: 0,
+            penetrating: if deep { range / 2 } else { 0 },
         };
     }
 
@@ -106,12 +112,9 @@ pub fn planet_scanner_range_for_tech(
     planet: &Planet,
     race: &Race,
     tech_levels: &[u8; 6],
-    has_scanner: bool,
+    starbase_hull: Option<i16>,
 ) -> ScannerRange {
-    let best = if has_scanner {
-        best_planetary_scanner(tech_levels).map(|p| i32::from(p.ability))
-    } else {
-        None
-    };
-    planet_scanner_range(planet, race, best)
+    let best = best_planetary_scanner(race, tech_levels).filter(|_| planet.scanner.is_some());
+    let best = best.map(|p| i32::from(p.ability));
+    planet_scanner_range(planet, race, best, starbase_hull)
 }

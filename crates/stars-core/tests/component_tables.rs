@@ -184,21 +184,29 @@ fn engine_fuel_lookup_matches_the_table() {
 #[test]
 fn the_best_planetary_scanner_advances_with_electronics() {
     use stars_core::components::best_planetary_scanner;
+    use stars_core::race::{lrt, Race};
+
+    let mut race = Race::humanoid();
 
     // With no technology at all, only the Viewer 50 is buildable.
-    let none = best_planetary_scanner(&[0, 0, 0, 0, 0, 0]).expect("Viewer 50 needs nothing");
+    let none = best_planetary_scanner(&race, &[0, 0, 0, 0, 0, 0]).expect("Viewer 50 needs nothing");
     assert_eq!(none.name, "Viewer 50");
     assert_eq!(none.ability, 50);
 
     // Electronics 3 reaches the Scoper 150.
-    let scoper = best_planetary_scanner(&[0, 0, 0, 0, 3, 0]).expect("Scoper 150");
+    let scoper = best_planetary_scanner(&race, &[0, 0, 0, 0, 3, 0]).expect("Scoper 150");
     assert_eq!(scoper.name, "Scoper 150");
 
     // The Snooper 320X additionally needs Energy 3 and Biotech 3, and is
     // penetrating, so its stored range is negative.
-    let snooper = best_planetary_scanner(&[3, 0, 0, 0, 10, 3]).expect("Snooper 320X");
+    let snooper = best_planetary_scanner(&race, &[3, 0, 0, 0, 10, 3]).expect("Snooper 320X");
     assert_eq!(snooper.name, "Snooper 320X");
     assert_eq!(snooper.ability, -320);
+
+    // A race without advanced scanners makes do with a Scoper.
+    race.lrt_bits |= 1 << lrt::NO_ADV_SCANNER;
+    let scoper = best_planetary_scanner(&race, &[26; 6]).expect("a Scoper");
+    assert_eq!(scoper.name, "Scoper 280");
 }
 
 /// Every component's picture lands on a cell that is really in the sheet it

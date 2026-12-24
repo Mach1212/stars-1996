@@ -41,6 +41,7 @@ fn fleet(id: u16, owner: i16, at: Point, task: u8) -> Fleet {
     Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id,
         owner,
@@ -59,6 +60,7 @@ fn fleet(id: u16, owner: i16, at: Point, task: u8) -> Fleet {
             position: at,
             target: None,
             target_class: 4,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task,
             transport: None,

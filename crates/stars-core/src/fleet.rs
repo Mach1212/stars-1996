@@ -71,6 +71,9 @@ pub struct Waypoint {
     /// Merge task needs it: a bare id cannot say whether it means planet 7 or
     /// fleet 7.
     pub target_class: u8,
+    /// What the file keeps beside the class
+    /// ([`stars_formats::waypoint_flags`]). Nothing goes by the unknown ones.
+    pub flags: u8,
     /// Warp factor for the leg **into** this waypoint.
     pub warp: u8,
     /// The task to perform on arrival, as stored. See
@@ -90,6 +93,20 @@ pub struct Waypoint {
     /// the raw bytes have to survive a load and a save; every other task's
     /// payload is carried for the same reason.
     pub task_data: Vec<u8>,
+}
+
+/// What a year has done to a fleet. Its record keeps this until the next year
+/// does it again, and what is done before anything moves goes by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Marks {
+    /// It has not moved all year (`fHereAllTurn`), and so can lay mines, mine
+    /// from orbit and serve others where it is.
+    pub here_all_turn: bool,
+    /// It fought, hit a mine or went through a stargate (`fNoHeal`), and mends
+    /// nothing this year.
+    pub no_heal: bool,
+    /// It has bombed, or been caught in a minefield going off (`fBombed`).
+    pub bombed: bool,
 }
 
 /// A fleet.
@@ -131,6 +148,8 @@ pub struct Fleet {
     /// last, which is how a freighter is set to shuttle back and forth
     /// indefinitely.
     pub repeat_orders: bool,
+    /// What the year has done to it.
+    pub marks: Marks,
     /// Which way a fleet seen at a distance is heading, when that is known.
     ///
     /// Only fleets described in **part** carry this — another player's, seen
@@ -720,6 +739,7 @@ mod primary_tests {
             waypoints: Vec::new(),
             name: None,
             repeat_orders: false,
+            marks: Default::default(),
             direction: None,
         }
     }

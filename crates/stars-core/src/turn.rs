@@ -32,8 +32,7 @@ use crate::mining::mine_minerals;
 use crate::movement::Point;
 use crate::planet::Planet;
 use crate::population::update_population;
-use crate::production::{auto_build_cap, build_item, item, planetary_item_cost, COST_PARTS};
-use crate::research::{add_research, Breakthrough};
+use crate::research::Breakthrough;
 use crate::rng::Rng;
 use crate::{GameState, Player};
 
@@ -221,6 +220,32 @@ pub fn generate_turn_with_orders(
     for player in &mut state.players {
         player.learned_tech_this_year = false;
     }
+    for fleet in &mut state.fleets {
+        fleet.marks.no_heal = false;
+    }
+    for planet in &mut state.planets {
+        planet.starbase_attacked = false;
+    }
+    // Armour goes by the race that has the plans (`UpdateShdefCost`), which
+    // new ones did not come with.
+    for (player, designs) in state.players.iter().zip(&mut state.designs) {
+        let regenerating = player.race.has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
+        for design in designs {
+            if let Some(armor) = design.armor(regenerating) {
+                design.stored_armor = u16::try_from(armor).unwrap_or(u16::MAX);
+            }
+        }
+    }
+    // What is in space is as of this year (`FReadPlrFile` stamps it).
+    let year = state.turn.unsigned_abs();
+    state.minefields.iter_mut().for_each(|f| f.turn = year);
+    state.packets.iter_mut().for_each(|p| p.turn = year);
+    state.wormholes.iter_mut().for_each(|w| w.turn = year);
+    state.traders.iter_mut().for_each(|t| t.turn = year);
+
+    // A player who has never designed anything has no designs.
+    let players = state.players.len();
+    state.designs.resize_with(players, Vec::new);
 
     // --- ValidateWaypoints, for the first of three times, and the fleets that
     // follow others.
@@ -247,12 +272,13 @@ pub fn generate_turn_with_orders(
     let nobody = std::collections::BTreeSet::new();
     let mut recycled = crate::dismantle::Recycled::new();
     for pass in [1u8, 2] {
-        let travelled = Default::default();
-        let (done, drops) =
-            crate::orders::execute_tasks_pass(state, pass, &travelled, rng, &mut recycled);
+        let (done, drops) = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled);
         report.tasks_done.extend(done);
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
         report.colonised.extend(settled);
+        if pass == 1 {
+            update_research(state, false, &mut report);
+        }
     }
 
     // --- UnmarkMineFields (`10b8:7638`): who can see each field *now*
@@ -271,7 +297,7 @@ pub fn generate_turn_with_orders(
     }
 
     // --- MoveFleets, which happens before Produce.
-    let mut travels = crate::flight::move_fleets(state, &chases.following, &mut report, rng);
+    crate::flight::move_fleets(state, &chases.following, &mut report, rng);
 
     // --- ThingDecay: an armed field goes off under everyone inside it, and
     // then every field loses a slice of itself. A field that runs out is gone.
@@ -304,210 +330,33 @@ pub fn generate_turn_with_orders(
                     && f.orbiting == u16::try_from(id).ok()
                     && matches!(&f.waypoints[..], [here] if here.task == TASK_REMOTE_MINE)
             };
-            let miners: Vec<(i16, u16, i32)> = state
-                .fleets
-                .iter()
-                .filter(|f| here(f))
-                .filter_map(|f| {
-                    let designs = state.designs.get(usize::try_from(f.owner).ok()?)?;
-                    let mines = crate::mining::remote_mines(designs, &f.stacks);
-                    (mines > 0).then_some((f.owner, f.id, mines))
+            let miners: Vec<(usize, i32)> = (0..state.fleets.len())
+                .filter(|at| here(&state.fleets[*at]))
+                .filter_map(|at| {
+                    let fleet = &state.fleets[at];
+                    let designs = state.designs.get(usize::try_from(fleet.owner).ok()?)?;
+                    let mines = crate::mining::remote_mines(designs, &fleet.stacks);
+                    (mines > 0).then_some((at, mines))
                 })
                 .collect();
-            for (owner, fleet, mines) in miners {
+            for (at, mines) in miners {
                 let more = mine_minerals(&mut state.planets[index], &race, Some(mines), rng);
                 for (sum, more) in mined.iter_mut().zip(more) {
                     *sum += more;
                 }
-                travels.moved.insert((owner, fleet));
+                state.fleets[at].marks.here_all_turn = false;
             }
         }
         report.mined.push((id, mined));
     }
 
-    // --- Produce: per-planet resource accounting. With no build queue
-    // modelled, every resource a planet makes ends up in research, which is
-    // what the original does for a planet whose queue is empty.
+    // --- Produce: every planet works through its queue, and what that leaves
+    // of its resources goes to research with the share taken off the top.
     for index in 0..state.planets.len() {
-        if !state.planets[index].detail.is_full() {
-            continue;
+        if state.planets[index].detail.is_full() {
+            let extra = recycled.get(&state.planets[index].id).copied();
+            crate::produce::produce(state, index, extra.unwrap_or(0), rng, &mut report);
         }
-        let Some(owner) = state.planets[index].owner else {
-            continue;
-        };
-        let Ok(owner_index) = usize::try_from(owner) else {
-            continue;
-        };
-        let Some(player) = state.players.get(owner_index) else {
-            continue;
-        };
-        let race = player.race.clone();
-        let research_pct = player.research_pct;
-        let energy_tech = i16::from(player.research.levels[0]);
-
-        let no_research = state.planets[index].no_research;
-        let hull = starbase_hull_of(state, index);
-        let Some(budget) = crate::production::planet_budget_with_starbase(
-            &state.planets[index],
-            &race,
-            research_pct,
-            recycled.get(&state.planets[index].id).copied().unwrap_or(0),
-            no_research,
-            energy_tech,
-            hull,
-        ) else {
-            continue;
-        };
-
-        // Run the build queue against the planet's minerals and its share of
-        // the resources.
-        let mut available = [
-            state.planets[index].surface_min[0],
-            state.planets[index].surface_min[1],
-            state.planets[index].surface_min[2],
-            budget.production,
-        ];
-        let designs = state.designs.get(owner_index).cloned().unwrap_or_default();
-        let mut ships_built: Vec<(u8, i32)> = Vec::new();
-        let tech = state
-            .players
-            .get(owner_index)
-            .map_or([0u8; 6], |p| p.research.levels);
-        let trader_parts = state.players.get(owner_index).map_or(0, |p| p.trader_parts);
-        let built = run_queue(
-            &mut state.planets[index],
-            &race,
-            &designs,
-            tech,
-            trader_parts,
-            state.tutorial,
-            &mut available,
-            &mut ships_built,
-        );
-        for (i, slot) in state.planets[index].surface_min.iter_mut().enumerate() {
-            *slot = available[i];
-        }
-        let id = state.planets[index].id;
-        // What the planet has to say about it: one message per kind of
-        // installation finished, singular or plural, and one when the queue
-        // has been worked through. The turn-3 tutorial file shows the
-        // shape — `54` with `[10, planet]` and `62` with `[planet]`.
-        for (item, count) in &built {
-            let item = item::auto_builds(*item).unwrap_or(*item);
-            let singular = match item {
-                item::FACTORY => crate::message::id::BUILT_FACTORY,
-                item::MINE => crate::message::id::BUILT_MINE,
-                _ => continue,
-            };
-            // `FRemovePlayerMessage`: a message of the same kind about the
-            // same planet already sent this year — a part-built factory
-            // finished ahead of the auto-build order that started it — is
-            // taken back and its count folded in, so the planet says it
-            // once.
-            let mut total = *count;
-            if let Some(at) = state.messages.iter().position(|m| {
-                m.player == owner_index
-                    && m.object == id
-                    && (m.id == singular || m.id == singular + 1)
-            }) {
-                let earlier = state.messages.remove(at);
-                total += if earlier.id == singular {
-                    1
-                } else {
-                    i32::from(earlier.params.first().copied().unwrap_or(1))
-                };
-            }
-            let (message, params) = if total < 2 {
-                (singular, vec![id])
-            } else {
-                (singular + 1, vec![n_i16(total), id])
-            };
-            state.messages.push(crate::message::Message {
-                player: owner_index,
-                id: message,
-                object: id,
-                params,
-            });
-        }
-        // `Produce` (`10b8:0371`): a planet with resources whose queue is
-        // empty — empty to begin with, or worked through — says so, every
-        // year. It is the message the tutorial's second year opens on, and
-        // the one its page 13 teaches you to switch off.
-        if state.planets[index].queue.is_empty() && budget.total > 0 {
-            state.messages.push(crate::message::Message {
-                player: owner_index,
-                id: crate::message::id::QUEUE_EMPTY,
-                object: id,
-                params: vec![id],
-            });
-        }
-        // Packets go up as they are finished (`FBuildObject`'s packet arm);
-        // a planetary scanner is installed and a Genesis Device goes off.
-        for (item, count) in &built {
-            if (item::PACKET_IRONIUM..=item::PACKET_MIXED).contains(item)
-                || *item == item::AUTO_PACKET
-            {
-                if let Some(flung) = crate::packet::fling(state, index, *item, *count) {
-                    report.packets_flung.push(flung);
-                }
-            } else if *item == item::PLANETARY_SCANNER
-                || (item::PLANETARY_SCANNER_FIRST..=item::PLANETARY_SCANNER_LAST).contains(item)
-            {
-                install_planetary_scanner(state, index, *item);
-            } else if *item == item::GENESIS {
-                for _ in 0..*count {
-                    genesis_device(state, index, rng);
-                }
-            }
-        }
-        if !built.is_empty() {
-            report.built.push((id, built));
-        }
-        if !ships_built.is_empty() {
-            let id = state.planets[index].id;
-            for (slot, count) in ships_built {
-                // A starbase is not a ship: it goes up over the planet.
-                if slot >= crate::startup::FIRST_STARBASE_SLOT {
-                    if install_starbase(state, index, slot - crate::startup::FIRST_STARBASE_SLOT) {
-                        report.starbases_built.push((id, slot));
-                    }
-                    continue;
-                }
-                report.ships_built.push((id, slot, count));
-                // `SHDEF.cBuilt`, which the computer players read.
-                if let Some(design) = state
-                    .designs
-                    .get_mut(owner_index)
-                    .and_then(|d| d.get_mut(usize::from(slot)))
-                {
-                    design.built += u32::try_from(count).unwrap_or(0);
-                }
-                if let Some(fleet) = add_ships_to_orbiting_fleet(state, owner, id, slot, count) {
-                    // "has built a new …" / "has built N new …", about the
-                    // new fleet, with the design word the message names
-                    // the ship by.
-                    let design_word = (owner << 5) | i16::from(slot);
-                    let (message, params) = if count > 1 {
-                        (
-                            crate::message::id::SHIPS_BUILT,
-                            vec![id, n_i16(count), design_word],
-                        )
-                    } else {
-                        (crate::message::id::SHIP_BUILT, vec![id, design_word])
-                    };
-                    state.messages.push(crate::message::Message {
-                        player: owner_index,
-                        id: message,
-                        object: crate::message::fleet_object(fleet),
-                        params,
-                    });
-                }
-            }
-        }
-
-        // Whatever the queue did not spend falls through to research, along
-        // with the skim.
-        report.research_spending[owner_index] += budget.research + available[COST_PARTS - 1];
     }
 
     // --- Produce: population update.
@@ -554,88 +403,10 @@ pub fn generate_turn_with_orders(
     }
 
     // --- Produce: research advance.
-    let slow_tech = state.slow_tech;
-    for index in 0..state.players.len() {
-        let player = &mut state.players[index];
-        let resources = report.research_spending[index];
-        player.research_last_year = resources;
-        let gained = add_research(&mut player.research, &player.race, resources, slow_tech);
-        // `DoResearch` (`turn2.c`): one message a level, its Goto the
-        // Research dialog; the Generalized Research wording names the
-        // primary field.
-        let general = player.race.has_lrt(crate::race::lrt::GENERALIZED_RESEARCH);
-        let tutorial = state.tutorial;
-        for gain in &gained {
-            state.messages.push(crate::message::Message {
-                player: index,
-                id: if general {
-                    crate::message::id::TECH_LEVEL_GAINED_GENERAL
-                } else {
-                    crate::message::id::TECH_LEVEL_GAINED
-                },
-                object: crate::message::RESEARCH_OBJECT,
-                params: vec![
-                    i16::from(gain.level),
-                    n_i16(i32::try_from(gain.field).unwrap_or(0)),
-                    n_i16(i32::try_from(gain.continues_in).unwrap_or(0)),
-                ],
-            });
-            // And what the level brings: `UpdateResearchStatus` walks the
-            // categories from the engines up, one bit at a time, and for
-            // each part the player may now build whose requirement in
-            // this field is exactly the new level sends a word about it —
-            // its browser word as the object for a component, the Ship
-            // Design dialog for a hull. A Total Terraforming race skips
-            // the three terraforming modules its trait replaces.
-            let builder =
-                crate::parts::Builder::player(&state.players[index]).in_tutorial(tutorial);
-            let total_terraforming = builder.race.has_lrt(crate::race::lrt::TT);
-            for (category_index, category) in (0..16u16).map(|i| (i, 1u16 << i)) {
-                let mut item = 0usize;
-                loop {
-                    let status = crate::parts::availability(&builder, category, item);
-                    if status == crate::parts::Availability::Missing {
-                        break;
-                    }
-                    let skipped = category == crate::components::slot::TERRA
-                        && total_terraforming
-                        && matches!(item, 8 | 12 | 16);
-                    if status.is_available()
-                        && !skipped
-                        && crate::parts::part(category, item).is_some_and(|p| {
-                            p.tech[gain.field] == i8::try_from(gain.level).unwrap_or(i8::MAX)
-                        })
-                    {
-                        use crate::components::slot;
-                        use crate::message::id;
-                        let (id, object) = match category {
-                            slot::SB_HULL => (id::BREAKTHROUGH_STARBASE_HULL, -3),
-                            slot::HULL => (id::BREAKTHROUGH_HULL, -3),
-                            slot::PLANETARY if (9..14).contains(&item) => {
-                                (id::BREAKTHROUGH_DEFENSE, part_word(category_index, item))
-                            }
-                            slot::PLANETARY if item < 9 => {
-                                (id::BREAKTHROUGH_SCANNER, part_word(category_index, item))
-                            }
-                            _ => (id::BREAKTHROUGH_PART, part_word(category_index, item)),
-                        };
-                        state.messages.push(crate::message::Message {
-                            player: index,
-                            id,
-                            object,
-                            params: vec![
-                                n_i16(i32::try_from(gain.field).unwrap_or(0)),
-                                category as i16,
-                                n_i16(i32::try_from(item).unwrap_or(0)),
-                            ],
-                        });
-                    }
-                    item += 1;
-                }
-            }
-        }
-        report.breakthroughs[index] = gained;
+    for (player, resources) in state.players.iter_mut().zip(&report.research_spending) {
+        player.research_last_year = *resources;
     }
+    update_research(state, true, &mut report);
 
     // --- Produce: random events, the last thing `Produce` does
     // (`10b8:0c87`), unless the game was set up without them.
@@ -670,7 +441,7 @@ pub fn generate_turn_with_orders(
     // here, after movement and before the arrival tasks, which is why a fleet
     // cannot both trade and carry out a task in the same year: the Trader
     // keeps the fleet.
-    let (trades, ai_trades) = trade_with_trader(state, rng);
+    let (trades, ai_trades) = trade_with_trader(state, &mut report, rng);
     report.trades = trades;
     report.ai_trades = ai_trades;
 
@@ -680,15 +451,17 @@ pub fn generate_turn_with_orders(
     // been reached reads 0. Laying mines and remote mining are tasks of the
     // first of the two passes.
     for pass in [3u8, 4] {
-        let (done, drops) =
-            crate::orders::execute_tasks_pass(state, pass, &travels.moved, rng, &mut recycled);
+        let (done, drops) = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled);
         report.tasks_done.extend(done);
         if pass == 3 {
-            lay_mines(state, &travels.moved, &mut report);
-            remote_mine(state, &travels.moved, rng, &mut report);
+            lay_mines(state, &mut report);
+            remote_mine(state, rng, &mut report);
         }
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
         report.colonised.extend(settled);
+        if pass == 3 {
+            update_research(state, false, &mut report);
+        }
     }
 
     // --- SweepForMines, which the original runs late, after the second pass
@@ -698,20 +471,7 @@ pub fn generate_turn_with_orders(
     // --- HealShips: damaged ships mend a share of their armour, faster
     // the safer they sit; a fleet that fought, hit a mine or jumped a gate
     // this year does not, and neither does a starbase that was attacked.
-    let mut attacked_planets: std::collections::BTreeSet<i16> = std::collections::BTreeSet::new();
-    for battle in &report.battles {
-        for token in &battle.record.tokens {
-            if token.object_class == 1 {
-                if let Ok(planet) = i16::try_from(token.id) {
-                    attacked_planets.insert(planet);
-                }
-            } else {
-                let fleet = (i16::from(token.player), token.id & 0x1ff);
-                travels.no_heal.insert(fleet);
-            }
-        }
-    }
-    heal_ships(state, &travels.no_heal, &attacked_planets, &travels.moved);
+    heal_ships(state);
 
     // --- Patrol: every patrolling fleet looks for something to intercept.
     // The original does this as it writes each player's file, after
@@ -840,16 +600,141 @@ pub fn generate_turn_with_orders(
     report
 }
 
+/// `UpdateResearchStatus` (`23:4c50` in 2.60i): every player's research goes
+/// on, with what the year gave to it when `year` is set, and otherwise with
+/// what turned up in a landing or came from the Mystery Trader. One message a
+/// level, and one for each part it brings.
+///
+/// When the year's research is done, each Super Stealth race learns something
+/// from everybody's.
+fn update_research(state: &mut GameState, year: bool, report: &mut TurnReport) {
+    let slow_tech = state.slow_tech;
+    let mut spent = [0; crate::research::TECH_FIELDS];
+    for index in 0..state.players.len() {
+        let player = &mut state.players[index];
+        let resources = year.then_some(player.research_last_year);
+        let limit = player.tech_limit();
+        let advance = crate::research::advance_research(
+            &mut player.research,
+            &player.race,
+            resources,
+            slow_tech,
+            limit,
+        );
+        for (sum, more) in spent.iter_mut().zip(advance.spent) {
+            *sum += more;
+        }
+        tell_of_research(state, index, &advance.gained);
+        report.breakthroughs[index].extend(advance.gained);
+    }
+    let alive = state.players.iter().filter(|p| !p.dead).count();
+    if !year || alive <= 1 {
+        return;
+    }
+    let mut learned = false;
+    for (index, player) in state.players.iter_mut().enumerate() {
+        let gain = crate::research::super_stealth_gain(
+            &player.race,
+            &spent,
+            i32::try_from(alive).unwrap_or(0),
+        );
+        for (field, gain) in gain.into_iter().enumerate().filter(|(_, gain)| *gain > 0) {
+            learned = true;
+            state.messages.push(crate::message::Message {
+                player: index,
+                id: crate::message::id::RESEARCH_FROM_SPYING,
+                object: crate::message::RESEARCH_OBJECT,
+                params: vec![field as i16, gain as i16],
+            });
+            player.research.points[field] += if slow_tech { (gain + 1) >> 1 } else { gain };
+        }
+    }
+    if learned {
+        update_research(state, false, report);
+    }
+}
+
+/// Tell a player of the levels they have gained and what those bring.
+fn tell_of_research(state: &mut GameState, index: usize, gained: &[Breakthrough]) {
+    let general = state.players[index]
+        .race
+        .has_lrt(crate::race::lrt::GENERALIZED_RESEARCH);
+    let tutorial = state.tutorial;
+    for gain in gained {
+        state.messages.push(crate::message::Message {
+            player: index,
+            id: if general {
+                crate::message::id::TECH_LEVEL_GAINED_GENERAL
+            } else {
+                crate::message::id::TECH_LEVEL_GAINED
+            },
+            object: crate::message::RESEARCH_OBJECT,
+            params: vec![
+                i16::from(gain.level),
+                n_i16(i32::try_from(gain.field).unwrap_or(0)),
+                n_i16(i32::try_from(gain.continues_in).unwrap_or(0)),
+            ],
+        });
+        // And what the level brings: `UpdateResearchStatus` walks the
+        // categories from the engines up, one bit at a time, and for
+        // each part the player may now build whose requirement in
+        // this field is exactly the new level sends a word about it —
+        // its browser word as the object for a component, the Ship
+        // Design dialog for a hull. A Total Terraforming race skips
+        // the three terraforming modules its trait replaces.
+        let builder = crate::parts::Builder::player(&state.players[index]).in_tutorial(tutorial);
+        let total_terraforming = builder.race.has_lrt(crate::race::lrt::TT);
+        for (category_index, category) in (0..16u16).map(|i| (i, 1u16 << i)) {
+            let mut item = 0usize;
+            loop {
+                let status = crate::parts::availability(&builder, category, item);
+                if status == crate::parts::Availability::Missing {
+                    break;
+                }
+                let skipped = category == crate::components::slot::TERRA
+                    && total_terraforming
+                    && matches!(item, 8 | 12 | 16);
+                if status.is_available()
+                    && !skipped
+                    && crate::parts::part(category, item).is_some_and(|p| {
+                        p.tech[gain.field] == i8::try_from(gain.level).unwrap_or(i8::MAX)
+                    })
+                {
+                    use crate::components::slot;
+                    use crate::message::id;
+                    let (id, object) = match category {
+                        slot::SB_HULL => (id::BREAKTHROUGH_STARBASE_HULL, -3),
+                        slot::HULL => (id::BREAKTHROUGH_HULL, -3),
+                        slot::PLANETARY if (9..14).contains(&item) => {
+                            (id::BREAKTHROUGH_DEFENSE, part_word(category_index, item))
+                        }
+                        slot::PLANETARY if item < 9 => {
+                            (id::BREAKTHROUGH_SCANNER, part_word(category_index, item))
+                        }
+                        _ => (id::BREAKTHROUGH_PART, part_word(category_index, item)),
+                    };
+                    state.messages.push(crate::message::Message {
+                        player: index,
+                        id,
+                        object,
+                        params: vec![
+                            n_i16(i32::try_from(gain.field).unwrap_or(0)),
+                            category as i16,
+                            n_i16(i32::try_from(item).unwrap_or(0)),
+                        ],
+                    });
+                }
+                item += 1;
+            }
+        }
+    }
+}
+
 /// Laying mines, a task of `SatisfyOrders` on its third pass: a fleet ordered
 /// to lay does so where it now is, into its own field if one reaches that far.
-fn lay_mines(
-    state: &mut GameState,
-    moved_this_turn: &std::collections::BTreeSet<(i16, u16)>,
-    report: &mut TurnReport,
-) {
+fn lay_mines(state: &mut GameState, report: &mut TurnReport) {
     for index in 0..state.fleets.len() {
-        let key = (state.fleets[index].owner, state.fleets[index].id);
-        let laid = lay_mines_for_fleet(state, index, moved_this_turn.contains(&key));
+        let laid = lay_mines_for_fleet(state, index);
         let id = state.fleets[index].id;
         let owner = usize::try_from(state.fleets[index].owner).ok();
         let total: i32 = laid.iter().map(|(_, mines)| mines).sum();
@@ -873,16 +758,9 @@ fn lay_mines(
 /// stayed put all turn over an unowned planet, carrying mining robots and
 /// ordered to mine, digs as `CMineFromLpfl` mines would and leaves the
 /// minerals on the surface.
-fn remote_mine(
-    state: &mut GameState,
-    moved_this_turn: &std::collections::BTreeSet<(i16, u16)>,
-    rng: &mut Rng,
-    report: &mut TurnReport,
-) {
+fn remote_mine(state: &mut GameState, rng: &mut Rng, report: &mut TurnReport) {
     for index in 0..state.fleets.len() {
-        let key = (state.fleets[index].owner, state.fleets[index].id);
-        let Some(mined) = remote_mine_for_fleet(state, index, rng, moved_this_turn.contains(&key))
-        else {
+        let Some(mined) = remote_mine_for_fleet(state, index, rng) else {
             continue;
         };
         report.remote_mined.push(mined);
@@ -991,7 +869,8 @@ fn revalidate_orders(state: &mut GameState, player: usize, view: &crate::visibil
             }
             if to_point {
                 let w = &mut state.fleets[index].waypoints[leg];
-                w.target = None;
+                // Of no meaning, but written to the file.
+                w.target = u16::try_from(leg).ok();
                 w.target_class = GROBJ_POSITION;
                 if let Some((id, _)) = planets.iter().find(|(_, at)| *at == w.position) {
                     w.target = u16::try_from(*id).ok();
@@ -1140,106 +1019,6 @@ fn detect_things(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, u16)> {
 }
 
 /// The race owning `planets[index]`, cloned so the planet can be mutated.
-/// A starbase finished — `FBuildObject` (`10b8:19b2`), the `cBuilt > 0xf`
-/// arm: the planet's base becomes the design in `slot` (0 to 9, the
-/// player's starbase designs), a new one where there was none, the old
-/// one's built count given back. A base replacing one with a smaller hull
-/// number drops the ships from the planet's queue (`KillQueuedShips`,
-/// `10c8:6c3a`: the ship items go, the starbase items lose their
-/// progress). A planet whose old base had no mass driver looks at the new
-/// one: none, and the packets come off the queue too
-/// (`KillQueuedMassPackets`, `10c8:6a52`) with the fling setting cleared;
-/// one, and the fling warp is set to it, a pair counting one faster. The
-/// owner is told (`0xcd`, or `0xce` for a base with a dock and `0xcf`
-/// for one that builds any size) with the design word and the dock's size.
-///
-/// Returns whether a base went up — not for a design the player has no
-/// hull for.
-fn install_starbase(state: &mut GameState, index: usize, slot: u8) -> bool {
-    use crate::message::{id, Message};
-    let planet_id = state.planets[index].id;
-    let Some(owner) = state.planets[index]
-        .owner
-        .and_then(|o| usize::try_from(o).ok())
-    else {
-        return false;
-    };
-    let design_index = usize::from(crate::startup::FIRST_STARBASE_SLOT) + usize::from(slot);
-    let Some(design) = state
-        .designs
-        .get(owner)
-        .and_then(|d| d.get(design_index))
-        .filter(|d| d.hull_id >= 0)
-        .cloned()
-    else {
-        return false;
-    };
-    let Some(hull) = design.hull() else {
-        return false;
-    };
-    let dock = i32::from(hull.cargo_max);
-    let message = match dock {
-        0 => id::STARBASE_BUILT,
-        d if d == i32::from(u16::MAX) => id::STARBASE_BUILT_ANY_SIZE,
-        _ => id::STARBASE_BUILT_WITH_DOCK,
-    };
-    let design_word = (i16::try_from(owner).unwrap_or(0) << 5)
-        | i16::from(crate::startup::FIRST_STARBASE_SLOT + slot);
-    let mut params = vec![planet_id, design_word];
-    if message == id::STARBASE_BUILT_WITH_DOCK {
-        params.push(i16::try_from(dock).unwrap_or(i16::MAX));
-    }
-    state.messages.push(Message {
-        player: owner,
-        id: message,
-        object: planet_id,
-        params,
-    });
-
-    let designs = state.designs[owner].clone();
-    let planet = &mut state.planets[index];
-    let old_driver = crate::production::mass_driver(planet, &designs);
-    if planet.starbase {
-        // A smaller base cannot finish the ships the old one was building.
-        if let Some(old) = planet
-            .starbase_design
-            .map(usize::from)
-            .map(|s| usize::from(crate::startup::FIRST_STARBASE_SLOT) + s)
-            .and_then(|s| designs.get(s))
-        {
-            if design.hull_id < old.hull_id {
-                planet.drop_queued_ships();
-            }
-        }
-        if let Some(old) = planet.starbase_design {
-            if let Some(d) = state.designs[owner]
-                .get_mut(usize::from(crate::startup::FIRST_STARBASE_SLOT) + usize::from(old))
-            {
-                d.built = d.built.saturating_sub(1);
-            }
-        }
-    }
-    let planet = &mut state.planets[index];
-    planet.starbase = true;
-    planet.starbase_design = Some(slot);
-    planet.starbase_damage = 0;
-    if old_driver.warp < 1 {
-        let now = crate::production::mass_driver(planet, &designs);
-        if now.warp < 1 {
-            planet.fling_warp = 0;
-            planet.fling_dest = None;
-            planet.drop_queued_packets();
-        } else {
-            planet.fling_warp =
-                u8::try_from((now.warp + i32::from(now.paired) - 4).max(0)).unwrap_or(0);
-        }
-    }
-    if let Some(d) = state.designs[owner].get_mut(design_index) {
-        d.built += 1;
-    }
-    true
-}
-
 /// What a planet produces in resources this year, by itself.
 pub(crate) fn planet_resources(state: &GameState, index: usize) -> i32 {
     let planet = &state.planets[index];
@@ -1258,7 +1037,7 @@ pub(crate) fn planet_resources(state: &GameState, index: usize) -> i32 {
 }
 
 /// The hull of a planet's starbase, for the Alternate Reality maximum.
-fn starbase_hull_of(state: &GameState, index: usize) -> Option<i16> {
+pub(crate) fn starbase_hull_of(state: &GameState, index: usize) -> Option<i16> {
     let planet = &state.planets[index];
     let owner = usize::try_from(planet.owner?).ok()?;
     crate::production::starbase_hull(planet, state.designs.get(owner)?)
@@ -1285,85 +1064,6 @@ pub fn update_populations(planets: &mut [Planet], players: &[Player]) {
         };
         update_population(planet, &player.race);
     }
-}
-
-/// Add newly built ships to a fleet the owner already has in orbit.
-///
-/// Ships appear in whichever of the owner's fleets is orbiting the planet that
-/// built them, merging into an existing stack of the same design.
-///
-/// When the owner has **no** fleet there, a new one is created in orbit, taking
-/// the planet's coordinates and the next free fleet id for that owner. That
-/// needs [`GameState::apply_universe`] to have supplied the planet's position;
-/// without it the ships are still reported and their cost still spent, but no
-/// fleet can be made, because a fleet with no position would be worse than none
-/// at all.
-fn add_ships_to_orbiting_fleet(
-    state: &mut GameState,
-    owner: i16,
-    planet: i16,
-    design: u8,
-    count: i32,
-) -> Option<u16> {
-    let orbiting = u16::try_from(planet).ok();
-    let stack = crate::fleet::ShipStack {
-        design,
-        count,
-        damaged_pct: 0,
-        damage_pct: 0,
-    };
-
-    // What is built this year is a fleet of its own, one per design: the
-    // tutorial's three colony ships come out as one "Santa Maria #8" and its
-    // two scouts as one "Armed Probe #9", and neither joins the freighter
-    // that happens to be in orbit. The new ships leave the yard with their
-    // tanks full, which is what lets the tutorial send a scout off on the
-    // first page — "It has been automatically fueled by your starbase".
-    let position = state
-        .planets
-        .iter()
-        .find(|p| p.id == planet)
-        .and_then(|p| p.position)?;
-    let fuel = usize::try_from(owner)
-        .ok()
-        .and_then(|o| state.designs.get(o))
-        .and_then(|designs| designs.get(usize::from(design)))
-        .and_then(crate::design::ShipDesign::fuel_capacity)
-        .unwrap_or(0)
-        * count;
-    let id = next_fleet_id(state, owner);
-    let index = state.add_fleet(crate::fleet::Fleet {
-        name: None,
-        repeat_orders: false,
-        direction: None,
-        id,
-        owner,
-        position,
-        orbiting,
-        stacks: vec![stack],
-        cargo: crate::fleet::Cargo {
-            fuel,
-            ..crate::fleet::Cargo::default()
-        },
-        battle_plan: 0,
-        warp: None,
-        waypoints: vec![crate::fleet::Waypoint {
-            position,
-            target: orbiting,
-            target_class: 1,
-            warp: 0,
-            task: 0,
-            transport: None,
-            task_data: Vec::new(),
-        }],
-    });
-    let routed = state.planets.iter().find(|p| p.id == planet);
-    if routed.is_some_and(|p| p.route_dest.is_some()) {
-        auto_route_fleet(state, index, planet);
-    } else {
-        crate::orders::auto_fleet_order(state, index);
-    }
-    Some(id)
 }
 
 /// `AutoRouteFleet` (`1080:1e52`): a ship built at a planet with a
@@ -1476,6 +1176,7 @@ pub(crate) fn auto_route_fleet(state: &mut GameState, index: usize, planet: i16)
         position: to,
         target: u16::try_from(destination).ok(),
         target_class: crate::fleet::grobj::PLANET,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp,
         task: stars_formats::task::ROUTE,
         transport: None,
@@ -1515,12 +1216,10 @@ fn remote_mine_for_fleet(
     state: &mut GameState,
     index: usize,
     rng: &mut Rng,
-    moved: bool,
 ) -> Option<(i16, [i32; 3])> {
     let fleet = &state.fleets[index];
-    // `fHereAllTurn`: a fleet that moved this turn has not been in place long
-    // enough to mine.
-    if fleet.waypoints.first().map(|w| w.task) != Some(TASK_REMOTE_MINE) || moved {
+    let ordered = fleet.waypoints.first().map(|w| w.task) == Some(TASK_REMOTE_MINE);
+    if !ordered || !fleet.marks.here_all_turn {
         return None;
     }
     let planet_id = i16::try_from(fleet.orbiting?).ok()?;
@@ -1549,7 +1248,7 @@ fn remote_mine_for_fleet(
 /// is never spent, `0` clears the order, and anything else loses a year.
 ///
 /// Returns what was laid, as `(kind, mines)`.
-fn lay_mines_for_fleet(state: &mut GameState, index: usize, moved: bool) -> Vec<(u8, i32)> {
+fn lay_mines_for_fleet(state: &mut GameState, index: usize) -> Vec<(u8, i32)> {
     let fleet = &state.fleets[index];
     let Ok(owner) = usize::try_from(fleet.owner) else {
         return Vec::new();
@@ -1567,6 +1266,7 @@ fn lay_mines_for_fleet(state: &mut GameState, index: usize, moved: bool) -> Vec<
         && demolition
         && fleet.waypoints.first().map(|w| w.task) == Some(stars_formats::task::NONE)
         && fleet.waypoints.get(1).map(|w| w.task) == Some(stars_formats::task::LAY_MINES);
+    let moved = !fleet.marks.here_all_turn;
     if !laying_here && !laying_en_route {
         return Vec::new();
     }
@@ -1847,16 +1547,18 @@ fn detonate_minefields(
         .filter(|f| f.detonating)
         .cloned()
         .collect();
-    let mut caught: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for fleet in &mut state.fleets {
+        fleet.marks.bombed = false;
+    }
     for field in &armed {
         for index in 0..state.fleets.len() {
             let fleet = &state.fleets[index];
-            if fleet.is_empty() || caught.contains(&index) || !field.contains(fleet.position) {
+            if fleet.is_empty() || fleet.marks.bombed || !field.contains(fleet.position) {
                 continue;
             }
             if let Some(hit) = mine_hit(state, index, field, 0, true, rng) {
                 hits.push((state.fleets[index].id, hit));
-                caught.insert(index);
+                state.fleets[index].marks.bombed = true;
             }
         }
     }
@@ -1923,135 +1625,120 @@ fn decay_minefields(state: &mut GameState) -> Vec<(u16, i16, i32)> {
     lost
 }
 
-/// Sweep every minefield somebody hostile is sitting in.
+/// `SweepForMines` (`23:45c8` in 2.60i): everything with beams clears mines from
+/// the fields it is sitting in, first the fleets and then the starbases, each
+/// from every field in turn: a fleet from those of the players its battle plan
+/// attacks, a starbase from those of everybody who is not a friend. Whoever
+/// swept is told, and so is the owner of the field.
 ///
-/// `SweepForMines` (`10b8:76a4`): first every fleet with beam weapons, then
-/// every planet with a starbase, each clearing the fields it is inside that
-/// belong to a player it is not friendly with.
+/// Returns what was swept, as `(field, its owner, mines)`.
 fn sweep_minefields(state: &mut GameState) -> Vec<(u16, i16, i32)> {
+    use crate::message::{fleet_object, id};
     let mut swept = Vec::new();
-    // Both sides are told: `SweepForMines` sends the sweeper one message and
-    // the field's owner another.
-    let mut told: Vec<(i16, i16, Sweeper, u8, crate::movement::Point, i32)> = Vec::new();
-
-    // A sweeper is a position, an owner, and how much it can clear.
-    let mut sweepers: Vec<(crate::movement::Point, i16, i32, Sweeper)> = Vec::new();
-    for fleet in &state.fleets {
+    for index in 0..state.fleets.len() {
+        let fleet = &state.fleets[index];
         let Ok(owner) = usize::try_from(fleet.owner) else {
             continue;
         };
-        let Some(designs) = state.designs.get(owner) else {
+        let sweep = crate::minefield::fleet_sweep(fleet, &state.designs[owner]);
+        let targets: Vec<bool> = (0..state.players.len())
+            .map(|other| crate::combat::attacks(state, fleet, other))
+            .collect();
+        let sweeper = Sweeper {
+            owner,
+            position: fleet.position,
+            sweep,
+            word: fleet.id as i16,
+            object: fleet_object(fleet.id),
+            message: id::FLEET_SWEPT,
+            marked: owner,
+        };
+        sweeper.clear(state, &targets, &mut swept);
+    }
+    // The original marks a field a starbase swept as detected by the owner of
+    // the last fleet there is, and not of the starbase (`23:4a72`).
+    let last = state
+        .fleets
+        .last()
+        .and_then(|f| usize::try_from(f.owner).ok());
+    for index in 0..state.planets.len() {
+        let planet = &state.planets[index];
+        let owner = planet.owner.and_then(|o| usize::try_from(o).ok());
+        let (Some(owner), Some(position), true) = (owner, planet.position, planet.starbase) else {
             continue;
         };
-        let capacity = crate::minefield::fleet_sweep(fleet, designs);
-        if capacity > 0 {
-            sweepers.push((
-                fleet.position,
-                fleet.owner,
-                capacity,
-                Sweeper::Fleet(fleet.id),
-            ));
-        }
-    }
-    for planet in &state.planets {
-        let (Some(owner), Some(position), true) = (planet.owner, planet.position, planet.starbase)
-        else {
-            continue;
+        let slot = usize::from(planet.starbase_design.unwrap_or(0));
+        let first = usize::from(crate::startup::FIRST_STARBASE_SLOT);
+        let base = state.designs[owner].get(first + slot);
+        let friends = &state.players[owner].relations;
+        let targets: Vec<bool> = (0..state.players.len())
+            .map(|other| friends.get(other) != Some(&1))
+            .collect();
+        let sweeper = Sweeper {
+            owner,
+            position,
+            sweep: base.map_or(0, crate::minefield::sweep_capacity),
+            word: planet.id,
+            object: planet.id,
+            message: id::STARBASE_SWEPT,
+            marked: last.unwrap_or(owner),
         };
-        let capacity = usize::try_from(owner)
-            .ok()
-            .and_then(|i| state.designs.get(i))
-            .and_then(|designs| {
-                let slot = usize::from(planet.starbase_design.unwrap_or(0))
-                    + usize::from(crate::startup::FIRST_STARBASE_SLOT);
-                designs.get(slot)
-            })
-            .map_or(0, crate::minefield::sweep_capacity);
-        if capacity > 0 {
-            sweepers.push((position, owner, capacity, Sweeper::Planet(planet.id)));
-        }
-    }
-
-    for (position, owner, capacity, from) in sweepers {
-        let friend = usize::try_from(owner)
-            .ok()
-            .and_then(|i| state.players.get(i))
-            .map(|p| p.relations.clone())
-            .unwrap_or_default();
-        for field in &mut state.minefields {
-            if field.owner == owner {
-                continue;
-            }
-            let friendly = usize::try_from(field.owner)
-                .ok()
-                .and_then(|i| friend.get(i))
-                .is_some_and(|r| *r == 1);
-            if friendly {
-                continue;
-            }
-            let d2 = field.distance_squared(position);
-            if d2 > i64::from(field.mines) {
-                continue;
-            }
-            let take = crate::minefield::swept(field, capacity, d2);
-            if take <= 0 {
-                continue;
-            }
-            field.mines -= take;
-            if let Ok(bit) = u32::try_from(owner) {
-                field.detected_by |= u16::try_from(1u32 << (bit & 15)).unwrap_or(0);
-            }
-            told.push((owner, field.owner, from, field.kind, position, take));
-            swept.push((field.id, field.owner, take));
-        }
-        state.minefields.retain(|f| f.mines > 0);
-    }
-
-    for (sweeper_owner, field_owner, from, kind, at, count) in told {
-        let (id, subject) = match from {
-            Sweeper::Fleet(fleet) => (
-                crate::message::id::FLEET_SWEPT,
-                crate::message::fleet_object(fleet),
-            ),
-            Sweeper::Planet(planet) => (crate::message::id::STARBASE_SWEPT, planet),
-        };
-        let mut params = vec![match from {
-            Sweeper::Fleet(fleet) => i16::try_from(fleet).unwrap_or(0),
-            Sweeper::Planet(planet) => planet,
-        }];
-        params.extend_from_slice(&crate::message::Message::long(count));
-        params.extend_from_slice(&[field_owner, i16::from(kind), at.x, at.y]);
-        if let Ok(player) = usize::try_from(sweeper_owner) {
-            state.messages.push(crate::message::Message {
-                player,
-                id,
-                object: subject,
-                params: params.clone(),
-            });
-        }
-        // The owner of the field hears it too, and is not told who did it.
-        if let Ok(player) = usize::try_from(field_owner) {
-            let mut theirs = vec![0];
-            theirs.extend_from_slice(&crate::message::Message::long(count));
-            theirs.extend_from_slice(&[i16::from(kind), at.x, at.y]);
-            state.messages.push(crate::message::Message {
-                player,
-                id: crate::message::id::YOUR_FIELD_SWEPT,
-                object: -6,
-                params: theirs,
-            });
-        }
+        sweeper.clear(state, &targets, &mut swept);
     }
     swept
 }
 
-/// What cleared a minefield, for the message that says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sweeper {
-    /// A fleet, by its number.
-    Fleet(u16),
-    /// A planet's starbase, by planet id.
-    Planet(i16),
+/// Something that clears minefields.
+struct Sweeper {
+    owner: usize,
+    position: crate::movement::Point,
+    /// The mines it can clear in a year.
+    sweep: i32,
+    /// What its owner is told: the message, what it is about, and the fleet or
+    /// planet as a parameter.
+    message: u16,
+    object: i16,
+    word: i16,
+    /// The player who has then detected the field.
+    marked: usize,
+}
+
+impl Sweeper {
+    /// Clear what it can from each field of the `targets` it is in.
+    fn clear(&self, state: &mut GameState, targets: &[bool], swept: &mut Vec<(u16, i16, i32)>) {
+        if self.sweep <= 0 {
+            return;
+        }
+        let messages = &mut state.messages;
+        for field in &mut state.minefields {
+            let owner = usize::try_from(field.owner).unwrap_or(usize::MAX);
+            let distance = field.distance_squared(self.position);
+            let target = owner != self.owner && targets.get(owner) == Some(&true);
+            if !target || distance > i64::from(field.mines) {
+                continue;
+            }
+            let count = crate::minefield::swept(field, self.sweep, distance);
+            let [low, high] = crate::message::Message::long(count);
+            let (kind, at) = (i16::from(field.kind), field.position);
+            messages.push(crate::message::Message {
+                player: self.owner,
+                id: self.message,
+                object: self.object,
+                params: vec![self.word, low, high, field.owner, kind, at.x, at.y],
+            });
+            let word = (field.owner as u16) << 9 | field.id;
+            messages.push(crate::message::Message {
+                player: owner,
+                id: crate::message::id::YOUR_FIELD_SWEPT,
+                object: crate::message::THING_OBJECT,
+                params: vec![word as i16, low, high, kind, at.x, at.y],
+            });
+            field.mines -= count;
+            field.detected_by |= 1 << (self.marked & 15);
+            swept.push((field.id, field.owner, count));
+        }
+        state.minefields.retain(|f| f.mines > 0);
+    }
 }
 
 /// Move every packet, land the ones that arrive, and decay the rest.
@@ -2334,6 +2021,7 @@ fn primary_design(fleet: &Fleet) -> (u8, bool) {
 #[allow(clippy::type_complexity)]
 fn trade_with_trader(
     state: &mut GameState,
+    report: &mut TurnReport,
     rng: &mut Rng,
 ) -> (
     Vec<(u16, crate::wormhole::Gift)>,
@@ -2346,7 +2034,7 @@ fn trade_with_trader(
     for trader in 0..state.traders.len() {
         let at = state.traders[trader].position;
         let carried = state.traders[trader].part;
-        fleets.extend(trade_with_one(state, trader, at, carried, rng));
+        fleets.extend(trade_with_one(state, trader, at, carried, report, rng));
         planets.extend(ai_trades_from_a_planet(state, trader, rng));
     }
     (fleets, planets)
@@ -2445,7 +2133,7 @@ fn ai_trades_from_a_planet(
         } else {
             // Technology instead, unless there is barely any left to give.
             let player = &mut state.players[owner];
-            let cap: i16 = if player.crippled { 10 } else { 26 };
+            let cap = i16::from(player.tech_limit());
             let total: i16 = player.research.levels.iter().map(|l| i16::from(*l)).sum();
             if total >= cap * 6 - LEVELS {
                 None
@@ -2485,6 +2173,7 @@ fn trade_with_one(
     trader: usize,
     at: crate::movement::Point,
     carried: u16,
+    report: &mut TurnReport,
     rng: &mut Rng,
 ) -> Vec<(u16, crate::wormhole::Gift)> {
     use crate::message::{fleet_name_word, fleet_object, id, Message};
@@ -2553,7 +2242,7 @@ fn trade_with_one(
         let player = &state.players[owner];
         let held = player.trader_parts;
         // A shareware game stops at level 10 where a registered one goes to 26.
-        let cap = if player.crippled { 10 } else { 26 };
+        let cap = i16::from(player.tech_limit());
         let levels: i16 = player.research.levels.iter().map(|l| i16::from(*l)).sum();
         let maxed = player.research.levels.iter().all(|l| i16::from(*l) >= cap);
 
@@ -2589,7 +2278,8 @@ fn trade_with_one(
                     }
                 }
                 let race = player.race.clone();
-                crate::research::grant_level(&mut player.research, &race, state.slow_tech, field);
+                crate::research::pay_for_level(&mut player.research, &race, state.slow_tech, field);
+                update_research(state, false, report);
                 given += 1;
             }
             done.push((fleet_id, Gift::Tech(given)));
@@ -2773,6 +2463,7 @@ fn give_trader_ship(
     let mut fleet = Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id,
         owner: owner_id,
@@ -2793,6 +2484,7 @@ fn give_trader_ship(
             position: at,
             target: None,
             target_class: 4,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: stars_formats::task::NONE,
             transport: None,
@@ -3034,297 +2726,6 @@ pub fn next_fleet_id(state: &GameState, owner: i16) -> u16 {
     id
 }
 
-/// Run a planet's production queue for one year.
-///
-/// Items are taken in order, each spending from what is left. An item that
-/// completes everything it wanted is dropped; one that is only part-built keeps
-/// its progress for next year.
-///
-/// Three rules that are easy to miss, all from `Produce` (`10b8:0000`) and
-/// `CBuildProdItem` (`10b8:0c92`):
-///
-/// * **The queue stops** at the first ordinary item that could not be finished
-///   (`if (mdStatus > 4)`). Everything behind it waits — which is the manual's
-///   "your people will not work to complete the original item until the new
-///   item you placed in the queue is complete" (p. 7-1). An **auto-build** item
-///   that could not finish does *not* stop it.
-/// * An auto-build item's "up to N" is a **target, not a countdown**. It is
-///   clamped to the year's cap before building and its stored count is left
-///   alone, so the entry means the same thing next year.
-/// * **Auto alchemy** in front of another item is skipped and marks the next
-///   item as alchemy-assisted; only as the last item in the queue does it run,
-///   and then it runs flat out.
-///
-/// Returns what was completed, as `(item id, count)` pairs, and separately the
-/// ships finished, as `(design slot, count)`.
-///
-/// `designs` is the owning player's design list, indexed by slot; a ship entry
-/// naming a slot the list does not hold is skipped rather than guessed at.
-#[allow(clippy::too_many_arguments)]
-fn run_queue(
-    planet: &mut Planet,
-    race: &crate::Race,
-    designs: &[crate::design::ShipDesign],
-    tech: [u8; 6],
-    trader_parts: u16,
-    tutorial: bool,
-    available: &mut [i32; COST_PARTS],
-    ships_built: &mut Vec<(u8, i32)>,
-) -> Vec<(u16, i32)> {
-    /// What auto alchemy's count becomes when it is the last item in the
-    /// queue, and so is allowed to run flat out.
-    const ALCHEMY_FLAT_OUT: i32 = 1020;
-
-    let mut completed: Vec<(u16, i32)> = Vec::new();
-    let mut queue = std::mem::take(&mut planet.queue);
-    let last = queue.len().saturating_sub(1);
-    // The part-built unit an auto-build entry leaves behind, or alchemy for
-    // another entry does, as a concrete entry to go in front of the queue.
-    let part_done = |item: u16, completion: i32| {
-        (completion > 0).then_some(crate::production::QueueItem {
-            count: 1,
-            item,
-            ship: false,
-            completion,
-        })
-    };
-    let mut leftover: Option<crate::production::QueueItem> = None;
-    // What one unit of alchemy costs, and whether the entry just passed over
-    // was auto alchemy — which is what lets the next item ask for some.
-    let alchemy_cost = planetary_item_cost(item::ALCHEMY, race, tutorial).map(|c| c.resources);
-    let mut alchemy: Option<i32> = None;
-
-    // The index is the point: it says whether the entry is the last in the
-    // queue, which is what decides how auto alchemy behaves.
-    #[allow(clippy::needless_range_loop)]
-    for index in 0..queue.len() {
-        // Auto alchemy only runs as the last item in the queue; anywhere else
-        // it stands aside and lends a hand to whatever follows.
-        let alchemy_last =
-            !queue[index].ship && queue[index].item == item::AUTO_ALCHEMY && index == last;
-        if !queue[index].ship && queue[index].item == item::AUTO_ALCHEMY && !alchemy_last {
-            alchemy = alchemy_cost;
-            continue;
-        }
-
-        let entry = &mut queue[index];
-        if entry.ship {
-            // A ship costs its design; anything finished joins a fleet at the
-            // planet. A design we do not hold is left alone rather than guessed.
-            let Some(slot) = u8::try_from(entry.item).ok() else {
-                continue;
-            };
-            if !designs
-                .get(usize::from(slot))
-                .is_some_and(|d| d.hull_id >= 0)
-            {
-                continue;
-            }
-            let who = crate::parts::Builder {
-                race,
-                levels: tech,
-                researching: 0,
-                trader_parts,
-                starbase: slot >= crate::startup::FIRST_STARBASE_SLOT,
-                tutorial,
-                recycling: false,
-            };
-            // A starbase over a planet that has one is priced as an
-            // upgrade (`GetProductionCosts`).
-            let Some(cost) =
-                crate::production::design_cost_at(planet, designs, usize::from(slot), &who)
-            else {
-                continue;
-            };
-            let outcome = build_item(
-                cost,
-                entry.count,
-                entry.completion,
-                available,
-                false,
-                alchemy.take(),
-            );
-            if outcome.alchemised > 0 {
-                completed.push((item::ALCHEMY, outcome.alchemised));
-            }
-            leftover = part_done(item::ALCHEMY, outcome.alchemy_pct);
-            if outcome.built > 0 {
-                ships_built.push((slot, outcome.built));
-            }
-            entry.count = outcome.remaining;
-            entry.completion = outcome.completion_pct;
-            if outcome.status.stops_the_queue() {
-                break;
-            }
-            continue;
-        }
-        // `GetProductionCosts`: the installations, and the packets, the
-        // planetary scanners and the Genesis Device, which are costed as
-        // parts and miniaturised like any other component.
-        let who = crate::parts::Builder {
-            race,
-            levels: tech,
-            researching: 0,
-            trader_parts,
-            starbase: false,
-            tutorial,
-            recycling: false,
-        };
-        let Some(cost) = crate::production::item_cost(entry.item, &who) else {
-            continue;
-        };
-        let auto = entry.is_auto();
-
-        // An auto-build item builds up to its cap for the year, not up to the
-        // figure the player typed — and that figure survives the year.
-        // As the last item in the queue, auto alchemy runs flat out — the
-        // original overwrites its count with 1020 rather than reading it.
-        let wanted = if alchemy_last {
-            ALCHEMY_FLAT_OUT
-        } else if auto {
-            entry
-                .count
-                .min(auto_build_cap(planet, race, tech, designs, entry.item))
-        } else {
-            entry.count
-        };
-
-        let outcome = build_item(
-            cost,
-            wanted,
-            entry.completion,
-            available,
-            auto,
-            alchemy.take(),
-        );
-        if outcome.alchemised > 0 {
-            completed.push((item::ALCHEMY, outcome.alchemised));
-        }
-        leftover = part_done(item::ALCHEMY, outcome.alchemy_pct);
-        if outcome.built > 0 {
-            match item::auto_builds(entry.item).unwrap_or(entry.item) {
-                item::MINE => planet.mines += i16::try_from(outcome.built).unwrap_or(0),
-                item::FACTORY => planet.factories += i16::try_from(outcome.built).unwrap_or(0),
-                item::DEFENSE => planet.defenses += i16::try_from(outcome.built).unwrap_or(0),
-                item::ALCHEMY => available[..3].iter_mut().for_each(|m| *m += outcome.built),
-                item::TERRAFORM => {
-                    for _ in 0..outcome.built {
-                        if !crate::terraform::terraform_one_step(planet, race, tech) {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            completed.push((entry.item, outcome.built));
-        }
-        let entry = &mut queue[index];
-        if auto {
-            // An auto-build entry keeps no progress of its own. What was
-            // part-paid this year becomes a **concrete** entry for one of the
-            // item, at the front of the queue, which is how a real file
-            // shows it — `Factory ×1 at 87%` ahead of `Factories (Auto Build)
-            // 100` — and why the tutorial finds three entries in a queue it
-            // put two things into.
-            let concrete = item::auto_builds(entry.item).unwrap_or(entry.item);
-            leftover = leftover.or(part_done(concrete, outcome.completion_pct));
-            entry.completion = 0;
-        } else {
-            entry.count = outcome.remaining;
-            entry.completion = outcome.completion_pct;
-        }
-        if outcome.status.stops_the_queue() {
-            break;
-        }
-    }
-
-    // Drop anything finished; an auto-build entry stays even at zero, because
-    // it becomes buildable again as the planet grows.
-    queue.retain(|e| e.count > 0 || e.is_auto());
-    if let Some(leftover) = leftover {
-        queue.insert(0, leftover);
-    }
-    planet.queue = queue;
-    completed
-}
-
-/// A planetary scanner finished on a planet (`FBuildObject`, `10b8:1a5c`,
-/// its `0x12..=0x1b` arm): the generic item (`0x1b`) is resolved to the
-/// owner's best planetary scanner (`LookupBestPlanetaryScanner`), the
-/// specific ones name theirs, and the planet's `iScanner` becomes that
-/// scanner's index — Viewer 50 is 0, as the corpus's home worlds store.
-/// The owner is told (`idmHasBuiltNewPlanetaryScanner`, parameters
-/// `[planet, -0x8000, index]`).
-fn install_planetary_scanner(state: &mut GameState, index: usize, item: u16) {
-    let Some(owner) = state.planets[index]
-        .owner
-        .and_then(|o| usize::try_from(o).ok())
-    else {
-        return;
-    };
-    let scanner = if item == item::PLANETARY_SCANNER {
-        let levels = state
-            .players
-            .get(owner)
-            .map_or([0u8; 6], |p| p.research.levels);
-        crate::components::best_planetary_scanner(&levels)
-            .map_or(0, |p| u8::try_from(p.id - 1).unwrap_or(0))
-    } else {
-        u8::try_from(item - item::PLANETARY_SCANNER_FIRST).unwrap_or(0)
-    };
-    state.planets[index].scanner = Some(scanner);
-    let id = state.planets[index].id;
-    state.messages.push(crate::message::Message {
-        player: owner,
-        id: crate::message::id::BUILT_PLANETARY_SCANNER,
-        object: id,
-        params: vec![id, -0x8000, i16::from(scanner)],
-    });
-}
-
-/// A Genesis Device finished (`FBuildObject`'s `0xd` arm): every player is
-/// told (`idmStrongFundamentalForcesHaveRebirthed`); unless the owner is
-/// Alternate Reality the mines, factories and defences are levelled and
-/// the scanner lost (`iScanner` set to 31); and for each of the three
-/// axes the surface minerals are emptied, the climate — original and
-/// current alike — becomes `Random(50) + Random(50) + 1` and the
-/// concentration `Random(40) + Random(40) + 25`. The people stay.
-fn genesis_device(state: &mut GameState, index: usize, rng: &mut Rng) {
-    let id = state.planets[index].id;
-    for player in 0..state.players.len() {
-        state.messages.push(crate::message::Message {
-            player,
-            id: crate::message::id::GENESIS_DEVICE,
-            object: id,
-            params: vec![id],
-        });
-    }
-    let ar = state.planets[index]
-        .owner
-        .and_then(|o| usize::try_from(o).ok())
-        .and_then(|o| state.players.get(o))
-        .is_some_and(|p| p.race.prt() == Some(crate::race::Prt::Ar));
-    let planet = &mut state.planets[index];
-    if !ar {
-        planet.mines = 0;
-        planet.factories = 0;
-        planet.defenses = 0;
-        planet.scanner = None;
-    }
-    let mut env = [0i8; 3];
-    for (axis, climate) in env.iter_mut().enumerate() {
-        planet.surface_min[axis] = 0;
-        let a = rng.random(50);
-        let b = rng.random(50);
-        *climate = i8::try_from(a + b + 1).unwrap_or(i8::MAX);
-        let a = rng.random(40);
-        let b = rng.random(40);
-        planet.min_conc[axis] = u8::try_from(a + b + 25).unwrap_or(u8::MAX);
-    }
-    planet.env = env;
-    planet.env_orig = Some(env);
-}
-
 /// Repair rates (`HealShips`, `10b8:444c`), in 500ths of the armour a
 /// year, by where the fleet sits: moving; stopped in space; at somebody
 /// else's planet or nobody's; at its own planet without a starbase (or
@@ -3353,20 +2754,10 @@ const HEAL_STARBASE_INNER_STRENGTH: u16 = 75;
 /// an Inner Strength race. A design whose damage is no more than the rate
 /// is whole again. Then every starbase not attacked this year mends
 /// [`HEAL_STARBASE`] of its own, more for Inner Strength.
-///
-/// `no_heal` names the fleets that fought, hit a mine or jumped a gate
-/// (`fNoHeal`), `attacked` the planets whose starbase fought
-/// (`PLANET.fNoHeal`), and `moved` the fleets that were not here all turn.
-fn heal_ships(
-    state: &mut GameState,
-    no_heal: &std::collections::BTreeSet<(i16, u16)>,
-    attacked: &std::collections::BTreeSet<i16>,
-    moved: &std::collections::BTreeSet<(i16, u16)>,
-) {
+fn heal_ships(state: &mut GameState) {
     for index in 0..state.fleets.len() {
         let fleet = &state.fleets[index];
-        let key = (fleet.owner, fleet.id);
-        if no_heal.contains(&key) || fleet.is_empty() {
+        if fleet.marks.no_heal || fleet.is_empty() {
             continue;
         }
         if !fleet
@@ -3392,13 +2783,13 @@ fn heal_ships(
             .orbiting
             .and_then(|id| i16::try_from(id).ok())
             .and_then(|id| state.planets.iter().find(|p| p.id == id));
-        let mut rate = if moved.contains(&key) {
+        let mut rate = if !fleet.marks.here_all_turn {
             HEAL_MOVING
         } else {
             match planet {
                 None => HEAL_STOPPED,
                 Some(p) if p.owner == Some(fleet.owner) => {
-                    if !p.starbase || attacked.contains(&p.id) {
+                    if !p.starbase || p.starbase_attacked {
                         HEAL_OWN_PLANET
                     } else {
                         let dock = crate::production::starbase_hull(p, &designs)
@@ -3436,7 +2827,7 @@ fn heal_ships(
     }
 
     for planet in &mut state.planets {
-        if !planet.starbase || attacked.contains(&planet.id) || planet.starbase_damage == 0 {
+        if !planet.starbase || planet.starbase_attacked || planet.starbase_damage == 0 {
             continue;
         }
         let inner_strength = planet

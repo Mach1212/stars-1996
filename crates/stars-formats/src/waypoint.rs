@@ -237,6 +237,14 @@ fn read16(d: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*d.get(o)?, *d.get(o + 1)?]))
 }
 
+/// The flags beside a waypoint's class ([`WaypointRecord::flags`]).
+pub mod waypoint_flags {
+    /// `fValidTask`: a player has seen the task.
+    pub const VALID_TASK: u8 = 0x10;
+    /// `fNoAutoTrack`: the fleet this one follows went where it cannot.
+    pub const NO_AUTO_TRACK: u8 = 0x20;
+}
+
 impl WaypointRecord {
     /// Decode a **decrypted** type-20 waypoint block payload.
     ///
@@ -273,6 +281,13 @@ impl WaypointRecord {
             task,
             task_data,
         })
+    }
+
+    /// The upper half of byte 7: [`waypoint_flags`] and two bits of no known
+    /// meaning.
+    #[must_use]
+    pub fn flags(&self) -> u8 {
+        self.object_type & 0xf0
     }
 
     /// Re-encode this waypoint as a block payload.

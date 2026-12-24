@@ -5828,14 +5828,23 @@ fn best_by<'a, T: 'a>(
     })
 }
 
-/// The best planetary scanner the given tech levels allow.
+/// The best planetary scanner a race can build with these tech levels
+/// (`LookupBestPlanetaryScanner`). One without advanced scanners has none that
+/// penetrates.
 ///
 /// Defences share the planetary table, so only the scanner entries (ids 1..=9)
 /// are considered.
 #[must_use]
-pub fn best_planetary_scanner(levels: &[u8; TECH_FIELDS]) -> Option<&'static Planetary> {
-    let scanners = &PLANETARY[..9];
-    best_by(scanners, levels, |p| p.tech)
+pub fn best_planetary_scanner(
+    race: &crate::race::Race,
+    levels: &[u8; TECH_FIELDS],
+) -> Option<&'static Planetary> {
+    let simple = race.has_lrt(crate::race::lrt::NO_ADV_SCANNER);
+    PLANETARY[..9].iter().rfind(|scanner| {
+        let mut needs = scanner.tech.iter().zip(levels);
+        !(simple && scanner.ability < 0)
+            && needs.all(|(need, have)| i32::from(*need) <= i32::from(*have))
+    })
 }
 
 /// The best ship scanner the given tech levels allow.

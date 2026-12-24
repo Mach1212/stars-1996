@@ -101,7 +101,7 @@ fn an_armed_fleet_attacks_what_it_meets() {
     let theirs_after = state
         .fleets
         .iter()
-        .find(|f| f.owner == 1 && f.id == their_id);
+        .find(|f| f.owner == 1 && f.id == their_id && !f.is_empty());
     let lost: i32 = battle
         .losses
         .iter()
@@ -289,8 +289,8 @@ fn bombers_bomb_an_undefended_planet() {
     // bombed.
     let pop_after = state.planets[target].pop;
     let again = stars_core::bombing::do_bombing(&mut state, &mut rng);
-    assert_eq!(again.len(), 1, "a new call is a new year: it bombs again");
-    assert!(state.planets[target].pop < pop_after);
+    assert!(again.is_empty(), "{again:?}");
+    assert_eq!(state.planets[target].pop, pop_after);
 }
 
 /// Retro Bombs undo terraforming (`10f0:b7d1`): each moves every

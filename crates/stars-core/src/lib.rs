@@ -75,6 +75,7 @@ pub mod patrol;
 pub mod planet;
 pub mod population;
 pub mod presets;
+mod produce;
 pub mod production;
 pub mod race;
 pub mod relations;
@@ -115,7 +116,7 @@ pub use production::{
     PlanetBudget, QueueItem,
 };
 pub use race::{Prt, Race, RaceStat};
-pub use research::{add_research, tech_level_cost, NextField, Research, TechField};
+pub use research::{advance_research, tech_level_cost, NextField, Research, TechField};
 pub use resources::{
     factories_operating, max_factories, max_mines, max_operable_factories, max_operable_mines,
     resources_at_planet,
@@ -202,6 +203,9 @@ pub struct Player {
     /// respects: it will not push a shareware player past the ceiling their
     /// own research could not reach either.
     pub crippled: bool,
+    /// The planet the player began on (`PLAYER.idPlanetHome`), whoever has it
+    /// now.
+    pub home: Option<i16>,
     /// The player's battle plans, in file order, as the type-30 blocks carry
     /// them (`PLAYER.rgbtlplan`).
     ///
@@ -272,6 +276,16 @@ pub fn default_battle_plans(player: usize) -> Vec<stars_formats::BattlePlanRecor
 }
 
 impl Player {
+    /// The highest technology level the player can reach.
+    #[must_use]
+    pub fn tech_limit(&self) -> u8 {
+        if self.crippled {
+            10
+        } else {
+            research::MAX_TECH_LEVEL
+        }
+    }
+
     /// Whether this player considers `other` a friend (relations value `1`).
     ///
     /// A player with no relations table recorded regards nobody as a friend,
@@ -305,6 +319,7 @@ impl Player {
             trader_parts: 0,
             learned_tech_this_year: false,
             crippled: false,
+            home: None,
             battle_plans: default_battle_plans(0),
             explored: std::collections::BTreeSet::new(),
             starbase_history: Vec::new(),

@@ -253,6 +253,7 @@ pub fn patrol_for(
                 position,
                 target: Some(word),
                 target_class: GROBJ_FLEET,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp,
                 task: stars_formats::task::NONE,
                 transport: None,

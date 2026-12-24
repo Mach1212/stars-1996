@@ -87,11 +87,13 @@ const HOME_PLANET_OFFSET: usize = 8;
 /// Offset of `PLAYER.lSalt`.
 const SALT_OFFSET: usize = 12;
 
+/// Where a player's rank is (`PLAYER.wScore`), and the byte with the flags for
+/// a player who is dead, crippled or has learned from wreckage this year.
+const RANK_OFFSET: usize = 10;
+const FLAGS_OFFSET: usize = 84;
+
 /// The salt `GenerateWorld` gives every computer player.
 const AI_SALT: u32 = 0x094D_ABEE;
-
-/// The turn a starting design records as its design year (`SHDEF.turn`).
-const DESIGN_TURN: u16 = 1;
 
 /// The `det` byte of a design block, and the low bit of its second byte, as
 /// every design block in the fixtures carries them.
@@ -417,9 +419,9 @@ const HOST_PLAYER: u8 = 31;
 /// number: a race in a `.rN` file belongs to nobody yet.
 const RACE_ONLY_PLAYER: u8 = 0xFF;
 
-/// The two-byte footer every `.hst` and `.mN` in the fixtures ends with.
-fn footer(_state: &GameState) -> Vec<u8> {
-    vec![0, 0]
+/// The two bytes a `.hst` or `.mN` ends with: the turn.
+fn footer(state: &GameState) -> Vec<u8> {
+    state.turn.to_le_bytes().to_vec()
 }
 
 /// Frame one record as a block.
@@ -445,15 +447,15 @@ fn player_record(state: &GameState, index: usize, player: &Player) -> Result<Pla
     let owner = i16::from(number);
 
     let mut fixed = vec![0u8; PLAYER_FIXED_LEN];
-    let home = state
-        .planets
-        .iter()
-        .find(|p| p.homeworld && p.owner == Some(owner))
-        .or_else(|| state.planets.iter().find(|p| p.owner == Some(owner)));
-    if let Some(home) = home {
-        let id = u16::try_from(home.id).unwrap_or(0);
-        fixed[HOME_PLANET_OFFSET..HOME_PLANET_OFFSET + 2].copy_from_slice(&id.to_le_bytes());
+    if let Some(home) = player.home {
+        fixed[HOME_PLANET_OFFSET..HOME_PLANET_OFFSET + 2].copy_from_slice(&home.to_le_bytes());
     }
+    let rank = state.standings.iter().find(|s| s.player == index);
+    let rank = rank.map_or(0, |s| s.rank);
+    fixed[RANK_OFFSET..RANK_OFFSET + 2].copy_from_slice(&rank.to_le_bytes());
+    fixed[FLAGS_OFFSET] = u8::from(player.dead)
+        | u8::from(player.crippled) << 1
+        | u8::from(player.learned_tech_this_year) << 3;
     if matches!(player.control, Control::Computer { .. }) {
         fixed[SALT_OFFSET..SALT_OFFSET + 4].copy_from_slice(&AI_SALT.to_le_bytes());
     }
@@ -484,10 +486,10 @@ fn player_record(state: &GameState, index: usize, player: &Player) -> Result<Pla
         logo: player.logo,
         full_data: true,
         flags_byte: player.control.to_flags(),
-        player_relations: if player.relations.is_empty() {
-            vec![0; state.players.len()]
-        } else {
-            player.relations.clone()
+        // As far as the last player who is not neutral.
+        player_relations: {
+            let last = player.relations.iter().rposition(|r| *r != 0);
+            player.relations[..last.map_or(0, |i| i + 1)].to_vec()
         },
         race: Some(race_record(&player.race, number)),
         singular_name: player.name.clone(),
@@ -608,7 +610,13 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
     use stars_formats::{Concentration, Environment, Installations, Minerals, Starbase};
 
     let owned = planet.owner.is_some();
-    let has_minerals = owned || planet.surface_min.iter().any(|m| *m > 0);
+    let has_minerals = planet.pop > 0 || planet.surface_min.iter().any(|m| *m > 0);
+    // What was built stays when its people are gone.
+    let has_installations = (owned && (planet.delta_pop != 0 || planet.no_research))
+        || planet.mines != 0
+        || planet.factories != 0
+        || planet.defenses != 0
+        || planet.scanner.is_some();
     let env = Environment {
         gravity: planet.env[0].unsigned_abs(),
         temperature: planet.env[1].unsigned_abs(),
@@ -634,7 +642,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
         include: true,
         has_starbase: planet.starbase,
         terraformed: original.is_some(),
-        has_installations: owned,
+        has_installations,
         artifact: planet.artifact,
         has_surface_minerals: has_minerals,
         routing: false,
@@ -662,7 +670,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
             germanium: u32::try_from(planet.surface_min[2]).unwrap_or(0),
         }),
         population: owned.then(|| u32::try_from(planet.pop).unwrap_or(0) * 100),
-        installations: owned.then(|| Installations {
+        installations: has_installations.then(|| Installations {
             delta_pop: planet.delta_pop,
             mines: u16::try_from(planet.mines).unwrap_or(0),
             factories: u16::try_from(planet.factories).unwrap_or(0),
@@ -682,7 +690,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
             // not set — the same convention as the route.
             fling_dest: planet.fling_dest.map_or(0, |id| id.unsigned_abs() + 1),
             warp: planet.fling_warp,
-            no_heal: false,
+            no_heal: planet.starbase_attacked,
         }),
         // Stored one-based, zero meaning "no route".
         route_dest: Some(planet.route_dest.map_or(0, |id| id.unsigned_abs() + 1)),
@@ -828,11 +836,7 @@ pub fn design_record(design: &ShipDesign, number: u8, starbase: bool, built: u32
         pic: design.picture,
         armor: Some(design.stored_armor),
         mass: None,
-        turn_designed: Some(if design.designed > 0 {
-            u16::try_from(design.designed).unwrap_or(DESIGN_TURN)
-        } else {
-            DESIGN_TURN
-        }),
+        turn_designed: Some(u16::try_from(design.designed).unwrap_or(0)),
         total_built: Some(built.max(design.built)),
         total_remaining: Some(built),
         slots: design
@@ -1163,10 +1167,9 @@ fn fleet_record(fleet: &Fleet, waypoints: usize) -> FleetRecord {
     let mut slots = 0u16;
     let mut ships = Vec::new();
     let mut byte_counts = true;
-    for stack in &fleet.stacks {
-        if stack.count <= 0 {
-            continue;
-        }
+    let mut stacks: Vec<_> = fleet.stacks.iter().filter(|s| s.count > 0).collect();
+    stacks.sort_by_key(|s| s.design);
+    for stack in stacks {
         slots |= 1 << stack.design;
         let count = u16::try_from(stack.count).unwrap_or(u16::MAX);
         if count > 0xFF {
@@ -1186,7 +1189,9 @@ fn fleet_record(fleet: &Fleet, waypoints: usize) -> FleetRecord {
         repeat_orders: fleet.repeat_orders,
         dead: false,
         byte_counts,
-        flags_high: 0,
+        flags_high: u8::from(fleet.marks.bombed)
+            | u8::from(fleet.marks.here_all_turn) << 1
+            | u8::from(fleet.marks.no_heal) << 2,
         orbiting: fleet.orbiting,
         x: fleet.position.x.unsigned_abs(),
         y: fleet.position.y.unsigned_abs(),
@@ -1201,7 +1206,16 @@ fn fleet_record(fleet: &Fleet, waypoints: usize) -> FleetRecord {
         }),
         battle_plan: Some(fleet.battle_plan),
         waypoint_count: Some(u8::try_from(waypoints).unwrap_or(u8::MAX)),
-        damage: Vec::new(),
+        damage: fleet
+            .stacks
+            .iter()
+            .filter(|s| s.count > 0 && (s.damaged_pct, s.damage_pct) != (0, 0))
+            .map(|s| stars_formats::ShipDamage {
+                design_slot: s.design,
+                ships_pct: u8::try_from(s.damaged_pct).unwrap_or(0),
+                armor_pct: u16::try_from(s.damage_pct).unwrap_or(0),
+            })
+            .collect(),
         delta_x: None,
         delta_y: None,
         warp: None,
@@ -1220,21 +1234,20 @@ fn waypoint_records(fleet: &Fleet) -> Vec<WaypointRecord> {
         .map(|w| {
             // A Transport task's instructions are re-encoded from the model;
             // every other task's payload — the Lay Minefield countdown above
-            // all — is written back exactly as it was read.
-            let task_data = w
-                .transport
-                .as_ref()
-                .map(stars_formats::TransportTask::encode)
-                .unwrap_or_else(|| w.task_data.clone());
+            // all — is written back exactly as it was read. There is none
+            // without a task.
+            let transport = w.transport.as_ref();
+            let mut task_data = transport
+                .filter(|_| w.task == stars_formats::task::TRANSPORT)
+                .map_or_else(|| w.task_data.clone(), |t| t.encode().to_vec());
+            task_data.resize(if w.task == 0 { 0 } else { 10 }, 0);
             WaypointRecord {
                 x: w.position.x.unsigned_abs(),
                 y: w.position.y.unsigned_abs(),
                 object_id: w.target,
-                // Byte 7 is the class plus `fValidTask`; a generated game's
-                // waypoints all sit on planets, which is the familiar 0x11.
-                object_type: (w.target_class & 0x0F) | 0x10,
+                object_type: (w.target_class & 0x0F) | w.flags,
                 object_class: w.target_class & 0x0F,
-                valid_task: true,
+                valid_task: w.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
                 no_auto_track: false,
                 warp: w.warp,
                 task: w.task,

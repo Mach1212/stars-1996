@@ -360,6 +360,7 @@ fn fuel_range_reflects_the_engine_table() {
     let fleet = Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 0,
         owner: 0,

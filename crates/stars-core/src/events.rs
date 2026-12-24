@@ -344,7 +344,7 @@ fn mystery_trader(state: &mut GameState, rng: &mut Rng) -> Option<u16> {
         include: true,
         detected_by: 0,
         part,
-        turn: u16::try_from(state.turn).unwrap_or(0),
+        turn: 0,
     });
     let id_full = i16::from_le_bytes((0x6000 | id).to_le_bytes());
     for player in 0..state.players.len() {

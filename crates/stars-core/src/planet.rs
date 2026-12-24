@@ -132,6 +132,8 @@ pub struct Planet {
     /// a wrecked base holds 500. The planet pane turns it into the
     /// percentage it shows — see `docs/ui/planet-pane.md`.
     pub starbase_damage: u16,
+    /// Whether the starbase fought this year, and so mends nothing (`fNoHeal`).
+    pub starbase_attacked: bool,
     /// Where the planet sits in the universe.
     ///
     /// Planet coordinates live in the `.xy` universe file, not in the per-player
@@ -182,6 +184,7 @@ impl Planet {
             fling_dest: None,
             fling_warp: 0,
             starbase_damage: 0,
+            starbase_attacked: false,
             position: None,
             name: None,
             pop_guess: None,

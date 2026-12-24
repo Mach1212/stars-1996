@@ -1780,6 +1780,7 @@ fn target_mac_freighter(
         position: at,
         target: u16::try_from(target).ok(),
         target_class: grobj::PLANET,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 4,
         task: stars_formats::task::TRANSPORT,
         transport: Some(TransportTask { items }),

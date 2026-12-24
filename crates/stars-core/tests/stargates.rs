@@ -79,6 +79,7 @@ fn waypoint(at: Point, planet: i16, warp: u8) -> Waypoint {
         position: at,
         target: Some(planet as u16),
         target_class: 1,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp,
         task: 0,
         transport: None,
@@ -100,6 +101,7 @@ fn a_jump(apart: i16, ships: i32, gate: u8) -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,

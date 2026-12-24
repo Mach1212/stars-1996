@@ -44,6 +44,7 @@ fn a_freighter(fuel: i32, cargo: i32) -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -67,6 +68,7 @@ fn a_freighter(fuel: i32, cargo: i32) -> GameState {
                 position: Point::new(1000, 1000),
                 target: Some(1),
                 target_class: 1,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 0,
                 task: 0,
                 transport: None,
@@ -76,6 +78,7 @@ fn a_freighter(fuel: i32, cargo: i32) -> GameState {
                 position: Point::new(1049, 1000),
                 target: None,
                 target_class: 0,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 7,
                 task: 0,
                 transport: None,

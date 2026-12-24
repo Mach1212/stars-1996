@@ -852,6 +852,7 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
             position: fleet.position,
             target: fleet.orbiting,
             target_class: grobj::PLANET,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: stars_formats::task::NONE,
             transport: None,
@@ -862,6 +863,7 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
         position: at,
         target: u16::try_from(planet).ok(),
         target_class: grobj::PLANET,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp,
         task,
         transport: None,
@@ -1648,6 +1650,7 @@ pub(crate) fn split_out_designs(
             waypoints: source.waypoints.clone(),
             name: None,
             repeat_orders: source.repeat_orders,
+            marks: Default::default(),
             direction: None,
         };
         let source = &mut state.fleets[index];

@@ -117,6 +117,11 @@ pub fn planet_from_record(record: &PlanetRecord) -> Option<Planet> {
     host_planet_from_record(record)
 }
 
+/// A record's environment, as a planet keeps it.
+fn environment(env: stars_formats::Environment) -> [i8; 3] {
+    [env.gravity, env.temperature, env.radiation].map(|v| i8::try_from(v).unwrap_or(0))
+}
+
 /// Convert a planet record of a host file, which knows every planet: one that
 /// names no owner or no population is a planet nobody lives on, and not one
 /// that is only partly known.
@@ -159,18 +164,8 @@ pub fn host_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
         id: i16::try_from(record.id).ok()?,
         detail: crate::planet::Detail::Full,
         owner: record.owner.map(i16::from),
-        env: [
-            env.gravity as i8,
-            env.temperature as i8,
-            env.radiation as i8,
-        ],
-        env_orig: record.original_environment.map(|e| {
-            [
-                i8::try_from(e.gravity).unwrap_or(0),
-                i8::try_from(e.temperature).unwrap_or(0),
-                i8::try_from(e.radiation).unwrap_or(0),
-            ]
-        }),
+        env: environment(env),
+        env_orig: Some(environment(record.original_environment.unwrap_or(env))),
         min_conc: [conc.ironium, conc.boranium, conc.germanium],
         // The sub-concentration decay accumulators, in 1/256ths. A planet
         // block stores one byte per mineral whose accumulator is non-zero and
@@ -215,6 +210,7 @@ pub fn host_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
             .map(|id| id - 1),
         fling_warp: record.starbase.map_or(0, |s| s.warp),
         starbase_damage: record.starbase.map_or(0, |s| s.damage_pct),
+        starbase_attacked: false,
     })
 }
 
@@ -256,19 +252,9 @@ pub fn partial_planet_from_record(record: &PlanetRecord) -> Option<Planet> {
 
     planet.detail = match (record.environment, record.concentration) {
         (Some(env), Some(conc)) => {
-            planet.env = [
-                env.gravity as i8,
-                env.temperature as i8,
-                env.radiation as i8,
-            ];
+            planet.env = environment(env);
             planet.min_conc = [conc.ironium, conc.boranium, conc.germanium];
-            planet.env_orig = record.original_environment.map(|e| {
-                [
-                    i8::try_from(e.gravity).unwrap_or(0),
-                    i8::try_from(e.temperature).unwrap_or(0),
-                    i8::try_from(e.radiation).unwrap_or(0),
-                ]
-            });
+            planet.env_orig = Some(environment(record.original_environment.unwrap_or(env)));
             Detail::Scanned
         }
         _ => Detail::Minimal,
@@ -309,6 +295,11 @@ pub fn fleet_from_record(record: &FleetRecord) -> Option<Fleet> {
     Some(Fleet {
         name: None,
         repeat_orders: record.repeat_orders,
+        marks: crate::fleet::Marks {
+            bombed: record.flags_high & 1 != 0,
+            here_all_turn: record.flags_high & 2 != 0,
+            no_heal: record.flags_high & 4 != 0,
+        },
         // Only a fleet described in part carries one; a player's own course
         // comes from its waypoints.
         direction: record.direction(),
@@ -416,6 +407,10 @@ impl GameState {
                     // `CalcPlayerScore` tests before it scores tech levels, and
                     // the one that makes the scoreboard report a player as all
                     // zeroes.
+                    player.home = record
+                        .fixed
+                        .get(8..10)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]));
                     player.dead = record
                         .fixed
                         .get(84..86)
@@ -530,7 +525,7 @@ impl GameState {
                         decay_rate: packet.decay_rate,
                         moved: packet.moved,
                         include: packet.include,
-                        turn: thing.turn,
+                        turn: segment.header.turn,
                     });
                     continue;
                 }
@@ -545,7 +540,7 @@ impl GameState {
                         detected_by: hole.players_seen,
                         traversed_by: hole.players_traversed,
                         partner: hole.partner_id,
-                        turn: thing.turn,
+                        turn: segment.header.turn,
                     });
                     continue;
                 }
@@ -558,7 +553,7 @@ impl GameState {
                         include: trader.include,
                         detected_by: trader.players_seen,
                         part: trader.part,
-                        turn: thing.turn,
+                        turn: segment.header.turn,
                     });
                     continue;
                 }
@@ -581,7 +576,7 @@ impl GameState {
                 detonating: mine.detonate,
                 detected_by: mine.players_seen,
                 visible_to: mine.players_seen_now,
-                turn: thing.turn,
+                turn: segment.header.turn,
             });
         }
 
@@ -782,6 +777,7 @@ impl GameState {
                             ),
                             target: w.object_id,
                             target_class: w.object_class,
+                            flags: w.flags() & !stars_formats::waypoint_flags::NO_AUTO_TRACK,
                             warp: w.warp,
                             task: w.task,
                             transport: w.transport(),

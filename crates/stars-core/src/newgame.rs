@@ -1849,6 +1849,7 @@ fn starting_ships(
                 fleets.push(Fleet {
                     name: None,
                     repeat_orders: false,
+                    marks: Default::default(),
                     direction: None,
                     id: next_fleet,
                     owner,
@@ -1867,6 +1868,7 @@ fn starting_ships(
                         position: Point::new(x, y),
                         target: Some(planet_id),
                         target_class: 1,
+                        flags: stars_formats::waypoint_flags::VALID_TASK,
                         warp: 0,
                         task: 0,
                         transport: None,

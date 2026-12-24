@@ -67,6 +67,9 @@ pub mod id {
     /// `idmScientistsHaveCompletedResearchTechLevelPrimary`: the same for a
     /// race with Generalized Research, whose primary field it names.
     pub const TECH_LEVEL_GAINED_GENERAL: u16 = 0x136;
+    /// `idmIntelligenceGatheringActivitiesCombinedSynergist`: a Super Stealth
+    /// race learned from the others' research (the field, the resources).
+    pub const RESEARCH_FROM_SPYING: u16 = 0x159;
     /// `idmRecentBreakthroughHasAlsoGivenBenefit`: a level gained has
     /// brought a component within reach — `UpdateResearchStatus`
     /// (`10b8:80fe`) walks every category after each level and reports
@@ -145,6 +148,44 @@ pub mod id {
     /// been worked through and is empty. The turn-3 tutorial file carries
     /// one with the planet as object and parameter.
     pub const QUEUE_EMPTY: u16 = 0x3e;
+    /// `idmProductionQueueEmpty`: there was nothing in the queue to begin with.
+    pub const QUEUE_STILL_EMPTY: u16 = 0x3f;
+    /// `idmStarbaseHasBuiltNewWhichRouted`: a new ship sent along the planet's
+    /// route (the planet, the design, where to). The next one is the same for
+    /// several (the planet, how many, the design, where to).
+    pub const SHIP_BUILT_AND_ROUTED: u16 = 0x31;
+    /// See [`SHIP_BUILT_AND_ROUTED`].
+    pub const SHIPS_BUILT_AND_ROUTED: u16 = 0x32;
+    /// `idmStarbaseHasBuiltNewWhichWillRouted`: a new ship without the fuel for
+    /// the route, and the next one the same for several.
+    pub const SHIP_BUILT_NOT_ROUTED: u16 = 0x33;
+    /// See [`SHIP_BUILT_NOT_ROUTED`].
+    pub const SHIPS_BUILT_NOT_ROUTED: u16 = 0x34;
+    /// `idmHaveBuiltDefenseOutpost`, and the next one for several.
+    pub const BUILT_DEFENSE: u16 = 0x39;
+    /// See [`BUILT_DEFENSE`].
+    pub const BUILT_DEFENSES: u16 = 0x3a;
+    /// `idmStarbaseFailedBuildNewShipTypeBecause`: a ship whose plans are gone
+    /// (the planet, the design's number).
+    pub const PLANS_LOST: u16 = 0x4f;
+    /// `idmTerraformingEffortsHave`: a step of terraforming (the planet, whether
+    /// up, the variable, and the variable with its value).
+    pub const TERRAFORMED: u16 = 0x7b;
+    /// `idmScientistsHaveTransmutedCommonMaterialsKtEach`: alchemy (the planet,
+    /// how much of each mineral).
+    pub const ALCHEMY_DONE: u16 = 0x8c;
+    /// `idmOrderBuildScannerCanceledAlreadyHaveScanner`.
+    pub const SCANNER_NOT_NEEDED: u16 = 0xb9;
+    /// `idmStarbaseBuiltNewShipSTypeLost`: ships that were one fleet too many
+    /// (the planet, how many, the design).
+    pub const SHIPS_BUILT_AND_LOST: u16 = 0xba;
+    /// `idmHasOrdersBuildPlanetaryInstallationsBeyondMaximu`.
+    pub const INSTALLATIONS_CUT: u16 = 0x12a;
+    /// `idmHasOrdersTerraformBeyondMaximumAllowedOrders`.
+    pub const TERRAFORMING_CUT: u16 = 0x12f;
+    /// `idmStarbaseBuiltNewSDueLack27b`: ships that had to join a fleet for want
+    /// of another number (the planet, how many, the design, the fleet).
+    pub const SHIPS_BUILT_AND_MERGED: u16 = 0x139;
     /// `idmColonistsControl`: the colonists dropped on an unowned planet
     /// have taken it (`DropColonists`, `10b8:34e2`, which sends `10`, or
     /// `11` for an Alternate Reality race). Object and parameter are the
@@ -651,8 +692,9 @@ pub mod id {
     pub const PACKET_FLUNG: u16 = 0xd3;
     /// The year's packet joined one already on the pad.
     pub const PACKET_ADDED_TO: u16 = 0xd4;
-    /// The game has no room for another packet (`10b8:2716`).
-    pub const NO_ROOM_FOR_THING: u16 = 0x129;
+    /// `idmHasOrdersBuildMineralPacketEitherDoesnt`: packets with no mass driver
+    /// or nowhere to throw them, or one more than there is room for in space.
+    pub const PACKET_CANNOT_BE_BUILT: u16 = 0x129;
 
     // A starbase finished — `FBuildObject` (`10b8:1a5c`): the planet, the
     // design word (`owner << 5 | slot`), the dock's size in kT.
@@ -897,6 +939,12 @@ pub enum Goto {
     Part(u16),
 }
 
+/// A design as a message names it: its player and slot.
+#[must_use]
+pub fn design_word(owner: i16, slot: u8) -> i16 {
+    owner << 5 | i16::from(slot)
+}
+
 /// The object word that sends a message's Goto to the Research dialog.
 ///
 /// `DoResearch` (`turn2.c`) passes `-2` with every tech-level report.
@@ -929,6 +977,24 @@ impl Names for PlainNames {
 
     fn fleet(&self, id: u16) -> String {
         format!("fleet {id}")
+    }
+}
+
+/// Where new ships are going, before the name of the place.
+fn bound_for(fuelled: bool) -> &'static str {
+    if fuelled {
+        "now on the way to"
+    } else {
+        "without the fuel to be sent to"
+    }
+}
+
+/// The name of an environment variable.
+fn environment(variable: i16) -> &'static str {
+    match variable {
+        0 => "gravity",
+        1 => "temperature",
+        _ => "radiation",
     }
 }
 
@@ -1176,6 +1242,7 @@ impl Message {
             }
         };
         let object_planet = || planet(self.object);
+        let design = |word: i16| names.design(word as u16 >> 5, word as u16 & 0x1f);
         let object_fleet =
             || names.fleet(u16::try_from(i32::from(self.object) & 0x1ff).unwrap_or(0));
         match self.id {
@@ -1188,10 +1255,7 @@ impl Message {
             | id::BATTLE_KILLED_OUR_COLONISTS
             | id::BATTLE_KILLED_OUR_FEW_COLONISTS
             | id::BATTLE_KILLED_THEIR_COLONISTS => {
-                let design = |at: usize| {
-                    let word = param(at) as u16;
-                    names.design(word >> 5, word & 0x1f)
-                };
+                let design = |at: usize| design(param(at));
                 let how = battle_report(self.id, &param, &design, long(3));
                 format!("There was a battle at {}. {how}", place())
             }
@@ -1421,6 +1485,14 @@ impl Message {
                     field(2)
                 )
             }
+            id::RESEARCH_FROM_SPYING => format!(
+                "What your spies brought home is worth {} resources of research in {}.",
+                param(1),
+                usize::try_from(param(0))
+                    .ok()
+                    .and_then(|i| crate::research::TechField::ALL.get(i))
+                    .map_or("?", |f| f.name())
+            ),
             id::BREAKTHROUGH_PART
             | id::BREAKTHROUGH_HULL
             | id::BREAKTHROUGH_STARBASE_HULL
@@ -1741,7 +1813,7 @@ impl Message {
                 planet(param(0)),
                 planet(param(1))
             ),
-            id::NO_ROOM_FOR_THING => format!(
+            id::PACKET_CANNOT_BE_BUILT => format!(
                 "{} could not throw its mineral packet: the galaxy can hold no more \
                  objects.",
                 planet(param(0))
@@ -1885,6 +1957,71 @@ impl Message {
                 planet(param(0)),
                 param(1),
                 object_fleet()
+            ),
+            id::QUEUE_STILL_EMPTY => {
+                format!("Nothing is being built on {}.", object_planet())
+            }
+            id::SHIP_BUILT_AND_ROUTED | id::SHIP_BUILT_NOT_ROUTED => format!(
+                "{} has built a new {}, {} {}.",
+                planet(param(0)),
+                design(param(1)),
+                bound_for(self.id == id::SHIP_BUILT_AND_ROUTED),
+                planet(param(2))
+            ),
+            id::SHIPS_BUILT_AND_ROUTED | id::SHIPS_BUILT_NOT_ROUTED => format!(
+                "{} has built {} new {}, {} {}.",
+                planet(param(0)),
+                param(1),
+                design(param(2)),
+                bound_for(self.id == id::SHIPS_BUILT_AND_ROUTED),
+                planet(param(3))
+            ),
+            id::BUILT_DEFENSE => {
+                format!("A defence outpost has been built on {}.", object_planet())
+            }
+            id::BUILT_DEFENSES => format!(
+                "{} defence outposts have been built on {}.",
+                param(0),
+                object_planet()
+            ),
+            id::PLANS_LOST => format!(
+                "{} has no plans left for the ship of type {} it was to build.",
+                object_planet(),
+                param(1)
+            ),
+            id::TERRAFORMED => format!(
+                "Terraforming on {} has {} its {} by one step, to {}.",
+                object_planet(),
+                if param(1) == 0 { "lowered" } else { "raised" },
+                environment(param(2)),
+                param(3) & 0xff
+            ),
+            id::ALCHEMY_DONE => format!(
+                "Alchemy on {} has made {}kT of each mineral.",
+                object_planet(),
+                param(1)
+            ),
+            id::SCANNER_NOT_NEEDED => format!(
+                "{} has a scanner, so the order for one is cancelled.",
+                object_planet()
+            ),
+            id::SHIPS_BUILT_AND_LOST => format!(
+                "{} has built {} new {}, but with 512 fleets there was nobody to keep track of them and they are lost.",
+                object_planet(),
+                param(1),
+                design(param(2))
+            ),
+            id::SHIPS_BUILT_AND_MERGED => format!(
+                "{} has built {} new {}; with 512 fleets already they have joined {}.",
+                planet(param(0)),
+                param(1),
+                design(param(2)),
+                object_fleet()
+            ),
+            id::INSTALLATIONS_CUT | id::TERRAFORMING_CUT => format!(
+                "{} was to {} more than it can; the order is cut to what is possible.",
+                object_planet(),
+                if self.id == id::TERRAFORMING_CUT { "terraform" } else { "build" }
             ),
             id::QUEUE_EMPTY => format!(
                 "{} has finished everything in its production queue, which is now \

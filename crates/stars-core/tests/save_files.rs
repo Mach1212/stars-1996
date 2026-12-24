@@ -104,7 +104,10 @@ fn a_generated_game_survives_a_host_file() {
         assert_eq!(a.name, b.name, "player {i} name");
         assert_eq!(a.plural_name, b.plural_name, "player {i} plural name");
         assert_eq!(a.control, b.control, "player {i} control");
-        assert_eq!(a.relations, b.relations, "player {i} relations");
+        // The file leaves out the neutral players after the last who is not.
+        let last = a.relations.iter().rposition(|r| *r != 0);
+        let kept = &a.relations[..last.map_or(0, |at| at + 1)];
+        assert_eq!(kept, b.relations, "player {i} relations");
     }
 
     // Fleets, in order.

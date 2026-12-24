@@ -52,6 +52,7 @@ fn a_game() -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -70,6 +71,7 @@ fn a_game() -> GameState {
             position: Point::new(1000, 1000),
             target: Some(1),
             target_class: 1,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: stars_formats::task::LAY_MINES,
             transport: None,

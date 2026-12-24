@@ -330,10 +330,10 @@ pub fn fling(
                 decay_rate,
                 moved: false,
                 include: true,
-                turn: u16::try_from(state.turn).unwrap_or(0),
+                turn: 0,
             };
             let Some(index) = state.add_packet(packet) else {
-                tell(state, id::NO_ROOM_FOR_THING, None);
+                tell(state, id::PACKET_CANNOT_BE_BUILT, None);
                 return None;
             };
             let packet_id = state.packets[index].id;

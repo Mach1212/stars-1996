@@ -222,23 +222,25 @@ pub fn add_mines(
             field.mines = field.mines.saturating_add(mines);
         }
         None => {
-            let id = minefields
-                .iter()
-                .filter(|f| f.owner == owner)
-                .map(|f| f.id)
-                .max()
-                .map_or(0, |id| id + 1);
-            minefields.push(Minefield {
-                id,
-                owner,
-                position,
-                mines,
-                kind,
-                detonating: false,
-                detected_by: 0,
-                visible_to: 0,
-                turn: 0,
-            });
+            let taken = |id: u16| minefields.iter().any(|f| (f.owner, f.id) == (owner, id));
+            let id = (0..).find(|id| !taken(*id)).unwrap_or(0);
+            // They are kept by owner and number (`LpthNew`), which is the order
+            // everything that goes through them does so in.
+            let at = minefields.partition_point(|f| (f.owner, f.id) < (owner, id));
+            minefields.insert(
+                at,
+                Minefield {
+                    id,
+                    owner,
+                    position,
+                    mines,
+                    kind,
+                    detonating: false,
+                    detected_by: 0,
+                    visible_to: 0,
+                    turn: 0,
+                },
+            );
         }
     }
 }
@@ -763,6 +765,7 @@ mod tests {
         Fleet {
             name: None,
             repeat_orders: false,
+            marks: Default::default(),
             direction: None,
             id: 1,
             owner: 0,
@@ -851,13 +854,13 @@ mod tests {
         // Inside player 1's field, but player 0 is laying.
         add_mines(&mut fields, 0, Point::new(1010, 1000), 0, 100);
         assert_eq!(fields.len(), 2);
-        assert_eq!(fields[1].owner, 0);
-        assert_eq!(fields[1].position, Point::new(1010, 1000));
+        assert_eq!(fields[0].owner, 0, "kept by owner and number");
+        assert_eq!(fields[0].position, Point::new(1010, 1000));
 
         // Far outside its own field: another new one.
         add_mines(&mut fields, 0, Point::new(2000, 2000), 0, 100);
         assert_eq!(fields.len(), 3);
-        assert_eq!(fields[2].id, 1, "ids count up per player");
+        assert_eq!((fields[1].owner, fields[1].id), (0, 1));
     }
 
     /// A field's radius is the square root of its mine count.

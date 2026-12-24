@@ -502,6 +502,7 @@ fn move_fleet(
         position: at,
         target,
         target_class: class,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp,
         task,
         transport: None,

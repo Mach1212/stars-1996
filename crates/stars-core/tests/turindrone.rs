@@ -741,6 +741,7 @@ fn stale_orders_are_cut() {
         position: theirs.position.expect("placed"),
         target: Some(theirs.id as u16),
         target_class: grobj::PLANET,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 6,
         task: task::COLONIZE,
         transport: None,
@@ -1059,6 +1060,7 @@ fn a_planet_under_bombers_rushes_its_defences() {
             waypoints: Vec::new(),
             name: None,
             repeat_orders: false,
+            marks: Default::default(),
             direction: None,
         });
         state.planets[home].queue.clear();

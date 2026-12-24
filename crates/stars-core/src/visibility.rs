@@ -293,11 +293,12 @@ pub fn planet_scan(state: &GameState, planet: &Planet) -> ScannerRange {
     let Some(player) = state.players.get(owner) else {
         return ScannerRange::default();
     };
+    let designs = state.designs.get(owner).map_or(&[][..], Vec::as_slice);
     crate::scanning::planet_scanner_range_for_tech(
         planet,
         &player.race,
         &player.research.levels,
-        planet.scanner.is_some(),
+        crate::production::starbase_hull(planet, designs),
     )
 }
 
@@ -395,11 +396,10 @@ fn scan_from(
 /// minefield, a planet's only those within its normal range.
 ///
 /// A **packet** is seen within the normal range. A **wormhole** end is seen
-/// within the normal range once the player has seen it before
-/// (`grbitPlr`), and otherwise only within the penetrating range. A
-/// **minefield** is seen within the normal range once detected before,
-/// within the penetrating range regardless, and always from inside it —
-/// the squared distance to its centre no more than its mine count.
+/// within the normal range once the player has seen it before (`grbitPlr`), and
+/// otherwise only within the penetrating range or a quarter of the normal one.
+/// A **minefield** is seen by the same rule, and by a fleet always from inside
+/// it — the squared distance to its centre no more than its mine count.
 fn scan_things(
     state: &GameState,
     player: i16,
@@ -409,33 +409,24 @@ fn scan_things(
     view: &mut View,
 ) {
     let bit = 1u16 << (u16::try_from(player).unwrap_or(0) & 15);
+    let detects = |at_thing: Point, known: bool| {
+        let near = squares_within(at, at_thing, range.normal);
+        near.is_some_and(|(d2, range2)| known || d2 <= range2 >> 4)
+            || within(at, at_thing, range.penetrating)
+    };
     for (index, packet) in state.packets.iter().enumerate() {
         if within(at, packet.position, range.normal) {
             view.packets.insert(index);
         }
     }
     for (index, hole) in state.wormholes.iter().enumerate() {
-        let reach = if hole.detected_by & bit != 0 {
-            range.normal
-        } else {
-            range.penetrating
-        };
-        if within(at, hole.position, reach) {
+        if detects(hole.position, hole.detected_by & bit != 0) {
             view.wormholes.insert(index);
         }
     }
     for (index, field) in state.minefields.iter().enumerate() {
-        if field.owner == player {
-            continue;
-        }
         let known = field.detected_by & bit != 0;
-        let near = within(at, field.position, range.normal);
-        let seen = if fleet_pass {
-            (known && near) || within(at, field.position, range.penetrating) || field.contains(at)
-        } else {
-            near && (known || within(at, field.position, range.penetrating) || field.contains(at))
-        };
-        if seen {
+        if detects(field.position, known) || (fleet_pass && field.contains(at)) {
             view.minefields.insert(index);
         }
     }
@@ -578,6 +569,11 @@ pub fn view_with(state: &GameState, player: usize, rng: &mut crate::rng::Rng) ->
                 }
             }
             continue;
+        }
+        if fleet.marks.bombed {
+            if let Some(id) = fleet.orbiting.and_then(|p| i16::try_from(p).ok()) {
+                out.mark_planet(id, Detail::Some);
+            }
         }
         let steal = crate::transport::steal_level(state, index);
         if steal & 1 != 0 {

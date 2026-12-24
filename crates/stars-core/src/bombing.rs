@@ -401,18 +401,16 @@ pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
 /// are the fleet, the planet, the colonists killed (in hundreds) when
 /// any were, the installations destroyed when any were, and the share.
 pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
-    use crate::combat::attack_who;
     use crate::message::{id, Message};
 
     let mut out = Vec::new();
-    let mut bombed: std::collections::BTreeSet<(i16, u16)> = std::collections::BTreeSet::new();
     let fleet_count = state.fleets.len();
     for index in 0..fleet_count {
-        let (owner, fleet_id, orbiting, plan_id) = {
+        let (owner, fleet_id, orbiting) = {
             let f = &state.fleets[index];
-            (f.owner, f.id, f.orbiting, f.battle_plan)
+            (f.owner, f.id, f.orbiting)
         };
-        if bombed.contains(&(owner, fleet_id)) {
+        if state.fleets[index].is_empty() || state.fleets[index].marks.bombed {
             continue;
         }
         let Some(planet_id) = orbiting.and_then(|p| i16::try_from(p).ok()) else {
@@ -435,40 +433,22 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
         if planet.starbase {
             continue;
         }
-        // `FAttackPlayer`.
-        let plans = &state.players[player].battle_plans;
-        let Some(plan) = plans
-            .iter()
-            .find(|p| p.plan_id == plan_id && !p.deleted())
-            .or_else(|| plans.first())
-        else {
-            continue;
-        };
-        let relation = state.players[player]
-            .relations
-            .get(target)
-            .copied()
-            .unwrap_or(0);
-        let at_war = match plan.attack_who {
-            attack_who::NOBODY => false,
-            attack_who::ENEMIES => relation == 2,
-            attack_who::NEUTRALS_AND_ENEMIES => relation != 1,
-            attack_who::EVERYONE => true,
-            named => usize::from(named - attack_who::PLAYER_BASE) == target,
-        };
-        if !at_war {
+        if !crate::combat::attacks(state, &state.fleets[index], target) {
             continue;
         }
         // Everything of this player's at the planet goes together, and counts
         // whether it has bombs or not.
         let designs = state.designs.get(player).cloned().unwrap_or_default();
-        let together = || {
-            let mine = state.fleets.iter().filter(|f| f.owner == owner);
-            mine.filter(|f| f.orbiting == orbiting && !f.is_empty())
-        };
-        let fleet_ids: Vec<u16> = together().map(|f| f.id).collect();
-        bombed.extend(fleet_ids.iter().map(|id| (owner, *id)));
-        let stacks: Vec<ShipStack> = together().flat_map(|f| f.stacks.clone()).collect();
+        let mut fleet_ids = Vec::new();
+        let mut stacks: Vec<ShipStack> = Vec::new();
+        let there = |f: &&mut crate::fleet::Fleet| f.owner == owner && f.orbiting == orbiting;
+        for fleet in state.fleets.iter_mut().filter(there) {
+            if !fleet.is_empty() {
+                fleet.marks.bombed = true;
+                fleet_ids.push(fleet.id);
+                stacks.extend(&fleet.stacks);
+            }
+        }
         let load = bomb_load(&designs, &stacks);
         if !load.any() {
             continue;

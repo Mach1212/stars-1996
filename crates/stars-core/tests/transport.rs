@@ -69,6 +69,7 @@ fn a_game() -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -91,6 +92,7 @@ fn a_game() -> GameState {
             position: HOME,
             target: Some(1),
             target_class: 1,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: 0,
             transport: None,
@@ -105,6 +107,7 @@ fn leg_to_away(warp: u8, job: u8, transport: Option<TransportTask>) -> Waypoint 
         position: AWAY,
         target: Some(2),
         target_class: 1,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp,
         task: job,
         transport,

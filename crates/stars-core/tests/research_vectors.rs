@@ -3,7 +3,9 @@
 use serde_json::Value;
 
 use stars_core::race::{lrt, Race, RaceStat};
-use stars_core::research::{add_research, tech_level_cost, NextField, Research, TECH_FIELDS};
+use stars_core::research::{
+    advance_research, tech_level_cost, NextField, Research, MAX_TECH_LEVEL, TECH_FIELDS,
+};
 
 fn vectors() -> Value {
     let path = concat!(
@@ -68,15 +70,16 @@ fn generalized_research_splits_the_budget() {
         // Levels high enough that nothing can be afforded, so the banked
         // points are left where the split put them.
         let mut research = Research {
-            levels: [26; TECH_FIELDS],
+            levels: [25; TECH_FIELDS],
             points: [0; TECH_FIELDS],
             current_field: 2,
             next_field: NextField::Same,
         };
-        let gained = add_research(&mut research, &race, budget, false);
+        let gained =
+            advance_research(&mut research, &race, Some(budget), false, MAX_TECH_LEVEL).gained;
         assert!(
             gained.is_empty(),
-            "nothing should be affordable at level 26"
+            "nothing should be affordable at level 25"
         );
 
         if let Some(expected) = case.get("expect_primary").and_then(Value::as_i64) {
@@ -117,7 +120,7 @@ fn research_switches_field_and_carries_the_leftover() {
         current_field: 0,
         next_field: NextField::Field(1),
     };
-    let gained = add_research(&mut research, &race, 200, false);
+    let gained = advance_research(&mut research, &race, Some(200), false, MAX_TECH_LEVEL).gained;
 
     assert_eq!(gained.first().map(|b| (b.field, b.level)), Some((0, 1)));
     assert_eq!(research.current_field, 1, "research moved to Weapons");

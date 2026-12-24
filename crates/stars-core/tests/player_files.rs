@@ -93,6 +93,7 @@ fn fleet(id: u16, owner: i16, at: Point, orbiting: Option<u16>) -> Fleet {
     Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id,
         owner,
@@ -115,6 +116,7 @@ fn fleet(id: u16, owner: i16, at: Point, orbiting: Option<u16>) -> Fleet {
             position: at,
             target: orbiting,
             target_class: if orbiting.is_some() { 1 } else { 4 },
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: 0,
             transport: None,
@@ -357,6 +359,7 @@ fn a_minefield_hit_reveals_the_fleet_to_a_space_demolition_owner() {
             position: Point::new(1010, 1400),
             target: None,
             target_class: 4,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 9,
             task: 0,
             transport: None,

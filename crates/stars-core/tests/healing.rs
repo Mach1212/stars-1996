@@ -56,6 +56,7 @@ fn a_damaged_fleet(base: Option<i16>, far: i16) -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -78,6 +79,7 @@ fn a_damaged_fleet(base: Option<i16>, far: i16) -> GameState {
             position: at,
             target: (far == 0).then_some(1),
             target_class: u8::from(far == 0),
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: 0,
             transport: None,
@@ -113,6 +115,7 @@ fn a_moving_fleet_mends_the_least() {
         position: Point::new(1100, 1000),
         target: None,
         target_class: 0,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 5,
         task: 0,
         transport: None,

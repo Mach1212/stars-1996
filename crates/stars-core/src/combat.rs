@@ -19,7 +19,7 @@ use stars_formats::battle::{BattleAction, BattleRecord, BattleToken, Kill};
 
 use crate::battle::{self, CombatToken, Damage, Square, Tactic, TargetClass, TokenState};
 use crate::fleet::Fleet;
-use crate::message::{id, Message};
+use crate::message::{design_word, id, Message};
 use crate::movement::Point;
 use crate::rng::Rng;
 use crate::GameState;
@@ -126,6 +126,18 @@ fn attack_mask(state: &GameState, player: usize, who: u8) -> u16 {
         attack_who::EVERYONE => !me,
         named => 1u16 << ((named - attack_who::PLAYER_BASE) & 15),
     }
+}
+
+/// Whether a fleet's battle plan attacks a player (`FAttackPlayer`).
+pub(crate) fn attacks(state: &GameState, fleet: &Fleet, target: usize) -> bool {
+    let Ok(player) = usize::try_from(fleet.owner) else {
+        return false;
+    };
+    let plans = &state.players[player].battle_plans;
+    let named = |p: &&stars_formats::BattlePlanRecord| p.plan_id == fleet.battle_plan;
+    let plan = plans.iter().find(|p| named(p) && !p.deleted());
+    plan.or(plans.first())
+        .is_some_and(|plan| attack_mask(state, player, plan.attack_who) & (1 << (target & 15)) != 0)
 }
 
 /// Whether a design carries a weapon (`FHullHasTeeth`).
@@ -1247,7 +1259,7 @@ fn new_salvage(state: &mut GameState, owner: i16, at: Point) -> Option<usize> {
         decay_rate: 0,
         moved: false,
         include: true,
-        turn: u16::try_from(state.turn).unwrap_or(0),
+        turn: 0,
     })
 }
 
@@ -1556,11 +1568,6 @@ fn send_messages(
     }
 }
 
-/// A design as a message names it (`\z` in the texts).
-fn design_word(owner: i16, slot: u8) -> i16 {
-    owner << 5 | i16::from(slot)
-}
-
 /// A count as a message parameter word.
 fn n_i16(n: i32) -> i16 {
     i16::try_from(n).unwrap_or(i16::MAX)
@@ -1572,6 +1579,9 @@ fn n_i16(n: i32) -> i16 {
 /// recordings go to [`GameState::battles`] for the players present.
 pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
+    for fleet in &mut state.fleets {
+        fleet.marks.bombed = false;
+    }
     // `idBattle = (game.turn & 0xf) * 0x100 + 1`.
     let mut battle_id = (u16::try_from(state.turn).unwrap_or(0) & 0xf) * 0x100 + 1;
 
@@ -1651,7 +1661,20 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         };
         apply(state, &encounter, &board, &mut outcome, &mut salvage, rng);
         send_messages(state, &encounter, &mut outcome, &forces, battle_id, rng);
-        state.fleets.retain(|f| !f.is_empty());
+        for token in &outcome.record.tokens {
+            if token.object_class == 1 {
+                let mut planets = state.planets.iter_mut();
+                if let Some(planet) = planets.find(|p| p.id == token.id as i16) {
+                    planet.starbase_attacked = true;
+                }
+            } else {
+                let key = (i16::from(token.player), token.id & 0x1ff);
+                let mut fleets = state.fleets.iter_mut();
+                if let Some(fleet) = fleets.find(|f| (f.owner, f.id) == key) {
+                    fleet.marks.no_heal = true;
+                }
+            }
+        }
         state.battles.push(outcome.record.clone());
         outcomes.push(outcome);
         battle_id = battle_id.wrapping_add(1);

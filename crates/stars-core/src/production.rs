@@ -670,7 +670,7 @@ fn status_of(auto: bool, built: i32, remaining: i32, mineral_blocked: bool) -> B
 /// * **minimum terraforming** by the same, but drops to nothing while the
 ///   planet is growing *and* habitable — which is what makes it the *minimum*:
 ///   it only acts when people would otherwise be dying;
-/// * **packets** need a mass driver and something on the surface to fling.
+/// * **packets** need a mass driver and somewhere to throw them.
 ///
 /// An id that is not an auto-build item has no cap.
 #[must_use]
@@ -698,8 +698,10 @@ pub fn auto_build_cap(
             let left = crate::terraform::terraform_steps(planet, race, tech);
             if id == item::AUTO_MIN_TERRAFORM && left > 0 {
                 // Growing and habitable: nothing needs doing yet.
-                let growing = crate::population::chg_pop_from_planet(planet, race)
-                    .is_some_and(|change| change.delta >= 0);
+                let hull = starbase_hull(planet, designs);
+                let change =
+                    crate::population::chg_pop_from_planet_with_starbase(planet, race, hull);
+                let growing = change.is_none_or(|change| change.delta >= 0);
                 if growing && crate::hab::pct_planet_desirability(planet, race) > 0 {
                     return 0;
                 }
@@ -707,8 +709,7 @@ pub fn auto_build_cap(
             left
         }
         item::AUTO_PACKET => {
-            if mass_driver_warp(planet, designs) == 0 || planet.surface_min.iter().all(|m| *m == 0)
-            {
+            if mass_driver_warp(planet, designs) == 0 || planet.fling_dest.is_none() {
                 return 0;
             }
             return UNLIMITED;

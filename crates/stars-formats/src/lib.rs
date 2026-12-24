@@ -136,8 +136,8 @@ pub use thing::{
     ThingSection, ThingType, Wormhole, THING_BLOCK, THING_SIZE,
 };
 pub use waypoint::{
-    cargo_name, cargo_unit, task, waypoint_records, ItemAction, TransportTask, WaypointRecord,
-    XferAction, CARGO_ORDER,
+    cargo_name, cargo_unit, task, waypoint_flags, waypoint_records, ItemAction, TransportTask,
+    WaypointRecord, XferAction, CARGO_ORDER,
 };
 pub use xy::{game_flag, victory, GameInfo, Planet, PlanetPosition, Universe};
 

@@ -202,10 +202,7 @@ impl FileHeader {
     /// A fresh header for a file this crate is creating from scratch.
     ///
     /// `player` is the owning player index, or `31` for a shared file such as
-    /// a `.xy`. The version word is `0x2A2B`, copied verbatim from the 2.7
-    /// fixtures (`fixtures/games/exodus/exodus.xy`) rather than composed from
-    /// a version number, because the meaning of the minor/increment split is
-    /// not settled — see the table in the module docs. The salt is
+    /// a `.xy`. The version is the one 2.60i writes, `0x2A2A`. The salt is
     /// caller-supplied: it seeds the stream cipher, so it must stay stable for
     /// a file that is written more than once.
     #[must_use]
@@ -214,7 +211,7 @@ impl FileHeader {
             magic: Self::MAGIC,
             version_major: 2,
             version_minor: 81,
-            version_increment: 11,
+            version_increment: 10,
             game_id,
             turn,
             player,

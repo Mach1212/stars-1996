@@ -12,8 +12,9 @@
 //! An unload pass always keeps the task, with each item done marked as
 //! done. A load pass **consumes** the task unless something it asked for
 //! could not be had yet — a load from a planet the player does not
-//! control, a "wait for" percentage not reached, fuel enough for the next
-//! leg not found — when the task is kept and the fleet waits: `MoveFleets`
+//! control, a share of the hold not there to be had (for "fill up to" as for
+//! "wait for"), fuel enough for the next leg not found — when the task is kept
+//! and the fleet waits: `MoveFleets`
 //! does not move a fleet whose current waypoint still carries a Transport
 //! task. On the last pass of the year the waits that can never be met are
 //! given up on with a message.
@@ -211,17 +212,11 @@ fn change(state: &mut GameState, target: Target, kind: usize, delta: i32) -> i32
 
 /// Run one pass of a fleet's Transport task.
 ///
-/// `here_all_turn` names the fleets that did not travel this year, which
-/// decides whether another fleet's mining robots or tanks are at the
-/// fleet's service. Returns nothing when the fleet has no Transport task
+/// Another fleet's mining robots or tanks are at the fleet's service if they
+/// have been there all year. Returns nothing when the fleet has no Transport task
 /// at its current waypoint.
 #[allow(clippy::too_many_lines)]
-pub fn run(
-    state: &mut GameState,
-    index: usize,
-    pass: Pass,
-    here_all_turn: &dyn Fn(&crate::fleet::Fleet) -> bool,
-) -> Option<Outcome> {
+pub fn run(state: &mut GameState, index: usize, pass: Pass) -> Option<Outcome> {
     let fleet = state.fleets.get(index)?;
     let waypoint = fleet.waypoints.first()?;
     if waypoint.task != stars_formats::task::TRANSPORT {
@@ -295,7 +290,7 @@ pub fn run(
                                 && f.owner == owner
                                 && !f.is_empty()
                                 && f.orbiting == fleet.orbiting
-                                && here_all_turn(f)
+                                && f.marks.here_all_turn
                                 && crate::mining::remote_mines(&designs, &f.stacks) > 0
                         });
                         if let Some((i, _)) = robots {
@@ -334,7 +329,7 @@ pub fn run(
                 if steal != 0 {
                     stealing = true;
                 }
-            } else if here_all_turn(&state.fleets[far]) && planet_here.is_some() {
+            } else if state.fleets[far].marks.here_all_turn && planet_here.is_some() {
                 let robots = crate::mining::remote_mines(&designs, &state.fleets[far].stacks);
                 let unowned_or_ours = planet_owner.is_none() || planet_owner == Some(owner);
                 if robots < 1 || !unowned_or_ours {
@@ -364,7 +359,7 @@ pub fn run(
                 return Some(out);
             };
             target = Target::Packet(i);
-            place = (-2, target_point.y);
+            place = (-2, word as i16);
         }
         _ => {}
     }
@@ -463,12 +458,13 @@ pub fn run(
                         fleet.cargo_capacity(&designs)
                     }
                     .clamp(0, 2_000_000);
-                    let want = if capacity < 0x10000 {
+                    // Whatever is aboard already: asked for again, it is
+                    // loaded again.
+                    if capacity < 0x10000 {
                         capacity * quantity / 100
                     } else {
                         capacity / 100 * quantity
-                    };
-                    (want - held).max(0)
+                    }
                 }
                 XferAction::None | XferAction::Other(_) => continue,
             };
@@ -494,17 +490,12 @@ pub fn run(
                             Way::Unload(-delta)
                         }
                     } else if loading {
-                        // The far side must be able to provide it; the
-                        // original's own test, kept as it stands.
-                        let short = available <= delta && {
-                            if available < delta {
-                                true
-                            } else {
-                                done = false;
-                                pass.is_last()
-                            }
-                        };
+                        // The far side must be able to provide it.
+                        let short = available < delta;
                         if short {
+                            done = false;
+                        }
+                        if short && pass.is_last() {
                             let which = if kind == COLONISTS {
                                 id::SET_NUMBER_SHORT
                             } else {
@@ -663,8 +654,10 @@ pub fn run(
                             got = 0;
                         }
                     }
-                    if amount != got && code == XferAction::WaitPercent {
-                        all_ok = false;
+                    let to_share =
+                        matches!(code, XferAction::FillPercent | XferAction::WaitPercent);
+                    if amount != got && to_share {
+                        done = false;
                     }
                     if got != 0 && code == XferAction::LoadDunnage && kind == FUEL {
                         optimal_fuel_loaded = got;
@@ -829,7 +822,7 @@ pub fn run(
                                 vec![fleet_param, lo, hi, FUEL as i16, place.0, place.1],
                             );
                         }
-                        if pass.is_last() && !stealing {
+                        if pass.is_last() && steal == 0 {
                             tell(
                                 state,
                                 id::FUEL_LOAD_FAILED,

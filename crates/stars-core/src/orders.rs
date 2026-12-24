@@ -484,7 +484,7 @@ pub fn resolve_colonist_drops_with(
         if alternate {
             let planet = &mut state.planets[index];
             planet.starbase = true;
-            planet.starbase_damage = 0;
+            planet.starbase_design = Some(0);
             if let Some(base) = state
                 .designs
                 .get_mut(who)
@@ -612,9 +612,11 @@ pub fn execute_arrival_tasks(state: &mut GameState) -> (Vec<(u16, u8)>, Vec<Colo
     let mut rng = crate::rng::Rng::randomize(state.seed);
     let mut recycled = crate::dismantle::Recycled::new();
     // A whole year's worth of passes, nothing having moved.
+    for fleet in &mut state.fleets {
+        fleet.marks.here_all_turn = true;
+    }
     for pass in 1..=4 {
-        let travelled = std::collections::BTreeSet::new();
-        let (done, drops) = execute_tasks_pass(state, pass, &travelled, &mut rng, &mut recycled);
+        let (done, drops) = execute_tasks_pass(state, pass, &mut rng, &mut recycled);
         all_done.extend(done);
         all_drops.extend(drops);
     }
@@ -640,7 +642,6 @@ pub fn execute_arrival_tasks(state: &mut GameState) -> (Vec<(u16, u8)>, Vec<Colo
 pub fn execute_tasks_pass(
     state: &mut GameState,
     pass: u8,
-    travelled: &std::collections::BTreeSet<(i16, u16)>,
     rng: &mut crate::rng::Rng,
     recycled: &mut crate::dismantle::Recycled,
 ) -> (Vec<(u16, u8)>, Vec<ColonistDrop>) {
@@ -648,7 +649,6 @@ pub fn execute_tasks_pass(
 
     let mut done = Vec::new();
     let mut drops: Vec<ColonistDrop> = Vec::new();
-    let here_all_turn = |f: &crate::fleet::Fleet| !travelled.contains(&(f.owner, f.id));
 
     let mut next = 0;
     while next < state.fleets.len() {
@@ -725,12 +725,9 @@ pub fn execute_tasks_pass(
                 continue;
             }
             task::TRANSPORT => {
-                let Some(outcome) = crate::transport::run(
-                    state,
-                    index,
-                    crate::transport::Pass(pass),
-                    &here_all_turn,
-                ) else {
+                let Some(outcome) =
+                    crate::transport::run(state, index, crate::transport::Pass(pass))
+                else {
                     continue;
                 };
                 drops.extend(outcome.drops);
@@ -1008,6 +1005,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
         position: here,
         target: orbiting,
         target_class: if orbiting.is_some() { 1 } else { 4 },
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 0,
         task: stars_formats::task::NONE,
         transport: None,
@@ -1154,6 +1152,7 @@ mod tests {
         Fleet {
             name: None,
             repeat_orders: false,
+            marks: Default::default(),
             direction: None,
             id,
             owner,
@@ -1172,6 +1171,7 @@ mod tests {
                 position: Point::new(0, 0),
                 target: Some(1),
                 target_class: 1,
+                flags: stars_formats::waypoint_flags::VALID_TASK,
                 warp: 0,
                 task: 0,
                 transport: None,

@@ -199,94 +199,150 @@ pub fn tech_level_cost(
     cost
 }
 
-/// Add a year's research resources to a player and spend them.
-///
-/// `resources` is what production allocated to research this year
-/// (`lResLastYear`). Returns every level gained, in the order they happened.
+/// What a player's research came to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Advance {
+    /// Every level gained, in the order they were.
+    pub gained: Vec<Breakthrough>,
+    /// What went into each field this year.
+    pub spent: [i32; TECH_FIELDS],
+}
+
+/// One player's part of `UpdateResearchStatus` (`23:4c50` in 2.60i): put the
+/// year's resources into the current field, if this is the year's research,
+/// and gain every level a field has the points for.
 ///
 /// Generalized Research splits the budget: half to the current field and 15%
 /// of the whole to each of the other five (`MANUAL.PDF` p. 8-6). Note that
 /// this means such a race spends 125% of its research budget in total, which
 /// is deliberate — the trait buys breadth, and the 50% to the primary field is
 /// the price.
-pub fn add_research(
+///
+/// A field goes up as far as its points reach before the next one is looked
+/// at, which matters: each level gained anywhere adds to the cost of all. When
+/// the current field gains a level and another was asked for next, what is
+/// left moves there with it, and all six are looked at again. A field wanted
+/// next is wanted once: after the change the research stays where it is.
+///
+/// With slow technology the points are kept at half their worth, and what does
+/// not divide is rounded up. `limit` is the highest level there is, and a field
+/// that has it keeps nothing of what is put in it.
+pub fn advance_research(
     research: &mut Research,
     race: &Race,
-    resources: i32,
+    year: Option<i32>,
     slow_tech: bool,
-) -> Vec<Breakthrough> {
-    let current = research.current_field.min(TECH_FIELDS - 1);
-
-    if race.has_lrt(lrt::GENERALIZED_RESEARCH) {
-        // Half to the primary field, rounding up.
-        research.points[current] += (resources + 1) / 2;
-        // 15% of the budget to every other field, rounding up.
-        let share = (resources * 3 + 19) / 20;
-        for (field, points) in research.points.iter_mut().enumerate() {
-            if field != current {
-                *points += if slow_tech { share / 2 } else { share };
-            }
+    limit: u8,
+) -> Advance {
+    let mut advance = Advance::default();
+    let mut year = year;
+    let mut general = race.has_lrt(lrt::GENERALIZED_RESEARCH);
+    let mut current = research.current_field.min(TECH_FIELDS - 1);
+    let mut next = research.next_field;
+    let kept = |points: i32| {
+        if slow_tech {
+            (points + 1) >> 1
+        } else {
+            points
         }
-    } else {
-        research.points[current] += resources;
-    }
-
-    spend_research(research, race, slow_tech)
-}
-
-/// Spend whatever each field has accumulated, levelling up as far as it goes.
-///
-/// Field switching is handled here: when the field being researched completes
-/// a level and the player has asked for a different field next, the remaining
-/// resources move with them.
-fn spend_research(research: &mut Research, race: &Race, slow_tech: bool) -> Vec<Breakthrough> {
-    let mut gained = Vec::new();
-
-    // Bounded to keep a pathological state from looping forever; six fields of
-    // 26 levels cannot legitimately exceed this.
-    for _ in 0..(TECH_FIELDS * usize::from(MAX_TECH_LEVEL) + TECH_FIELDS) {
-        let mut advanced = false;
-
+    };
+    let mut again = true;
+    while std::mem::take(&mut again) {
         for field in 0..TECH_FIELDS {
-            if research.levels[field] >= MAX_TECH_LEVEL {
-                continue;
+            let mut points = research.points[field];
+            if slow_tech {
+                points *= 2;
             }
-            let cost =
-                tech_level_cost(field, research.levels[field] + 1, research, race, slow_tech);
-            if research.points[field] < cost {
-                continue;
-            }
-
-            research.points[field] -= cost;
-            research.levels[field] += 1;
-            advanced = true;
-
-            // Completing the *current* field can hand research over to another.
-            if field == research.current_field {
-                if let Some(next) = switch_target(research) {
-                    let leftover = research.points[field];
-                    research.points[field] = 0;
-                    research.points[next] += leftover;
-                    research.current_field = next;
+            // The year's resources come in the current field's turn.
+            let resources = if field == current { year.take() } else { None };
+            if let Some(resources) = resources {
+                let main = if general {
+                    (resources + 1) / 2
+                } else {
+                    resources
+                };
+                points += main;
+                advance.spent[field] += main;
+                if std::mem::take(&mut general) {
+                    let share = (resources * 3 + 19) / 20;
+                    for other in (0..TECH_FIELDS).filter(|other| *other != field) {
+                        research.points[other] += if slow_tech { share / 2 } else { share };
+                        advance.spent[other] += share;
+                    }
+                    again = true;
                 }
             }
-            gained.push(Breakthrough {
-                field,
-                level: research.levels[field],
-                continues_in: research.current_field,
-            });
-            break;
-        }
-
-        if !advanced {
-            break;
+            loop {
+                let level = research.levels[field];
+                if level >= limit {
+                    break;
+                }
+                let cost = tech_level_cost(field, level + 1, research, race, slow_tech);
+                if cost > points {
+                    research.points[field] = kept(points);
+                    break;
+                }
+                points -= cost;
+                research.levels[field] += 1;
+                if research.levels[field] == MAX_TECH_LEVEL && next == NextField::Same {
+                    next = NextField::Lowest;
+                }
+                let goes_on = match next {
+                    _ if field != current => None,
+                    NextField::Same => None,
+                    NextField::Field(wanted) => Some(wanted.min(TECH_FIELDS - 1)),
+                    NextField::Lowest => Some(lowest_field(research)),
+                };
+                advance.gained.push(Breakthrough {
+                    field,
+                    level: research.levels[field],
+                    continues_in: goes_on.unwrap_or(current),
+                });
+                if let Some(wanted) = goes_on {
+                    if next != NextField::Lowest {
+                        next = NextField::Same;
+                        research.next_field = next;
+                    }
+                    current = wanted;
+                    research.current_field = wanted;
+                    research.points[field] = 0;
+                    research.points[wanted] += kept(points);
+                    again = true;
+                    break;
+                }
+            }
         }
     }
-
-    gained
+    advance
 }
 
-/// Hand a player a level in one field outright, keeping their progress.
+/// The field with the lowest level, the first of them if there are several.
+fn lowest_field(research: &Research) -> usize {
+    (0..TECH_FIELDS)
+        .min_by_key(|field| research.levels[*field])
+        .unwrap_or(0)
+}
+
+/// What a Super Stealth race learns of everybody's research: half of an even
+/// share of what went into each field this year, unless that is hardly
+/// anything or there is nobody else.
+#[must_use]
+pub fn super_stealth_gain(
+    race: &Race,
+    field_spending: &[i32; TECH_FIELDS],
+    living_players: i32,
+) -> [i32; TECH_FIELDS] {
+    if race.prt() != Some(Prt::Ss) || living_players <= 1 {
+        return [0; TECH_FIELDS];
+    }
+    field_spending.map(|spent| {
+        Some(spent / living_players / 2)
+            .filter(|gain| *gain > 1)
+            .unwrap_or(0)
+    })
+}
+
+/// Pay for a level in one field, whatever has been spent on it already.
 ///
 /// The Mystery Trader gives technology, and `DoThingInteractions`
 /// (`1110:10e3`) does it by paying for it rather than by writing a level down:
@@ -294,18 +350,12 @@ fn spend_research(research: &mut Research, race: &Race, slow_tech: bool) -> Vec<
 /// `CostOfDevelopingItem` (`research.c`) says is still owed — the cost of the
 /// next level less what is already spent. The two together come to exactly
 /// `cost + spent`, so the level always lands and the player's part-finished
-/// research survives it, which is the whole reason for the doubling.
-///
-/// Returns every level the payment bought, which is normally one.
-pub fn grant_level(
-    research: &mut Research,
-    race: &Race,
-    slow_tech: bool,
-    field: usize,
-) -> Vec<Breakthrough> {
+/// research survives it, which is the whole reason for the doubling. The level
+/// itself comes when the points are next looked at ([`advance_research`]).
+pub fn pay_for_level(research: &mut Research, race: &Race, slow_tech: bool, field: usize) {
     let field = field.min(TECH_FIELDS - 1);
     if research.levels[field] >= MAX_TECH_LEVEL {
-        return Vec::new();
+        return;
     }
     let spent = research.points[field];
     let cost = tech_level_cost(field, research.levels[field] + 1, research, race, slow_tech);
@@ -313,51 +363,6 @@ pub fn grant_level(
     // advances", which is what costs such a game its part-finished level.
     let already = if slow_tech { spent * 2 } else { spent };
     research.points[field] = spent * 2 + (cost - already).max(0);
-    spend_research(research, race, slow_tech)
-}
-
-/// The field to move to after completing a level in the current one, or `None`
-/// to stay put.
-fn switch_target(research: &Research) -> Option<usize> {
-    match research.next_field {
-        NextField::Same => None,
-        NextField::Field(f) if f == research.current_field => None,
-        NextField::Field(f) => Some(f.min(TECH_FIELDS - 1)),
-        NextField::Lowest => {
-            let mut lowest = 0;
-            for field in 1..TECH_FIELDS {
-                if research.levels[field] < research.levels[lowest] {
-                    lowest = field;
-                }
-            }
-            (lowest != research.current_field).then_some(lowest)
-        }
-    }
-}
-
-/// Research stolen by Super Stealth races from everyone else's spending.
-///
-/// A Super Stealth player gains `spent / living_players / 2` in every field
-/// that anyone spent in this year. Returns the amount granted per field.
-#[must_use]
-pub fn super_stealth_gain(
-    race: &Race,
-    field_spending: &[i32; TECH_FIELDS],
-    living_players: i32,
-) -> [i32; TECH_FIELDS] {
-    let mut gain = [0i32; TECH_FIELDS];
-    if race.prt() != Some(Prt::Ss) || living_players <= 1 {
-        return gain;
-    }
-    for (field, spent) in field_spending.iter().enumerate() {
-        if *spent > 0 {
-            let stolen = spent / living_players / 2;
-            if stolen > 1 {
-                gain[field] = stolen;
-            }
-        }
-    }
-    gain
 }
 
 #[cfg(test)]
@@ -374,7 +379,8 @@ mod tests {
         // Half way to the first level in energy.
         research.points[0] = cost / 2;
 
-        let gained = grant_level(&mut research, &race, false, 0);
+        pay_for_level(&mut research, &race, false, 0);
+        let gained = advance_research(&mut research, &race, None, false, MAX_TECH_LEVEL).gained;
         assert_eq!(gained.len(), 1);
         assert_eq!(research.levels[0], 1);
         // The half-level of progress is still there afterwards.

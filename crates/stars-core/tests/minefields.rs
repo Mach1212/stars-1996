@@ -51,6 +51,7 @@ fn a_layer(years: u16, prt: Prt) -> GameState {
     state.fleets = vec![Fleet {
         name: None,
         repeat_orders: false,
+        marks: Default::default(),
         direction: None,
         id: 1,
         owner: 0,
@@ -69,6 +70,7 @@ fn a_layer(years: u16, prt: Prt) -> GameState {
             position: Point::new(1000, 1000),
             target: Some(1),
             target_class: 1,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 0,
             task: stars_formats::task::LAY_MINES,
             transport: None,
@@ -145,6 +147,7 @@ fn only_space_demolition_lays_on_the_move() {
             position: Point::new(1300, 1000),
             target: None,
             target_class: 0,
+            flags: stars_formats::waypoint_flags::VALID_TASK,
             warp: 6,
             task: order.task,
             transport: None,
@@ -168,8 +171,13 @@ fn only_space_demolition_lays_on_the_move() {
 #[test]
 fn a_field_stops_a_fleet_that_flies_into_it() {
     let mut state = a_layer(5, Prt::Joat);
-    // Two thousand armour a ship: the minimum's thousand each is half of it.
-    state.designs[0][0].stored_armor = 2000;
+    // 2005 armour a ship, the hull's 25 and eleven Kelarium: the minimum's
+    // thousand each is a little under half of it.
+    state.designs[0][0].slots.push(DesignSlot {
+        category: slot::ARMOR,
+        item: 5,
+        count: 11,
+    });
     state.players.push(Player::new(Race::humanoid()));
     state.designs.push(state.designs[0].clone());
     // Player 1's field lies across player 0's course.
@@ -194,6 +202,7 @@ fn a_field_stops_a_fleet_that_flies_into_it() {
         position: Point::new(1200, 1000),
         target: None,
         target_class: 4,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 9,
         task: stars_formats::task::NONE,
         transport: None,
@@ -214,11 +223,11 @@ fn a_field_stops_a_fleet_that_flies_into_it() {
     assert_eq!(hit.1.damage, 2000, "two ships, so the minimum applies");
     assert_eq!(hit.1.ships_lost, 0);
     // It stopped where the mines caught it, short of its waypoint, its ships
-    // all marked with half their armour gone.
+    // all marked with nearly half their armour gone.
     assert!(state.fleets[0].position.x < 1200);
     assert_eq!(state.fleets[0].stacks[0].count, 2);
     assert_eq!(state.fleets[0].stacks[0].damaged_pct, 100);
-    assert_eq!(state.fleets[0].stacks[0].damage_pct, 250);
+    assert_eq!(state.fleets[0].stacks[0].damage_pct, 249);
     // Both owners hear of it.
     let ids: Vec<(usize, u16)> = state.messages.iter().map(|m| (m.player, m.id)).collect();
     assert!(
@@ -259,6 +268,7 @@ fn a_field_destroys_a_thin_skinned_fleet_and_leaves_its_cargo() {
         position: Point::new(1200, 1000),
         target: None,
         target_class: 4,
+        flags: stars_formats::waypoint_flags::VALID_TASK,
         warp: 9,
         task: stars_formats::task::NONE,
         transport: None,

@@ -33,18 +33,6 @@ const RADIATING_ENGINE: u8 = 10;
 /// else has moved.
 const CHASE_PASSES: usize = 10;
 
-/// What the rest of the year wants to know about the fleets, by owner and
-/// number.
-#[derive(Debug, Default)]
-pub(crate) struct Travels {
-    /// Those that were not where they are all year (`fHereAllTurn` cleared),
-    /// which cannot lay mines or mine.
-    pub moved: BTreeSet<(i16, u16)>,
-    /// Those that hit a mine or went through a stargate, and mend nothing this
-    /// year (`fNoHeal`).
-    pub no_heal: BTreeSet<(i16, u16)>,
-}
-
 /// How far a fleet has got with its year.
 #[derive(Debug, Clone, Copy, Default)]
 struct Progress {
@@ -65,8 +53,10 @@ pub(crate) fn move_fleets(
     following: &BTreeSet<(i16, u16)>,
     report: &mut TurnReport,
     rng: &mut Rng,
-) -> Travels {
-    let mut travels = Travels::default();
+) {
+    for fleet in &mut state.fleets {
+        fleet.marks.here_all_turn = true;
+    }
     let mut progress = vec![Progress::default(); state.fleets.len()];
     for pass in 0..=CHASE_PASSES {
         for index in 0..state.fleets.len() {
@@ -74,21 +64,13 @@ pub(crate) fn move_fleets(
                 continue;
             }
             progress[index].done = true;
-            fly(
-                state,
-                (index, pass),
-                &mut progress,
-                &mut travels,
-                report,
-                rng,
-            );
+            fly(state, (index, pass), &mut progress, report, rng);
         }
         if progress.iter().all(|p| p.done) {
             break;
         }
     }
     kill_used_waypoints(state, following);
-    travels
 }
 
 /// One fleet's turn to move. One that has to go on after another fleet has its
@@ -97,7 +79,6 @@ fn fly(
     state: &mut GameState,
     (index, pass): (usize, usize),
     progress: &mut [Progress],
-    travels: &mut Travels,
     report: &mut TurnReport,
     rng: &mut Rng,
 ) {
@@ -139,7 +120,7 @@ fn fly(
     let designs = state.designs[player].clone();
     let mut enough_fuel = false;
     if warp >= crate::stargate::WARP {
-        let Some(span) = stargate_leg(state, index, travels, rng) else {
+        let Some(span) = stargate_leg(state, index, rng) else {
             return;
         };
         report.moved.push((key.1, span));
@@ -217,12 +198,12 @@ fn fly(
         if range == 0 {
             return;
         }
-        travels.moved.insert(key);
+        state.fleets[index].marks.here_all_turn = false;
 
         let almost = (d - 0.99999) as i32;
         if let Some((hit, at)) = cross_minefields(state, index, to, travel.min(almost), rng) {
             report.mine_hits.push((key.1, hit));
-            travels.no_heal.insert(key);
+            state.fleets[index].marks.no_heal = true;
             progress[index].left = 0;
             if state.fleets[index].is_empty() {
                 return;
@@ -523,12 +504,7 @@ fn strain(state: &mut GameState, index: usize, rng: &mut Rng) {
 /// planet of its own, else the jump is refused. The jump itself is
 /// [`crate::stargate::jump`]. Returns the leg's length, or `None` when the
 /// fleet stays where it is or is lost on the way.
-fn stargate_leg(
-    state: &mut GameState,
-    index: usize,
-    travels: &mut Travels,
-    rng: &mut Rng,
-) -> Option<i32> {
+fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i32> {
     use crate::relations::{regard, Relation};
 
     let fleet = &state.fleets[index];
@@ -779,8 +755,8 @@ fn stargate_leg(
             // whoever was chasing it stops at the gate it left by.
             no_auto_track_fleet(state, index);
             let f = &mut state.fleets[index];
-            travels.moved.insert((f.owner, f.id));
-            travels.no_heal.insert((f.owner, f.id));
+            f.marks.here_all_turn = false;
+            f.marks.no_heal = true;
             f.position = leg.position;
             Some(span)
         }
