@@ -720,6 +720,8 @@ impl Window for DropList {
             }
             // Escape and Enter do not close the list of a field that is not in a dialog.
             Event::Key(Key::Escape | Key::Enter) => {}
+            // Saving the turn takes the keyboard from nobody, so the list stays open.
+            Event::Key(Key::Char('s')) if input.mods.ctrl => {}
             // The menu takes its keys as what lies beside the list takes a press. The corner of the
             // screen is no part of the pane.
             _ if for_menu(input) => {
