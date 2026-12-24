@@ -2,6 +2,7 @@
  *
  *   oracle <stars26i.exe> <game folder> <BASE> orders|turn <seed> [trace file]
  *   oracle <stars26i.exe> <empty folder> <BASE> simple:SD|new:SDPFFF:slots <seed> [trace file]
+ *   oracle <stars26i.exe> <empty folder> TUTORIAL tutorial 9236297 [trace file]
  *
  * S size, D difficulty (simple) or density (new), P position, all zero-based.
  * FFF flags in hex. Each slot is two hex digits: 1 + 4*preset for a human,
@@ -58,7 +59,7 @@ static const char *folder, *base;
 static bool orders, done;
 static uint32_t seed;
 static FILE *trace;
-static bool create, simple;
+static bool create, simple, tutorial;
 static unsigned size, density, position, flags;
 static uint8_t slots[16];
 static uint8_t victory[12];
@@ -206,13 +207,20 @@ static bool once_started(void) {
   if (ran) return false;
   ran = true;
   strcpy((char *)LINN(GAME_NAME), base);
-  if (!create || simple) seed_game();
+  if (!create || simple || tutorial) seed_game();
   if (create) {
     harness_register("USER", 87, dialog);
     harness_register("USER", 13, ticks);
     harness_register("COMMDLG", 2, save_as);
-    const uint16_t args[] = {*(uint16_t *)LINN(0x2806), 0};
-    rt_call_far(MK_FP(MEM_SEL_SEG(15), 0x6ab2), FAR_CDECL, args, 2);
+    if (tutorial) {
+      /* CreateTutorWorld sets the game ID and seeds itself at 15:48ac.
+       * The supplied tick affects only the file headers. */
+      *(uint16_t *)LINN(0x790) |= 0x800;
+      rt_call_far(MK_FP(MEM_SEL_SEG(15), 0x47f0), FAR_CDECL, NULL, 0);
+    } else {
+      const uint16_t args[] = {*(uint16_t *)LINN(0x2806), 0};
+      rt_call_far(MK_FP(MEM_SEL_SEG(15), 0x6ab2), FAR_CDECL, args, 2);
+    }
   } else if (orders) {
     rt_call_far(MK_FP(MEM_SEL_SEG(SEG_ORDERS), COMPUTER_ORDERS), FAR_CDECL, NULL, 0);
     done = true;
@@ -226,6 +234,7 @@ static bool once_started(void) {
 int main(int argc, char **argv) {
   if (argc == 6 || argc == 7) {
     const char *mode = argv[4];
+    if (!strcmp(mode, "tutorial")) tutorial = create = true;
     if (strlen(mode) == 9 && sscanf(mode, "simple:%1u%1u", &size, &density) == 2)
       simple = create = true;
     if (strlen(mode) >= 13 && strlen(mode) <= 43 && strlen(mode) % 2 == 1 &&
@@ -248,7 +257,7 @@ int main(int argc, char **argv) {
   }
   if ((argc != 6 && argc != 7) || size > 4 || density > 3 || position > 3 ||
       (create ? strlen(argv[3]) > 8 : strcmp(argv[4], "orders") != 0 && strcmp(argv[4], "turn") != 0)) {
-    fprintf(stderr, "usage: oracle <stars26i.exe> <game folder> <BASE> orders|turn|simple:SD|new:SDPFFF:slots <seed> [trace file]\n");
+    fprintf(stderr, "usage: oracle <stars26i.exe> <game folder> <BASE> orders|turn|tutorial|simple:SD|new:SDPFFF:slots <seed> [trace file]\n");
     return 2;
   }
   folder = argv[2];

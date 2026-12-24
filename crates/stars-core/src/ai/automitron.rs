@@ -225,8 +225,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
     let turn = state.turn;
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbAutomitronRes, 18, &ishdefSBLatest, pct)`.
@@ -264,6 +263,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let haulers = check_status(state, player, me, 4, 5, recycle, &mut old);
     let bombers = check_status(state, player, me, 2, 3, recycle, &mut old);
     let battleships = check_status(state, player, me, 9, 10, recycle, &mut old);
+    for status in [elevens, haulers, bombers, battleships] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     if turn > 60 {
         split_out_designs(state, player, me, &old, &mut report);
     }
@@ -593,7 +595,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     .get(usize::from(COLONY_SLOT))
                     .and_then(|d| d.slots.first())
                     .is_some_and(|s| s.item > 1);
-                if engine_beyond_first && move_to_nearest_starbase(state, me, index, false) {
+                if engine_beyond_first && move_to_nearest_starbase(state, me, index) {
                     continue;
                 }
                 scrap(state, &mut report);
@@ -664,9 +666,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let rule = ArmadaRule {
                 bombers: &[2, 3],
                 ready: &ready,
-                warp: Some(4),
             };
             if let Some(to) = target_armada_as(state, player, me, index, &rule, rng) {
+                // The initial host load saves BP at a418 (34:0520).
+                // 19:101e changes the class but leaves its high flags.
+                state.fleets[index].waypoints[1].flags |= 0xa0;
                 report.attacking.push((fleet_id, to));
             }
             continue;
@@ -696,7 +700,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         state,
         player,
         me,
-        &worth,
         AiPersonality::Automitron,
         rng,
         &mut report,
@@ -726,12 +729,6 @@ pub(crate) fn drop_pass(
     is_attack: &dyn Fn(&GameState, usize, &crate::fleet::Fleet) -> bool,
     report: &mut Report,
 ) -> Vec<u16> {
-    let positions: Vec<(i16, Point)> = state
-        .planets
-        .iter()
-        .filter_map(|p| p.position.map(|at| (p.id, at)))
-        .collect();
-    let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
@@ -745,7 +742,6 @@ pub(crate) fn drop_pass(
             .stacks
             .iter()
             .any(|s| skip_with_orders.contains(&s.design) && s.count > 0)
-            && !fleet.waypoints.is_empty()
             && fleet.waypoints.len() > 1;
         if skipped {
             continue;
@@ -801,26 +797,12 @@ pub(crate) fn drop_pass(
             // The order goes on the leg to the planet, or on the current
             // waypoint when the fleet stands there.
             let f = &mut state.fleets[index];
-            let at = if has_leg && f.waypoints[1].target == u16::try_from(dest).ok() {
-                1
-            } else if !has_leg {
-                0
-            } else {
-                let at = position_of(dest).unwrap_or(f.position);
-                f.waypoints.truncate(2);
-                f.waypoints.push(crate::fleet::Waypoint {
-                    position: at,
-                    target: u16::try_from(dest).ok(),
-                    target_class: grobj::PLANET,
-                    flags: stars_formats::waypoint_flags::VALID_TASK,
-                    warp: 1,
-                    task: stars_formats::task::NONE,
-                    transport: None,
-                    task_data: Vec::new(),
-                });
-                2
-            };
+            // 19:1acd compares the current target with the destination;
+            // 19:1ad8 writes the next order, never a third waypoint.
+            let at = usize::from(has_leg && f.waypoints[0].target != Some(dest.unsigned_abs()));
             let w = &mut f.waypoints[at];
+            // 19:1a6a clears a fresh order before copying it over the leg.
+            w.flags = stars_formats::waypoint_flags::VALID_TASK;
             w.warp = 0;
             w.task = stars_formats::task::TRANSPORT;
             w.transport = Some(TransportTask { items });
@@ -922,9 +904,7 @@ pub(crate) fn target_scout(
             }
             Some((_, _, at)) => {
                 let capacity = fleet.fuel_capacity(&designs);
-                if fleet.cargo.fuel <= capacity / 2
-                    && move_to_nearest_starbase(state, me, index, false)
-                {
+                if fleet.cargo.fuel <= capacity / 2 && move_to_nearest_starbase(state, me, index) {
                     return None;
                 }
                 let claimed: BTreeSet<u16> = state
@@ -1026,9 +1006,6 @@ pub(crate) fn target_scout(
         if let Some(mark) = word.map(usize::from).and_then(|i| marks.get_mut(i)) {
             *mark = Mark::Claimed;
         }
-        if word.and_then(|w| i16::try_from(w).ok()) == orbiting {
-            return None;
-        }
     }
     let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
         .stacks
@@ -1054,7 +1031,9 @@ pub(crate) fn target_scout(
         transport: None,
         task_data: Vec::new(),
     });
-    f.warp = Some(warp);
+    // Even when 18:400f picks the current planet, 18:40ab submits
+    // the order. 18:26f7 replaces waypoint zero instead of appending.
+    f.warp = (f.waypoints.len() > 1).then_some(warp);
     word.and_then(|w| i16::try_from(w).ok())
 }
 
@@ -1094,6 +1073,31 @@ pub(super) fn wormhole<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scout_can_rewrite_its_current_waypoint() {
+        let (config, seed) = crate::newgame::tutorial();
+        let mut rng = Rng::randomize(seed);
+        let mut state = crate::newgame::generate(&config, &mut rng).unwrap().state;
+        state.fleets.retain(|f| f.owner == 1 && f.id == 0);
+        state.planets.retain(|p| p.owner == Some(1));
+        state.wormholes.clear();
+        let home = state.planets[0].id;
+        let mut marks = vec![Mark::Ours; usize::try_from(state.galaxy_planets).unwrap()];
+        state.fleets[0].waypoints[0].warp = 0;
+        let target = target_scout(
+            &mut state,
+            1,
+            0,
+            &[],
+            &mut marks,
+            &BTreeSet::new(),
+            &mut rng,
+        );
+        assert_eq!(target, Some(home));
+        assert_eq!(state.fleets[0].waypoints.len(), 1);
+        assert!(state.fleets[0].waypoints[0].warp > 0);
+    }
 
     #[test]
     fn the_fittings_fit_their_hulls() {

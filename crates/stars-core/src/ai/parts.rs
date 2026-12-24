@@ -37,6 +37,7 @@ pub struct Candidate {
 }
 
 const fn cand(category: u16, item: u8, tries: u8) -> Candidate {
+    assert!(tries == 0 || tries - 1 <= item);
     Candidate {
         category,
         item,
@@ -318,9 +319,7 @@ pub fn pick_part(class: u8, who: &Builder<'_>) -> Option<(u16, u8)> {
     let candidates = PART_CLASSES.get(usize::from(class))?;
     for candidate in candidates.iter() {
         for step in 0..candidate.tries {
-            let Some(item) = candidate.item.checked_sub(step) else {
-                break;
-            };
+            let item = candidate.item - step;
             if availability(who, candidate.category, usize::from(item)).is_available() {
                 return Some((candidate.category, item));
             }
@@ -523,16 +522,33 @@ pub fn name_group(hull: i16) -> &'static [&'static str] {
 /// number after it.
 #[must_use]
 pub fn pick_name(hull: i16, taken: &[String], rng: &mut crate::rng::Rng) -> String {
+    pick_name_in_buffer(hull, taken, rng).0
+}
+
+/// 18:0501 copies each candidate over the hull name before checking
+/// uniqueness. A shorter retry leaves the bytes past its NUL intact.
+pub(super) fn pick_name_in_buffer(
+    hull: i16,
+    taken: &[String],
+    rng: &mut crate::rng::Rng,
+) -> (String, Option<u8>) {
     let group = name_group(hull);
     let count = i16::try_from(group.len()).unwrap_or(1);
+    let mut byte_nine = None;
     for _ in 0..20 {
         let pick = usize::try_from(rng.random(count)).unwrap_or(0);
         let name = group[pick.min(group.len() - 1)];
         if !taken.iter().any(|t| t == name) {
-            return name.to_string();
+            return (name.to_string(), byte_nine);
+        }
+        if name.len() >= 9 {
+            byte_nine = Some(name.as_bytes().get(9).copied().unwrap_or(0));
         }
     }
     let number = rng.random(100);
     let pick = usize::try_from(rng.random(count)).unwrap_or(0);
-    format!("{} {number}", group[pick.min(group.len() - 1)])
+    (
+        format!("{} {number}", group[pick.min(group.len() - 1)]),
+        byte_nine,
+    )
 }

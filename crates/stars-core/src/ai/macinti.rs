@@ -28,7 +28,7 @@ use crate::ai::robotoid::{
 };
 use crate::ai::turindrone::{
     basic_tasks, check_status, ensure_research, fill_production_queues, install_design, lay_leg,
-    marks, merge_all, mineral_worth, move_to_nearest_starbase, split_out_designs, Report,
+    marks, merge_all, move_to_nearest_starbase, split_out_designs, Report,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -551,8 +551,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         crate::ai::Control::Human => 0,
     };
     let turn = state.turn;
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbMacintiRes, 8, &ishdefSBLatest, 15)`; no starbase
@@ -608,6 +607,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
     let miners = check_status(state, player, me, 14, 15, 5000, &mut old);
+    for status in [destroyers, miners] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // The older miner design is retired once the best mining robot can be
     // built, so that `EnsureMacintiShdefs` redraws it.
     let slot_item = |state: &GameState, slot: usize, at: usize| -> Option<u8> {
@@ -641,6 +643,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if !exists {
                 if let Some(d) = state.designs[player].get_mut(pick) {
                     d.obsolete = true;
+                    // 20:0264 retires the miner before the freighter
+                    // and cruiser status scans, not during fitting.
+                    report
+                        .retired_before_fitting
+                        .push(u8::try_from(pick).expect("miner slot"));
                 }
             }
         }
@@ -649,6 +656,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let bombers = check_status(state, player, me, 8, 9, recycle, &mut old);
     let cruisers = check_status(state, player, me, 2, 4, recycle, &mut old);
     let battleships = check_status(state, player, me, 5, last_warship, recycle, &mut old);
+    for status in [freighters, bombers, cruisers, battleships] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // `SplitOutShdefs` from turn 81: the old designs, the mine layers,
     // the colony ships, the miners and the freighters.
     if turn > 80 {
@@ -658,6 +668,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             for s in slots {
                 only[usize::from(*s)] = true;
             }
+            // The ten-byte split mask at BP-6a crosses into the old
+            // flags at BP-60. Slots 10 and 11 (20:0368) mark 0 and 1
+            // old in the later return pass (20:199f), not in this split.
+            for &slot in slots {
+                if slot >= 10 {
+                    old[usize::from(slot - 10)] = true;
+                }
+            }
+            only[10..].copy_from_slice(&old[..6]);
             split_out_designs(state, player, me, &only, &mut report);
         }
     }
@@ -682,7 +701,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     };
     let send_old_home = colony_slot == 1
         && early_colony
-        && turn - state.designs[player].get(1).map_or(0, |d| d.designed) > 5;
+        && turn.cast_unsigned().wrapping_sub(
+            state.designs[player]
+                .get(1)
+                .map_or(0, |d| d.designed)
+                .cast_unsigned(),
+        ) > 5;
+    // 20:03c9 marks slot seven in the same array the final pass
+    // reads at 20:199f. A recalled ship already home can be scrapped.
+    old[7] |= send_old_home;
 
     // --- The counts and marks.
     let planet_count = state.planets.len().max(
@@ -742,16 +769,23 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
     }
     let layer_fleets_at_start = layer_fleets;
-    // Genesis Devices from turn 121, one per twenty planets, at most ten.
-    let mut genesis =
-        if turn > 120 && can_build(state, player, crate::components::slot::PLANETARY, 13) {
-            i32::try_from(state.planets.iter().filter(|p| p.owner == Some(me)).count())
-                .unwrap_or(0)
-                .min(200)
-                / 20
-        } else {
-            0
-        };
+    // 20:05d4 pushes category 1, item 13: the *engine*, not Genesis.
+    // 20:05ef reads the player file's planet count, including sightings.
+    let mut genesis = if turn > 120 && can_build(state, player, crate::components::slot::ENGINE, 13)
+    {
+        i32::try_from(
+            state
+                .planets
+                .iter()
+                .filter(|p| state.players[player].has_planet_record(p))
+                .count(),
+        )
+        .unwrap_or(0)
+        .min(200)
+            / 20
+    } else {
+        0
+    };
     let mut claims = std::collections::BTreeSet::new();
     let mut searched_colony = false;
     let mut marks = marks(state, player, me, &explored, AiPersonality::Macinti);
@@ -761,7 +795,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The planet pass.
     let mut armada_flags = 0;
-    let mut miner_flags = 0;
+    // The part lookup at 20:05de leaves its return word (2:583b)
+    // under the miner order unless queue costing overwrites it.
+    let mut miner_flags = if turn > 120 { 0x40 } else { 0 };
     let order = report.planet_order.clone();
     let ships_of = |state: &GameState, slot: u8| -> i32 {
         state
@@ -802,15 +838,22 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
         let mut items: Vec<(u16, i32)> = Vec::new();
+        let hull = crate::production::starbase_hull(&planet, &designs);
         let resources = i32::from(
-            crate::resources::resources_at_planet(&planet, &race, i16::from(levels[0]))
-                .unwrap_or(0),
+            crate::resources::resources_at_planet_with_starbase(
+                &planet,
+                &race,
+                i16::from(levels[0]),
+                hull,
+            )
+            .unwrap_or(0),
         );
         // From turn 121, a driver of warp 10 or more at a planet of a
         // million people, one time in four, with no packet queued: a
         // mineral over 5,000 kT, from a random one of the three round,
         // goes to the own planet with the least of it that has such a
-        // driver within 302 light years — a fifth of the stock, at most
+        // driver within 302 light years and less than a fifth of the
+        // sender's stock. Send that fifth, at most
         // 20,000 kT, in hundred-kT packets, at warp 11.
         let mut done = false;
         if turn > 120 {
@@ -841,8 +884,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         }
                         best = Some((other.surface_min[m], other.id));
                     }
-                    if let Some((_, target)) = best {
-                        let amount = (planet.surface_min[m] / 5).min(20_000);
+                    // 20:0a28 compares before the cap at 20:0a3f.
+                    let fifth = planet.surface_min[m] / 5;
+                    if let Some((_, target)) = best.filter(|&(stock, _)| stock < fifth) {
+                        let amount = fifth.min(20_000);
                         let packets = amount / 100;
                         if packets > 0 {
                             items.push((
@@ -1005,8 +1050,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     // A Genesis Device and 75 terraforming steps at a planet
                     // of a million people with none queued, unless
                     // germanium is the first mineral under 2,000 kT, by the
-                    // concentrations less 12 summed: under 15 always, under
-                    // 30 two rolls in three, under 60 four in five.
+                    // sum of concentrations: under 15 always, under 30
+                    // try two in three first, then under 60 four in five.
                     if genesis > 0 && planet.pop > 10_000 {
                         let genesis_queued = planet
                             .queue
@@ -1018,12 +1063,27 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                             .position(|m| *m < 2000)
                             .unwrap_or(3);
                         if !genesis_queued && first_short != 2 {
-                            let sum: i32 = planet.min_conc.iter().map(|c| i32::from(*c) - 12).sum();
+                            // 20:0f5c sums the three concentration bytes
+                            // without subtracting the depletion floor.
+                            let sum: i32 = planet.min_conc.iter().map(|c| i32::from(*c)).sum();
                             let go = sum < 15
                                 || (sum < 30 && rng.random(3) != 0)
                                 || (sum < 60 && rng.random(5) != 0);
                             if go {
                                 genesis -= 1;
+                                // 20:0fb8 inserts the pair between the
+                                // colony group and any combat ships.
+                                for (slot, count) in added.drain(..) {
+                                    state.planets[index]
+                                        .queue
+                                        .push(crate::production::QueueItem {
+                                            item: u16::from(slot),
+                                            count,
+                                            ship: true,
+                                            completion: 0,
+                                        });
+                                    report.queued.push((id, slot, count));
+                                }
                                 items.push((item::GENESIS, 1));
                                 items.push((item::TERRAFORM, 75));
                             }
@@ -1057,11 +1117,12 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         if let Some(latest) = destroyers.latest {
                             let limit = if turn < 120 { 80 } else { 60 };
                             if destroyer_fleets < limit && destroyers.count < 2000 {
-                                let mut left = crate::ai::production::resources_available(
+                                let mut left = crate::ai::production::budget(
                                     &state.planets[index],
                                     &race,
                                     state.players[player].research_pct,
                                     i16::from(levels[0]),
+                                    hull,
                                 );
                                 // The AR estimate adds each stationary mining fleet
                                 // separately, truncating per fleet (5:3dab–3e80).
@@ -1131,6 +1192,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 }
             }
         }
+        if !added.is_empty() || !items.is_empty() {
+            super::turindrone::validate_installations(&mut state.planets[index], &race);
+        }
         report.queue_groups(&mut state.planets[index], &added, &items);
         // 26:0865 writes back changed production. The saved BP at
         // 9:5db4 overlaps the next miner's waypoint header.
@@ -1149,6 +1213,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         .collect();
     let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
+    let mut refuel_flags = 0;
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1218,7 +1283,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                     stars_formats::task::LAY_MINES,
                                     4,
                                 );
-                                state.fleets[index].waypoints[1].task_data = vec![5, 0];
+                                // 20:13ad reuses a364. The picture word
+                                // loaded at 14:00e3 survives at a372.
+                                let picture = designs
+                                    .iter()
+                                    .skip(16)
+                                    .rev()
+                                    .find(|d| d.is_starbase() && d.designed < turn)
+                                    .map_or(0, |d| d.picture);
+                                state.fleets[index].waypoints[1].task_data =
+                                    vec![0, 0, 0, 0, 0, 0, picture];
                                 report.scouted.push((fleet_id, id));
                                 wandered = true;
                             }
@@ -1232,6 +1306,12 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         // 20:13ef and 20:13f9 set duration and repeat.
                         f.waypoints[0].task_data = vec![5, 0, 5, 0];
                         report.laying.push(fleet_id);
+                        // Saving the new layer order (20:1409) leaves
+                        // BP at 9:5d0a under the armada word at 20:2c42.
+                        armada_flags = 0xa0;
+                        // The same save puts BP under the destroyer's
+                        // refuel order via 9:641c and 18:164d.
+                        refuel_flags = 0xa0;
                     }
                     continue;
                 }
@@ -1306,6 +1386,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if (miner_fleets > 58 || (miner_fleets > 48 && rng.random(3) != 0))
                 && find_buddy_and_join_up(state, me, index, 14, 15, 72, 108, rng).joined
             {
+                // 18:5f50 leaves the fleet index in the word reused
+                // by 20:2373. No legal index occupies the high bits.
+                miner_flags = 0;
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1375,7 +1458,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 continue;
             }
             if go_home {
-                move_to_nearest_starbase(state, me, index, false);
+                move_to_nearest_starbase(state, me, index);
                 continue;
             }
             if settle_here {
@@ -1444,7 +1527,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
         } else if early_colony && send_old_home && count(7) != 0 {
             blow_away(state, &mut report);
-            move_to_nearest_starbase(state, me, index, false);
+            if move_to_nearest_starbase(state, me, index)
+                && state.fleets[index].waypoints.len() == 1
+            {
+                report.recalled_here.push(fleet.word());
+            }
         }
     }
 
@@ -1506,6 +1593,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     );
     // --- The last pass: old ships home; warships to the armada or a
     // buddy; Destroyers after the enemy.
+    let mut buddy_flags = 0;
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1540,7 +1628,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             }
             let has_leg = fleet.waypoints.len() > 1;
             if (!has_leg || orbiting.is_some() || fleet.waypoints[1].target_class != grobj::PLANET)
-                && move_to_nearest_starbase(state, me, index, false)
+                && move_to_nearest_starbase(state, me, index)
             {
                 continue;
             }
@@ -1563,6 +1651,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 buddy = total - 10 < r || rng.random(20) == 0;
             }
             if buddy && find_buddy_and_join_up(state, me, index, 2, 9, 100, 200, rng).joined {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= buddy_flags;
+                }
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1571,6 +1662,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             if let Some(leg) = fleet.waypoints.get(1) {
                 armada_flags = leg.flags & 0xe0;
             }
+            // 20:2cbc saves BP on the weight check. The planet and
+            // enemy searches leave a return offset there (20:2c60).
+            buddy_flags = if orbiting.is_some() { 0x20 } else { 0xa0 };
             if let Some(to) = target_potent_armada(
                 state,
                 player,
@@ -1620,22 +1714,19 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(super::robotoid::AttackMove::Target(to)) =
-            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
-        {
+        if let Some(super::robotoid::AttackMove::Target(to)) = target_attack(
+            state,
+            player,
+            me,
+            index,
+            &attack_fleets,
+            rng,
+            &mut refuel_flags,
+        ) {
             report.attacking.push((fleet_id, to));
         }
     }
-    let worth = mineral_worth(state, &explored, marks.len());
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Macinti,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Macinti, rng, &mut report);
     fill_production_queues(state, player, AiPersonality::Macinti, &mut report);
     report.planet_work = vec![[0; 16]; planet_count];
     for p in &state.planets {

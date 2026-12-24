@@ -44,10 +44,18 @@ alchemy entry (`26:0734`). The replacement appears when the queue is saved.
 
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
+When computers form an alliance, a short player record still tells
+the target searches which seats are human (`17:2279`, `18:3cd1`).
+This year's record takes precedence over the one in history.
+Emergency defences are submitted after station upgrades (`18:41de`).
+Only consecutive edits to the same queue replace each other.
 
 Cyber creates designs before merging, then retires obsolete groups.
 Splitting off old designs copies the fleet’s route and logs the split
 followed by a negative ship transfer from the source (`18:5ca3`).
+TurinDrone splits after checking old slots, before fitting new ships
+(`17:2551`). At 501 fleets it stops splitting. A mixed fleet with
+a scout still takes the scout branch (`17:325f`).
 When retargeting to the current position, the computer deletes the
 old leg before replacing waypoint zero (`18:26ea`).
 
@@ -268,11 +276,15 @@ constant, most of them zero for the first years:
 `crates/stars-core/src/ai/personality.rs` holds the tables (`Profile::of`)
 and `tests/personalities.rs` runs each in the Berserkers' seat.
 
-**The Maid** (`DoMaidAiTurn`) is nothing but the frame: `IroEnsureAi`
-with no plan, `fMarkedPlanets = 0`, `HandleBasicAiTasks(iroCur, rgprod,
--1, …)`, `FillProductionQueue`. It designs no ships and gives no fleet an
-order; its planets build mines and factories and whatever the basic tasks
-queue for anyone. `turindrone::basic_turn` is it.
+**The Maid** (mode 7, `19:0000`) fits bases but no ships. It sends idle
+scouts to unknown planets at warp 4 and idle colony ships to the nearest
+unclaimed habitable world. Hulls 4–6 scout and hulls 14–15 colonise.
+The shared speed pass can change their warp. The Maid uses its working
+research share to cost production even when the field does not change.
+
+At level 24 or higher in all fields the computer first logs zero spending
+with the current fields (`18:2958`). Selecting another field or following
+the plan can then write a second research order.
 
 **The other five** have a middle of their own of the TurinDrone's size —
 a design table (`EnsureRobotoidShdefs` `1088:20ae`, `EnsureISShdefs`
@@ -715,7 +727,7 @@ where Weapons and Propulsion belong).
 | slot | role | hull | needs |
 |-----:|------|------|-------|
 | 0 | scout | Frigate (5) | — (the starting Scout design is scrapped once Construction > 5) |
-| 1 | colony ship | Colony Ship (15) | — (a starting design here that is not a Privateer is obsoleted first) |
+| 1 | colony ship | Colony Ship (15) | A Privateer skips the initial retirement, not the fitting. It stays only if fitting fails (`17:39a4`). |
 | 2–3 | remote miners | Miner (22) | Con > 6, Elec > 3 |
 | 4–5 | battleships | Battleship (9), one of four fittings at random | Weap > 4, Elec > 5, Con > 12, Prop > 6 |
 | 6–7 | freighters (counted in the queue pass as `cPlanMax/12 + 8`) | | |
@@ -831,8 +843,8 @@ this order:
 1. **turn 0**: one scout per thirty planets in the universe (per hundred
    past 190);
 2. otherwise, while slot 0 is a Frigate and not obsolete: a scout when
-   fewer than `min(cPlanMax/4, 32)` exist and ten times the built count is
-   under the existing count;
+   fewer than `min(cPlanMax/4, 32)` exist and the built count divided
+   by ten is under the existing count (`17:2806`);
 3. a **cruiser** (slots 8–9) when Propulsion > 4 and the count is under
    `max(planets/10, 2 × the starbase history's entries)` (see *The
    starbase history* below), or under ten sevenths of that with a
@@ -842,8 +854,9 @@ this order:
 5. **three mine layers** with a one-in-three roll, when the fleet of them
    at the planet is under ten (under seventeen with one in eight) and a
    roll of `2 × count + 1` comes up zero;
-6. a **bomber** when a war fleet at the planet already holds
-   `potency[2]` bombers;
+6. **four bombers** and nothing further when the first potent fleet here
+   holds at least `potency[2]` bombers. Slots 2–5 count once and 6–7 twice
+   toward `potency[0]` (`17:20f4`, `17:2db9`);
 7. then, each paid for against the resources left after the queue
    (`GetResourcesAvailable − GetProdQCost`, then `GetTrueHullCost` per
    ship, stopping at the first that cannot be paid): up to five
@@ -939,7 +952,8 @@ task at warp 6; a lone mine layer's Lay Mines for ever; and the haulers
 (slots 8 and 9) by `IdTargetFreighter(lpfl, lpplHome)` (`1090:286c`),
 `lpplHome` being the planet of the hauler's starbase-history entry (see
 *The starbase history* below), else the first own planet with a starbase
-— with none of those the fleet pass stops there. Home's **scarcity** is
+in shuffled order, or the last own planet if none has a base
+(`17:2e37`). Home's **scarcity** is
 read first: its least-stocked mineral is the *scarce* one, and the
 scarcity is 2 when that stock is under a quarter of the next-least, 1
 under a half, else 0; what a planet "has" of use is its stock of the
@@ -947,7 +961,9 @@ scarce mineral alone at scarcity 2, or the sum of the three with the
 other two halved at scarcity 1. Every planet but the one we are at and
 those another hauler of the same design is bound for is scored, the best
 winning, distance entering as `(d + 24) / 25` (at least 1): an unowned
-planet a miner of ours claims at its worth × 500 over the distance; home
+planet a miner of ours claims at its worth × 500 over the distance.
+The product is a signed word (`18:1ca2`), so a worth of 66 through
+127 gives a negative score. The hauler considers home
 when the hold is over a third full (25,000 when full, else the fill × 20
 over the distance); an own planet without a starbase and without a
 starbase at the head of its queue at 25,000 when it is hostile and we are
@@ -1025,7 +1041,7 @@ queue and factories at the back. Of those:
   750 units of 400 colonists. Rejected targets consume no draw.
 * `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
-  next year (`PszProductionETA`; "as needed" is taken as 600 years),
+  next year (`PszProductionETA`),
   when the planet's resources after the research share over the years
   until it is due would cover its resource cost — so it is waiting on
   minerals — mines go in front of it: the resources divided by the
@@ -1208,7 +1224,9 @@ of the mode word (`Control::skill_bits`). In order:
     within 180 ly; further off, a fleet under half fuel goes home to a
     starbase, else the nearest planet to that fleet none of ours is
     bound for; with no enemy fleet in view, the nearest planet of
-    somebody else's, the nearest nobody holds, or one at random. The leg
+    somebody else's, then the nearest not marked foreign (even our
+    own world), then one at random. Both searches stop short of
+    1,000 ly (`18:17d2`, `18:188c`). The leg
     is laid at warp 4 (`FMoveAiFleet`).
 12. `HandleBasicAiTasks`, `FillProductionQueue`.
 
@@ -1500,7 +1518,9 @@ laid at warp 4 (`0x1040`).
 
 #### `DoCyberFreighter` (`10a8:37b0`)
 
-In deep space the freighter heads for the nearest planet. At an own
+In deep space the freighter picks the nearest planet on the map.
+If the player has no record of that planet, the freighter gets no leg
+(`21:23ff`, `21:240e`). At an own
 planet under 200,100 people it unloads 1,000 kT of colonists, else it
 loads 1,000 (`XferAiSupply(…, 3, ±1000)`); at an unowned planet, an
 Alternate Reality player's or one with a starbase it keeps what it has;
@@ -1540,7 +1560,10 @@ never builds them:
    paired, distance/speed²)`, would wipe out: a packet lands `(speed² −
    their driver²) × (100 − (defence guess + 5)) / 16000` of itself, and
    `min(1000, 4 × (population guess + 25))` kT must land
-   (`FEnumPktAttack`, `10a8:4204`). The amount to throw is that need
+   (`FEnumPktAttack`, `10a8:4204`). Equal speeds are skipped. Both
+   calculations read the numerator as an unsigned 16-bit word, so a
+   faster defending driver can still be targeted (`21:2b94`, `21:1699`).
+   The amount to throw is that need
    divided by the decay, in 70 kT packets of whatever mineral is most to
    hand; the driver is aimed at warp 3 over its own; the target's
    cooldown is set to three years; bit 7 marks more owed when the flight
@@ -1584,7 +1607,9 @@ not Packet Physics, with a starbase that has no driver — never settles a
 second planet: its colony ship finds nothing colonisable in scanner
 range in year 0 (the nowhere mark it sets lands past the homeworld, so
 another colony ship is queued all the same), its scouts are scrapped,
-and no packet flies to scan for it.
+and no packet flies to scan for it. Even a base without a driver
+chooses a scanner destination at warp 3 and can queue a packet.
+The four-bit routing speed then reads 15 (`21:1970`).
 
 ### The Rototill's turn
 
@@ -1603,16 +1628,18 @@ with; it merges nothing, rates no armada and recycles nothing. In order:
    planet is marked `[+10]` (1, 2 with a starbase) and `[+3] = 1` when
    its opt value is positive.
 3. **The planet pass**, in planet order: an own planet with a starbase
-   and over 99,900 people (`rgwtMin[3] > 999`) that has no ship — nor
-   the first starbase design (`item < 0x11`) — queued builds two scouts
-   (slot 0) in year 0; after that one colony ship (slot 1) at the first
+   and over 99,900 people (`rgwtMin[3] > 999`) skips the pass if a
+   ship slot above 16 is queued. In year 0 two scouts are added to a
+   temporary list but the save flag stays clear (`19:185c`). After
+   that, one colony ship (slot 1) is queued at the first
    such planet each year, while none exist or the ships plus one are
    fewer than the planets to settle.
 4. **The first fleet pass**, the Automitron's (`automitron::drop_pass`)
    with `FIsTurinDroneAiAttack` listing the attack fleets, the miners
    (slots 7, 8) with orders left to their own rung: in deep space with a
    leg the leg's planet is claimed (`[+1] |= 0x80`); at an unowned
-   planet that one; at an owned planet the orders are blown away.
+   planet that one, even when idle; at an owned planet the orders are
+   blown away (`19:1900`).
 5. **The second fleet pass**: miners at a planet worth under four move
    to the best of the rest (`FEnumCalcMinerDest`, `1088:5f32`: a
    claimed planet passed over three times in four) and dig there at warp
@@ -1681,8 +1708,8 @@ there. In order:
    with colonists marks it bound, `vlpbAiPlanet[+14] |= 1`), and
    warships (2–9). Own planets are marked `[+13] = 1` (what
    `FShouldPlanetBuildColonizer` steps over). From turn 121, with the
-   Genesis Device buildable, `owned/20` of them (at most ten) may be
-   queued this year. Other players' planets get their worth
+   engine at index 13 buildable, one Genesis Device per twenty recorded
+   planets (at most ten) may be queued (`20:05d4`). Other players' planets get their worth
    (`min(popguess/250 + 1, 6)`, plus one for a starbase).
 8. **The planet pass**, over own planets in AI order with a starbase,
    over 19,900 people, a starbase design not in slot 0 (nor slot 1 from
@@ -1691,7 +1718,9 @@ there. In order:
      million people, one roll in four, with no packet queued: the first
      mineral over 5,000 kT from a random start round the three goes to
      the own planet with the least of it (under 100,000) that has such a
-     driver within 302 light years — a fifth of the stock, at most
+     driver within 302 light years. It sends only when the recipient
+     has less than a fifth of the sender's stock (`20:0a28`). It sends
+     that fifth, at most
      20,000 kT, in hundred-kT packets at warp 11 — and the planet is
      done;
    - a freighter (newest of 10, 11), one roll in three, under 64 fleets
@@ -1720,8 +1749,11 @@ there. In order:
      — twelve on a rich planet, four otherwise — and the planet is done;
    - a Genesis Device with 75 terraforming steps, at a million people
      with none queued, unless germanium is the first mineral under
-     2,000 kT, by the concentrations less 12 summed: under 15 always,
-     under 30 two rolls in three, under 60 four in five;
+     2,000 kT. Sum the three concentrations. Below 15 always build;
+     below 30 first try two chances in three. On failure or a sum of
+     30–59 try four chances in five. Reopening the queue replaces an
+     unavailable device or exhausted terraforming with zero-count
+     alchemy (`26:0734`);
    - Cruisers (newest of 2–4), or one roll in three the newest
      Battleship: from turn 21, under 130 warship fleets and (under
      fifty, or over 2,000 resources), on a planet not rich only one roll

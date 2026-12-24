@@ -17,6 +17,22 @@ fn tutorial_world(skill_bits: u8) -> stars_core::GameState {
     state
 }
 
+#[test]
+fn the_two_opening_scouts_are_not_submitted() {
+    let mut state = tutorial_world(2);
+    let home = state
+        .planets
+        .iter_mut()
+        .find(|p| p.owner == Some(1))
+        .unwrap();
+    home.pop = 1_001;
+    let profile = Profile::of(AiPersonality::Rototill);
+    let mut rng = stars_core::rng::Rng::randomize(3);
+    let report = stars_core::ai::rototill::turn(&mut state, 1, &mut rng, &profile);
+    assert!(report.queued.is_empty());
+    assert!(!report.filled.is_empty());
+}
+
 /// The Rototill's turn is its own: it designs nothing, ever; its scouts
 /// go out, and its starting colony ships settle and are replaced one at
 /// a time while there is somewhere to settle.

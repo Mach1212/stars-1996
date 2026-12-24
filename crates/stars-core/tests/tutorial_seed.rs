@@ -46,6 +46,10 @@ fn the_same_seed_gives_the_same_galaxy() {
     let (config, seed) = stars_core::newgame::tutorial();
     let mut rng = stars_core::rng::Rng::randomize(seed);
     let made = stars_core::newgame::generate(&config, &mut rng).expect("generates");
+    assert_eq!(
+        made.state.players[0].logo,
+        stars_core::presets::ALL[0].emblem
+    );
 
     let want: Vec<(u32, u16)> = universe
         .planets_resolved()
@@ -169,6 +173,17 @@ fn other_universes_carry_no_seed() {
         .filter(|(a, b)| a.x == b.x && a.y == b.y)
         .count();
     assert!(agreed < 4, "{agreed} of 128 agreed by chance");
+}
+
+#[test]
+fn tutorial_adjusts_both_copies_of_the_environment() {
+    let (config, seed) = stars_core::newgame::tutorial();
+    let made =
+        stars_core::newgame::generate(&config, &mut stars_core::Rng::randomize(seed)).unwrap();
+    for (id, env) in [(5, [81, 54, 92]), (11, [31, 10, 82])] {
+        let planet = &made.state.planets[id];
+        assert_eq!((planet.env, planet.env_orig), (env, Some(env)));
+    }
 }
 
 /// The tutorial's own victory conditions, as `CreateTutorWorld` sets them:

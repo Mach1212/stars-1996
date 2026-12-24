@@ -165,6 +165,25 @@ fn the_fittings_wait_for_an_engine() {
     );
 }
 
+#[test]
+fn the_last_frigate_gets_a_replacement_until_ten_have_been_built() {
+    use stars_core::ai::parts::{create_design, fitting};
+    let mut state = tutorial_world();
+    state.turn = 20;
+    state.players[1].research.levels = [10; 6];
+    let who = stars_core::parts::Builder::player(&state.players[1]);
+    state.designs[1][0] = create_design(5, fitting::SCOUT, &who).unwrap();
+    for (built, expected) in [(9, true), (10, false)] {
+        let mut trial = state.clone();
+        trial.designs[1][0].built = built;
+        let report = turindrone::turn(&mut trial, 1, &mut stars_core::rng::Rng::randomize(4));
+        assert_eq!(
+            report.queued.iter().any(|&(_, slot, _)| slot == 0),
+            expected
+        );
+    }
+}
+
 /// `EnsureTurinDroneShdefs` on the Berserkers over the years: once
 /// Propulsion 2 admits the Fuel Mizer and Construction 6 the Frigate, the
 /// scout and colony slots are refilled with designs of the personality's
@@ -319,6 +338,22 @@ fn a_hauler_goes_to_the_miners_planet() {
     hauler.cargo = stars_core::fleet::Cargo::default();
     state.fleets.push(hauler);
 
+    // The tutorial's [24, 70, 84] caps at worth 127. The product
+    // in AX at 18:1ca2 is negative, as it is from worth 66 onwards.
+    let mut rich = state.clone();
+    assert!(turindrone::turn(&mut rich, 1, &mut rng.clone())
+        .hauling
+        .is_empty());
+    let target = state.planets.iter().position(|p| p.id == mined.id).unwrap();
+    rich = state.clone();
+    rich.planets[target].min_conc = [42, 44, 46];
+    assert!(turindrone::turn(&mut rich, 1, &mut rng.clone())
+        .hauling
+        .is_empty());
+
+    // At worth 65 the product is still positive. Check the cargo
+    // actions under both scarcity arrangements.
+    state.planets[target].min_conc = [42, 44, 44];
     for (stock, other) in [
         ([487, 601, 685], stars_formats::XferAction::None),
         ([500, 499, 500], stars_formats::XferAction::LoadAll),
@@ -447,6 +482,42 @@ fn bombers_gather_and_then_go() {
     let report = turindrone::turn(&mut state, 1, &mut rng);
     assert!(report.merged.contains(&(22, 20)), "{:?}", report.merged);
     assert_eq!(report.attacking, vec![(armada, target)]);
+}
+
+#[test]
+fn a_potent_fleet_gets_four_bombers_in_one_queue_entry() {
+    use stars_core::fleet::ShipStack;
+    let mut state = tutorial_world();
+    state.turn = 25;
+    let home = state
+        .planets
+        .iter()
+        .find(|p| p.owner == Some(1))
+        .unwrap()
+        .id;
+    let fleet = state
+        .fleets
+        .iter_mut()
+        .find(|f| f.owner == 1 && f.id == 0)
+        .unwrap();
+    let stack = |design, count| ShipStack {
+        design,
+        count,
+        damaged_pct: 0,
+        damage_pct: 0,
+    };
+    fleet.stacks = vec![stack(4, 3), stack(13, 6)];
+    for slot in [4, 13] {
+        state.designs[1][slot] = state.designs[1][0].clone();
+    }
+    let report = turindrone::turn(&mut state, 1, &mut stars_core::rng::Rng::randomize(3));
+    let (_, queue) = report
+        .production
+        .iter()
+        .find(|(planet, _)| *planet == home)
+        .unwrap();
+    let last = queue.last().unwrap();
+    assert_eq!((last.ship, last.item, last.count), (true, 13, 4));
 }
 
 /// `FillProductionQueue`: the Berserkers' home world queues mines and
@@ -620,6 +691,28 @@ fn a_blocked_queue_gets_mines_in_front() {
 
     // Nothing to fling: the tutorial's Berserkers are of skill 0.
     assert!(report.flung.is_empty());
+}
+
+/// 17:325f checks for a scout even before splitting begins.
+#[test]
+fn a_scout_in_a_mixed_fleet_still_triggers_retirement() {
+    let mut state = tutorial_world();
+    state.turn = 60;
+    state.players[1].research.levels[3] = 6;
+    let scout = state
+        .fleets
+        .iter_mut()
+        .find(|f| f.owner == 1 && f.id == 0)
+        .unwrap();
+    scout.stacks.push(stars_core::fleet::ShipStack {
+        design: 4,
+        count: 1,
+        damage_pct: 0,
+        damaged_pct: 0,
+    });
+    state.designs[1][4] = state.designs[1][0].clone();
+    let report = turindrone::turn(&mut state, 1, &mut stars_core::rng::Rng::randomize(4));
+    assert!(report.scrapped.contains(&0));
 }
 
 /// `SplitOutShdefs`: from turn 61, a fleet carrying both an old design and

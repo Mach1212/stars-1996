@@ -462,7 +462,9 @@ fn ensure_designs(
     if free(state, 14) && above(1, 4) && above(4, 5) && above(3, 5) && above(2, 5) && above(0, 1) {
         for _ in 0..5 {
             if draw(state, player, 14, 29, &[fitting::NUBIAN], rng, report) {
-                break;
+                // 17:184a goes to the loop increment, not the exit.
+                // Only a successful Destroyer ends the five tries early.
+                continue;
             }
             let pick = usize::try_from(rng.random(4)).unwrap_or(0).min(3);
             if draw(
@@ -600,8 +602,7 @@ fn run(
     };
     let turn = state.turn;
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbRobotoidRes, 36, &ishdefSBLatest, pct)`.
@@ -648,6 +649,9 @@ fn run(
     let bombers = check_status(state, player, me, 9, 10, recycle, &mut old);
     let warships = check_status(state, player, me, 2, 5, recycle, &mut old);
     let battleships = check_status(state, player, me, 6, 7, recycle * 3 / 2, &mut old);
+    for status in [armada, cruisers, bombers, warships, battleships] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // `SplitOutShdefs` from turn 81: the old designs, then the mine layers,
     // the colony ships and the cruisers each into fleets of their own.
     if turn > 80 {
@@ -949,6 +953,7 @@ fn run(
         .collect();
     let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
+    let mut refuel_flags = 0;
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
@@ -1017,6 +1022,9 @@ fn run(
                     first.task = stars_formats::task::LAY_MINES;
                     first.task_data = vec![5, 0, 5, 0];
                     report.laying.push(fleet_id);
+                    // 17:0f2b saves a new layer order. 9:641c leaves
+                    // BP under the refuel order at 18:453b.
+                    refuel_flags = 0xa0;
                 }
                 to_tail = false;
             }
@@ -1025,6 +1033,9 @@ fn run(
             if state.fleets[index].waypoints[0].task == stars_formats::task::LAY_MINES {
                 state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                 state.fleets[index].waypoints[0].task_data = Vec::new();
+                // Clearing the previous task at 17:0f6d writes the
+                // order length instead (9:63c9).
+                refuel_flags = 0;
             }
             // A war fleet claims the planet it is bound for, or sits at.
             let warship_aboard = (2..8u8).any(|slot| count(slot) > 0);
@@ -1126,7 +1137,7 @@ fn run(
                         first.transport = Some(TransportTask { items });
                         first.task_data = Vec::new();
                         report.dropping.push((fleet_id, here));
-                        move_to_nearest_starbase(state, me, index, false);
+                        move_to_nearest_starbase(state, me, index);
                         continue;
                     }
                 }
@@ -1258,6 +1269,9 @@ fn run(
             if let Some(planet) = own_planet.filter(|p| p.owner == Some(me)) {
                 // At an own planet: scrapped there — at one without a
                 // starbase only one time in five.
+                // Both selection writeback (7:1594) and Random(5) at
+                // 17:1590 overwrite the old hauler's scratch word.
+                report.return_flags = 0;
                 if planet.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
                     f.waypoints[0].task = stars_formats::task::SCRAP;
@@ -1269,7 +1283,10 @@ fn run(
             if has_leg && orbiting.is_none() && fleet.waypoints[1].target_class == grobj::PLANET {
                 continue;
             }
-            if move_to_nearest_starbase(state, me, index, false) {
+            if move_to_nearest_starbase(state, me, index) {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= report.return_flags;
+                }
                 continue;
             }
         }
@@ -1317,7 +1334,13 @@ fn run(
             if !(ready || skill > 1 && sortie(weight, i32::from(potency[0]), base, rng)) {
                 if !base {
                     state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
-                    move_to_nearest_starbase(state, me, index, false);
+                    // 17:2036 returns through the same target and order
+                    // frame as an attack (17:206c), retaining 18:1fb6.
+                    if move_to_nearest_starbase(state, me, index) {
+                        if let Some(leg) = state.fleets[index].waypoints.last_mut() {
+                            leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
+                        }
+                    }
                 }
                 continue;
             }
@@ -1403,22 +1426,20 @@ fn run(
         // The attack-fleet walk ends with the null next selector in
         // the word reused by the next armada's header (18:1541).
         report.hauler_score = 0;
-        if let Some(AttackMove::Target(to)) =
-            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
-        {
+        if let Some(AttackMove::Target(to)) = target_attack(
+            state,
+            player,
+            me,
+            index,
+            &attack_fleets,
+            rng,
+            &mut refuel_flags,
+        ) {
             report.attacking.push((fleet_id, to));
         }
     }
 
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Robotoid,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Robotoid, rng, &mut report);
     fill_production_queues(state, player, AiPersonality::Robotoid, &mut report);
     report
 }
@@ -1596,9 +1617,8 @@ pub(crate) fn target_attack(
         Some((_, _, at)) => {
             let designs = state.designs.get(player).cloned().unwrap_or_default();
             let capacity = fleet.fuel_capacity(&designs);
-            if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index, false)
-            {
-                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+            if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index) {
+                if let Some(leg) = state.fleets[index].waypoints.last_mut() {
                     leg.flags |= *return_flags;
                 }
                 return Some(AttackMove::Refuel);
@@ -1664,7 +1684,7 @@ pub(crate) enum AttackMove {
     Refuel,
 }
 
-/// The nearest planet somebody else holds, else the nearest nobody holds,
+/// The nearest foreign planet, else the nearest without a foreign mark,
 /// else one at random — the tail of `IdTargetAttack`.
 fn nearest_planet_of_anyone(
     state: &GameState,
@@ -1685,13 +1705,15 @@ fn nearest_planet_of_anyone(
             let wanted = if theirs {
                 planet.owner.is_some_and(|o| o != me)
             } else {
-                planet.owner.is_none()
+                // 18:18b9 tests byte nine. Only foreign worlds get
+                // that mark (17:077a, 20:068d), so home also qualifies.
+                planet.owner.is_none_or(|o| o == me)
             };
             if !wanted {
                 continue;
             }
             let d = d2(p);
-            if best.is_none_or(|(b, _, _)| d < b) {
+            if d < best.map_or(1_000_000, |(b, _, _)| b) {
                 best = Some((d, planet.id, p));
             }
         }
@@ -1718,6 +1740,23 @@ fn nearest_planet_of_anyone(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_no_foreign_sighting_the_attack_fallback_can_pick_home() {
+        let (config, seed) = crate::newgame::tutorial();
+        let mut rng = Rng::randomize(seed);
+        let mut state = crate::newgame::generate(&config, &mut rng).unwrap().state;
+        let fleet = state.fleets.iter().find(|f| f.owner == 1).unwrap();
+        for planet in &mut state.planets {
+            if planet.owner != Some(1) {
+                planet.owner = None;
+            }
+        }
+        assert_eq!(
+            nearest_planet_of_anyone(&state, 1, fleet, &mut rng),
+            Some((fleet.position, fleet.orbiting, grobj::PLANET))
+        );
+    }
 
     #[test]
     fn the_fittings_fit_their_hulls() {

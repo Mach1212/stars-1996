@@ -18,7 +18,8 @@ use crate::planet::Planet;
 use crate::production::{item, planetary_item_cost, QueueItem, COST_PARTS};
 use crate::race::Race;
 use crate::resources::{
-    factories_operating, max_operable_factories, max_operable_mines, resources_at_planet,
+    factories_operating, max_operable_factories, max_operable_mines,
+    resources_at_planet_with_starbase,
 };
 
 use super::AiPersonality;
@@ -124,6 +125,16 @@ pub fn resources_available(
     research_pct: u8,
     energy_tech: i16,
 ) -> [i32; COST_PARTS] {
+    budget(planet, race, research_pct, energy_tech, None)
+}
+
+pub(super) fn budget(
+    planet: &Planet,
+    race: &Race,
+    research_pct: u8,
+    energy_tech: i16,
+    hull: Option<i16>,
+) -> [i32; COST_PARTS] {
     let mined = minerals_mined(planet, race, None, None);
     let mut out = [0i32; COST_PARTS];
     for (slot, (mined, surface)) in out
@@ -133,7 +144,15 @@ pub fn resources_available(
         *slot = mined.saturating_add(*surface);
     }
 
-    let mut resources = i32::from(resources_at_planet(planet, race, energy_tech).unwrap_or(0));
+    // 18:35b0 calls 9:4de8, which caps the working population at
+    // 9:4e2e using the installed station, including for AR colonies.
+    let mut resources = if race.is_ar() && !planet.starbase && planet.pop > 0 {
+        // 9:492e returns zero capacity. 9:4e78 caps working population
+        // at twice that even when zero, leaving the one-resource floor.
+        1
+    } else {
+        i32::from(resources_at_planet_with_starbase(planet, race, energy_tech, hull).unwrap_or(0))
+    };
     if !planet.no_research {
         resources -= resources * i32::from(research_pct) / 100;
     }
@@ -226,7 +245,7 @@ fn affordable(resources: i32, unit: i32) -> i32 {
 /// log, before production spends resources and removes completed entries.
 #[must_use]
 pub fn fill_prod_mines_and_factories(planet: &Planet, race: &Race, ctx: &Context) -> Decision {
-    let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race));
+    let left = remaining(planet, race, ctx, queue_cost(&planet.queue, race), None);
     fill_queue(planet, race, ctx, left, &planet.queue)
 }
 
@@ -235,8 +254,9 @@ pub(super) fn remaining(
     race: &Race,
     ctx: &Context,
     committed: [i32; COST_PARTS],
+    hull: Option<i16>,
 ) -> [i32; COST_PARTS] {
-    let available = resources_available(planet, race, ctx.research_pct, ctx.tech[0].into());
+    let available = budget(planet, race, ctx.research_pct, ctx.tech[0].into(), hull);
     let mut left = [0i32; COST_PARTS];
     for i in 0..COST_PARTS {
         left[i] = available[i].saturating_sub(committed[i]);

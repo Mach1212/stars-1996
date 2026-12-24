@@ -30,8 +30,7 @@ use crate::ai::personality::Profile;
 use crate::ai::robotoid::{find_buddy_and_join_up, random_planet_nearby, target_attack};
 use crate::ai::turindrone::{
     armada_dest, basic_tasks, check_status, ensure_research, fill_production_queues,
-    install_design, lay_leg, marks, merge_all, mineral_worth, move_to_nearest_starbase,
-    split_out_designs, Report,
+    install_design, lay_leg, marks, merge_all, move_to_nearest_starbase, split_out_designs, Report,
 };
 use crate::ai::AiPersonality;
 use crate::fleet::grobj;
@@ -491,13 +490,10 @@ fn move_fleet(
     task: u8,
     task_data: Vec<u8>,
 ) {
-    fleet.waypoints.truncate(1);
-    if fleet.waypoints[0].position == at {
-        fleet.waypoints[0].task = task;
-        fleet.waypoints[0].task_data = task_data;
-        fleet.waypoints[0].transport = None;
-        return;
-    }
+    // 18:26c3 chooses the index by position; 18:270d copies all
+    // eighteen bytes, even for an enemy fleet at the current position.
+    let onward = fleet.waypoints[0].position != at;
+    fleet.waypoints.truncate(usize::from(onward));
     fleet.waypoints.push(crate::fleet::Waypoint {
         position: at,
         target,
@@ -508,7 +504,7 @@ fn move_fleet(
         transport: None,
         task_data,
     });
-    fleet.warp = Some(warp);
+    fleet.warp = onward.then_some(warp);
 }
 
 /// `FShouldPlanetBuildColonizer` (`1090:9f30`): always before turn 60;
@@ -649,8 +645,7 @@ pub(super) fn turn_with_yearly(
             .unwrap_or(0),
     );
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // The lasting words, sized to the galaxy the first time.
@@ -705,6 +700,10 @@ pub(super) fn turn_with_yearly(
         old[usize::from(l)] = false;
     }
     let freighters = check_status(state, player, me, 2, 3, recycle, &mut old);
+    // 21:01a6, 21:01c4 and 21:01e2 log deletions in scan order.
+    for status in [destroyers, defenders, freighters] {
+        report.retired_after_merges.extend(status.retirements());
+    }
     if let Some(l) = freighters.latest {
         old[usize::from(l)] = false;
     }
@@ -735,6 +734,9 @@ pub(super) fn turn_with_yearly(
                 });
                 if !exists && (none_kept || slot != base) {
                     state.designs[player][slot].obsolete = true;
+                    report
+                        .retired_after_merges
+                        .push(u8::try_from(slot).expect("ship slot"));
                 } else {
                     old[slot] = true;
                     none_kept = false;
@@ -890,6 +892,7 @@ pub(super) fn turn_with_yearly(
     let mut frame = ReturnFrame::default();
     let mut attack_return_flags = 0;
     let mut armada_flags = 0;
+    let mut layer_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -939,7 +942,7 @@ pub(super) fn turn_with_yearly(
             if has_leg && orbiting.is_none() {
                 continue;
             }
-            if move_to_nearest_starbase(state, me, index, false) {
+            if move_to_nearest_starbase(state, me, index) {
                 if orbiting.is_some() {
                     report.cyber_returns.push((fleet.word(), frame));
                 }
@@ -1137,6 +1140,9 @@ pub(super) fn turn_with_yearly(
             if (layer_fleets > 55 || (layer_fleets > 40 && rng.random(3) != 0))
                 && find_buddy_and_join_up(state, me, index, 0, 0, 72, 108, rng).joined
             {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= layer_flags;
+                }
                 report.merged.push((fleet_id, fleet_id));
                 continue;
             }
@@ -1157,6 +1163,9 @@ pub(super) fn turn_with_yearly(
                                 // 21:0b44 sets only the task and speed.
                                 Vec::new(),
                             );
+                            // 9:59d2 saves BP over the next buddy order
+                            // (18:5faa); 9:5cfc clears it on a task update.
+                            layer_flags = 0xa0;
                             report.scouted.push((fleet_id, id));
                             continue;
                         }
@@ -1167,6 +1176,7 @@ pub(super) fn turn_with_yearly(
             if f.waypoints[0].task != stars_formats::task::LAY_MINES {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
                 f.waypoints[0].task_data = vec![5, 0, 5, 0];
+                layer_flags = 0;
                 report.laying.push(fleet_id);
             }
         }
@@ -1184,7 +1194,10 @@ pub(super) fn turn_with_yearly(
         let Ok(idx) = usize::try_from(id) else {
             continue;
         };
-        let planet = state.planets[index].clone();
+        let mut planet = state.planets[index].clone();
+        // 21:0c6d opens the inventory before 21:0cae costs the queue.
+        // An unavailable ship no longer reserves minerals or resources.
+        super::turindrone::validate_ship_entries(&mut planet, &designs);
         let mut added: Vec<(u8, i32)> = Vec::new();
         let mut items: Vec<(u16, i32)> = Vec::new();
         let growth =
@@ -1332,19 +1345,13 @@ pub(super) fn turn_with_yearly(
         }
         // 21:0d2b queues terraforming first. Each group is a single
         // counted entry (21:0f2e and 21:31bf), not one per ship.
-        report.queue_groups(&mut state.planets[index], &added, &items);
+        if !added.is_empty() || !items.is_empty() {
+            state.planets[index].queue = planet.queue;
+            report.queue_groups(&mut state.planets[index], &added, &items);
+        }
     }
 
-    let worth = mineral_worth(state, &explored, marks.len());
-    basic_tasks(
-        state,
-        player,
-        me,
-        &worth,
-        AiPersonality::Cyber,
-        rng,
-        &mut report,
-    );
+    basic_tasks(state, player, me, AiPersonality::Cyber, rng, &mut report);
     cyber_packets(state, player, me, yearly, rng, &mut report);
     // 21:036b clears the yearly table immediately after the current map.
     // An inherited longer type-41 block also saves its overlapping prefix.
@@ -1433,7 +1440,7 @@ fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
 
 /// `DoCyberFreighter` (`10a8:37b0`): a colonist freighter's year.
 ///
-/// In deep space it heads for the nearest planet. At an own planet under
+/// In space it visits the nearest world only if recorded. At home under
 /// 200,100 people it unloads a thousand kT of colonists, else it loads
 /// a thousand; at an unowned planet, an Alternate Reality player's or
 /// one with a starbase it keeps what it has; at anyone else's it drops
@@ -1457,19 +1464,19 @@ fn cyber_freighter(
         .orbiting
         .and_then(|p| i16::try_from(p).ok())
         .and_then(|id| state.planets.iter().position(|p| p.id == id));
-    let nearest_planet = |state: &GameState, from: Point| -> Option<i16> {
-        state
-            .planets
-            .iter()
-            .filter_map(|p| p.position.map(|at| (d2(at, from), p.id)))
-            .min()
-            .map(|(_, id)| id)
-    };
     let target: Option<i16>;
     let mut loaded = false;
     match here {
         None => {
-            target = nearest_planet(state, fleet.position);
+            // 21:23ff searches the XY table. 21:240e then looks up
+            // that one planet, not the nearest planet on record.
+            target = state
+                .planets
+                .iter()
+                .filter_map(|p| p.position.map(|at| (d2(at, fleet.position), p)))
+                .min_by_key(|(distance, _)| *distance)
+                .filter(|(_, p)| state.players[player].has_planet_record(p))
+                .map(|(_, p)| p.id);
         }
         Some(p) => {
             let planet = state.planets[p].clone();
@@ -1540,7 +1547,7 @@ fn cyber_freighter(
                     f.waypoints[0].transport = Some(TransportTask { items });
                     f.waypoints[0].task_data = Vec::new();
                     report.dropping.push((fleet.id, planet.id));
-                    move_to_nearest_starbase(state, me, index, false);
+                    move_to_nearest_starbase(state, me, index);
                     // 21:25a1 continues through the empty-freighter search.
                     if let Some(leg) = state.fleets[index].waypoints.get(1) {
                         report.return_legs.push((fleet.word(), leg.clone()));
@@ -1848,11 +1855,13 @@ pub(crate) fn target_potent_armada(
 /// packet's speed squared less the receiving driver's, times a hundred
 /// less the defence guess and five, over sixteen thousand.
 fn packet_need(speed: i32, their_warp: i32, defense_guess: i32, want: i32) -> Option<i64> {
-    let frac = f64::from((speed * speed - their_warp * their_warp) * (100 - (defense_guess + 5)))
-        / 16_000.0;
-    if frac <= 0.0 {
+    // Both the target test (21:2b94) and the order (21:1699) keep
+    // only AX, then zero-extend it for the floating-point division.
+    let numerator = ((speed * speed - their_warp * their_warp) * (95 - defense_guess)) & 0xffff;
+    if numerator == 0 {
         return None;
     }
+    let frac = f64::from(numerator) / 16_000.0;
     Some((f64::from(want) / frac) as i64)
 }
 
@@ -1960,12 +1969,8 @@ fn cyber_packets(
         let committed = crate::ai::production::committed(state, player, &planet);
         let mut done = false;
         let (my_warp, my_paired) = driver_warp(state, &planet);
-        // A starbase without a mass driver cannot fling. The original
-        // queues its packets regardless and production never builds
-        // them; they are not queued here.
-        if my_warp == 0 {
-            continue;
-        }
+        // Even a base with no driver takes part. 21:1b1c adds three
+        // to the zero speed for the scanner search.
 
         // 1. Supplies.
         if word & lasting::MORE == 0 {
@@ -2107,22 +2112,20 @@ fn cyber_packets(
                     } else {
                         0
                     };
-                    if speed == their_warp {
+                    // Equal speeds (21:2ab2) give a zero numerator.
+                    let (pop_guess, defense_guess) = guesses(other);
+                    let want = (4 * (pop_guess + 25)).min(1000);
+                    let Some(need) = packet_need(speed, their_warp, defense_guess, want) else {
                         continue;
-                    }
+                    };
                     let distance = crate::movement::distance(from, at);
                     if distance > f64::from(speed * speed) * 2.5 {
                         continue;
                     }
                     let arrival = (total as f64 * decay(my_paired, distance, speed)) as i64;
-                    let (pop_guess, defense_guess) = guesses(other);
                     if pop_guess == 0 {
                         continue;
                     }
-                    let want = (4 * (pop_guess + 25)).min(1000);
-                    let Some(need) = packet_need(speed, their_warp, defense_guess, want) else {
-                        continue;
-                    };
                     if arrival < need {
                         continue;
                     }
@@ -2290,7 +2293,8 @@ fn cyber_packets(
                     state.players[player].cyber_words[idx] &= !lasting::SENT;
                 }
                 let p = &mut state.planets[index];
-                p.fling_warp = u8::try_from((my_warp - 1).clamp(0, 15)).unwrap_or(0);
+                // 21:1970 decrements before masking the four-bit field.
+                p.fling_warp = u8::try_from((my_warp - 1) & 15).expect("four bits");
                 if more {
                     state.players[player].cyber_words[idx] &= !lasting::MORE;
                 } else {
@@ -2526,5 +2530,7 @@ mod tests {
         let need = packet_need(13, 10, 0, 1000).expect("a fraction");
         assert!(need > 2000, "{need}");
         assert!(packet_need(10, 10, 0, 1000).is_none());
+        // 21:2ba0 sees 0xf2a4 and 21:2bbe returns 0x101.
+        assert_eq!(packet_need(8, 10, 0, 1000), Some(257));
     }
 }

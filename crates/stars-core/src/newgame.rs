@@ -588,6 +588,8 @@ pub fn generate(config: &NewGame, rng: &mut Rng) -> Result<Created, NewGameError
     // nothing else, one short of the Propulsion their Improved Fuel
     // Efficiency would give a race in an ordinary new game.
     if config.tutorial_game {
+        // 15:4851 copies the entire first predefined player.
+        state.players[0].logo = crate::presets::ALL[0].emblem;
         for player in state.players.iter_mut().filter(|p| p.control.is_computer()) {
             player.research.levels = [0, 0, 0, 0, 5, 0];
         }
@@ -642,6 +644,15 @@ const RANDOM_RACE_STOCK_ECONOMY: [i16; 7] = [10, 10, 10, 10, 10, 5, 10];
 ///
 /// Returns the name chosen, if the race was still called "Random".
 pub fn random_race(race: &mut Race, rng: &mut Rng, name: &str, names: &[String]) -> Option<String> {
+    roll_race(race, rng, name, names).0
+}
+
+fn roll_race(
+    race: &mut Race,
+    rng: &mut Rng,
+    name: &str,
+    names: &[String],
+) -> (Option<String>, Option<&'static crate::presets::Preset>) {
     let roll = |rng: &mut Rng, n: i16| i32::from(rng.random(n));
     let set_axis = |race: &mut Race, axis: usize, low: i32, high: i32| {
         #[allow(clippy::cast_possible_truncation)]
@@ -766,13 +777,14 @@ pub fn random_race(race: &mut Race, rng: &mut Rng, name: &str, names: &[String])
     loop {
         let now = away(race);
         if now <= 0 {
-            return chosen;
+            return (chosen, None);
         }
         if tries >= RANDOM_RACE_TRIES {
-            // Give up: the first predefined race (`vrgplrDef[0]`, the
-            // Humanoid) under whatever name it had.
-            *race = crate::presets::ALL[0].race.clone();
-            return chosen;
+            // 28:41a9 copies all 192 bytes of the first player. Only
+            // the singular name is restored at 28:41ca.
+            let preset = &crate::presets::ALL[0];
+            race.clone_from(&preset.race);
+            return (chosen, Some(preset));
         }
         tries += 1;
         let what = roll(rng, 10);
@@ -1032,10 +1044,9 @@ fn scatter_planets(config: &NewGame, rng: &mut Rng) -> Vec<(i16, i16)> {
 
     // Cull the rest at random until the target count is left.
     let kill_max = over - target;
-    let over_usize = points.len();
     while killed < kill_max {
         let i = usize::try_from(rng.random(over)).unwrap_or(0);
-        if i >= over_usize || points[i].1 < 0 {
+        if points[i].1 < 0 {
             continue;
         }
         points[i].1 = -100;
@@ -1098,9 +1109,6 @@ fn clump(points: &mut [(i16, i16)], rng: &mut Rng) {
     let count = i16::try_from(points.len()).unwrap_or(i16::MAX);
     for _ in 0..points.len() {
         let j = usize::try_from(rng.random(count)).unwrap_or(0);
-        if j >= points.len() {
-            continue;
-        }
         let (x, y) = points[j];
 
         let mut best = 10_000_000i32;
@@ -1187,6 +1195,15 @@ fn describe_planets(
         env[1] = 1 + rng.random(90);
         env[1] += rng.random(10);
         env[2] = 1 + rng.random(99);
+        // 15:1a8e changes both the current and original environment
+        // before rolling minerals. These are the tutorial's planet IDs.
+        if config.tutorial_game {
+            match i {
+                5 => env.iter_mut().for_each(|v| *v -= 5),
+                11 => env[0] += 20,
+                _ => {}
+            }
+        }
         for (axis, value) in env.iter().enumerate() {
             planet.env[axis] = *value as i8;
         }
@@ -1420,13 +1437,20 @@ fn settle_players(
         let mut plural = config.players[i].plural_name.clone();
         // A race carrying `ibitRaceAIPlayer` — the wizard's "Random" — is
         // rolled here (`GenerateWorld`, `1078:13d0`).
+        let mut logo = 0;
         if race.has_lrt(lrt::AI_PLAYER) {
-            if let Some(chosen) = random_race(&mut race, rng, &name, &config.random_names) {
+            let (chosen, fallback) = roll_race(&mut race, rng, &name, &config.random_names);
+            if let Some(chosen) = chosen {
                 plural.clear();
                 name = chosen;
             }
+            if let Some(template) = fallback {
+                plural = template.plural.to_owned();
+                logo = template.emblem;
+            }
         }
         let mut player = Player::new(race);
+        player.logo = logo;
         player.control = config.players[i].control;
         player.name = name;
         player.plural_name = plural;
@@ -2112,8 +2136,8 @@ pub fn berserker() -> Race {
 
 /// The tutorial's sample game.
 ///
-/// `CreateTutorWorld` (`1078:5e5e`) does not hand-place anything: it fills in
-/// a `GAME` by hand and then calls `GenerateWorld` like any other new game.
+/// `CreateTutorWorld` (`15:47f0`) supplies fixed settings and a seed to
+/// `GenerateWorld`, which adjusts the environments of planets 5 and 11.
 /// Everything about the tutorial's galaxy therefore comes from these
 /// settings and one seed.
 ///
@@ -2178,7 +2202,8 @@ pub fn tutorial() -> (NewGame, u32) {
                     skill_bits: 0,
                 },
                 name: "Berserker".to_string(),
-                plural_name: "Berserkers".to_string(),
+                // 15:4890 copies only the singular into the AI template.
+                plural_name: String::new(),
                 password: 0,
             },
         ],
