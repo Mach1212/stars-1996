@@ -72,10 +72,14 @@ toward the fleet, weighted by the two mine counts:
 centre = (fleet × laid + centre × held) / (laid + held)
 ```
 
-Otherwise a new field starts where the fleet is. There is no room for one when
-the player has 511 fields already, or when 4,050 minefields, packets, salvages,
-wormholes and Mystery Traders are in space (`LpthNew`, `33:0000` in 2.60i): the
-player is told of "technical difficulties" (`0x17e`). Because each kind is laid
+Otherwise a new field starts where the fleet is. With 4,050 objects already
+in space there is no room (`33:0006` in 2.60i). `LpthNew` looks for the
+first free number of the owner and kind. It refuses number 511 **only if
+there is another record to inspect** (`33:009c`–`00bf`). With fields
+0–510 at the very end it therefore makes field 511; with even one packet
+after them it refuses, and the player is told of "technical difficulties"
+(`22:5725`, `0x17e`). The same search assigns packet numbers.
+Because each kind is laid
 separately, one fleet can leave a standard field and a speed bump on the same
 spot — which is exactly what the fixtures show, for instance player 13's 681
 standard mines and 271 speed-bump mines sharing `(1079, 1844)`.
