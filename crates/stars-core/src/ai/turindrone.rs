@@ -929,8 +929,11 @@ pub(crate) fn marks(
         let value = pct_planet_opt_value(planet, race, reach);
         marks[at] = mark_planet(planet, me, personality, value);
     }
+    // Cyber primes the search with the first fleet in the table (21:054e).
+    // The search ignores its caller's own route before marking claims (18:0aa9).
+    let skip = usize::from(personality == Some(AiPersonality::Cyber));
     // 18:0ac5: only Robotoid and Macinti require a colonization task.
-    for fleet in state.fleets.iter().filter(|f| f.owner == me) {
+    for fleet in state.fleets.iter().skip(skip).filter(|f| f.owner == me) {
         if let Some(next) = fleet.waypoints.get(1) {
             if next.target_class == grobj::PLANET
                 && (next.task == stars_formats::task::COLONIZE
