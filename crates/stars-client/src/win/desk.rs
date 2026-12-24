@@ -924,7 +924,7 @@ mod tests {
         for (event, hears) in [
             (Event::Release(Button::Right), "menu"),
             (Event::Key(Key::Down), "menu"),
-            (Event::Press(Button::Left), "menu main"),
+            (Event::Press(Button::Left), "menu reply main main"),
             (Event::Release(Button::Left), "main"),
         ] {
             heard.borrow_mut().clear();
