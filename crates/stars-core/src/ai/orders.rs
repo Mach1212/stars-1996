@@ -334,6 +334,11 @@ impl PlayerFiles<'_> {
             } else {
                 me.minimal_sightings.insert(world.id);
             }
+            if !world.starbase {
+                if let Some(base) = slot.starbase_design {
+                    me.former_base_slots.insert(world.id, base);
+                }
+            }
             if world.detail >= slot.detail {
                 *slot = world;
             } else {

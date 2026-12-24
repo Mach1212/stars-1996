@@ -154,9 +154,14 @@ pub(super) fn leg_warp(
             .iter()
             .any(|s| s.category == slot::SPECIAL_M && s.item < 2)
     }) || destination.is_some_and(|p| {
+        // 11:58f4 reads the slot even without a base. Loading this
+        // year's planet clears its base flag but need not replace the nibble.
+        let slot = p
+            .starbase_design
+            .or_else(|| state.players[player].former_base_slots.get(&p.id).copied());
         p.owner == Some(fleet.owner)
             && designs
-                .get(16 + usize::from(p.starbase_design.unwrap_or(0)))
+                .get(16 + usize::from(slot.unwrap_or(0)))
                 .is_some_and(|d| d.hull_id != 32)
     });
     let dx = i64::from(leg.position.x) - i64::from(fleet.position.x);
