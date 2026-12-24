@@ -164,6 +164,16 @@ impl MapPane {
         true
     }
 
+    /// Shows a place somebody asked to see.
+    fn reveal(&mut self, parts: &Parts, world: &mut World) {
+        let session = world.session.as_mut();
+        if let Some(at) = session.and_then(|session| session.view.reveal.take()) {
+            let map = Size::new(parts.map.width(), parts.map.height());
+            self.frame.reveal(at, map);
+            self.scrolled(map, world);
+        }
+    }
+
     /// Tells the view where the map has gone by itself, so that it is not taken there again.
     fn scrolled(&mut self, map: Size, world: &mut World) {
         let middle = self.frame.middle(map);
@@ -217,6 +227,7 @@ impl Pane for MapPane {
             return Answer::Nothing;
         };
         let parts = self.settle(session, size);
+        self.reveal(&parts, world);
         if self.scroll(input, &parts, world) {
             return Answer::Nothing;
         }

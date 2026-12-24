@@ -2,6 +2,7 @@
 
 pub mod designer;
 pub mod file;
+pub mod find;
 pub mod host;
 pub mod merge;
 pub mod password;

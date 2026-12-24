@@ -112,6 +112,8 @@ pub struct View {
     pub zoom: usize,
     /// The point in the middle of the map.
     pub center: Point,
+    /// A place the map is asked to show, moving no further than it has to. The map takes it.
+    pub reveal: Option<Point>,
     pub add_waypoints: bool,
     pub coverage: bool,
     /// How well scanners are taken to work, in percent.
@@ -164,6 +166,7 @@ impl View {
             mode: MapMode::default(),
             zoom: 4,
             center: Point::new(1400, 1400),
+            reveal: None,
             add_waypoints: false,
             coverage: true,
             coverage_percent: 100,

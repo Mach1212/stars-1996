@@ -1240,12 +1240,18 @@ leaves it off.
 is not the obvious one:
 
 1. an **exact planet name** wins outright;
-2. failing that, a **fleet** — by name, or by number;
-3. failing that, the first planet whose name **starts with** what was typed.
+2. failing that, a **fleet** — one of the player's by its number, then anybody's
+   by its name;
+3. failing that, the first planet of the universe whose name **starts with**
+   what was typed.
 
 So an exact fleet name beats a partial planet name, and every comparison ignores
-case. Whatever is found is selected, and the map is scrolled to put it on screen
-(`FEnsurePointOnScreen`).
+case. Nothing at all typed is the start of every name, and finds the first
+planet. Whatever is found is selected **on the map only** — what is in command
+stays — the map is scrolled no further than it takes to have it on screen
+(`FEnsurePointOnScreen`), and the scanner is sent the `v` that draws its cross
+there. When nothing is found a box says so, and the name is left selected in
+the field. The field takes 39 letters.
 
 The fleet half has its own small grammar. `Fleet` at the front is skipped, then
 spaces, then a `#`, then spaces; what is left, if it begins with a digit **1 to
@@ -1258,7 +1264,7 @@ Two details are easy to get wrong and both are kept here:
   — see below — so the original subtracts one before looking the fleet up;
 * the word `Fleet` is five letters but the original skips **six** characters,
   taking the following space with it. Type `Fleet7` with no space and the `7`
-  goes too, and nothing is found.
+  goes too, and nothing is found; `Fleet12` finds fleet 2.
 
 ## How a fleet is named
 

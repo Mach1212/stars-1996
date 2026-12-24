@@ -102,6 +102,27 @@ impl Frame {
         self.corner = Point::new((x + 2) & !(STEP - 1), (y + 2) & !(STEP - 1));
     }
 
+    /// Scrolls no further than it takes to have a place in the pane, away from its edges.
+    pub fn reveal(&mut self, at: Place, pane: Size) {
+        let shown = (
+            to_light_years(self.zoom, pane.width),
+            to_light_years(self.zoom, pane.height),
+        );
+        let (x, y) = (i32::from(at.x), i32::from(at.y));
+        let (left, right) = (self.corner.x + 10, self.corner.x + shown.0 - 20);
+        let bottom = self.turn() - self.corner.y - 10;
+        let top = bottom - shown.1 + 20;
+        if x >= left && x < right && y >= top && y < bottom {
+            return;
+        }
+        let middle = (
+            self.corner.x + (shown.0 >> 1) + (x - right).max(0) - (left - x).max(0),
+            self.turn() - self.corner.y - (shown.1 >> 1) + (y - bottom).max(0) - (top - y).max(0),
+        );
+        let short = |length: i32| i16::try_from(length).unwrap_or(i16::MAX);
+        self.center(Place::new(short(middle.0), short(middle.1)), pane);
+    }
+
     /// The place in the middle of the pane.
     #[must_use]
     pub fn middle(&self, pane: Size) -> Place {
