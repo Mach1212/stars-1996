@@ -54,7 +54,6 @@ const DUMP_FLEETS: u16 = 83;
 /// The lines of the Help menu.
 const INTRODUCTION: u16 = 0x9c2;
 const PLAYERS_GUIDE: u16 = 0x101;
-const TUTORIAL: u16 = 0x9c5;
 /// The topic of the guide the Introduction opens.
 const WELCOME: u32 = 0x1195;
 
@@ -183,7 +182,6 @@ impl MainWindow {
             DUMP_FLEETS => return dump::fleets(world),
             INTRODUCTION => return guide::open(world, Some(WELCOME)),
             PLAYERS_GUIDE => return guide::open(world, None),
-            TUTORIAL => return tutorial::open(world),
             command => match reports::Kind::of_command(command) {
                 // The report that is open closes; the window hears that at its next tick.
                 Some(kind) if world.report == Some(kind) => {

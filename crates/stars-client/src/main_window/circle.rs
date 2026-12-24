@@ -4,7 +4,10 @@
 use crate::dialogs::file::{FileDialog, GAME_FILTERS};
 use crate::dialogs::password::PasswordDialog;
 use crate::dialogs::save_turn::SaveTurnDialog;
-use crate::files::{is_single_player, next_year, open_base, open_file, save_turn, Opened};
+use crate::files::{
+    begin_tutorial, is_single_player, next_year, open_base, open_file, save_turn, tutorial_exists,
+    Opened, TUTORIAL_AGAIN,
+};
 use crate::gfx::Point;
 use crate::input::{Event, Input, Key};
 use crate::multiplayer::play::Play;
@@ -12,7 +15,8 @@ use crate::new_game::advanced::AdvancedWizard;
 use crate::new_game::NewGameDialog;
 use crate::race_wizard::{RaceWizard, Subject};
 use crate::title::TitleScreen;
-use crate::win::message::{Buttons, MessageBox};
+use crate::tutorial;
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Reply};
 use crate::world::{Origin, World};
 
@@ -27,6 +31,8 @@ pub const VIEW_RACE: u16 = 156;
 pub const GAME_PARAMETERS: u16 = 158;
 pub const GENERATE: u16 = 105;
 pub const WAIT_FOR_NEW: u16 = 106;
+/// Help > Tutorial, which leaves the open game for the tutorial's.
+pub const TUTORIAL: u16 = 0x9c5;
 /// `Unable to open the new turn file \t.`
 const CANT_OPEN_NEW_TURN: u16 = 0x01b;
 
@@ -37,12 +43,17 @@ enum Then {
     Open,
     Close,
     Exit,
+    Tutorial,
 }
 
 /// What a window above is being waited for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
+    /// Whether to leave the tutorial that runs.
+    LeavingTutorial(Then),
     Leaving(Then),
+    /// Whether to destroy the tutorial's game that was played before.
+    TutorialAgain,
     File,
     Password(String),
     /// A window that took the game's place: when it closes without one, the title screen comes.
@@ -88,6 +99,7 @@ impl Circle {
             GAME_PARAMETERS,
             GENERATE,
             WAIT_FOR_NEW,
+            TUTORIAL,
         ]
         .contains(&command)
     }
@@ -121,6 +133,8 @@ impl Circle {
                 None => Answer::Nothing,
             },
             GENERATE => Self::generate(world, play),
+            TUTORIAL if world.tutorial.is_running() => tutorial::open(world),
+            TUTORIAL => self.leave(Then::Tutorial, world),
             _ => Answer::Nothing,
         }
     }
@@ -147,6 +161,11 @@ impl Circle {
         if !is_single_player(world) {
             return Answer::Nothing;
         }
+        if let Err(text) = world.tutorial.may_generate() {
+            return MessageBox::new(world.text(text), Buttons::Ok)
+                .with_icon(Icon::Hand)
+                .open();
+        }
         let (Some(base), Some(session)) = (open_base(world), &world.session) else {
             return Answer::Nothing;
         };
@@ -166,8 +185,22 @@ impl Circle {
         }
     }
 
-    /// Leaves the open turn for something else, after the question about saving it if it changed.
+    /// Leaves the open turn for something else, after the tutorial's question if it runs, and the one
+    /// about saving the turn if it changed.
     fn leave(&mut self, then: Then, world: &mut World) -> Answer {
+        let turn = world.session.as_ref().map_or(0, |s| s.game.state.turn);
+        if let Some(text) = world.tutorial.asks_before_leaving(turn) {
+            self.asked = Some(Asked::LeavingTutorial(then));
+            return MessageBox::new(world.text(text), Buttons::YesNo)
+                .with_icon(Icon::Question)
+                .open();
+        }
+        self.leave_turn(then, world)
+    }
+
+    fn leave_turn(&mut self, then: Then, world: &mut World) -> Answer {
+        let view = world.session.as_mut().map(|s| &mut s.view);
+        world.tutorial.end(view);
         let changed = world.session.as_ref().is_some_and(|s| s.game.changed);
         if changed {
             self.asked = Some(Asked::Leaving(then));
@@ -175,6 +208,19 @@ impl Circle {
             return Answer::Open(Box::new(SaveTurnDialog::new(world, with_submit)));
         }
         self.go_on(then, world)
+    }
+
+    /// Begins the tutorial afresh, or goes on with the one played before.
+    fn tutorial(world: &mut World, afresh: bool) -> Answer {
+        let begun = if afresh {
+            begin_tutorial(world)
+        } else {
+            open_file(world, tutorial::game::NAME, true).map(|_| ())
+        };
+        match begun.and_then(|()| tutorial::start(world)) {
+            Ok(()) => Answer::Nothing,
+            Err(message) => MessageBox::answer(message, Buttons::Ok),
+        }
     }
 
     fn go_on(&mut self, then: Then, world: &mut World) -> Answer {
@@ -195,6 +241,13 @@ impl Circle {
                 world.session = None;
                 Answer::Replace(Box::new(TitleScreen::new()))
             }
+            Then::Tutorial if tutorial_exists(world) => {
+                self.asked = Some(Asked::TutorialAgain);
+                MessageBox::new(world.text(TUTORIAL_AGAIN), Buttons::YesNo)
+                    .with_icon(Icon::Question)
+                    .open()
+            }
+            Then::Tutorial => Self::tutorial(world, true),
         }
     }
 
@@ -222,6 +275,9 @@ impl Circle {
     pub fn reply(&mut self, reply: &Reply, world: &mut World, play: &mut Play) -> Option<Answer> {
         let asked = self.asked.take()?;
         Some(match (asked, reply) {
+            (Asked::LeavingTutorial(then), Reply::Yes) => self.leave_turn(then, world),
+            (Asked::LeavingTutorial(_), _) => Answer::Nothing,
+            (Asked::TutorialAgain, reply) => Self::tutorial(world, *reply == Reply::Yes),
             (Asked::Leaving(then), Reply::Yes) => {
                 Self::save(world, play, false);
                 self.go_on(then, world)
