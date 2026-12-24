@@ -80,8 +80,7 @@ pub struct Waypoint {
     /// The task to perform on arrival, as stored. See
     /// [`stars_formats::task`] for the ids.
     ///
-    /// A task is **consumed when it executes**, which is why every waypoint in
-    /// a saved game that has already been reached reads `0`.
+    /// Ongoing tasks such as Route and Patrol can remain on a reached waypoint.
     pub task: u8,
     /// A Transport task's per-cargo instructions, when the waypoint carries
     /// one.

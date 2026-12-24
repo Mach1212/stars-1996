@@ -212,8 +212,7 @@ fn a_wait_holds_the_fleet_until_the_hold_is_full() {
 }
 
 /// Loading from a planet that is not yours waits through the year and is
-/// given up on the last pass with a message — unless a Robber Baron
-/// Scanner is aboard, when it is theft.
+/// given up on the last pass with a message, even with a Robber Baron.
 #[test]
 fn loading_from_somebody_elses_planet_is_refused() {
     let mut state = a_game();
@@ -259,6 +258,27 @@ fn loading_from_somebody_elses_planet_is_refused() {
         nothing(),
     ]);
     generate_turn(&mut state, &mut Rng::randomize(1));
+    assert_eq!(state.fleets[0].cargo.minerals, [0; 3]);
+    assert_eq!(state.planets[0].surface_min[0], 500);
+    assert!(state
+        .messages
+        .iter()
+        .any(|m| m.id == id::LOAD_NOT_YOUR_PLANET));
+
+    // Direct cargo orders, unlike automatic waypoint loads, do take it.
+    let mut log = stars_formats::OrderLog::new(0, [0; 11]);
+    log.records.push(stars_formats::LogRecord::cargo(
+        &stars_formats::CargoTransfer {
+            id1: 1,
+            id2: 1,
+            grobj1: stars_core::fleet::grobj::FLEET,
+            grobj2: stars_core::fleet::grobj::PLANET,
+            items_mask: 1,
+            quantities: vec![100],
+            quantity_bytes: Vec::new(),
+        },
+    ));
+    stars_core::replay::replay_logs(&mut state, &[(0, log)]);
     assert_eq!(state.fleets[0].cargo.minerals, [100, 0, 0], "robbed");
     assert_eq!(state.planets[0].surface_min[0], 400);
 }
