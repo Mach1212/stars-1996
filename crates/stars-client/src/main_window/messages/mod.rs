@@ -36,7 +36,7 @@ const TITLE_NONE: u16 = 0x229;
 const FROM: &str = "From:  ";
 const TO: &str = "To:  ";
 const EVERYBODY: &str = "Everybody";
-/// The pointers over what can be clicked in the bar, and over a field that is written in.
+/// The pointer over a field that is written in, which the original leaves to Windows.
 const BEAM: &str = "text";
 /// How far the letter of a game with other people is from the right end of the bar, and how wide
 /// the part beside the glass is that takes a click on it.
