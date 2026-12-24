@@ -466,7 +466,7 @@ fn d2(a: Point, b: Point) -> i64 {
 /// `IWarpMAFromLppl` (`1090:5d5e`): the warp of the best mass driver on
 /// a planet's starbase — an orbital slot's item 7 to 15 less 2 — and
 /// whether a second of that warp is fitted. Zero without a starbase, or
-/// for somebody else's whose design we do not know (taken as known).
+/// when neither the turn nor the history supplies a driver design.
 fn driver_warp(state: &GameState, planet: &crate::planet::Planet) -> (i32, bool) {
     if !planet.starbase {
         return (0, false);

@@ -1,15 +1,9 @@
 //! The TurinDrone's turn — `DoTurinDroneAiTurn` (`1088:3670`), the
 //! personality the tutorial's Berserkers use.
 //!
-//! The routine's shape is written up in `docs/formulas/ai.md`, *The
-//! TurinDrone turn*. This is the transcription, **begun** with the parts the
-//! tutorial's first years turn on and marked where it stops: the year-0
-//! scouts, scouting to planets the player has not seen, and colony ships to
-//! the nearest planet worth settling. The designs used are whatever the
-//! player holds in the slots the personality keeps for the roles — the
-//! fittings `EnsureTurinDroneShdefs` would build are not read out yet — and
-//! the war fleets, the haulers, the mine layers and the rest of the queue
-//! pass are not here. Nothing in it is verified against a corpus turn.
+//! The turn fits ships, fills queues and dispatches scouts, colony ships,
+//! miners, haulers, mine layers and war fleets. Other opponents share the
+//! research, history and production helpers. See `docs/formulas/ai.md`.
 
 use std::collections::BTreeSet;
 
@@ -992,8 +986,8 @@ pub(crate) fn marks(
 /// player studies whichever field is lowest (the first, on a tie), and the
 /// routine answers [`PLAN_DONE`].
 ///
-/// The starbase-design upkeep the routine also does (`EnsureAiStarbase-
-/// Designs`, `IshdefAiSBLatest`, `ValidateStarbaseHistory`) is not here.
+/// The caller handles starbase design refresh and history validation
+/// separately from the research plan.
 pub(crate) fn ensure_research(state: &mut GameState, player: usize, plan: &[u8], pct: u8) -> usize {
     use crate::research::NextField;
 
@@ -3059,13 +3053,12 @@ fn queue_ai_defenses(planet: &crate::planet::Planet, race: &crate::race::Race) -
 /// one-in-four roll.
 ///
 /// The target is drawn, one-in-*n* reservoir fashion, from the other
-/// players' planets seen within the last two years within 84 light years
+/// players' planets within 84 light years
 /// (a pair of drivers, 225; the squares at `1090:7dce`, tripled when a
-/// surface mineral tops 12,500 kT) whose defences guess is under 14 or
-/// whose population guess is under 750 — `uPopGuess` is a quarter of the
-/// population, so under 300,000 people; the guess nibble is not kept here
-/// — and whose owner is not Alternate Reality, nor Packet Physics if the
-/// planet has a starbase. The driver is set to warp 13 (stored as 9) and
+/// surface mineral tops 12,500 kT). This pass tests `pop / 4 < 750`
+/// without checking sighting age or the defence estimate. It excludes
+/// Alternate Reality and, at a starbase, Packet Physics.
+/// The driver is set to warp 13 (stored as 9) and
 /// the packets follow: eighty germanium ones when 649 resources are to
 /// hand and a two-in-three roll comes up; then thirty mixed at 3,001 /
 /// 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen at 1,501 /

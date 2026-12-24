@@ -20,6 +20,10 @@ fn opening(game: &str, players: usize) -> Option<OrderLog> {
 }
 
 fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
+    orders_at_skill(game, year, players, None)
+}
+
+fn orders_at_skill(game: &str, year: &str, players: usize, skill: Option<u8>) -> Option<OrderLog> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/games")
         .join(game)
@@ -36,19 +40,64 @@ fn orders(game: &str, year: &str, players: usize) -> Option<OrderLog> {
     let mut run = stars_core::ai::orders::OrderRun::with_host(Rng::DETERMINISTIC_TURN_SEED, &host);
     let mut log = None;
     for n in 1..=players {
+        let mut control = host.players[n - 1].control;
+        if let (Some(level), stars_core::ai::Control::Computer { skill_bits, .. }) =
+            (skill, &mut control)
+        {
+            *skill_bits = level;
+        }
         log = Some(
             PlayerFiles {
                 starbases: starbases.as_ref(),
                 universe: &universe,
                 turn: &StarsFile::decode(&read(&format!("m{n}"))).unwrap(),
                 history: Some(&StarsFile::decode(&read(&format!("h{n}"))).unwrap()),
-                control: host.players[n - 1].control,
+                control,
             }
             .orders(&mut run)
             .unwrap(),
         );
     }
     log
+}
+
+#[test]
+fn base_fitting_precedes_scout_retirement_and_supplies_its_header() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    for player in [4, 10, 13] {
+        let Some(log) = orders_at_skill("all-computer-players", "2450", player, Some(2)) else {
+            return;
+        };
+        let first = log.records[0].as_ship_design_change().unwrap();
+        assert_eq!((first.mode, first.design_index), (1, 21));
+        assert!(log.records[5].as_research().is_some());
+        let retired = log.records[6].as_ship_design_change().unwrap();
+        assert_eq!(
+            (retired.mode, retired.design_index, retired.header_high),
+            (0, 0, 5)
+        );
+    }
+}
+
+#[test]
+fn macinti_settling_in_place_does_not_claim_a_destination() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders_at_skill("all-computer-players", "2425", 15, Some(0)) else {
+        return;
+    };
+    let colonies: Vec<_> = log
+        .records
+        .iter()
+        .filter_map(|r| r.as_waypoint())
+        .filter(|w| w.task == stars_formats::task::COLONIZE && w.target_id == 240)
+        .map(|w| (w.fleet_id & 511, w.waypoint_index))
+        .take(2)
+        .collect();
+    assert_eq!(colonies, [(5, 0), (6, 1)]);
 }
 
 #[test]

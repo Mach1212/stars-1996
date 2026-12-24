@@ -133,7 +133,8 @@ pub fn potency(turn: i16) -> [u8; 4] {
 
 /// `PctPlanetCapacity` (`1048:6b2c`): how full a planet is, in percent,
 /// `(max/2 + pop × 100) / max`, at most 999; zero when the maximum is
-/// not known without the starbase hull.
+/// unavailable. This helper has no design table, so it returns zero for
+/// Alternate Reality. The turn passes the designs to `capacity` instead.
 #[must_use]
 pub fn pct_planet_capacity(planet: &crate::planet::Planet, race: &crate::race::Race) -> i32 {
     capacity(planet, race, &[])
@@ -453,11 +454,9 @@ fn ensure_designs(
     }
 }
 
-/// `EnsureMacintiStarbaseDesigns` (`1090:7688`), as far as its recycling
-/// table `vAiMacRecycleSB` goes — the starbase designs it would draw
-/// (`FCreateAiStarbase`) are not, as no personality's starbase designs
-/// are. Slots 1 to 3 (the small starbases): a live design never built is
-/// 0 (drawn afresh; 1 when the drawing fails); one under 35 years old is
+/// `EnsureMacintiStarbaseDesigns` (`1090:7688`): build `vAiMacRecycleSB`
+/// after the catalogue refreshes the designs. In slots 1 to 3 (the small
+/// starbases), a live design never built is 0; one under 35 years old is
 /// 0 — or, for slot 1 from turn 26 when the design does not have eight
 /// slots, 3; under 50, 2; else 3 — and of those over 1 only the highest
 /// (the older on a tie) is kept. Slots 4 to 9: retired slots 1; the older
@@ -1428,7 +1427,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     stars_formats::task::COLONIZE,
                     warp,
                 );
-                if let Some(mark) = usize::try_from(target).ok().and_then(|i| marks.get_mut(i)) {
+                // 18:0aa2 only counts onward legs. A colony order at
+                // waypoint zero leaves this world open to the next fleet.
+                if let Some(mark) = state.fleets[index]
+                    .waypoints
+                    .get(1)
+                    .and_then(|leg| leg.target)
+                    .and_then(|id| marks.get_mut(usize::from(id)))
+                {
                     *mark = Mark::Claimed;
                 }
                 report.colonising.push((fleet_id, target));

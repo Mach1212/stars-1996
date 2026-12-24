@@ -1,10 +1,7 @@
 //! What a computer player puts in a planet's queue that flies.
 //!
-//! Ship and starbase orders differ from the installations in
-//! [`super::production`] in one practical way: a ship takes several turns to
-//! pay for, so its queue entry survives long enough to be recorded. That makes
-//! these decisions checkable against the queue itself, which the mine and
-//! factory decision is not.
+//! Compare submitted queues in the order log. A ship can remain in the
+//! host queue for several years, while an installation may finish at once.
 //!
 //! Source: `QueueAiStarbases` (`1090:8524`), reached from every personality's
 //! turn routine.
@@ -41,20 +38,15 @@ pub fn is_starbase_slot(item: u16) -> bool {
     item >= STARBASE_SLOT_BASE
 }
 
-/// The AI's per-planet state that this decision reads and `stars-core` does
-/// not model.
-///
-/// `QueueAiStarbases` consults two scratch structures that live only for the
-/// duration of an AI turn: `vlpbAiPlanet`, a 16-byte record per planet whose
-/// third byte gates starbase building, and `vlpbAiData`, a list of the planets
-/// the AI is actively working on. Neither is written to a save file, so
-/// neither can be recovered from the fixtures; the caller supplies them.
+/// The two planet checks used by `QueueAiStarbases`. The basic task pass
+/// derives them from habitability and starbase history. Cyber uses its
+/// own population and habitability thresholds instead of the history list.
 #[derive(Debug, Clone, Copy)]
 pub struct PlanetTask {
     /// `vlpbAiPlanet[id * 16 + 2] == 0` — the planet is not otherwise spoken
     /// for. Defaults to true, which is the permissive reading.
     pub free: bool,
-    /// Whether the planet appears in the AI's working list `vlpbAiData`.
+    /// Whether the planet qualifies for a new base.
     /// Defaults to true.
     pub tracked: bool,
 }
@@ -76,19 +68,13 @@ impl Default for PlanetTask {
 /// - the player is Macinti, which builds its starbases elsewhere;
 /// - the planet already has a starbase with a real design index (0 to
 ///   [`STARBASE_LAST_DESIGN`]) — this routine only equips planets that have
-///   none. **Replacing** an existing starbase is `FUpgradeAiStarbase`'s job,
-///   not this one, and is not modelled: it is gated on `Random(100)` rolls and
-///   its Macinti arm walks a per-turn recycling table (`vAiMacRecycleSB`), so
-///   it can only be checked statistically. Of the 2440 starbase orders in the
-///   corpus, 1203 go to planets with no starbase (this routine) and 934 are
-///   upgrades to a newer design (that one);
+///   none. [`upgrade_ai_starbase`] handles replacements;
 /// - the planet's population is not above [`STARBASE_MIN_POP`];
 /// - the AI's own scratch state says the planet is busy or untracked;
 /// - the queue already holds a starbase order.
 ///
-/// Exactly one is queued, with a count of one. Cyber picks its design through
-/// `iBuildCyberStarbase` (`1090:8...`) instead of taking the newest, which is
-/// not modelled; pass the slot that routine would choose.
+/// Exactly one is queued. For Cyber the caller passes the newest fort
+/// when any mineral concentration is at most 15, otherwise the newest station.
 ///
 /// `latest_starbase` is the player's newest starbase *design index* (0-9), not
 /// a queue slot; the returned value has [`STARBASE_SLOT_BASE`] added.
@@ -156,8 +142,8 @@ pub fn is_orbital_fort_family(design: u8) -> bool {
 
 /// Everything outside the planet that `FUpgradeAiStarbase` reads.
 ///
-/// Several of these are per-turn scratch or design-table fields that are never
-/// written to a save file, so they cannot come from a fixture.
+/// The basic task pass combines live designs with the current turn's
+/// recycling table and the planet's capacity.
 #[derive(Debug, Clone, Copy)]
 pub struct UpgradeInputs {
     /// The player's newest starbase design index (`ishdefSBLatest`).
@@ -167,13 +153,10 @@ pub struct UpgradeInputs {
     pub latest_orbital_fort: u8,
     /// Design year of the first slot in the newest bank (18:54ef).
     pub design_turn: i32,
-    /// Bit 9 at offset `0x7b` of the design record for index `isb + 2`, which
-    /// must be **clear** for the sideways move at `1090:8952`. What the bit
-    /// means is not recovered; it is taken from the caller rather than guessed.
+    /// The slot at `isb + 2` contains a live design for a sideways move.
     pub sideways_design_free: bool,
     /// The Macinti recycling table `vAiMacRecycleSB`, indexed by starbase
-    /// design. Values seen are 0 to 3; 3 blocks an upgrade outright and 2
-    /// blocks it nine times in ten.
+    /// design. A 3 forces recycling; a 2 forces it on rolls 0 through 9.
     pub recycle: [u8; 10],
     /// `PctPlanetCapacity` — how full the planet is, in percent. Only the
     /// Macinti branch reads it.
@@ -205,15 +188,8 @@ pub const CYBER_UPGRADE_FIRST_TURN: i32 = 40;
 /// Source: `FUpgradeAiStarbase` (`1090:882a`). Returns the design *slot* to
 /// queue — the index plus [`STARBASE_SLOT_BASE`] — or `None`.
 ///
-/// # This decision is probabilistic
-///
-/// Every arm is gated on `Random(100)`, so a single call cannot be checked
-/// against a recorded game without the RNG in the same state. What the corpus
-/// confirms is the arithmetic each arm uses once it fires, which is
-/// deterministic given the planet's current design; see `docs/formulas/ai.md`.
-///
-/// The RNG is consumed in the same order and the same number of times as the
-/// original, so a caller replaying a turn stays in step.
+/// Use the turn's shared generator. The seeded order comparison checks
+/// both the upgrade submitted and the sequence of random draws.
 pub fn upgrade_ai_starbase(
     planet: &Planet,
     ctx: &Context,
@@ -291,11 +267,10 @@ pub fn upgrade_ai_starbase(
 fn macinti_upgrade(isb: u8, inputs: &UpgradeInputs, rng: &mut crate::rng::Rng) -> Option<u16> {
     let recycling = inputs.recycle.get(usize::from(isb)).copied().unwrap_or(0);
 
-    // A design marked 3 is never replaced; one marked 2 is replaced only one
-    // time in ten.
+    // Forced recycling bypasses the capacity and adjacent-slot checks.
     let blocked = recycling == 3 || (recycling == 2 && rng.random(100) <= 9);
     if !blocked {
-        // A one-in-twelve nudge to the very next design, for the hull types
+        // An eight-percent chance of the next design, for the hull types
         // that have one above them.
         if isb > 3 && isb != 6 && isb != 9 && rng.random(100) < 8 {
             return Some(u16::from(isb + 1) + STARBASE_SLOT_BASE);
