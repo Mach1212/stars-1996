@@ -321,7 +321,8 @@ impl Toolbar {
             return Answer::Nothing;
         };
         if tool.opens_menu() {
-            return self.open_menu(tool, input.screen, art, &session.game, view);
+            self.asked = Some(tool);
+            return PopupMenu::answer(menu_lines(tool, art, &session.game, view), input.screen);
         }
         // The mode that is on cannot be pressed again.
         if !(matches!(tool, Tool::Mode(_)) && tool.is_down(view)) {
@@ -341,61 +342,6 @@ impl Toolbar {
             bar,
             field,
         )))
-    }
-
-    fn open_menu(&mut self, tool: Tool, at: Point, art: &Art, game: &Game, view: &View) -> Answer {
-        let line = |id: usize, text: &str, checked: bool| Item::Command {
-            id: u16::try_from(id).unwrap_or(0),
-            text: text.replace('&', "&&"),
-            enabled: true,
-            checked,
-        };
-        let mut items = Vec::new();
-        match tool {
-            Tool::Minefields => {
-                let names = (ALL_FIELDS..).take(2).chain(FIELDS..).take(6);
-                let all = [view.minefields == EVERYBODY, view.minefields == 0];
-                let whose = (0..4).map(|party| view.minefields >> party & 1 != 0);
-                items.extend(
-                    names
-                        .zip(all.into_iter().chain(whose))
-                        .enumerate()
-                        .map(|(id, (name, checked))| line(id, art.string(name), checked)),
-                );
-                items.insert(2, Item::Separator);
-            }
-            Tool::DesignsMenu | Tool::ClassesMenu => {
-                let texts = (ALL_DESIGNS..).take(3);
-                items.extend(
-                    texts
-                        .enumerate()
-                        .map(|(id, text)| line(id, art.string(text), false)),
-                );
-                items.push(Item::Separator);
-                if tool == Tool::DesignsMenu {
-                    let designs = ship_designs(game);
-                    items.extend(
-                        designs.into_iter().map(|(slot, name)| {
-                            line(3 + slot, &name, view.designs >> slot & 1 != 0)
-                        }),
-                    );
-                } else {
-                    items.extend((0..8u8).map(|class| {
-                        let name = art.string(CLASSES + u16::from(class));
-                        line(3 + usize::from(class), name, view.classes >> class & 1 != 0)
-                    }));
-                }
-            }
-            Tool::Zoom => {
-                let zooms = ZOOMS.iter().enumerate();
-                items.extend(
-                    zooms.map(|(id, percent)| line(id, &format!("{percent}%"), id == view.zoom)),
-                );
-            }
-            _ => return Answer::Nothing,
-        }
-        self.asked = Some(tool);
-        PopupMenu::answer(items, at)
     }
 
     /// What a button does when the mouse is let go on it.
@@ -467,7 +413,9 @@ impl Toolbar {
             }
             Key::Char('7') => Tool::Coverage,
             Key::Char('8') => {
-                return self.open_menu(Tool::Minefields, input.screen, art, &session.game, view);
+                self.asked = Some(Tool::Minefields);
+                let lines = menu_lines(Tool::Minefields, art, &session.game, view);
+                return PopupMenu::for_key(lines, input.screen);
             }
             Key::Char('9') => Tool::FleetPaths,
             Key::Char(')') => Tool::ShipCounts,
@@ -566,6 +514,50 @@ impl Toolbar {
         canvas.frame(area, TEXT);
         canvas.text(area.left + 3, area.top + 3, text, font, TEXT);
     }
+}
+
+/// The lines of the menu that a button opens.
+fn menu_lines(tool: Tool, art: &Art, game: &Game, view: &View) -> Vec<Item> {
+    let line = |id: usize, text: &str, checked: bool| Item::Command {
+        id: u16::try_from(id).unwrap_or(0),
+        text: text.replace('&', "&&"),
+        enabled: true,
+        checked,
+    };
+    let mut items = Vec::new();
+    match tool {
+        Tool::Minefields => {
+            let names = (ALL_FIELDS..).take(2).chain(FIELDS..).take(6);
+            let all = [view.minefields == EVERYBODY, view.minefields == 0];
+            let whose = (0..4).map(|party| view.minefields >> party & 1 != 0);
+            let checked = all.into_iter().chain(whose);
+            let lines = names.zip(checked).enumerate();
+            items.extend(lines.map(|(id, (name, checked))| line(id, art.string(name), checked)));
+            items.insert(2, Item::Separator);
+        }
+        Tool::DesignsMenu | Tool::ClassesMenu => {
+            let texts = (ALL_DESIGNS..).take(3).enumerate();
+            items.extend(texts.map(|(id, text)| line(id, art.string(text), false)));
+            items.push(Item::Separator);
+            if tool == Tool::DesignsMenu {
+                let designs = ship_designs(game).into_iter();
+                let chosen = |slot: usize| view.designs >> slot & 1 != 0;
+                items.extend(designs.map(|(slot, name)| line(3 + slot, &name, chosen(slot))));
+            } else {
+                items.extend((0..8u8).map(|class| {
+                    let name = art.string(CLASSES + u16::from(class));
+                    line(3 + usize::from(class), name, view.classes >> class & 1 != 0)
+                }));
+            }
+        }
+        Tool::Zoom => {
+            let zooms = ZOOMS.iter().enumerate();
+            let lines = zooms.map(|(id, zoom)| line(id, &format!("{zoom}%"), id == view.zoom));
+            items.extend(lines);
+        }
+        _ => {}
+    }
+    items
 }
 
 /// What a line of a filter's menu makes of the chosen designs or classes: all, the others, none, or
