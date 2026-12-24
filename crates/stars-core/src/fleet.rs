@@ -400,8 +400,7 @@ impl Fleet {
         let per_1000 = i32::try_from(per_1000).unwrap_or(i32::MAX);
         match per_1000 {
             0 => 1_000_000_000, // a ramscoop at a free warp
-            1..=100_000 => self.cargo.fuel.wrapping_mul(1000) / per_1000,
-            _ => self.cargo.fuel / (per_1000 / 1000),
+            _ => self.cargo.fuel.wrapping_mul(1000) / per_1000,
         }
     }
 
