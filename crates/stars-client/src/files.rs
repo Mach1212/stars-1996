@@ -374,7 +374,10 @@ pub fn create_game(
     file: &str,
 ) -> Result<Option<Box<dyn Window>>, String> {
     let (base, _) = split(file);
-    let mut rng = Rng::randomize(seed(world));
+    let mut rng = setup
+        .after_deal
+        .clone()
+        .unwrap_or_else(|| Rng::randomize(seed(world)));
     let mut emblems = Vec::new();
     let mut players = Vec::new();
     for slot in &setup.slots[..setup.players()] {
@@ -388,19 +391,20 @@ pub fn create_game(
         id: seed(world),
         size: setup.size,
         density: setup.density,
-        start_distance: start_distance(setup.positions),
+        start_distance: StartDistance::ALL[setup.positions.min(3)],
         clumping: setup.flags.clumping,
         random_events: !setup.flags.no_random_events,
         slow_tech: setup.flags.slow_tech,
         unlimited_minerals: setup.flags.max_minerals,
         public_scores: setup.flags.public_scores,
+        computer_alliances: setup.flags.computer_alliances,
         accelerated: setup.flags.accelerated_bbs,
         tutorial_game: false,
         players,
         random_names: Vec::new(),
         victory: Some(setup.victory),
     };
-    let files = host::new_game(&new, &emblems, seed(world), &resources(world)?)
+    let files = host::new_game_with_rng(&new, &emblems, &mut rng, &resources(world)?)
         .map_err(|e| e.to_string())?;
     write_game(world, &base, &files);
     if people == 1 {
@@ -411,16 +415,6 @@ pub fn create_game(
     }
     let dialog = HostDialog::new(world, &base)?;
     Ok(Some(Box::new(dialog)))
-}
-
-/// The engine's reading of the wizard's four positions, which it counts from one and without
-/// the third.
-fn start_distance(positions: usize) -> StartDistance {
-    match positions {
-        0 => StartDistance::Close,
-        1 => StartDistance::Moderate,
-        _ => StartDistance::Distant,
-    }
 }
 
 /// The player a seat holds, and the emblem they chose if any.
@@ -459,17 +453,12 @@ fn seat(
             (player, Some(emblem))
         }
         Slot::Computer { kind, strength } => {
-            let strength = if strength >= RANDOM_STRENGTH {
-                usize::try_from(rng.random(4)).unwrap_or(0)
-            } else {
-                strength
-            };
-            let kind = if kind >= RANDOM_KIND {
-                usize::try_from(rng.random(6)).unwrap_or(0)
-            } else {
-                kind
-            };
-            let opponent = opponents::opponent(kind, strength).ok_or("no such computer player")?;
+            let opponent = opponents::choose(
+                (kind != RANDOM_KIND).then_some(kind),
+                (strength != RANDOM_STRENGTH).then_some(strength),
+                rng,
+            )
+            .ok_or("no such computer player")?;
             (opponent.as_player(), None)
         }
     })

@@ -103,6 +103,7 @@ pub struct Setup {
     pub victory: [u8; victory::COUNT],
     pub slots: [Slot; 16],
     pub customs: Vec<CustomRace>,
+    pub after_deal: Option<Rng>,
 }
 
 impl Setup {
@@ -128,6 +129,7 @@ impl Setup {
             victory: default_victory(size),
             slots: [Slot::Nobody; 16],
             customs,
+            after_deal: None,
         };
         setup.slots[0] = first;
         let name = GAME_NAMES + u16::try_from(5 * difficulty + size as usize).unwrap_or(0);
@@ -140,6 +142,7 @@ impl Setup {
     pub fn deal(&mut self, world: &World, difficulty: usize) {
         let mut rng = Rng::randomize(seed(world));
         let opponents = simple_game_opponents(self.size, difficulty, &mut rng);
+        self.after_deal = Some(rng);
         for slot in &mut self.slots[1..] {
             *slot = Slot::Nobody;
         }
