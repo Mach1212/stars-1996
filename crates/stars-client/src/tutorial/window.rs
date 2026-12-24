@@ -28,6 +28,8 @@ pub struct TutorWindow {
     told: bool,
     /// The page it opened on: the title names the page only once it changes, as the original's does.
     opened_on: Option<(usize, Option<usize>)>,
+    /// Where its frame stands, for the Panic! dialog to open at.
+    corner: Point,
 }
 
 impl TutorWindow {
@@ -36,6 +38,7 @@ impl TutorWindow {
             form: Form::new(&template(world, TUTOR)),
             told: false,
             opened_on: world.tutorial.page(),
+            corner: kept_corner(world).unwrap_or(FIRST_CORNER),
         }
     }
 
@@ -131,6 +134,7 @@ impl TutorWindow {
                     session.game.give(record);
                 }
             }
+            super::complete_for_player(world, i16::try_from(turn).unwrap_or(0));
         }
         let Some(run) = &mut world.tutorial.run else {
             return Answer::Nothing;
@@ -178,9 +182,11 @@ fn wrapped(canvas: &mut Canvas, at: Point, inside: Rect, text: &str, inverted: b
 }
 
 impl Window for TutorWindow {
+    /// The template's title until the page or its emphasis changes, which names the page; the
+    /// tutorial's start names it at once unless it starts on the first page.
     fn title(&self, world: &World) -> String {
         match world.tutorial.page() {
-            Some(shown) if Some(shown) != self.opened_on => {
+            Some(shown) if Some(shown) != self.opened_on || shown.0 != 1 => {
                 world.text(PAGE_TITLE).replace("%d", &shown.0.to_string())
             }
             _ => template(world, TUTOR).caption,
@@ -191,29 +197,36 @@ impl Window for TutorWindow {
         self.form.size
     }
 
-    fn place(&self, world: &World) -> Option<Point> {
-        let kept = world.settings.get::<String>(SETTING)?;
-        let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
-        let corner = (|| Some(Point::new(parts.next()?, parts.next()?)))();
-        Some(corner.unwrap_or(FIRST_CORNER))
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(self.corner)
     }
 
     fn is_modal(&self) -> bool {
         false
     }
 
-    /// Topmost in the original, and what is typed into it goes to the game.
+    /// Topmost in the original.
     fn stays_on_top(&self) -> bool {
         true
     }
 
-    fn activates(&self) -> bool {
-        false
+    /// What is typed into it goes to the game, as its dialog passes the keys on to the frame.
+    fn passes_keys(&self) -> bool {
+        true
+    }
+
+    /// Shown afresh for a new year, it takes the place of the one before.
+    fn only_one(&self) -> Option<&'static str> {
+        Some("tutor")
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         self.draw_text(canvas, world);
         self.form.draw(canvas);
+    }
+
+    fn set_active(&mut self, active: bool) {
+        self.form.set_active(active);
     }
 
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -243,7 +256,7 @@ impl Window for TutorWindow {
                 Answer::Close(Reply::Cancel)
             }
             HELP => guide::open(world, world.tutorial.help_topic()),
-            PANIC_BUTTON => Answer::Open(Box::new(PanicWindow::new(world))),
+            PANIC_BUTTON => Answer::Open(Box::new(PanicWindow::new(world, self.corner))),
             _ => Answer::Nothing,
         }
     }
@@ -256,21 +269,32 @@ impl Window for TutorWindow {
     }
 
     fn moved(&mut self, corner: Point, world: &mut World) {
+        self.corner = corner;
         world
             .settings
             .set(SETTING, format!("{},{}", corner.x, corner.y));
     }
 }
 
-/// "Something's Really Gone Wrong!": a way out of a page the player cannot get past.
+/// Where the tutor's window was left, as the settings keep it.
+fn kept_corner(world: &World) -> Option<Point> {
+    let kept = world.settings.get::<String>(SETTING)?;
+    let mut parts = kept.split(',').filter_map(|n| n.trim().parse::<i32>().ok());
+    Some(Point::new(parts.next()?, parts.next()?))
+}
+
+/// "Something's Really Gone Wrong!": a way out of a page the player cannot get past. It opens at the
+/// tutor's corner, as a dialog of the original's opens at its owner's.
 pub struct PanicWindow {
     form: Form,
+    corner: Point,
 }
 
 impl PanicWindow {
-    pub fn new(world: &World) -> Self {
+    pub fn new(world: &World, corner: Point) -> Self {
         Self {
             form: Form::new(&template(world, PANIC)),
+            corner,
         }
     }
 }
@@ -286,6 +310,10 @@ impl Window for PanicWindow {
 
     fn size(&self) -> Size {
         self.form.size
+    }
+
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(self.corner)
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {

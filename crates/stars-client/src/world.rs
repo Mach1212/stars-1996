@@ -155,6 +155,7 @@ impl World {
         let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(0));
         let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
         game.default_queue = Some(kept.and_then(|t| t.queue).unwrap_or_default());
+        game.state.tutorial = self.tutorial.is_running();
         let mut view = View::new(&game);
         view.recall(&self.settings);
         self.session = Some(Session {

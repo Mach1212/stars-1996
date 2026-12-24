@@ -6,6 +6,7 @@ mod pages;
 mod window;
 
 use stars_formats::tutorial::{PAGES, PARAGRAPHS_PER_PAGE};
+use stars_formats::ProductionTemplate;
 
 use self::window::TutorWindow;
 use stars_core::ShipDesign;
@@ -308,12 +309,15 @@ impl Tutorial {
         (marked == wanted).then_some(()).ok_or(WRONG_FLEETS_MERGED)
     }
 
-    /// Leaves the tutorial, giving the view back what it had.
-    pub fn end(&mut self, world_view: Option<&mut crate::view::View>) {
+    /// Leaves the tutorial (`EndTutor`): the game prices as any other again, and the view gets back
+    /// what it had.
+    pub fn end(&mut self, session: Option<&mut crate::world::Session>) {
         let Some(run) = self.run.take() else {
             return;
         };
-        if let Some(view) = world_view {
+        if let Some(session) = session {
+            session.game.state.tutorial = false;
+            let view = &mut session.view;
             view.coverage = run.saved.coverage;
             view.minefields = run.saved.minefields;
             view.fleet_paths = run.saved.fleet_paths;
@@ -539,6 +543,37 @@ impl Tutorial {
     }
 }
 
+/// What Complete Turn does for the player besides giving the year's orders: `FCheckTemplate` and
+/// `FCheckMessages` with a filter, asked with bit 9 set, set the player's default template to the
+/// page's and filter the message kind the page filters.
+pub fn complete_for_player(world: &mut World, turn: i16) {
+    let (mut templates, mut kinds) = (Vec::new(), Vec::new());
+    for step in pages::STEPS.iter().filter(|step| step.turn == turn) {
+        let checks = step.stages.iter().filter_map(|stage| stage.check.as_ref());
+        for check in checks.chain(step.escape.iter()) {
+            check.done_for_the_player(&mut templates, &mut kinds);
+        }
+    }
+    let Some(session) = &mut world.session else {
+        return;
+    };
+    if let Some(queue) = templates.last().and_then(|at| pages::template(*at)) {
+        let key = ProductionTemplate::ini_key(0);
+        let kept: Option<String> = world.settings.get(&key);
+        let mut template = kept
+            .and_then(|text| ProductionTemplate::decode_ini(&text))
+            .unwrap_or_default();
+        template.queue = Some(queue.clone());
+        world.settings.set(&key, template.encode_ini());
+        session.game.default_queue = Some(queue);
+    }
+    for kind in kinds {
+        session.game.state.players[session.game.me]
+            .message_filter
+            .set(kind, true);
+    }
+}
+
 /// A dialog tells the tutorial that it is up, or that it closes with this answer.
 pub fn watch(world: &mut World, dialog: Dialog, answer: &Answer) {
     if !world.tutorial.is_running() {
@@ -576,6 +611,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let Some(session) = &mut world.session else {
         return Err("there is no game open".to_string());
     };
+    session.game.state.tutorial = true;
     let view = &mut session.view;
     let saved = Saved {
         coverage: view.coverage,
@@ -685,7 +721,7 @@ fn advance(world: &mut World) {
     run.complained = None;
     skip_done_pages(world);
     if let Some(run) = &mut world.tutorial.run {
-        run.wants_window = run.hidden && !run.finished;
+        run.wants_window |= run.hidden && !run.finished;
     }
 }
 
@@ -739,7 +775,7 @@ mod tests {
     fn the_pages_follow_what_the_player_does() {
         let Some(mut world) = world() else { return };
         crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
-        start(&mut world).expect("the tutorial starts");
+        assert!(world.tutorial.is_running(), "opening its game starts it");
         assert!(matches!(tick(&mut world), Answer::Open(_)));
         assert_eq!(page(&world), (1, Some(5)));
         assert_eq!(world.tutorial.may_generate(), Err(TURN_NOT_DONE));
@@ -863,5 +899,62 @@ mod tests {
             .run
             .as_ref()
             .is_some_and(|r| !r.deeds.is_open(&Dialog::Research)));
+    }
+
+    /// Page 5 waits while the remote miner or the next fleet is in hand, then follows the
+    /// research dialog; page 6 follows the production dialog.
+    #[test]
+    fn the_emphasis_follows_the_fleet_in_hand_and_the_dialogs() {
+        let Some(mut world) = world() else { return };
+        crate::files::begin_tutorial(&mut world).expect("the tutorial's game");
+        assert!(world.tutorial.is_running(), "opening its game starts it");
+        let _ = tick(&mut world);
+        let select = |world: &mut World, fleet: u16| {
+            if let Some(session) = &mut world.session {
+                session.view.take_command(Command::Fleet(fleet));
+            }
+            let _ = tick(world);
+        };
+        let run = world.tutorial.run.as_mut().expect("a running tutorial");
+        run.idt = 32;
+        select(&mut world, 4);
+        assert_eq!(page(&world), (5, Some(0)), "hit the n key");
+        select(&mut world, 5);
+        assert_eq!(page(&world), (5, Some(2)), "hit it again");
+        select(&mut world, 0);
+        assert_eq!(page(&world), (5, Some(5)), "choose Research");
+        world.tutorial.did(Deed::Opened(Dialog::Research));
+        let _ = tick(&mut world);
+        assert_eq!(page(&world), (5, Some(6)), "change the field of study");
+        world.tutorial.did(Deed::Closed(Dialog::Research));
+        let _ = tick(&mut world);
+        assert_eq!(page(&world), (5, Some(5)));
+
+        let years = game::years(&world.art).expect("the years");
+        game::restart(&mut world, &years[1]).expect("the second year");
+        let run = world.tutorial.run.as_mut().expect("a running tutorial");
+        run.idt = 40;
+        run.seen = false;
+        let _ = tick(&mut world);
+        assert_eq!(page(&world), (6, Some(2)), "press Change");
+        world.tutorial.did(Deed::Opened(Dialog::Production));
+        let _ = tick(&mut world);
+        assert_eq!(page(&world), (6, Some(3)), "select Factory");
+        world.tutorial.did(Deed::Closed(Dialog::Production));
+        let _ = tick(&mut world);
+        assert_eq!(page(&world), (6, Some(2)));
+
+        game::restart(&mut world, &years[2]).expect("the third year");
+        let run = world.tutorial.run.as_mut().expect("a running tutorial");
+        run.idt = 48;
+        run.seen = false;
+        let _ = tick(&mut world);
+        assert_eq!(
+            page(&world),
+            (7, Some(0)),
+            "press Goto: the fleet is not in hand"
+        );
+        select(&mut world, 0);
+        assert_eq!(page(&world), (7, Some(2)), "shift-click on Hiho");
     }
 }

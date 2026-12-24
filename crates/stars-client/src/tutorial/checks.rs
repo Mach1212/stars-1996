@@ -40,6 +40,8 @@ struct Asked<'a> {
     turn: i16,
     /// Complete Turn stands for the player: what they would look at counts as looked at.
     auto: bool,
+    /// The page's sticky bit: one of its rungs passed once.
+    seen: bool,
     help: u16,
     complaint: Option<u16>,
 }
@@ -71,6 +73,7 @@ pub fn task_done(
         deeds,
         turn,
         auto: run.auto,
+        seen: *seen,
         help: topic::SELECTING_AN_OBJECT,
         complaint: None,
     };
@@ -96,11 +99,15 @@ pub fn task_done(
             return outcome;
         }
     }
+    // A rung that only chooses the paragraph, once it has, keeps it against the gate after it:
+    // `if (!selected) bold = a; if (!leg) return 0;` leaves `a` emboldened.
+    let mut caught = false;
     for stage in page.stages {
         let passed = match (&stage.check, stage.sticky) {
             (None, _) => false,
             (Some(check), true) => {
                 *seen = *seen || asked.holds(check);
+                asked.seen = *seen;
                 *seen
             }
             (Some(check), false) => asked.holds(check),
@@ -108,17 +115,24 @@ pub fn task_done(
         if stage.held {
             if passed {
                 outcome.bold = stage.bold;
+                if stage.gates {
+                    outcome.done = false;
+                    return outcome;
+                }
             }
             continue;
         }
         if !passed {
-            outcome.bold = stage.bold;
+            if !(caught && stage.gates) {
+                outcome.bold = stage.bold;
+            }
             outcome.help = stage.help.unwrap_or(asked.help);
             outcome.complaint = asked.complaint;
             if stage.gates || stage.check.is_none() {
                 outcome.done = false;
                 return outcome;
             }
+            caught = true;
         }
     }
     if let Some(wait) = page.wait {
@@ -148,6 +162,7 @@ impl Asked<'_> {
                 | Check::BattleVcr { .. }
                 | Check::Browser { .. }
                 | Check::ResearchDialog { .. }
+                | Check::ProductionDialog { .. }
                 | Check::ReportOpen
                 | Check::ReportSort { .. }
                 | Check::Designer { .. }
@@ -161,6 +176,7 @@ impl Asked<'_> {
         match check {
             Check::Any(checks) => checks.iter().any(|check| self.holds(check)),
             Check::Selection { class, id } => self.selection(*class, *id),
+            Check::InHand { class, id } => !self.auto && !self.seen && self.selection(*class, *id),
             Check::Summary { class, id } => {
                 let shown = match self.session.view.selected {
                     Object::Planet(planet) => (grobj::PLANET, planet),
@@ -214,6 +230,7 @@ impl Asked<'_> {
             Check::Zip { slot, goal, name } => self.zip(*slot, goal, *name),
             Check::Browser { open } => self.deeds.is_open(&Dialog::TechnologyBrowser) == *open,
             Check::ResearchDialog { open } => self.deeds.is_open(&Dialog::Research) == *open,
+            Check::ProductionDialog { open } => self.deeds.is_open(&Dialog::Production) == *open,
             Check::ReportOpen => self.deeds.report().is_some(),
             Check::ReportSort {
                 column,
