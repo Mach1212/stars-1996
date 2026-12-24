@@ -53,6 +53,24 @@ fn unavailable_weapons_mark_ships_as_gifts_but_not_starbases() {
     assert!(!state.designs[0][16].gift);
 }
 
+#[test]
+fn a_planets_route_survives_host_and_owner_files() {
+    let mut state = a_game().state;
+    let home = state
+        .planets
+        .iter_mut()
+        .find(|p| p.owner == Some(0))
+        .expect("home");
+    let id = home.id;
+    home.route_dest = Some(0);
+    for bytes in [save::host_file(&state), save::player_file(&state, 0)] {
+        let file = StarsFile::decode(&bytes.expect("write game")).expect("read game");
+        let (back, _) = GameState::from_file(&file);
+        let home = back.planets.iter().find(|p| p.id == id).expect("home");
+        assert_eq!(home.route_dest, Some(0));
+    }
+}
+
 /// Every planet a state knows about, in id order.
 fn planets(state: &GameState) -> Vec<&Planet> {
     let mut all: Vec<&Planet> = state

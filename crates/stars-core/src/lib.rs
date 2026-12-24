@@ -525,6 +525,8 @@ pub struct GameState {
     /// The cloaked fleets Space Demolition races' minefields caught this year:
     /// who sees it, whose it is and its number.
     pub caught_in_minefields: std::collections::BTreeSet<(usize, i16, u16)>,
+    /// Patrol candidates marked in each observer's partial fleet records.
+    pub(crate) patrol_marks: std::collections::BTreeSet<(usize, u16)>,
 }
 
 impl GameState {
@@ -618,6 +620,7 @@ impl GameState {
             minefields_scanned: std::collections::BTreeMap::new(),
             wormholes_found: std::collections::BTreeMap::new(),
             caught_in_minefields: std::collections::BTreeSet::new(),
+            patrol_marks: std::collections::BTreeSet::new(),
         }
     }
 

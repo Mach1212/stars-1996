@@ -441,10 +441,8 @@ pub fn generate_turn_with_orders(
     report.ai_trades = ai_trades;
 
     // --- DoOrders(1) -> SatisfyOrders(3), DropColonists, SatisfyOrders(4):
-    // the tasks a fleet performs on arrival. A task is consumed when it
-    // executes, which is why every waypoint in a saved game that has already
-    // been reached reads 0. Laying mines and remote mining are tasks of the
-    // first of the two passes.
+    // the tasks a fleet performs on arrival. Laying mines and remote mining
+    // are tasks of the first of the two passes.
     for pass in [3u8, 4] {
         let drops = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled, &mut report);
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
@@ -914,6 +912,7 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
     const SALTS: i16 = 2000;
     state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
     state.caught_in_minefields.clear();
+    state.patrol_marks.clear();
     state.minefields_found.clear();
     state.minefields_scanned.clear();
     state.wormholes_found.clear();

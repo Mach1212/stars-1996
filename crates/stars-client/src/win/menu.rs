@@ -25,6 +25,7 @@ pub enum Item {
     Menu {
         text: String,
         items: Vec<Item>,
+        checked: bool,
     },
 }
 
@@ -167,7 +168,7 @@ impl Menu {
             marked_text(canvas, at, item.label(), Font::System, color);
             let beside = paint(Point::new(shortcuts, at.y));
             canvas.text(shortcuts, at.y, item.shortcut(), Font::System, beside);
-            if matches!(item, Item::Command { checked: true, .. }) {
+            if let Item::Command { checked: true, .. } | Item::Menu { checked: true, .. } = item {
                 let (x, y) = (area.left + 5, place.top + 3);
                 let tick = [(0, 5), (1, 5), (3, 8), (7, 0), (8, 1), (4, 9), (3, 9)];
                 let tick = tick.map(|(dx, dy)| Point::new(x + dx, y + dy));
@@ -602,6 +603,7 @@ mod tests {
     fn bar() -> MenuBar {
         let zoom = Item::Menu {
             text: "&Zoom".to_string(),
+            checked: false,
             items: vec![command(5, "25%"), command(6, "50%")],
         };
         let commands = [
@@ -639,6 +641,7 @@ mod tests {
         let dump = Item::Menu {
             text: "&Dump to Text File".to_string(),
             items: Vec::new(),
+            checked: false,
         };
         let report = vec![command(1, "&Score...\tF10"), dump];
         let report = Menu::open(report, Point::default());

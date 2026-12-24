@@ -360,13 +360,13 @@ impl Panes {
         }
     }
 
-    pub fn draw_borders(&self, canvas: &mut Canvas, view: &View) {
-        let places = self.places(view);
+    pub fn draw_borders(&self, canvas: &mut Canvas, layout: Layout, toolbar: bool) {
+        let places = self.places_in(layout, toolbar);
         let (left, upper) = (places.command.right, places.command.bottom);
         let top = places.command.top;
         let mut shade = |area: Rect| canvas.fill(area, SHADOW);
         shade(Rect::at(0, upper + 5, left + 2, 2));
-        let lower = match view.layout {
+        let lower = match layout {
             Layout::Large => {
                 let lower = places.messages.bottom;
                 shade(Rect::new(left + 5, 0, left + 7, HEIGHT));
@@ -384,7 +384,7 @@ impl Panes {
         let mut light = |area: Rect| canvas.fill(area, HILITE);
         light(Rect::new(left + 1, top, left + 2, upper + 2));
         light(Rect::at(0, upper + 1, left + 1, 1));
-        if view.layout == Layout::Large {
+        if layout == Layout::Large {
             light(Rect::new(left + 1, upper + 6, left + 2, lower + 2));
             light(Rect::at(0, lower + 1, left + 1, 1));
             light(Rect::new(left + 1, lower + 6, left + 2, HEIGHT));

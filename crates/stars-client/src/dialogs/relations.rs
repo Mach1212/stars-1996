@@ -1,9 +1,9 @@
 //! What the player thinks of the others: friends, neutrals and enemies.
 
-use stars_core::relations::{others, regard, Relation};
+use stars_core::relations::{others, Relation};
 use stars_formats::{LogRecord, Relations};
 
-use crate::gfx::{Canvas, Font, Rect, Size};
+use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
 use crate::win::form::{CANCEL, HELP};
@@ -13,6 +13,8 @@ use crate::world::World;
 
 const TEMPLATE: u16 = 2008;
 const TOPIC: u32 = 1083;
+/// The original's name for where the dialog was left.
+const PLACE: &str = "RelationsDlg";
 const PLAYERS: u16 = 2003;
 const FRIEND: u16 = 2005;
 const NEUTRAL: u16 = 2004;
@@ -28,6 +30,9 @@ const CHOICES: [(u16, Relation); 3] = [
 pub struct RelationsDialog {
     form: Form,
     players: Vec<usize>,
+    /// What the player thinks of each. It becomes an order as the dialog closes.
+    toward: Vec<u8>,
+    changed: bool,
 }
 
 impl RelationsDialog {
@@ -39,8 +44,15 @@ impl RelationsDialog {
         let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
         let names = players.iter().map(|p| game.race_name(*p, false)).collect();
         form.fill(PLAYERS, names, Some(0));
-        let mut dialog = Self { form, players };
-        dialog.show_choice(world);
+        let mut toward = game.player().relations.clone();
+        toward.resize(game.state.players.len(), 0);
+        let mut dialog = Self {
+            form,
+            players,
+            toward,
+            changed: false,
+        };
+        dialog.show_choice();
         (!dialog.players.is_empty()).then_some(dialog)
     }
 
@@ -49,11 +61,11 @@ impl RelationsDialog {
         self.players.get(selected).copied()
     }
 
-    fn show_choice(&mut self, world: &World) {
-        let (Some(session), Some(player)) = (&world.session, self.selected()) else {
+    fn show_choice(&mut self) {
+        let Some(player) = self.selected() else {
             return;
         };
-        let now = regard(&session.game.state, session.game.me, player);
+        let now = Relation::from_value(self.toward[player]);
         for (id, relation) in CHOICES {
             self.form.check(id, relation == now);
         }
@@ -70,6 +82,14 @@ impl Window for RelationsDialog {
         self.form.size
     }
 
+    fn place(&self, world: &World) -> Option<Point> {
+        world.settings.place(PLACE)
+    }
+
+    fn moved(&mut self, corner: Point, world: &mut World) {
+        world.settings.set_place(PLACE, corner);
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         let (first, last) = (self.form.get(FRIEND).area, self.form.get(ENEMY).area);
         let around = Rect::new(first.left, first.top, last.right, last.bottom).grow(14, 7);
@@ -82,20 +102,21 @@ impl Window for RelationsDialog {
             return Answer::Nothing;
         };
         match act.id {
-            CANCEL => return Answer::Close(Reply::Ok),
+            CANCEL => {
+                let toward = std::mem::take(&mut self.toward);
+                if let (true, Some(session)) = (self.changed, &mut world.session) {
+                    let order = LogRecord::relations(&Relations { toward });
+                    session.game.give(order);
+                }
+                return Answer::Close(Reply::Ok);
+            }
             HELP => return guide::open(world, Some(TOPIC)),
-            PLAYERS => self.show_choice(world),
+            PLAYERS => self.show_choice(),
             id => {
                 let choice = CHOICES.iter().find(|(choice, _)| *choice == id);
-                let (Some((_, relation)), Some(player)) = (choice, self.selected()) else {
-                    return Answer::Nothing;
-                };
-                if let Some(session) = &mut world.session {
-                    let game = &mut session.game;
-                    let mut toward = game.player().relations.clone();
-                    toward.resize(game.state.players.len(), 0);
-                    toward[player] = relation.value();
-                    game.give(LogRecord::relations(&Relations { toward }));
+                if let (Some((_, relation)), Some(player)) = (choice, self.selected()) {
+                    self.toward[player] = relation.value();
+                    self.changed = true;
                 }
             }
         }

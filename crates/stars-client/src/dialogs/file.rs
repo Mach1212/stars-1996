@@ -263,8 +263,13 @@ impl FileDialog {
                     Buttons::YesNo,
                 )
             }
-            _ => Answer::Close(Reply::Text(name)),
+            _ => Self::answer(&name),
         }
+    }
+
+    /// Windows 3.1 hands names over in capitals.
+    fn answer(name: &str) -> Answer {
+        Answer::Close(Reply::Text(name.to_ascii_uppercase()))
     }
 
     fn warn(&self, text: &str, buttons: Buttons) -> Answer {
@@ -375,7 +380,7 @@ impl Window for FileDialog {
 
     fn reply(&mut self, reply: Reply, _world: &mut World) -> Answer {
         match (self.asked.take(), reply) {
-            (Some(name), Reply::Yes) => Answer::Close(Reply::Text(name)),
+            (Some(name), Reply::Yes) => Self::answer(&name),
             _ => {
                 self.form.focus(NAME);
                 Answer::Nothing

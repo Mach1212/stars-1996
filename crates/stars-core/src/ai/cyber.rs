@@ -887,6 +887,7 @@ pub(super) fn turn_with_yearly(
     // or a distance check on a travelling armada (21:32e8).
     let mut scratch = 0x90;
     let mut frame = ReturnFrame::default();
+    let mut attack_return_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -999,7 +1000,15 @@ pub(super) fn turn_with_yearly(
                 // Destroyers: after the enemy once there are enough of them
                 // for the year's attack strength, or already under way.
                 if 2 * count(4) >= attack_str || has_leg {
-                    if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
+                    if let Some(to) = target_attack(
+                        state,
+                        player,
+                        me,
+                        index,
+                        &attack_fleets,
+                        rng,
+                        &mut attack_return_flags,
+                    ) {
                         report.attacking.push((fleet_id, to));
                     }
                 }
@@ -1091,6 +1100,9 @@ pub(super) fn turn_with_yearly(
             frame.pickup = fleet.orbiting;
             state.fleets[index].battle_plan = 4;
             if let Some(to) = cyber_freighter(state, player, me, index, yearly, skew, &mut report) {
+                // 21:2719: logging the freighter's leg leaves a stack
+                // pointer (9:5c73) over the next destroyer's return flags.
+                attack_return_flags = 0xa0;
                 report.hauling.push((fleet_id, to));
             }
             continue;

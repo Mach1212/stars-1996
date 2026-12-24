@@ -176,7 +176,7 @@ fn a_refused_gift_says_why() {
     let mut state = a_game();
     let fleet = &mut state.fleets[0];
     fleet.waypoints[0].task = stars_formats::task::TRANSFER;
-    fleet.waypoints[0].target = Some(0); // player 1, counted among the others
+    fleet.waypoints[0].task_data = vec![0, 0]; // player 1, counted among the others
     fleet.cargo.colonists = 100;
 
     let (done, _) = stars_core::orders::execute_arrival_tasks(&mut state);
@@ -188,6 +188,54 @@ fn a_refused_gift_says_why() {
         .expect("and said so");
     assert_eq!(told.player, 0);
     assert!(told.summary().contains("colonists"), "{}", told.summary());
+}
+
+#[test]
+fn a_fleet_gift_names_the_recipient_in_the_task_not_the_planet() {
+    let mut state = a_game();
+    state.players.push(Player::new(Race::humanoid()));
+    state.designs.push(Vec::new());
+    let fleet = &mut state.fleets[0];
+    fleet.waypoints[0].task = stars_formats::task::TRANSFER;
+    fleet.waypoints[0].task_data = vec![0, 0];
+    fleet.stacks[0].damaged_pct = 100;
+    fleet.stacks[0].damage_pct = 200;
+
+    generate_turn(&mut state, &mut Rng::randomize(12345));
+    assert_eq!(state.fleets[0].owner, 1);
+    assert_eq!(state.fleets[0].stacks[0].damage_pct, 195);
+    assert!(state
+        .messages
+        .iter()
+        .any(|m| m.id == id::GIFT_RECEIVED && m.player == 1));
+}
+
+#[test]
+fn a_gift_on_arrival_does_not_keep_the_givers_heading() {
+    let mut state = a_game();
+    state.designs[0][0].slots.push(DesignSlot {
+        category: slot::ENGINE,
+        item: 3,
+        count: 1,
+    });
+    let fleet = &mut state.fleets[0];
+    let mut arrival = fleet.waypoints[0].clone();
+    arrival.task = stars_formats::task::TRANSFER;
+    arrival.task_data = vec![0, 0];
+    arrival.warp = 5;
+    fleet.position.x += 3;
+    fleet.orbiting = None;
+    fleet.waypoints[0].position = fleet.position;
+    fleet.waypoints[0].target = None;
+    fleet.waypoints[0].target_class = stars_core::fleet::grobj::POSITION;
+    fleet.waypoints[0].task = stars_formats::task::NONE;
+    fleet.waypoints.push(arrival);
+    fleet.cargo.fuel = 100;
+
+    generate_turn(&mut state, &mut Rng::randomize(12345));
+    assert_eq!(state.fleets[0].owner, 1);
+    assert_eq!(state.fleets[0].position, Point::new(1000, 1000));
+    assert_eq!(state.fleets[0].heading, None);
 }
 
 /// Every message the engine sends carries as many parameters as the

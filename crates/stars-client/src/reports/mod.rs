@@ -494,6 +494,7 @@ impl ReportWindow {
                     items.push(Item::Menu {
                         text: label,
                         items: minerals,
+                        checked: false,
                     });
                 }
             }

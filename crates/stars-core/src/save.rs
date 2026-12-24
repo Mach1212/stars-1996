@@ -271,7 +271,7 @@ pub(crate) fn player_file_with_salt(
             push_fleet(&mut body, fleet)?;
         } else if let Some(detail) = view.fleets.get(&index) {
             let scanned = scanned.contains(&index);
-            push_fleet_seen(&mut body, state, fleet, *detail, scanned)?;
+            push_fleet_seen(&mut body, state, fleet, *detail, scanned, player)?;
         }
     }
     push_all_designs(&mut body, true)?;
@@ -658,7 +658,7 @@ fn planet_record(planet: &Planet) -> PlanetRecord {
         has_installations,
         artifact: planet.artifact,
         has_surface_minerals: has_minerals,
-        routing: false,
+        routing: owned && planet.route_dest.is_some(),
         first_year: false,
         concentration: Some(Concentration {
             ironium: planet.min_conc[0],
@@ -1066,12 +1066,16 @@ fn push_fleet_seen(
     fleet: &Fleet,
     detail: Detail,
     scanned: bool,
+    player: usize,
 ) -> Result<()> {
     let designs = usize::try_from(fleet.owner)
         .ok()
         .and_then(|owner| state.designs.get(owner))
         .map_or(&[][..], Vec::as_slice);
     let mut record = fleet_record(fleet, 0);
+    if state.patrol_marks.contains(&(player, fleet.word())) {
+        record.flags_high |= 8;
+    }
     record.detail = detail.code().min(4);
     record.battle_plan = None;
     record.waypoint_count = None;

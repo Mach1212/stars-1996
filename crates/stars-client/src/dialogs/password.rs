@@ -38,11 +38,27 @@ pub struct PasswordDialog {
     form: Form,
     salt: u32,
     told: bool,
+    owner: Point,
+}
+
+/// The corner of the inside of the main window.
+pub const IN_MAIN_WINDOW: Point = Point::new(0, TOP);
+
+/// The corner of the inside of the title screen or the main window, whichever a dialog lies over.
+/// The original asks for passwords from there.
+#[must_use]
+pub fn corner_below(world: &World) -> Point {
+    if world.session.is_some() {
+        IN_MAIN_WINDOW
+    } else {
+        Point::default()
+    }
 }
 
 impl PasswordDialog {
+    /// Over a window whose inside has its corner at `owner`.
     #[must_use]
-    pub fn new(world: &World, salt: u32) -> Self {
+    pub fn new(world: &World, salt: u32, owner: Point) -> Self {
         let dialog = world.art.pack().dialog(ASK_TEMPLATE).unwrap_or_default();
         let mut form = Form::new(&dialog);
         form.set_text(NOTE, world.text(ENTER_PASSWORD));
@@ -52,14 +68,9 @@ impl PasswordDialog {
             form,
             salt,
             told: false,
+            owner,
         }
     }
-}
-
-/// The corner of the inside of the window the game is in, which the original asks from whatever
-/// dialog is open.
-fn corner(world: &World) -> Point {
-    Point::new(0, if world.session.is_some() { TOP } else { 0 })
 }
 
 impl Window for PasswordDialog {
@@ -72,8 +83,8 @@ impl Window for PasswordDialog {
         self.form.size
     }
 
-    fn place(&self, world: &World) -> Option<Point> {
-        Some(owned_corner(corner(world)))
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(owned_corner(self.owner))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
@@ -149,8 +160,8 @@ impl Window for NewPasswordDialog {
         self.form.size
     }
 
-    fn place(&self, world: &World) -> Option<Point> {
-        Some(owned_corner(self.host.unwrap_or_else(|| corner(world))))
+    fn place(&self, _world: &World) -> Option<Point> {
+        Some(owned_corner(self.host.unwrap_or(IN_MAIN_WINDOW)))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
