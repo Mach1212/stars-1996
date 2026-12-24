@@ -338,6 +338,9 @@ impl PlayerFiles<'_> {
         }
         state.planets = worlds;
         state.apply_universe(self.universe);
+        for design in state.designs.iter_mut().flatten() {
+            design.resolve_picture();
+        }
         Ok((state, sightings))
     }
 
