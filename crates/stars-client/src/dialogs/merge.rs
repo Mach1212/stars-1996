@@ -89,18 +89,18 @@ impl MergeDialog {
     }
 
     /// Merges the marked fleets into the one in command, or into the first of them when that is
-    /// not among them, which the player then commands.
-    fn order(&self, world: &mut World) {
+    /// not among them, which the player then commands. Says whether there was anything to merge.
+    fn order(&self, world: &mut World) -> bool {
         let marks = self.form.list(LIST).marked.clone().unwrap_or_default();
         let marked = self.fleets.iter().zip(marks).filter(|(_, on)| *on);
         let marked: Vec<u16> = marked.map(|(fleet, _)| *fleet).collect();
         let first = marked.iter().find(|f| **f == self.fleet).or(marked.first());
         let (Some(into), Some(session)) = (first.copied(), &mut world.session) else {
-            return;
+            return false;
         };
         let others: Vec<u16> = marked.into_iter().filter(|f| *f != into).collect();
         if others.is_empty() {
-            return;
+            return false;
         }
         if session.view.command != Command::Fleet(into) {
             session.view.take_command(Command::Fleet(into));
@@ -111,6 +111,7 @@ impl MergeDialog {
                 .game
                 .give(LogRecord::merge_fleets(&FleetMerge { fleets }));
         }
+        true
     }
 }
 
@@ -133,11 +134,8 @@ impl Window for MergeDialog {
             return Answer::Nothing;
         };
         match act.id {
-            OK => {
-                self.order(world);
-                return Answer::Close(Reply::Ok);
-            }
-            CANCEL => return Answer::Close(Reply::Cancel),
+            OK if self.order(world) => return Answer::Close(Reply::Ok),
+            OK | CANCEL => return Answer::Close(Reply::Cancel),
             HELP => return guide::open(world, Some(TOPIC)),
             SELECT_ALL | UNSELECT_ALL => self.mark_all(act.id == SELECT_ALL),
             _ => {}

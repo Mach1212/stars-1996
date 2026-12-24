@@ -80,6 +80,9 @@ enum Asked {
     ClearQueue,
     Rename,
     Customize,
+    /// Ships to split off, to move to another fleet or to merge: the list of the others starts
+    /// over when that was done.
+    Ships,
 }
 
 pub struct CommandPane {
