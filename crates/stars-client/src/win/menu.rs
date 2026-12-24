@@ -387,6 +387,8 @@ enum Hand {
 pub struct MenuBar {
     pub menus: Vec<(String, Vec<Item>)>,
     hand: Hand,
+    /// Whether the last key was a letter for the menu: what it writes is then for nobody.
+    took_letter: bool,
 }
 
 impl MenuBar {
@@ -396,7 +398,7 @@ impl MenuBar {
     pub fn new(menus: Vec<(String, Vec<Item>)>) -> Self {
         Self {
             menus,
-            hand: Hand::Nothing,
+            ..Self::default()
         }
     }
 
@@ -470,8 +472,13 @@ impl MenuBar {
             Event::Press(_) | Event::Double(_) | Event::Release(_) | Event::Move => {
                 self.point(input, top)
             }
-            Event::Key(key) => self.key(key, input.mods.alt, top),
-            Event::Text(_) if self.hand != Hand::Nothing => Some(Outcome::Open),
+            Event::Key(key) => {
+                let outcome = self.key(key, input.mods.alt, top);
+                let writes = matches!(key, Key::Char(_)) && !input.mods.alt && !input.mods.ctrl;
+                self.took_letter = writes && outcome.is_some();
+                outcome
+            }
+            Event::Text(_) => std::mem::take(&mut self.took_letter).then_some(Outcome::Open),
             _ => self.is_open().then_some(Outcome::Open),
         }
     }
@@ -796,5 +803,16 @@ mod tests {
         assert_eq!(bar.handle(&click, 0), Some(Outcome::Open));
         assert_eq!(key(&mut bar, Key::Enter), Some(Outcome::Closed));
         assert!(!bar.is_open());
+    }
+
+    #[test]
+    fn a_letter_for_the_menu_is_written_nowhere_else() {
+        let mut bar = bar();
+        let text = |bar: &mut MenuBar| bar.handle(&input(Event::Text('t'), 5, 5), 0);
+        alt(&mut bar, 'v');
+        assert_eq!(key(&mut bar, Key::Char('t')), Some(Outcome::Chosen(1)));
+        assert_eq!(text(&mut bar), Some(Outcome::Open));
+        assert_eq!(key(&mut bar, Key::Char('t')), None);
+        assert_eq!(text(&mut bar), None);
     }
 }

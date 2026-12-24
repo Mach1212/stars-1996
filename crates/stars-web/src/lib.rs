@@ -146,11 +146,14 @@ impl App {
         let Some(key) = key(name) else {
             return false;
         };
-        self.tell(Event::Key(key), now);
         let mut letters = name.chars();
-        if let (Some(letter), None, false) = (letters.next(), letters.next(), self.mods.ctrl) {
-            self.tell(Event::Text(letter), now);
-        }
+        let letter = match (letters.next(), letters.next()) {
+            (Some(letter), None) if !self.mods.ctrl && !self.mods.alt => Some(letter),
+            _ => None,
+        };
+        let input = self.input(Event::Key(key), now);
+        self.desk.key(&input, letter, &mut self.world);
+        self.stale = true;
         true
     }
 
@@ -274,16 +277,20 @@ impl App {
     }
 
     fn tell(&mut self, event: Event, now: f64) {
+        let input = self.input(event, now);
+        self.desk.handle(&input, &mut self.world);
+        self.stale = true;
+    }
+
+    fn input(&mut self, event: Event, now: f64) -> Input {
         self.world.now = now;
-        let input = Input {
+        Input {
             event,
             at: self.at,
             screen: self.at,
             mods: self.mods,
             now,
-        };
-        self.desk.handle(&input, &mut self.world);
-        self.stale = true;
+        }
     }
 }
 

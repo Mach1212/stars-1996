@@ -498,6 +498,17 @@ impl Desk {
         Some(floor + over)
     }
 
+    /// A key went down that writes `letter`, if it writes anything. When a window opens or closes for
+    /// the key, the letter has served: the window in use then never hears of it.
+    pub fn key(&mut self, input: &Input, letter: Option<char>, world: &mut World) {
+        let before = (self.opened, self.windows.len());
+        self.handle(input, world);
+        if let (Some(letter), true) = (letter, before == (self.opened, self.windows.len())) {
+            let event = Event::Text(letter);
+            self.handle(&Input { event, ..*input }, world);
+        }
+    }
+
     /// Hands something the player did to the window it is meant for.
     pub fn handle(&mut self, input: &Input, world: &mut World) {
         if let Some(held) = self.held {
@@ -984,6 +995,32 @@ mod tests {
             heard.borrow_mut().clear();
             desk.handle(&input(event, Point::new(5, 300)), &mut world);
             assert_eq!(heard.borrow().join(" "), hears, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn a_letter_that_closes_a_window_is_not_written_in_the_one_below() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        for (name, modal) in [("main", false), ("dialog", true)] {
+            let note = Note {
+                name,
+                modal,
+                on_top: false,
+                heard: Rc::clone(&heard),
+            };
+            desk.open(Box::new(note), &world);
+        }
+        for (key, hears) in [
+            (Key::Char('a'), "dialog dialog"),
+            (Key::Escape, "dialog reply main"),
+            (Key::Char('a'), "main main"),
+        ] {
+            heard.borrow_mut().clear();
+            let input = input(Event::Key(key), Point::new(5, 300));
+            desk.key(&input, Some('a'), &mut world);
+            assert_eq!(heard.borrow().join(" "), hears, "{key:?}");
         }
     }
 

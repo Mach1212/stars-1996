@@ -7,6 +7,17 @@ const NEAR = 6;
 // A finger held still this long holds down the right button.
 const HOLD = 500;
 
+/**
+ * Whether Alt is held only to write another sign, as for @ on many keyboards: AltGr, which Windows takes
+ * for Ctrl and Alt, and Option on a Mac.
+ * @param {MouseEvent | KeyboardEvent} event
+ */
+function writesWithAlt(event) {
+  if (event.getModifierState("AltGraph")) return true;
+  const sign = event instanceof KeyboardEvent && event.key.length === 1 && !/[a-z0-9]/i.test(event.key);
+  return sign && event.altKey && navigator.platform.startsWith("Mac");
+}
+
 export class Screen {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -84,8 +95,10 @@ export class Screen {
 
   listen() {
     const { canvas, app } = this;
-    const modifiers = (/** @type {MouseEvent | KeyboardEvent} */ event) =>
-      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
+    const modifiers = (/** @type {MouseEvent | KeyboardEvent} */ event) => {
+      const writes = writesWithAlt(event);
+      app.modifiers(event.shiftKey, !writes && (event.ctrlKey || event.metaKey), !writes && event.altKey);
+    };
     const move = (/** @type {PointerEvent} */ event) => {
       const area = canvas.getBoundingClientRect();
       const scale = canvas.width / area.width;
