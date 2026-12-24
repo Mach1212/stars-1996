@@ -404,6 +404,18 @@ impl Desk {
         used
     }
 
+    /// The window that hears the keys and a button let go: the active one, or a menu or a list that
+    /// has opened above it and leaves it looking active.
+    fn hearing(&self) -> usize {
+        let floor = self.floor();
+        let menu = |open: &Open| open.window.is_modal() && !open.window.activates();
+        if self.windows.get(floor).is_some_and(menu) {
+            floor
+        } else {
+            self.active()
+        }
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.windows.len()
@@ -465,7 +477,7 @@ impl Desk {
         if self.windows.is_empty() {
             return;
         }
-        let mut at = self.active();
+        let mut at = self.hearing();
         let pointed = matches!(
             input.event,
             Event::Press(_) | Event::Double(_) | Event::Wheel(_) | Event::Move
@@ -748,7 +760,8 @@ mod tests {
     use crate::art::Art;
     use crate::input::Mods;
 
-    /// Writes down what it is told; closes when told Escape, and opens a modal "panic" on a double click.
+    /// Writes down what it is told; closes when told Escape, opens a modal "panic" on a double click,
+    /// and on the right button a "menu" that leaves it looking active.
     struct Note {
         name: &'static str,
         modal: bool,
@@ -795,6 +808,12 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
+                Event::Press(Button::Right) => Answer::Open(Box::new(Note {
+                    name: "menu",
+                    modal: true,
+                    on_top: true,
+                    heard: Rc::clone(&self.heard),
+                })),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -933,5 +952,31 @@ mod tests {
         tell(&mut desk, &mut world, Event::Key(Key::Escape), edge);
         assert_eq!(titles(&desk, &world), "main tutor");
         assert_eq!(tell(&mut desk, &mut world, key, corner), "main");
+    }
+
+    #[test]
+    fn a_menu_hears_the_button_that_opened_it_and_the_keys() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut desk = Desk::default();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let main = Note {
+            name: "main",
+            modal: false,
+            on_top: false,
+            heard: Rc::clone(&heard),
+        };
+        desk.open(Box::new(main), &world);
+        let tell = |desk: &mut Desk, world: &mut World, event| {
+            heard.borrow_mut().clear();
+            desk.handle(&input(event, Point::new(5, 300)), world);
+            heard.borrow().join(" ")
+        };
+        tell(&mut desk, &mut world, Event::Press(Button::Right));
+        assert_eq!(desk.active(), 0, "the window below looks active");
+        let release = Event::Release(Button::Right);
+        assert_eq!(tell(&mut desk, &mut world, release), "menu");
+        assert_eq!(tell(&mut desk, &mut world, Event::Key(Key::Down)), "menu");
+        tell(&mut desk, &mut world, Event::Key(Key::Escape));
+        assert_eq!(tell(&mut desk, &mut world, release), "main");
     }
 }

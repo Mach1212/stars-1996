@@ -783,6 +783,10 @@ impl Window for PercentList {
         SCREEN
     }
 
+    fn activates(&self) -> bool {
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
         canvas.fill(self.area, HILITE);
         canvas.frame(self.area, TEXT);
