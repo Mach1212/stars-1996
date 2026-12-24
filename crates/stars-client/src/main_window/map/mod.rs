@@ -6,6 +6,7 @@ mod geometry;
 mod lines;
 mod marks;
 mod mouse;
+mod note;
 mod status;
 
 use stars_core::movement::Point as Place;
@@ -14,6 +15,7 @@ use self::draw::Sight;
 use self::find::{nearest, ANYTHING, HERE, WAYPOINT};
 use self::geometry::{Frame, EDGE};
 use self::marks::Marks;
+use self::mouse::{Asked, Hold};
 use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
 use crate::input::{Event, Input, Mods};
@@ -21,8 +23,11 @@ use crate::main_window::pane::Pane;
 use crate::view::{Command, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
 use crate::win::scroll::Scroll;
-use crate::win::Answer;
+use crate::win::{Answer, Reply};
 use crate::world::{Session, World};
+
+/// How long the cross that shows where the selection is stays, in milliseconds.
+const FLASH: f64 = 150.0;
 
 /// What the map was last laid out for. When one of these changes it goes where the original puts it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,10 +55,14 @@ pub struct MapPane {
     across: Scroll,
     down: Scroll,
     marks: Option<Marks>,
+    hold: Option<Hold>,
+    asked: Option<Asked>,
     /// The keys that were held when the mouse was last heard of.
     mods: Mods,
     /// The commanded fleet's chosen stop and how many it has, as the map last left them.
     stop: Option<(Command, usize, usize)>,
+    /// When the cross at the selection was asked for.
+    flashed: Option<f64>,
 }
 
 impl Default for MapPane {
@@ -68,8 +77,11 @@ impl Default for MapPane {
             across: Scroll::default(),
             down: Scroll::default(),
             marks: None,
+            hold: None,
+            asked: None,
             mods: Mods::default(),
             stop: None,
+            flashed: None,
         }
     }
 }
@@ -226,6 +238,26 @@ impl MapPane {
         }
         self.set_bars(map);
     }
+
+    /// What the lines below the map tell: of what the mouse holds something over, or of what is
+    /// selected.
+    fn told(&self, session: &Session, world: &World) -> Told {
+        let (game, view, art) = (&session.game, &session.view, &world.art);
+        let selection = Told::of_selection(game, view, art);
+        match self.hold {
+            Some(Hold::Stop {
+                over: Some(target), ..
+            }) => match selection.distance {
+                Some(from) => Told::of_target(game, view, art, (&target.scan, target.at), from),
+                None => selection,
+            },
+            Some(Hold::Tape {
+                from,
+                over: Some(target),
+            }) => Told::of_target(game, view, art, (&target.scan, target.at), (from, None)),
+            _ => selection,
+        }
+    }
 }
 
 impl Pane for MapPane {
@@ -244,10 +276,16 @@ impl Pane for MapPane {
             marks,
             frame: self.frame,
             size: Size::new(parts.map.width(), parts.map.height()),
+            hold: self.hold,
         };
-        canvas.within(parts.map, |canvas| draw::draw(canvas, &sight));
-        let told = Told::of_selection(&session.game, &session.view, &world.art);
-        status::draw(canvas, parts.status, &told);
+        let flash = self.flashed.is_some_and(|since| world.now < since + FLASH);
+        canvas.within(parts.map, |canvas| {
+            draw::draw(canvas, &sight);
+            if flash {
+                lines::cross(canvas, &sight);
+            }
+        });
+        status::draw(canvas, parts.status, &self.told(session, world));
         if let Some(area) = parts.across {
             self.across.draw(canvas, area);
         }
@@ -272,13 +310,23 @@ impl Pane for MapPane {
         let parts = self.settle(session, size);
         self.follow(session, Size::new(parts.map.width(), parts.map.height()));
         self.mods = input.mods;
-        if self.scroll(input, &parts, world) {
+        if self.hold.is_none() && self.scroll(input, &parts, world) {
             return Answer::Nothing;
         }
         let answer = match input.event {
             Event::Press(button) | Event::Double(button) => self.press(button, input, world),
+            Event::Release(button) => self.release(button, world),
+            Event::Move => {
+                self.drag(input, world);
+                Answer::Nothing
+            }
+            // The original measures on and on, so that Shift alone changes what it measures to.
+            Event::Tick if matches!(self.hold, Some(Hold::Tape { .. })) => {
+                self.drag(input, world);
+                Answer::Nothing
+            }
             Event::Text(sign) => {
-                self.typed(sign, world);
+                self.typed(sign, input.now, world);
                 Answer::Nothing
             }
             _ => Answer::Nothing,
@@ -287,14 +335,20 @@ impl Pane for MapPane {
         answer
     }
 
+    fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
+        self.answered(&reply, world);
+        self.stop = world.session.as_ref().map(Self::chosen_stop);
+        Answer::Nothing
+    }
+
     fn pointer(&self, at: Point, _size: Size, world: &World) -> Option<&'static str> {
         self.pointer_at(at, world.session.as_ref()?)
     }
 }
 
 impl MapPane {
-    /// The keys of the map: the two that zoom.
-    fn typed(&mut self, sign: char, world: &mut World) {
+    /// The keys of the map: the two that zoom, and the one that shows where the selection is.
+    fn typed(&mut self, sign: char, now: f64, world: &mut World) {
         let Some(session) = &mut world.session else {
             return;
         };
@@ -302,6 +356,10 @@ impl MapPane {
         session.view.zoom = match sign {
             '-' => zoom.saturating_sub(1),
             '+' => (zoom + 1).min(ZOOMS.len() - 1),
+            'v' | 'V' => {
+                self.flashed = Some(now);
+                return;
+            }
             _ => return,
         };
         session.view.remember(&mut world.settings);

@@ -8,6 +8,7 @@ use stars_core::movement::Point as Place;
 use super::draw::{line, Sight};
 use super::find::{self, Scan, FLEET, THING};
 use super::geometry::to_pixels;
+use super::mouse::Hold;
 use crate::game::thing::{PACKET, TRADER};
 use crate::gfx::{Canvas, Color, Mix, Point};
 use crate::view::Command;
@@ -22,6 +23,20 @@ pub fn draw(canvas: &mut Canvas, sight: &Sight, selected: Option<&Scan>) {
     match sight.view.command {
         Command::Planet(id) => targets(canvas, sight, id),
         Command::Fleet(_) => path(canvas, sight),
+    }
+    match sight.hold {
+        Some(Hold::Stop {
+            over: Some(target), ..
+        }) => rubber(canvas, sight, target.at),
+        // The line along which a distance is measured.
+        Some(Hold::Tape {
+            from,
+            over: Some(target),
+        }) => {
+            let (from, to) = (sight.frame.in_pane(from), sight.frame.in_pane(target.at));
+            canvas.mixing(Mix::Xor, |canvas| line(canvas, from, to, Color::GREEN));
+        }
+        _ => {}
     }
 }
 
@@ -146,6 +161,52 @@ fn years(canvas: &mut Canvas, sight: &Sight, at: Place, (dx, dy): (i32, i32), wa
     });
 }
 
+/// Two lines across the selection that show where it is.
+pub fn cross(canvas: &mut Canvas, sight: &Sight) {
+    /// How far the lines reach from the selection, in pixels.
+    const REACH: i32 = 300;
+    let Some(scan) = find::selected(sight.game, sight.view) else {
+        return;
+    };
+    let at = sight.frame.in_pane(scan.at);
+    canvas.mixing(Mix::Xor, |canvas| {
+        for rise in [REACH, -REACH] {
+            let from = Point::new(at.x - REACH, at.y - rise);
+            let to = Point::new(at.x + REACH, at.y + rise);
+            line(canvas, from, to, Color::YELLOW);
+        }
+    });
+}
+
+/// What follows the mouse while it holds a stop of the commanded fleet: lines from the stop before it
+/// to where it would go, and on to the one after.
+fn rubber(canvas: &mut Canvas, sight: &Sight, to: Place) {
+    let spot = |at: Place| sight.frame.in_pane(at);
+    let stops = find::commanded(sight.game, sight.view).map(|fleet| &fleet.waypoints);
+    let stop = sight.view.waypoint;
+    let place = |at: usize| Some(spot(stops?.get(at)?.position));
+    let (Some(before), Some(held)) = (stop.checked_sub(1).and_then(place), place(stop)) else {
+        return;
+    };
+    // A stop between two legs along the same way has one line, in a color of its own.
+    let after = place(stop + 1).filter(|after| *after != before);
+    let color = match (after, place(stop + 1)) {
+        (None, Some(_)) => Color::WHITE,
+        _ => Color::GREEN,
+    };
+    let holes: Vec<Point> = [Some(held), Some(before), after]
+        .into_iter()
+        .flatten()
+        .collect();
+    let to = spot(to);
+    canvas.mixing(Mix::Xor, |canvas| {
+        broken(canvas, before, to, &holes, color, false);
+        if let Some(after) = after {
+            broken(canvas, to, after, &holes, color, false);
+        }
+    });
+}
+
 /// From the commanded planet to the one its mass driver aims at, and to the one it sends fleets to.
 fn targets(canvas: &mut Canvas, sight: &Sight, id: i16) {
     let game = sight.game;
@@ -186,14 +247,20 @@ fn path(canvas: &mut Canvas, sight: &Sight) {
     }
     let spots: Vec<Point> = places.iter().map(|at| sight.frame.in_pane(*at)).collect();
     let shown = sight.view.fleet_paths;
+    // The legs to and from a waypoint that the mouse has taken away lose the pen's color.
+    let taken = match sight.hold {
+        Some(Hold::Stop { over: Some(_), .. }) => Some(sight.view.waypoint),
+        _ => None,
+    };
     let repeats = repeats(&places);
     for (stop, repeat) in repeats.iter().enumerate().skip(1) {
         let (from, to, holes) = (spots[stop - 1], spots[stop], &spots[..=stop]);
+        let loose = taken.is_some_and(|taken| stop == taken || stop == taken + 1);
         let pen = match repeat {
-            Repeat::No => Color::GREEN,
-            Repeat::First if shown => Color::YELLOW,
-            Repeat::First => Color::WHITE,
-            Repeat::Again => {
+            Repeat::No if !loose => Color::GREEN,
+            Repeat::First if !loose && shown => Color::YELLOW,
+            Repeat::First if !loose => Color::WHITE,
+            _ => {
                 if shown {
                     line(canvas, from, to, Color::BLUE);
                 }

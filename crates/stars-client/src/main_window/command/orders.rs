@@ -81,22 +81,22 @@ pub fn set_waypoints(game: &mut Game, word: u16, after: &[Waypoint]) -> bool {
     game.give(record)
 }
 
-/// Takes a waypoint out of a fleet's orders, and the one after it too if the fleet would then
-/// fly to the same place twice in a row.
+/// Takes a stop out of a fleet's orders, and the next one with it when the fleet would then fly
+/// to the same place twice in a row.
 pub fn delete_waypoint(game: &mut Game, word: u16, index: usize) -> bool {
     let Some(fleet) = game.fleet(word) else {
         return false;
     };
-    let before = index.checked_sub(1).and_then(|at| fleet.waypoints.get(at));
-    let after = fleet.waypoints.get(index + 1);
-    let twice = before
-        .zip(after)
-        .is_some_and(|(a, b)| a.position == b.position);
-    game.give(LogRecord::delete_waypoint(FleetOrderDelete {
-        fleet_id: word,
-        order_index: u16::try_from(index).unwrap_or(0),
-        delete_extra: twice,
-    }))
+    if index == 0 || index >= fleet.waypoints.len() {
+        return false;
+    }
+    let mut stops = fleet.waypoints.clone();
+    stops.remove(index);
+    let before = stops[index - 1].position;
+    if stops.get(index).is_some_and(|next| next.position == before) {
+        stops.remove(index);
+    }
+    set_waypoints(game, word, &stops)
 }
 
 pub fn repeat_orders(game: &mut Game, word: u16, repeat: bool) -> bool {

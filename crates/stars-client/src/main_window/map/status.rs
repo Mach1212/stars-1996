@@ -16,6 +16,7 @@ pub const HEIGHT: i32 = 2 * LINE;
 /// distance's unit to be written out.
 const WIDE: i32 = 360;
 const ROOMY: i32 = 350;
+const DEEP_SPACE: u16 = 0x351;
 
 /// What the lines tell.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -61,6 +62,38 @@ impl Told {
             name: name.unwrap_or_default(),
             distance: None,
         }
+    }
+
+    /// What is told while the mouse holds a waypoint or measures: of what is under the pointer, or
+    /// of the place in space, and how far that is from somewhere.
+    #[must_use]
+    pub fn of_target(
+        game: &Game,
+        view: &View,
+        art: &Art,
+        (scan, at): (&Scan, Place),
+        from: (Place, Option<String>),
+    ) -> Self {
+        let mut told = Self::of(game, view, art, scan);
+        // The original names a waypoint by its own number, as if that were what is selected.
+        let own = scan.waypoint.and_then(|stop| u16::try_from(stop).ok());
+        let selected = find::selected(game, view).map_or(0, |selected| selected.all);
+        match (scan.class, own) {
+            (0, _) => told.name = art.string(DEEP_SPACE).to_string(),
+            (WAYPOINT, Some(stop)) if selected & PLANET != 0 => {
+                told.name = game.planet_name(stop.cast_signed()).to_string();
+            }
+            (WAYPOINT, Some(stop)) if selected & FLEET != 0 => {
+                told.name = game.fleet_name(stop, art);
+            }
+            (WAYPOINT, Some(stop)) if selected & THING != 0 => {
+                told.name = game.thing_name(stop, art);
+            }
+            _ => {}
+        }
+        told.at = Some(at);
+        told.distance = Some(from);
+        told
     }
 
     /// What is told of the selection: also how far it is from the commanded planet or fleet.
