@@ -194,6 +194,12 @@ impl Window for MessageBox {
         self.title.clone()
     }
 
+    fn closes(&self) -> bool {
+        self.buttons
+            .iter()
+            .any(|(_, reply)| *reply == Reply::Cancel)
+    }
+
     fn size(&self) -> Size {
         let count = i32::try_from(self.buttons.len()).unwrap_or(1);
         let buttons = count * BUTTON.width + (count - 1) * GAP;
@@ -260,9 +266,10 @@ impl Window for MessageBox {
             Event::Key(Key::Enter | Key::Char(' ')) => return self.close(self.focus),
             Event::Key(Key::Tab | Key::Right | Key::Down) => self.focus = (self.focus + 1) % count,
             Event::Key(Key::Left | Key::Up) => self.focus = (self.focus + count - 1) % count,
+            // Without a Cancel button Escape does nothing, as in Windows 3.1.
             Event::Key(Key::Escape) => {
                 let cancel = self.buttons.iter().position(|(_, r)| *r == Reply::Cancel);
-                if let Some(i) = cancel.or((count == 1).then_some(0)) {
+                if let Some(i) = cancel {
                     return self.close(i);
                 }
             }

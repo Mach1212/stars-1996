@@ -23,6 +23,9 @@ pub struct Popup {
     paper: Color,
     draw: Draw,
     left: Left,
+    /// Whether a dialog is open under it, whose own loop reads Escape: the key closes the note and
+    /// the dialog both.
+    in_dialog: bool,
 }
 
 impl Popup {
@@ -53,6 +56,7 @@ impl Popup {
             paper,
             draw: Box::new(draw),
             left,
+            in_dialog: false,
         }))
     }
 
@@ -90,6 +94,16 @@ impl Window for Popup {
         Some(Point::new(self.pointer.x - width, self.pointer.y - height))
     }
 
+    /// A note takes nothing from the window it is over, which stays in use.
+    fn activates(&self) -> bool {
+        false
+    }
+
+    /// Escape goes on to a dialog under the note, which it closes too.
+    fn passes_keys(&self, input: &Input) -> bool {
+        self.in_dialog && input.event == Event::Key(Key::Escape)
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
         let area = Rect::at(0, 0, self.size.width, self.size.height);
         canvas.fill(area, self.paper);
@@ -101,13 +115,8 @@ impl Window for Popup {
         for (kept, left) in world.note_left.iter_mut().zip(self.left) {
             *kept = left.unwrap_or(*kept);
         }
-        let closes = match input.event {
-            Event::Release(_) => true,
-            // The game reads this key for its notes, which the loop of a dialog does not.
-            Event::Key(Key::Escape) => !world.in_dialog,
-            _ => false,
-        };
-        if !closes {
+        self.in_dialog = world.in_dialog;
+        if !matches!(input.event, Event::Release(_) | Event::Key(Key::Escape)) {
             return Answer::Nothing;
         }
         world.tutorial.did(Deed::PopupClosed);

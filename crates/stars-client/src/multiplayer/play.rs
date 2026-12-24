@@ -8,7 +8,7 @@ use crate::files::years_read;
 use crate::game::{Game, TurnFiles};
 use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::{Answer, Reply};
-use crate::world::{Origin, World};
+use crate::world::{Origin, Wish, World};
 
 /// `Sorry, but the turn has already been generated. Any changes not already saved have been lost.
 /// Would you like to load the new turn?`
@@ -123,6 +123,7 @@ impl Play {
             return Answer::Nothing;
         }
         let game = game.clone();
+        world.wishes.push(Wish::Beep);
         if !session.game.changed {
             self.fetching.ask(world, Ask::OpenTurn { game });
             return Answer::Nothing;

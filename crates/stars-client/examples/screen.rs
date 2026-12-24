@@ -299,6 +299,7 @@ fn key(name: &str) -> Result<Key, Failure> {
         "Up" => Key::Up,
         "Down" => Key::Down,
         "Alt" => Key::Alt,
+        "Space" => Key::Char(' '),
         name if name.len() == 1 => Key::Char(name.chars().next().unwrap_or(' ')),
         name => match name.strip_prefix('F') {
             Some(number) => Key::F(number.parse()?),

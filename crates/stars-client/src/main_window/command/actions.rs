@@ -30,7 +30,7 @@ use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Reply};
-use crate::world::World;
+use crate::world::{Wish, World};
 
 const CLEAR_SURE: u16 = 0x1e1;
 const AMOUNT_LIMITS: u16 = 0x01f;
@@ -490,7 +490,14 @@ impl CommandPane {
         let (game, view) = (&session.game, &session.view);
         let end = match (other, view.command) {
             (true, _) => self.chosen_other(game, view).map(other_object),
-            (false, Command::Fleet(word)) => ground(game, word),
+            (false, Command::Fleet(word)) => {
+                let end = ground(game, word);
+                // Over a packet or salvage in deep space the original only beeps.
+                if end.is_none() && game.fleet(word).is_some_and(|f| f.orbiting.is_none()) {
+                    world.wishes.push(Wish::Beep);
+                }
+                end
+            }
             (false, Command::Planet(_)) => None,
         };
         self.trade(end, world)
@@ -656,7 +663,9 @@ impl CommandPane {
         let (Command::Fleet(word), chosen) = (view.command, view.waypoint) else {
             return;
         };
-        if chosen > 0 && orders::delete_waypoint(game, word, chosen) {
+        if chosen == 0 {
+            world.wishes.push(Wish::Beep);
+        } else if orders::delete_waypoint(game, word, chosen) {
             view.waypoint = chosen - 1;
         }
     }

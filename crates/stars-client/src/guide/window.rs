@@ -609,6 +609,23 @@ impl Window for GuideWindow {
         self.menu.close();
     }
 
+    /// Close of the system menu is File > Exit.
+    fn shut(&mut self, _input: &Input, world: &mut World) -> Answer {
+        self.close(world)
+    }
+
+    /// A book with a question mark, in place of WinHelp's icon.
+    fn draw_icon(&self, canvas: &mut Canvas, area: Rect, _world: &World) {
+        let book = Rect::new(area.left + 3, area.top + 5, area.right - 3, area.bottom - 4);
+        canvas.fill(book.shift(2, 2), TEXT);
+        canvas.fill(book, Color(255, 255, 128));
+        canvas.frame(book, TEXT);
+        let spine = Rect::new(book.left + 12, book.top, book.left + 14, book.bottom);
+        canvas.fill(spine, TEXT);
+        let middle = book.left + 20;
+        canvas.text(middle - 4, book.top + 3, "?", Font::Arial10Bold, TEXT);
+    }
+
     fn stays_on_top(&self) -> bool {
         self.on_top
     }

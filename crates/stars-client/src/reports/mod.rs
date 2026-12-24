@@ -30,7 +30,7 @@ use crate::win::menu::Item;
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Frame, Reply, Window};
-use crate::world::{Session, Settings, World};
+use crate::world::{Session, Settings, Wish, World};
 
 /// How high the header and each row are: a line of Arial 8 and its rules.
 const ROW: i32 = 18;
@@ -575,9 +575,11 @@ impl ReportWindow {
             Kind::Fleets | Kind::Others => world.transferring,
             Kind::Battles => false,
         };
-        let (Some(session), Some(id), false) =
-            (&mut world.session, self.rows.get(row).copied(), stopped)
-        else {
+        if stopped {
+            world.wishes.push(Wish::Beep);
+            return Answer::Nothing;
+        }
+        let (Some(session), Some(id)) = (&mut world.session, self.rows.get(row).copied()) else {
             return Answer::Nothing;
         };
         match self.kind {
@@ -818,6 +820,16 @@ impl Window for ReportWindow {
 
     fn only_one(&self) -> Option<&'static str> {
         Some("report")
+    }
+
+    /// The original paints its first header cell for its icon, 35 by 24 pixels.
+    fn draw_icon(&self, canvas: &mut Canvas, area: Rect, world: &World) {
+        let cell = Rect::new(area.left + 2, area.top + 2, area.left + 37, area.top + 26);
+        thin_frame(canvas, cell, false);
+        canvas.clipped(cell, |canvas| {
+            let title = world.text(self.kind.header(0));
+            canvas.text(cell.left + 3, cell.top + 2, title, Font::Arial8Bold, TEXT);
+        });
     }
 
     /// The original reads its accelerators and a few keys of the map, the messages and the

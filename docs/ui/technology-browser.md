@@ -146,5 +146,3 @@ Missile Batteries.
   is how four games showed them as they opened. In the original they lie elsewhere after the map was
   painted at another zoom, and after it painted only a small part of itself: that goes through a picture
   in memory, for which it moves the brush by the map's place on the screen.
-* Escape while a note of a dialog shows closes that dialog in the original, and the note with it. Here
-  it does nothing.

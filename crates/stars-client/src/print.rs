@@ -431,10 +431,11 @@ impl PrintMapDialog {
     }
 
     /// A field takes a figure from 1 to 9 and nothing else.
-    fn typed(&mut self, id: u16) {
+    fn typed(&mut self, id: u16, world: &mut World) {
         let text = self.form.text(id);
         let kept: String = text.chars().filter(|c| ('1'..='9').contains(c)).collect();
         if kept != text {
+            world.wishes.push(Wish::Beep);
             self.form.set_text(id, &kept);
         }
     }
@@ -471,7 +472,7 @@ impl Window for PrintMapDialog {
             (CANCEL, _) => Answer::Close(Reply::Cancel),
             (HELP, _) => guide::open(world, Some(TOPIC)),
             (ACROSS | DOWN, What::Changed) => {
-                self.typed(id);
+                self.typed(id, world);
                 Answer::Nothing
             }
             _ => Answer::Nothing,

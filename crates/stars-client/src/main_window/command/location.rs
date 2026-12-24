@@ -5,7 +5,7 @@ use stars_core::fleet::Fleet;
 use super::controls::BUTTON;
 use super::picture::BUTTON_TEXTS;
 use super::tile;
-use super::ui::{Button, Ctx, Ui};
+use super::ui::{Button, Ctx, Ui, Zone};
 use crate::gfx::Rect;
 use crate::win::text::fill;
 
@@ -47,5 +47,9 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
     } else {
         let free = !packet_here(ctx, fleet);
         ui.button(transfer, ctx.text(JETTISON), Button::Transfer, free);
+        // Dead as it is, a press on it beeps, as in the original.
+        if !free {
+            ui.zone(transfer, Zone::Button(Button::Transfer));
+        }
     }
 }
