@@ -649,8 +649,7 @@ pub(super) fn turn_with_yearly(
             .unwrap_or(0),
     );
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // The lasting words, sized to the galaxy the first time.
@@ -705,6 +704,10 @@ pub(super) fn turn_with_yearly(
         old[usize::from(l)] = false;
     }
     let freighters = check_status(state, player, me, 2, 3, recycle, &mut old);
+    // 21:01a6, 21:01c4 and 21:01e2 log deletions in scan order.
+    for status in [destroyers, defenders, freighters] {
+        report.retired_after_merges.extend(status.retirements());
+    }
     if let Some(l) = freighters.latest {
         old[usize::from(l)] = false;
     }
@@ -735,6 +738,9 @@ pub(super) fn turn_with_yearly(
                 });
                 if !exists && (none_kept || slot != base) {
                     state.designs[player][slot].obsolete = true;
+                    report
+                        .retired_after_merges
+                        .push(u8::try_from(slot).expect("ship slot"));
                 } else {
                     old[slot] = true;
                     none_kept = false;
@@ -1184,7 +1190,10 @@ pub(super) fn turn_with_yearly(
         let Ok(idx) = usize::try_from(id) else {
             continue;
         };
-        let planet = state.planets[index].clone();
+        let mut planet = state.planets[index].clone();
+        // 21:0c6d opens the inventory before 21:0cae costs the queue.
+        // An unavailable ship no longer reserves minerals or resources.
+        super::turindrone::validate_ship_entries(&mut planet, &designs);
         let mut added: Vec<(u8, i32)> = Vec::new();
         let mut items: Vec<(u16, i32)> = Vec::new();
         let growth =
@@ -1332,7 +1341,10 @@ pub(super) fn turn_with_yearly(
         }
         // 21:0d2b queues terraforming first. Each group is a single
         // counted entry (21:0f2e and 21:31bf), not one per ship.
-        report.queue_groups(&mut state.planets[index], &added, &items);
+        if !added.is_empty() || !items.is_empty() {
+            state.planets[index].queue = planet.queue;
+            report.queue_groups(&mut state.planets[index], &added, &items);
+        }
     }
 
     let worth = mineral_worth(state, &explored, marks.len());

@@ -225,8 +225,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
     let turn = state.turn;
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbAutomitronRes, 18, &ishdefSBLatest, pct)`.
@@ -264,6 +263,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let haulers = check_status(state, player, me, 4, 5, recycle, &mut old);
     let bombers = check_status(state, player, me, 2, 3, recycle, &mut old);
     let battleships = check_status(state, player, me, 9, 10, recycle, &mut old);
+    for status in [elevens, haulers, bombers, battleships] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     if turn > 60 {
         split_out_designs(state, player, me, &old, &mut report);
     }

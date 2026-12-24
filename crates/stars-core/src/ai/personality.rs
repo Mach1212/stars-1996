@@ -8,15 +8,14 @@
 //! then `FillProductionQueue`. What lies between is the personality: its
 //! design table (`Ensure…Shdefs`), its pass over its planets' queues and
 //! its pass over its fleets. Each of the six selectable opponents has
-//! its own routine. The Maid runs only the shared steps.
+//! its own routine. The Maid dispatches idle scouts and colony ships.
 
 use super::AiPersonality;
 
 /// How much of a personality's turn is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Research, the basic tasks and the production queues, and nothing
-    /// between: `DoMaidAiTurn` (`1098:0000`) is exactly that.
+    /// The Maid's idle fleet pass and shared tasks (19:0000).
     Basic,
     /// The TurinDrone's full turn (`DoTurinDroneAiTurn`, `1088:3670`).
     TurinDrone,
@@ -35,6 +34,8 @@ pub enum Shape {
 /// One opponent's recovered constants.
 #[derive(Debug, Clone, Copy)]
 pub struct Profile<'a> {
+    /// The player files already contain this year's sightings.
+    pub(super) from_files: bool,
     /// Colony diversions need the objects in the player's turn file,
     /// not the host's complete list of wormholes.
     pub colony_holes: &'a [crate::wormhole::Wormhole],
@@ -107,11 +108,21 @@ fn pct_seventeen(_turn: i16) -> u8 {
 }
 
 impl Profile<'_> {
+    pub(super) fn observe(&self, state: &mut crate::GameState, player: usize) {
+        // 18:09ec walks recorded planets, not everything that the current
+        // technology would reveal if the turn were generated again.
+        if !self.from_files {
+            let seen = crate::visibility::view(state, player).planets;
+            state.players[player].explored.extend(seen.into_keys());
+        }
+    }
+
     /// The profile of one opponent.
     #[must_use]
     pub fn of(personality: AiPersonality) -> Self {
         match personality {
             AiPersonality::Robotoid => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -120,6 +131,7 @@ impl Profile<'_> {
                 shape: Shape::Robotoid,
             },
             AiPersonality::TurinDrone => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -128,6 +140,7 @@ impl Profile<'_> {
                 shape: Shape::TurinDrone,
             },
             AiPersonality::Automitron => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -138,6 +151,7 @@ impl Profile<'_> {
             // `DoRototillAiTurn` (`1098:1e22`) hands `IroEnsureAi` no plan
             // and 15 % from turn 20.
             AiPersonality::Rototill => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -146,6 +160,7 @@ impl Profile<'_> {
                 shape: Shape::Rototill,
             },
             AiPersonality::Cyber => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -154,6 +169,7 @@ impl Profile<'_> {
                 shape: Shape::Cyber,
             },
             AiPersonality::Macinti => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,
@@ -163,6 +179,7 @@ impl Profile<'_> {
             },
             // `DoMaidAiTurn` (`1098:0000`): no plan, and 15 % from turn 20.
             AiPersonality::Maid => Self {
+                from_files: false,
                 colony_holes: &[],
                 starbases: None,
                 personality,

@@ -268,11 +268,15 @@ constant, most of them zero for the first years:
 `crates/stars-core/src/ai/personality.rs` holds the tables (`Profile::of`)
 and `tests/personalities.rs` runs each in the Berserkers' seat.
 
-**The Maid** (`DoMaidAiTurn`) is nothing but the frame: `IroEnsureAi`
-with no plan, `fMarkedPlanets = 0`, `HandleBasicAiTasks(iroCur, rgprod,
--1, …)`, `FillProductionQueue`. It designs no ships and gives no fleet an
-order; its planets build mines and factories and whatever the basic tasks
-queue for anyone. `turindrone::basic_turn` is it.
+**The Maid** (mode 7, `19:0000`) fits bases but no ships. It sends idle
+scouts to unknown planets at warp 4 and idle colony ships to the nearest
+unclaimed habitable world. Hulls 4–6 scout and hulls 14–15 colonise.
+The shared speed pass can change their warp. The Maid uses its working
+research share to cost production even when the field does not change.
+
+At level 24 or higher in all fields the computer first logs zero spending
+with the current fields (`18:2958`). Selecting another field or following
+the plan can then write a second research order.
 
 **The other five** have a middle of their own of the TurinDrone's size —
 a design table (`EnsureRobotoidShdefs` `1088:20ae`, `EnsureISShdefs`

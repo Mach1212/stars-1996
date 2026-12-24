@@ -82,9 +82,9 @@ fn every_personality_takes_its_turn() {
     }
 }
 
-/// The Maid designs nothing and sends no fleets; its planets still build.
+/// Mode 7 in the original tutorial, seed 3: the scout heads for planet 11.
 #[test]
-fn the_maid_keeps_house_and_no_more() {
+fn the_maid_sends_the_idle_scout_and_fills_the_queue() {
     let mut state = tutorial_world(AiPersonality::Maid);
     let mut rng = stars_core::rng::Rng::randomize(3);
     let mut designed = 0;
@@ -92,6 +92,12 @@ fn the_maid_keeps_house_and_no_more() {
     let mut filled = 0;
     for _ in 0..6 {
         let played = stars_core::ai::play_turns(&mut state, &mut rng);
+        if state.turn == 0 {
+            assert_eq!(
+                played.iter().find(|(p, _)| *p == 1).unwrap().1.scouted,
+                [(0, 11)]
+            );
+        }
         stars_core::turn::generate_turn(&mut state, &mut rng);
         for (player, did) in &played {
             if *player != 1 {
@@ -103,7 +109,7 @@ fn the_maid_keeps_house_and_no_more() {
         }
     }
     assert_eq!(designed, 0, "the Maid draws no designs");
-    assert_eq!(scouted, 0, "and sends nobody anywhere");
+    assert!(scouted > 0);
     assert!(filled > 0, "but its queues are filled");
     assert_eq!(Profile::of(AiPersonality::Maid).shape, Shape::Basic);
 }

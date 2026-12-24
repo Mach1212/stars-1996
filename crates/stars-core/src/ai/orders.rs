@@ -443,6 +443,7 @@ impl PlayerFiles<'_> {
                 }
                 let mut before = state.clone();
                 let mut profile = super::personality::Profile::of(kind);
+                profile.from_files = true;
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
                 // Cyber reads 0x5340 left by the preceding personalities
@@ -578,16 +579,25 @@ impl PlayerFiles<'_> {
                     run.slot_zero_hull = Some(slot.hull_id);
                 }
                 let me = &state.players[player];
-                let research = (report.research != super::turindrone::PLAN_DONE
-                    || before.players[player].research.current_field != me.research.current_field
-                    || me.research.levels.iter().all(|&l| l >= 24))
-                .then(|| {
+                let previous = &before.players[player].research;
+                let research = |field: &crate::research::Research, pct_resources| {
                     LogRecord::research_settings(ResearchOrder {
-                        pct_resources: me.research_pct,
-                        current_field: u8::try_from(me.research.current_field).unwrap_or(0),
-                        next_field: me.research.next_field.raw(),
+                        pct_resources,
+                        current_field: u8::try_from(field.current_field).unwrap_or(0),
+                        next_field: field.next_field.raw(),
                     })
-                });
+                };
+                // 18:2958 logs zero spending with the old fields *before*
+                // the plan (18:2a16) or lowest field (18:2a94) is chosen.
+                let stop = me
+                    .research
+                    .levels
+                    .iter()
+                    .all(|&l| l >= 24)
+                    .then(|| research(previous, 0));
+                let select = (report.research != super::turindrone::PLAN_DONE
+                    || previous.current_field != me.research.current_field)
+                    .then(|| research(&me.research, me.research_pct));
                 const STACK_POINTER_HIGH: u8 = 0b101;
                 let previous_fitting = run.fitting_header;
                 let previous_hab = std::mem::take(&mut run.production_hab_header);
@@ -682,7 +692,6 @@ impl PlayerFiles<'_> {
                 let fitted_bases = report.designed.iter().any(|&(slot, _)| slot >= 16);
                 let mut scout_after_colony = false;
                 let mut before_fitting = Vec::new();
-                let mut after_merges = Vec::new();
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
@@ -690,6 +699,7 @@ impl PlayerFiles<'_> {
                         && !old.obsolete
                         && current.obsolete
                         && !report.retired_before_fitting.contains(&slot)
+                        && !report.retired_after_merges.contains(&slot)
                     {
                         // 19:1407 fits the colony freighter before 19:1449
                         // retires the scout, even if no new scout fits.
@@ -702,10 +712,7 @@ impl PlayerFiles<'_> {
                         }
                         // Cyber fits ships at 21:006e, then merges, then
                         // retires old groups in the checks from 21:01a6.
-                        let late = kind == super::AiPersonality::Cyber && slot != 0;
-                        let sink = if late {
-                            &mut after_merges
-                        } else if kind == super::AiPersonality::Cyber {
+                        let sink = if kind == super::AiPersonality::Cyber {
                             &mut before_fitting
                         } else {
                             &mut log.records
@@ -745,7 +752,7 @@ impl PlayerFiles<'_> {
                                 // With the last queue over budget, 21:1ed7
                                 // returns before overwriting 18:3665.
                                 0b001
-                            } else if merged && (late || kind == super::AiPersonality::Robotoid) {
+                            } else if merged && kind == super::AiPersonality::Robotoid {
                                 STACK_POINTER_HIGH
                             } else {
                                 0
@@ -758,10 +765,28 @@ impl PlayerFiles<'_> {
                 // 9:48ed is reached only if the queue leaves resources.
                 let inherited = if kind == super::AiPersonality::Cyber {
                     previous.as_ref().map_or(0, FactoryFrame::cyber_base_bits)
+                } else if kind == super::AiPersonality::Maid {
+                    // 14:31b1 leaves -1 at the base header depth (a246).
+                    0b111
                 } else if kind == super::AiPersonality::Rototill {
                     // 14:0368 saves the design loader's BP over Rototill's
-                    // base-order header at 19:15c1.
-                    STACK_POINTER_HIGH
+                    // base-order header at 19:15c1. Full foreign designs
+                    // load with player -1 and leave SS instead (14:01e1).
+                    if stars_formats::player_records(self.turn)?
+                        .iter()
+                        .rev()
+                        .find(|p| p.starbase_design_count > 0)
+                        .is_some_and(|p| p.player_number != number)
+                        && stars_formats::design_records(self.turn)?
+                            .iter()
+                            .rev()
+                            .find(|d| d.starbase)
+                            .is_some_and(|d| d.full_design)
+                    {
+                        0
+                    } else {
+                        STACK_POINTER_HIGH
+                    }
                 } else if kind == super::AiPersonality::Macinti && !report.ship_transfers.is_empty()
                 {
                     // 7:1e74 skips the table move for a trailing donor.
@@ -799,7 +824,17 @@ impl PlayerFiles<'_> {
                     });
                 }
                 let mut early = 0;
-                let mut station_header = inherited;
+                let mut station_header = if kind == super::AiPersonality::Cyber {
+                    if priced_base_weapons {
+                        STACK_POINTER_HIGH
+                    } else {
+                        run.cyber_ship_header
+                    }
+                } else if kind == super::AiPersonality::Robotoid && !merged {
+                    previous_hab
+                } else {
+                    inherited
+                };
                 let mut retirement = if matches!(
                     kind,
                     super::AiPersonality::TurinDrone
@@ -830,23 +865,44 @@ impl PlayerFiles<'_> {
                     .as_ref()
                     .filter(|f| !f.catalogue_loaded || !f.reached_capacity_check)
                     .map_or(0, FactoryFrame::header_bits);
-                for (slot, _) in report.designed {
-                    let design = &state.designs[player][usize::from(slot)];
-                    if !report.retired_before_fitting.contains(&slot)
-                        && before.designs[player]
-                            .get(usize::from(slot))
-                            .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
+                let mut scan_header =
+                    if merged || (kind == super::AiPersonality::Macinti && previous.is_some()) {
+                        STACK_POINTER_HIGH
+                    } else {
+                        0
+                    };
+                let mut fitted = [false; 32];
+                for (i, &(slot, _)) in report.designed.iter().enumerate() {
+                    let design = report
+                        .replaced
+                        .iter()
+                        .find(|(at, _)| *at == i)
+                        .map_or_else(|| &state.designs[player][usize::from(slot)], |(_, d)| d);
+                    let repeated = std::mem::replace(&mut fitted[usize::from(slot)], true);
+                    if repeated
+                        || (!report.retired_before_fitting.contains(&slot)
+                            && before.designs[player]
+                                .get(usize::from(slot))
+                                .is_some_and(|d| !d.obsolete && d.hull_id >= 0))
                     {
                         log.records.push(LogRecord::ship_design(&ShipDesignChange {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: if slot == 0
+                            header_high: if repeated {
+                                station_header
+                            } else if slot == 0
+                                && kind == super::AiPersonality::Robotoid
+                                && report.designed[..i].iter().any(|&(s, _)| s < 16)
+                            {
+                                retirement
+                            } else if slot == 0
                                 && fitted_bases
                                 && matches!(
                                     kind,
                                     super::AiPersonality::Robotoid | super::AiPersonality::Cyber
-                                ) {
+                                )
+                            {
                                 STACK_POINTER_HIGH
                             } else if slot < 16
                                 && !(kind == super::AiPersonality::TurinDrone && slot > 2)
@@ -866,16 +922,13 @@ impl PlayerFiles<'_> {
                     record.flags1 &= !1;
                     // The creation call has one extra frame (18:01d0).
                     // Automitron reuses 9:4c10, not the deletion's word.
-                    let header_high = if kind == super::AiPersonality::Cyber && slot < 16 {
-                        // 21:2f3a is deeper than base fitting. The scratch
-                        // word at 0xa0e8 holds the low bits of 9:48ae's product.
-                        if priced_base_weapons {
-                            STACK_POINTER_HIGH
-                        } else {
-                            run.cyber_ship_header
-                        }
-                    } else if (kind == super::AiPersonality::TurinDrone && slot < 16)
-                        || (kind == super::AiPersonality::Robotoid && (2..=5).contains(&slot))
+                    let header_high = if (matches!(
+                        kind,
+                        super::AiPersonality::TurinDrone | super::AiPersonality::Cyber
+                    ) && slot < 16)
+                        || (kind == super::AiPersonality::Robotoid
+                            && slot < 16
+                            && design.hull_id != 11)
                     {
                         station_header
                     } else if kind == super::AiPersonality::Robotoid
@@ -901,20 +954,34 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
+                    // 34:05fa copies the final fort's packed name into
+                    // the word read by the status scan at 18:5dd4.
+                    if !merged && design.hull_id == 32 {
+                        if let Some(byte) = change.data.get(43) {
+                            scan_header = byte >> 5;
+                        }
+                    } else if !merged && kind == super::AiPersonality::Cyber && slot < 16 {
+                        // Cyber fits before scanning. The copy at 18:0647
+                        // clears the same word at a18e.
+                        scan_header = 0;
+                    }
                     if kind == super::AiPersonality::TurinDrone && slot < 16 {
                         // 14:351b leaves its far return offset here.
                         // Shallower passes do not overwrite this word.
                         run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
                     } else if matches!(
                         kind,
-                        super::AiPersonality::TurinDrone | super::AiPersonality::Robotoid
+                        super::AiPersonality::TurinDrone
+                            | super::AiPersonality::Robotoid
+                            | super::AiPersonality::Cyber
                     ) && design.hull_id == 34
-                        && !merged
+                        && (!merged || kind == super::AiPersonality::Cyber)
                     {
                         // 14:351b packs a station name at a17e for TurinDrone
                         // and a176 for Robotoid. The ship headers read a181
                         // and a17b respectively. Fort names start 28 bytes lower.
-                        // A fleet merge overwrites it at 7:1676.
+                        // Cyber packs at a0e6 and reads a0e9 before merging.
+                        // For the others a merge overwrites it at 7:1676.
                         let offset = if kind == super::AiPersonality::Robotoid {
                             5
                         } else {
@@ -941,6 +1008,7 @@ impl PlayerFiles<'_> {
                             kind,
                             super::AiPersonality::TurinDrone
                                 | super::AiPersonality::Automitron
+                                | super::AiPersonality::Robotoid
                                 | super::AiPersonality::Macinti
                         )
                     {
@@ -988,7 +1056,7 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: if merged { STACK_POINTER_HIGH } else { 0 },
+                            header_high: scan_header,
                             design: None,
                         })
                     })
@@ -1013,7 +1081,21 @@ impl PlayerFiles<'_> {
                         before.delete_fleet(i);
                     }
                 }
-                log.records.extend(after_merges);
+                for slot in report.retired_after_merges {
+                    // Cyber's warship-group loop calls 18:0630 directly
+                    // (21:0289), not via the deeper status-scan frame.
+                    log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                        mode: 0,
+                        player: number,
+                        design_index: slot,
+                        header_high: if (6..=13).contains(&slot) {
+                            0
+                        } else {
+                            scan_header
+                        },
+                        design: None,
+                    })?);
+                }
                 // 18:5ca3 copies the source route. Log the signed stack
                 // transfer before comparing later orders on the new fleet.
                 for ((source, _), split) in report.split.into_iter().zip(report.split_fleets) {
@@ -1042,9 +1124,8 @@ impl PlayerFiles<'_> {
                     log.records.push(LogRecord::ships(&transfer));
                     before.add_fleet(split);
                 }
-                if let Some(research) = research {
-                    log.records.insert(early, research);
-                }
+                log.records
+                    .splice(early..early, stop.into_iter().chain(select));
                 let mut production = Vec::new();
                 // 17:2e17 logs each routing change during the ascending
                 // planet walk, interleaved with the ship queues.

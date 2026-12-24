@@ -462,7 +462,9 @@ fn ensure_designs(
     if free(state, 14) && above(1, 4) && above(4, 5) && above(3, 5) && above(2, 5) && above(0, 1) {
         for _ in 0..5 {
             if draw(state, player, 14, 29, &[fitting::NUBIAN], rng, report) {
-                break;
+                // 17:184a goes to the loop increment, not the exit.
+                // Only a successful Destroyer ends the five tries early.
+                continue;
             }
             let pick = usize::try_from(rng.random(4)).unwrap_or(0).min(3);
             if draw(
@@ -600,8 +602,7 @@ fn run(
     };
     let turn = state.turn;
 
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbRobotoidRes, 36, &ishdefSBLatest, pct)`.
@@ -648,6 +649,9 @@ fn run(
     let bombers = check_status(state, player, me, 9, 10, recycle, &mut old);
     let warships = check_status(state, player, me, 2, 5, recycle, &mut old);
     let battleships = check_status(state, player, me, 6, 7, recycle * 3 / 2, &mut old);
+    for status in [armada, cruisers, bombers, warships, battleships] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // `SplitOutShdefs` from turn 81: the old designs, then the mine layers,
     // the colony ships and the cruisers each into fleets of their own.
     if turn > 80 {
@@ -1258,6 +1262,9 @@ fn run(
             if let Some(planet) = own_planet.filter(|p| p.owner == Some(me)) {
                 // At an own planet: scrapped there — at one without a
                 // starbase only one time in five.
+                // Both selection writeback (7:1594) and Random(5) at
+                // 17:1590 overwrite the old hauler's scratch word.
+                report.return_flags = 0;
                 if planet.starbase || rng.random(5) == 0 {
                     let f = &mut state.fleets[index];
                     f.waypoints[0].task = stars_formats::task::SCRAP;
@@ -1270,6 +1277,9 @@ fn run(
                 continue;
             }
             if move_to_nearest_starbase(state, me, index, false) {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= report.return_flags;
+                }
                 continue;
             }
         }

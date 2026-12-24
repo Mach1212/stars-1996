@@ -69,6 +69,8 @@ pub struct Report {
     pub(crate) stale_selection: Option<u16>,
     /// Best planet score from the most recent hauler search.
     pub(crate) hauler_score: u16,
+    /// High flag bits left in the return-to-base order by the hauler search.
+    pub(super) return_flags: u8,
     /// Per-planet work bytes that can overlap a later player's history.
     pub(super) planet_work: Vec<[u8; 16]>,
     /// Type 41 retains the ID in a slot after its hauler moves away.
@@ -104,8 +106,11 @@ pub struct Report {
     pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
+    /// Earlier iterations of a slot fitted more than once in a single pass.
+    pub(super) replaced: Vec<(usize, crate::design::ShipDesign)>,
     /// Slots already retired by the status scan before ship fitting starts.
     pub(crate) retired_before_fitting: Vec<u8>,
+    pub(super) retired_after_merges: Vec<u8>,
     /// Fleets given the Scrap task, by fleet id.
     pub scrapped: Vec<u16>,
     /// Miners sent to dig, by fleet id, and where.
@@ -235,12 +240,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng) -> Report {
     )
 }
 
-/// `DoMaidAiTurn` (`1098:0000`), which is the shape every personality's
-/// turn shares with nothing of its own between: `IroEnsureAi` with no plan,
-/// `HandleBasicAiTasks` and `FillProductionQueue`. The Maid designs no
-/// ships and sends no fleets; its planets build mines and factories, and
-/// whatever `HandleBasicAiTasks` does for anyone — scanners, defences,
-/// mineral packets, mines in front of blocked queues.
+/// `DoMaidAiTurn` (19:0000). Mode seven has no ship plan, but fits bases
+/// and dispatches idle scouts and colony hulls before the shared speed pass.
 pub fn basic_turn(
     state: &mut GameState,
     player: usize,
@@ -254,14 +255,120 @@ pub fn basic_turn(
     if state.players.get(player).is_none_or(|p| p.dead) {
         return report;
     }
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
+    if let Some(bases) = profile.starbases {
+        bases.refresh(state, player, rng, &mut report);
+    }
     report.research = ensure_research(
         state,
         player,
         profile.plan,
         profile.research_pct(state.turn),
     );
+    let logged_share = state.players[player].research_pct;
+    // 18:2923 sets the working budget even if 18:2a59 skips the order.
+    if state.players[player]
+        .research
+        .levels
+        .iter()
+        .any(|&l| l < 24)
+    {
+        state.players[player].research_pct = profile.research_pct(state.turn);
+    }
+    validate_starbase_history(state, player, me, &mut report);
+    let mut targets = marks(
+        state,
+        player,
+        me,
+        &state.players[player].explored,
+        profile.personality,
+    );
+    for index in 0..state.fleets.len() {
+        let fleet = &state.fleets[index];
+        if fleet.owner != me || fleet.waypoints.len() != 1 {
+            continue;
+        }
+        // 16:179f and 16:1739 test hull masks, not design numbers.
+        let stacks: Vec<_> = fleet
+            .stacks
+            .iter()
+            .filter_map(|s| {
+                state.designs[player]
+                    .get(usize::from(s.design))
+                    .map(|d| (d, s.count))
+            })
+            .collect();
+        let scout = stacks.iter().any(|(d, _)| (4..=6).contains(&d.hull_id));
+        if !scout && !stacks.iter().any(|(d, _)| (14..=15).contains(&d.hull_id)) {
+            continue;
+        }
+        let owned = state
+            .planets
+            .iter()
+            .position(|p| p.owner == Some(me) && Some(p.id.unsigned_abs()) == fleet.orbiting);
+        if scout && fleet.cargo.fuel < 2 && owned.is_none() {
+            state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+            continue;
+        }
+        // 19:01a2 tests the fifth cargo word (fuel), not colonists.
+        if !scout && fleet.cargo.fuel == 0 && owned.is_none_or(|i| state.planets[i].pop < 50) {
+            if owned.is_some_and(|i| state.planets[i].starbase)
+                || !move_to_nearest_starbase(state, me, index, false)
+            {
+                state.fleets[index].waypoints[0].task = stars_formats::task::SCRAP;
+            }
+            continue;
+        }
+        let wanted = if scout {
+            Mark::Unknown
+        } else {
+            Mark::Colonisable
+        };
+        let best = state
+            .planets
+            .iter()
+            .filter_map(|p| {
+                let id = usize::try_from(p.id).ok()?;
+                let at = p.position?;
+                let dx = i64::from(at.x) - i64::from(fleet.position.x);
+                let dy = i64::from(at.y) - i64::from(fleet.position.y);
+                (targets[id] == wanted).then_some((dx * dx + dy * dy, p.id, at))
+            })
+            .min_by_key(|entry| entry.0);
+        let warp = ideal_warp(&stacks, true);
+        if scout && fleet.orbiting.is_some() && rng.random(100) < 5 {
+            if let Some(hole) = super::automitron::wormhole(
+                &state.wormholes,
+                fleet,
+                best.map_or(99_999_999, |e| e.0),
+                rng,
+            ) {
+                let f = &mut state.fleets[index];
+                lay_leg(f, hole.position, 0, stars_formats::task::NONE, warp);
+                f.waypoints[1].target_class = grobj::THING;
+                f.waypoints[1].target = Some(hole.id | 0x4000);
+                f.waypoints[1].flags = 0;
+                continue;
+            }
+        }
+        let Some((_, id, at)) = best else { continue };
+        let f = &mut state.fleets[index];
+        if scout {
+            lay_leg(f, at, id, stars_formats::task::NONE, 4);
+            report.scouted.push((f.id, id));
+        } else {
+            if let Some(i) = owned {
+                let take = COLONISTS_ABOARD
+                    .min(state.planets[i].pop)
+                    .min((f.cargo_capacity(&state.designs[player]) - f.cargo.colonists).max(0));
+                state.planets[i].pop -= take;
+                f.cargo.colonists += take;
+            }
+            lay_leg(f, at, id, stars_formats::task::COLONIZE, warp);
+            report.colonising.push((f.id, id));
+        }
+        targets[usize::from(id.unsigned_abs())] = Mark::Claimed;
+    }
     basic_tasks(
         state,
         player,
@@ -272,6 +379,7 @@ pub fn basic_turn(
         &mut report,
     );
     fill_production_queues(state, player, profile.personality, &mut report);
+    state.players[player].research_pct = logged_share;
     report
 }
 
@@ -304,8 +412,7 @@ pub(super) fn turn_with_colony_count(
     // What the player has seen so far: `det & 0xff > 2` on a planet record
     // is a planet that has been scanned, and the AI keeps that knowledge
     // from year to year as its file does.
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbTurinDroneRes, 31, &ishdefSBLatest, 15)`: the field
@@ -1326,7 +1433,10 @@ pub(super) fn store_design(
     if designs.len() <= at {
         designs.resize_with(at + 1, crate::design::ShipDesign::none);
     }
-    designs[at] = design;
+    let previous = std::mem::replace(&mut designs[at], design);
+    if let Some(i) = report.designed.iter().rposition(|&(s, _)| s == slot) {
+        report.replaced.push((i, previous));
+    }
     report.designed.push((slot, hull));
 }
 
@@ -1338,6 +1448,12 @@ pub struct Status {
     pub count: i32,
     /// The newest live design in the range, by the year it was made.
     pub latest: Option<u8>,
+}
+
+impl Status {
+    pub(super) fn retirements(self) -> impl Iterator<Item = u8> {
+        (0..16).filter(move |slot| self.retired & (1 << slot) != 0)
+    }
 }
 
 /// `CheckAiShdefStatus` (`1090:9b70`): count the ships of the live designs
@@ -2036,6 +2152,9 @@ pub(crate) fn target_freighter(
         }
     }
     let scarcity = i32::from(least < next >> 1) + i32::from(least < next >> 2);
+    // 18:1a23 initializes the previous minimum to a billion. Its top
+    // byte also supplies the return order's flags at 18:453b.
+    report.return_flags = next.to_le_bytes()[3] & 0xe0;
     let useful = |stock: [i64; 3]| -> i64 {
         if scarcity == 2 {
             stock[scarce]
@@ -2105,6 +2224,7 @@ pub(crate) fn target_freighter(
             && state.players[player].has_planet_record(planet)
             && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
         {
+            report.return_flags = 0; // 18:1d0c stores 65 in the same word.
             6500 / distance(at)
         } else if planet.owner.is_none()
             || (planet.owner != Some(me)
@@ -2145,6 +2265,7 @@ pub(crate) fn target_freighter(
             if have <= 9 {
                 continue;
             }
+            report.return_flags = 0; // 18:1ef0 stores the load percentage.
             let share = (have * 100 / i64::from(capacity)).min(i64::from(100 - fill));
             share * 100 / distance(at)
         };
@@ -2759,7 +2880,7 @@ pub(crate) fn basic_tasks(
             Some(design),
             crate::ai::ships::PlanetTask {
                 tracked,
-                free: personality == AiPersonality::Robotoid
+                free: matches!(personality, AiPersonality::Robotoid | AiPersonality::Maid)
                     || crate::hab::pct_planet_desirability(planet, &race) >= 0,
             },
         ) {
@@ -2781,7 +2902,9 @@ pub(crate) fn basic_tasks(
             continue;
         };
         let planet = state.planets[index].clone();
-        let hostile = crate::hab::pct_planet_desirability(&planet, &race) < 0;
+        // Maid does not set the hostile-world byte tested at 18:5acf.
+        let hostile = personality != AiPersonality::Maid
+            && crate::hab::pct_planet_desirability(&planet, &race) < 0;
         let robotoid = personality == AiPersonality::Robotoid;
         let minimum = if robotoid {
             40

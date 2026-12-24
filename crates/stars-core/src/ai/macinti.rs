@@ -551,8 +551,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         crate::ai::Control::Human => 0,
     };
     let turn = state.turn;
-    let seen = crate::visibility::view(state, player).planets;
-    state.players[player].explored.extend(seen.into_keys());
+    profile.observe(state, player);
     let explored = state.players[player].explored.clone();
 
     // `IroEnsureAi(vrgbMacintiRes, 8, &ishdefSBLatest, 15)`; no starbase
@@ -649,6 +648,16 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     let bombers = check_status(state, player, me, 8, 9, recycle, &mut old);
     let cruisers = check_status(state, player, me, 2, 4, recycle, &mut old);
     let battleships = check_status(state, player, me, 5, last_warship, recycle, &mut old);
+    for status in [
+        destroyers,
+        miners,
+        freighters,
+        bombers,
+        cruisers,
+        battleships,
+    ] {
+        report.retired_before_fitting.extend(status.retirements());
+    }
     // `SplitOutShdefs` from turn 81: the old designs, the mine layers,
     // the colony ships, the miners and the freighters.
     if turn > 80 {
@@ -658,6 +667,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             for s in slots {
                 only[usize::from(*s)] = true;
             }
+            // The ten-byte split mask at BP-6a crosses into the old
+            // flags at BP-60. Slots 10 and 11 (20:0368) mark 0 and 1
+            // old in the later return pass (20:199f), not in this split.
+            for &slot in slots {
+                if slot >= 10 {
+                    old[usize::from(slot - 10)] = true;
+                }
+            }
+            only[10..].copy_from_slice(&old[..6]);
             split_out_designs(state, player, me, &only, &mut report);
         }
     }
