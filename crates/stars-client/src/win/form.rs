@@ -864,6 +864,7 @@ impl Control {
                         canvas.focus_frame(place);
                     }
                     let text = combo.list.items.get(index).map_or("", String::as_str);
+                    // Windows 3.1 grays only the arrow of a disabled drop-down list.
                     item(
                         canvas,
                         &Item {
@@ -872,7 +873,7 @@ impl Control {
                             text,
                             area: Rect::at(place.left + 1, place.top + 1, place.width() - 1, LINE),
                             selected,
-                            color,
+                            color: TEXT,
                         },
                     );
                 }
