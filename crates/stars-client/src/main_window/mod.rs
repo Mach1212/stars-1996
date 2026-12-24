@@ -177,8 +177,11 @@ impl MainWindow {
             (Answer::Nothing, Some(request)) => self.grant(request, input, world),
             (answer, _) => answer,
         };
-        if matches!(answer, Answer::Open(_)) {
-            self.asked = Some(part);
+        if let Answer::Open(window) = &answer {
+            // What stays open beside the main window answers no question of a pane.
+            if window.is_modal() {
+                self.asked = Some(part);
+            }
             self.held = None;
         }
         answer
@@ -482,6 +485,12 @@ impl Window for MainWindow {
             return self.choose(command, world);
         }
         match input.event {
+            // The original closes an open report before anything else hears the key, and only the
+            // toolbar's field still leaves the keyboard for it.
+            Event::Key(Key::Escape) if world.report.is_some() => {
+                world.report = None;
+                self.tell(Part::Toolbar, input, world)
+            }
             Event::Key(Key::F(1)) => self.choose(PLAYERS_GUIDE, world),
             Event::Key(Key::F(2)) => self.choose(TECHNOLOGY_BROWSER, world),
             Event::Key(Key::F(3)) => {

@@ -104,7 +104,7 @@ Alternate Reality has no factories and no population cap on mines, so it gets
 | Scanner Range | `%d light years` under a hundred, `%d l.y.` at a hundred or more, `%d/%d l.y.` when it penetrates, `none` |
 | — | a rule |
 | Defenses | `%d of %d` |
-| Defense Type | the best defence the player can build, or `none` when none are built |
+| Defense Type | the best defence the player can build, which for a War Monger is at most the Missile Battery, or `none` when none are built |
 | Def Coverage | in 2.60i one figure, the share of ordinary bombs that is stopped: the whole percents, a point and the hundredths left over, `%d.%d%%` — without a zero before those, so 69.01 reads `69.1%` — cut off from a single-precision number, not rounded |
 
 Alternate Reality reads `Organic` for its scanner — it scans from the starbase,
@@ -249,8 +249,8 @@ A press of the right button does nothing in these tiles but take the keyboard
 from a list.
 
 The note of the scanner, the defense and the mass driver is the panel of the
-Technology Browser (`part::popup`). Set Dest and Route only say what is waited
-for (`View::aim`); the press on a planet that ends the wait is the map's
+Technology Browser (`technology-browser.md`). Set Dest and Route only say what is waited for
+(`View::aim`); the press on a planet that ends the wait is the map's
 (`map/mouse.rs`).
 
 ### What the packed word holds

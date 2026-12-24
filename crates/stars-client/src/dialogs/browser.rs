@@ -12,6 +12,7 @@ use crate::input::{Button, Event, Input, Key};
 use crate::part;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{Kind, CANCEL};
+use crate::win::look::HILITE;
 use crate::win::{Answer, Form, Reply, Window};
 use crate::world::World;
 
@@ -67,6 +68,9 @@ pub fn show(world: &mut World, place: Place) -> Answer {
 /// The controls of the template, where the original puts them around its panel.
 fn arranged(world: &World) -> Option<Form> {
     let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
+    form.paper = HILITE;
+    form.beside = true;
+    form.leave_default(PREV);
     let wide = Font::Arial8Bold.width(&form.text(PREV)) + 14;
     let (right, foot) = (PANEL.right - wide, PANEL.bottom + MARGIN);
     form.size = Size::new(PANEL.right + MARGIN, foot + HIGH + MARGIN);
@@ -115,8 +119,6 @@ impl Browser {
                 *browser = None;
                 return Answer::Close(Reply::Cancel);
             }
-            // Beside the main window nobody reads the keys of a dialog.
-            Event::Key(Key::Tab | Key::Enter) => return Answer::Nothing,
             Event::Key(_) | Event::Text(_) if self.passes_keys(input) => return Answer::Nothing,
             Event::Press(Button::Left) | Event::Double(Button::Left)
                 if self.form.dropped().is_none() =>
@@ -192,6 +194,9 @@ impl Window for Browser {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, world: &World) {
+        if canvas.is_idle() {
+            self.form.rest();
+        }
         let place = world.session.as_ref().and_then(|s| s.view.browser);
         let shown = place.and_then(Place::part);
         canvas.within(PANEL, |canvas| part::draw(canvas, world, part::SIZE, shown));
