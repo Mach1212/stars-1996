@@ -155,13 +155,40 @@ none: of two presses in quick succession the second does nothing, on an arrow of
 the speed, on a square or beside the board. The arm asks, in this order:
 
 1. the two arrows of the speed (`rgrcBuildSpin`, which the designer and the race
-   wizard use too);
+   wizard use too), see *The arrows of the speed*;
 2. the column and row, `(x - 8) / (dxyVCRSquare + 3)`, a division that rounds
    towards nought, so that the eight pixels left of the board and above it count
    as its first column and row;
 3. column ten or more in rows two to nine with a token in focus: the pop-up;
 4. a square: the left button goes on to the next stack on it, the right one opens
    the menu of its stacks.
+
+### The arrows of the speed
+
+An arrow is one of the game's own buttons (`DrawBtn` styles `0x22` and `0x23`),
+followed by `FTrackBtn` in a loop of its own inside the press. It **acts at the
+press**, again after 240 ms and then every 80 ms (110 on the clock of Windows 3.1)
+for as long as the button is held with the pointer on the arrow; off the arrow it
+is drawn up and waits. Letting go does nothing more.
+
+`FGetMouseMove`, which the loop asks, takes **every** message out of the queue
+and keeps only the mouse's moves and the left button's release. So while an arrow
+is held nothing else happens: no key, no other press, and no timer, which means
+the recording **stands still**. What follows from that in 2.60i, as seen on its
+screen:
+
+* A press of the **right** button holds an arrow too, and letting the right
+  button go does not end the loop. The speed runs to its end while the pointer is
+  on the arrow, keys do nothing, and the next click of the left button, wherever
+  it is, only ends the hold: it is lost.
+* When the loop ends while the recording plays, the timer is set anew, with
+  `470 - 120 * viSpeedVCR` ms where play sets `570 - 120 * viSpeedVCR` (in the
+  file of 2.60i `add ax, 0x1d6` at `0x98643` against `add ax, 0x23a` at
+  `0x982b1`). From then on, until play is pressed
+  again, every phase is 100 ms shorter than its speed says, also when the arrow
+  changed nothing. **At the highest speed that is -10 ms**, which Windows takes
+  for 65526: the recording seems to stop, and goes one phase on every 65.5
+  seconds. Play pauses it, and play again runs it at 90 ms.
 
 ### The pop-up of a token
 
@@ -173,16 +200,11 @@ no ship left nothing is written under the parts. The plaque with the counts show
 for the player's own designs only. The recording **plays on** under the pop-up,
 which keeps what it showed when it opened.
 
-Two things go wrong in 2.60i:
-
-* The panel sets `rgrcBuildSpin` to nowhere when it draws a design that cannot be
-  changed, and Windows puts back what was under the pop-up itself (the class has
-  `CS_SAVEBITS`), so `DrawVCR` does not run. **After a pop-up the arrows of the
-  speed are dead** until the window draws itself anew: at a step, a button of the
-  row, or a press on a square.
-* `FTrackBtn` waits for the left button to be let go. A press of the **right**
-  button on an arrow runs the speed to its end and holds the program until the
-  next click of the left one, which is lost.
+One thing goes wrong in 2.60i: the panel sets `rgrcBuildSpin` to nowhere when it
+draws a design that cannot be changed, and Windows puts back what was under the
+pop-up itself (the class has `CS_SAVEBITS`), so `DrawVCR` does not run. **After a
+pop-up the arrows of the speed are dead** until the window draws itself anew: at a
+step, a button of the row, or a press on a square.
 
 The Help button (`0x76`) is `WINHELP(HELP_CONTEXT, 0x43a)` (`10e8:18b3`), the Battle
 VCR page of the guide (`help.md`).
@@ -197,12 +219,14 @@ pictures, icons and texts are the original's.
 * There are five speeds. A phase lasts 570 ms at the lowest and 120 less for each
   step up; a frame of a torpedo 35 ms and 10 less. At the highest speed torpedoes
   do not fly.
+* The arrows of the speed are the shared `win::look::arrow_btn` and `Repeat`. A
+  held arrow takes the mouse and everything else until the left button is let go,
+  and the timer after it is the original's, with the stall at the highest speed.
 * Shift moves the step buttons by ten phases, Ctrl by a hundred.
 * The keyboard and the thick edge are as told under *The thick edge*
   (`Form::hand_keyboard` in `win/form.rs`, which has Windows' rules for the edge).
 * A press right of the board shows the pop-up of the stack (`hull::stack_popup`),
   the recording plays on under it (`Window::plays_on`), and the arrows of the speed
-  are dead afterwards as in the original. The right button on an arrow does
-  nothing.
+  are dead afterwards as in the original.
 * The place of the window and the speed are kept in the settings (`VCRWin`,
   `VCRSpeed`).
