@@ -66,7 +66,7 @@ impl TransferDialog {
     #[must_use]
     pub fn new(world: &World, one: Object, other: Object) -> Option<Self> {
         let game = &world.session.as_ref()?.game;
-        let form = Form::new(&world.art.pack().dialog(board::TEMPLATE).ok()?);
+        let form = board::form(world)?;
         let ends = [one, other].map(|end| match end {
             Object::Space(_) => DEEP_SPACE,
             end => end,

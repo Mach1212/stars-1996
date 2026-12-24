@@ -2,7 +2,8 @@
 
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Event, Input};
-use crate::win::look::{game_arrow, thin_frame, Arrow, State, TEXT};
+use crate::win::look::{game_arrow, thin_frame, Arrow, State, HILITE, TEXT};
+use crate::win::Form;
 use crate::world::World;
 
 /// The template of both dialogs.
@@ -18,6 +19,14 @@ const FIRST_REPEAT: f64 = 240.0;
 const REPEAT: f64 = 80.0;
 /// Under which name the place of the dialog is kept.
 const PLACE: &str = "TransferDlg";
+
+/// The buttons of the template. The original leaves it to Windows what they stand on.
+#[must_use]
+pub fn form(world: &World) -> Option<Form> {
+    let mut form = Form::new(&world.art.pack().dialog(TEMPLATE).ok()?);
+    form.paper = HILITE;
+    Some(form)
+}
 
 /// How wide the widest quantity is taken to be.
 #[must_use]
