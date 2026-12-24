@@ -514,6 +514,8 @@ impl Desk {
         }
         let open = &self.windows[at];
         let inside = open.inside();
+        let menu = open.window.is_modal() && !open.window.activates();
+        let count = self.windows.len();
         if !pointed || captured || inside.contains(input.at) {
             if pressed {
                 self.held = Some(Held::Inside(at));
@@ -529,6 +531,10 @@ impl Desk {
             }
         } else if input.pressed() {
             self.press_frame(at, input, world);
+        }
+        // A press closes a menu or a list only beside it, and is for what lies there too.
+        if pressed && menu && self.windows.len() < count {
+            self.handle(input, world);
         }
     }
 
@@ -775,8 +781,8 @@ mod tests {
     use crate::art::Art;
     use crate::input::Mods;
 
-    /// Writes down what it is told; closes when told Escape, opens a modal "panic" on a double click,
-    /// and on the right button a "menu" that leaves it looking active.
+    /// Writes down what it is told; closes when told Escape, and opens a modal "panic" on a double click.
+    /// A "menu" covers the screen and closes when it is pressed.
     struct Note {
         name: &'static str,
         modal: bool,
@@ -786,10 +792,10 @@ mod tests {
 
     impl Window for Note {
         fn frame(&self) -> Frame {
-            if self.name == "main" {
-                Frame::Main
-            } else {
-                Frame::Dialog
+            match self.name {
+                "main" => Frame::Main,
+                "menu" => Frame::Bare,
+                _ => Frame::Dialog,
             }
         }
 
@@ -799,7 +805,7 @@ mod tests {
 
         fn size(&self) -> Size {
             match self.name {
-                "main" => SCREEN,
+                "main" | "menu" => SCREEN,
                 "dialog" => Size::new(300, 200),
                 _ => Size::new(200, 100),
             }
@@ -833,12 +839,7 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
-                Event::Press(Button::Right) => Answer::Open(Box::new(Note {
-                    name: "menu",
-                    modal: true,
-                    on_top: true,
-                    heard: Rc::clone(&self.heard),
-                })),
+                Event::Press(_) if self.name == "menu" => Answer::Close(Reply::Cancel),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
@@ -920,10 +921,15 @@ mod tests {
             desk.open(Box::new(note), &world);
         }
         assert_eq!(desk.active(), 0);
-        for event in [Event::Release(Button::Right), Event::Key(Key::Down)] {
+        for (event, hears) in [
+            (Event::Release(Button::Right), "menu"),
+            (Event::Key(Key::Down), "menu"),
+            (Event::Press(Button::Left), "menu main"),
+            (Event::Release(Button::Left), "main"),
+        ] {
             heard.borrow_mut().clear();
             desk.handle(&input(event, Point::new(5, 300)), &mut world);
-            assert_eq!(heard.borrow().join(" "), "menu");
+            assert_eq!(heard.borrow().join(" "), hears, "{event:?}");
         }
     }
 
