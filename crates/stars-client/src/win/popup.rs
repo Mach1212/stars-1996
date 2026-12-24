@@ -118,8 +118,8 @@ impl Window for Popup {
 /// A menu at the pointer. It replies with the number of what was chosen, or [`Reply::Cancel`].
 pub struct PopupMenu {
     menu: Menu,
-    /// What opened it: the button of the mouse that is the first to go up, or as good as the left one
-    /// when a key did. The right button does nothing to a menu that it did not open.
+    /// The button of the mouse it is for: the one that opened it, which is the first to go up, and
+    /// the left one when a key did. The right button does nothing to a menu that is for the left.
     opened_by: Option<Button>,
 }
 
@@ -133,9 +133,16 @@ impl PopupMenu {
     /// Opens it for a key.
     #[must_use]
     pub fn for_key(items: Vec<Item>, at: Point) -> Answer {
+        Self::at_rest(items, at, Button::Left)
+    }
+
+    /// Opens it with its first line in hand and no button of the mouse down for it. The original has
+    /// that for a menu of the right button which the left one opens too.
+    #[must_use]
+    pub fn at_rest(items: Vec<Item>, at: Point, button: Button) -> Answer {
         let mut menu = Self::new(items, at);
         menu.menu.rest();
-        menu.opened_by = Some(Button::Left);
+        menu.opened_by = Some(button);
         Answer::Open(Box::new(menu))
     }
 

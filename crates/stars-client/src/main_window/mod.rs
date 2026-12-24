@@ -292,6 +292,7 @@ impl MainWindow {
         let released = matches!(input.event, Event::Release(_));
         match answer {
             Answer::Nothing if released && std::mem::take(&mut self.list_stays) => {
+                self.asked = Some(Part::Toolbar);
                 self.toolbar.drop_again(&on_bar, world)
             }
             answer => answer,

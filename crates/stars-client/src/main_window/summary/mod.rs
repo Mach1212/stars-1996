@@ -370,7 +370,8 @@ impl SummaryPane {
             checked: *most == session.view.mineral_scale,
         };
         self.asked = Some(Asked::Scale);
-        PopupMenu::answer((0..).zip(&SCALES).map(item).collect(), input.screen)
+        let items = (0..).zip(&SCALES).map(item).collect();
+        PopupMenu::at_rest(items, input.screen, Button::Right)
     }
 
     fn draw_detonate(&self, canvas: &mut Canvas, size: Size, world: &World, on: bool) {

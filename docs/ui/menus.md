@@ -301,7 +301,11 @@ The menus answer as Windows 3.1's do (`win/menu.rs`), seen in a pod:
 * Only the left button is for a menu. While one is open, or a title is lit, the right button does
   nothing at all, and neither does a letter with Ctrl.
 * A second click on the title closes the menu, a double click leaves it open.
-* A pop-up menu takes the line under the pointer as it opens, before the mouse moves.
+* A pop-up menu takes the line under the pointer as it opens, before the mouse moves. One that a
+  key opened has its first line in hand, and the pointer nothing until a button goes down. The
+  scale of the minerals is such a menu too: the left button opens a menu that is for the right.
+* The right button does nothing to a menu that the left one or a key opened.
+* A menu that has no room at the right of its place opens to the left of it.
 
 What is gray follows the table above (`gray_menu`). What differs:
 

@@ -105,6 +105,7 @@ impl DefineDialog {
             place,
         };
         dialog.list_names();
+        dialog.form.list_mut(NAMES).below_is_last = true;
         dialog.form.set_text(NAME, &loaded.title(topic));
         dialog.form.focus(NAME);
         dialog

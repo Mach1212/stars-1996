@@ -59,6 +59,8 @@ pub struct List {
     pub owner_drawn: bool,
     /// Whether the bar stays, disabled, when everything fits (`LBS_DISABLENOSCROLL`).
     pub bar_always: bool,
+    /// Whether a press below the last item takes that one, where other lists do nothing.
+    pub below_is_last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1257,14 +1259,18 @@ impl List {
             .then(|| Rect::new(area.right - BAR, area.top, area.right, area.bottom))
     }
 
-    /// The item under a place; below the last one, the last one, as in the list boxes of Windows.
+    /// The item under a place.
     fn item_at(&self, at: Point, area: Rect) -> Option<usize> {
         let bar = self.bar(area).is_some_and(|bar| bar.contains(at));
         let line = (at.y - area.top - 1).div_euclid(self.line.max(1));
         let inside = area.contains(at) && !bar && line >= 0;
         let index = usize::try_from(self.scroll.at + line).ok()?;
-        let last = self.items.len().checked_sub(1)?;
-        inside.then_some(index.min(last))
+        let index = if self.below_is_last {
+            index.min(self.items.len().saturating_sub(1))
+        } else {
+            index
+        };
+        (inside && index < self.items.len()).then_some(index)
     }
 
     fn held_item(&self) -> bool {

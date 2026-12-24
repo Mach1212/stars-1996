@@ -209,6 +209,8 @@ impl Menu {
             Event::Key(Key::Char(_)) if input.mods.ctrl => return Outcome::Open,
             Event::Key(key) => return self.key(key),
             Event::Press(_) | Event::Double(_) => self.held = true,
+            // The button that is let go did not go down for the menu.
+            Event::Release(_) if !self.held => return Outcome::Open,
             Event::Release(_) => self.held = false,
             Event::Move if self.held => {}
             _ => return Outcome::Open,
@@ -507,8 +509,9 @@ impl MenuBar {
 
     fn point(&mut self, input: &Input, top: i32) -> Option<Outcome> {
         let pressed = matches!(input.event, Event::Press(_) | Event::Double(_));
-        // As of a line, what answers of a title lies a pixel further right and lower than its paint.
-        let at = Point::new(input.at.x - 1, input.at.y - 1);
+        // As of a line, what answers of a title lies a pixel further right and lower than its paint,
+        // and the first begins at the edge of the screen.
+        let at = Point::new((input.at.x - 1).max(0), input.at.y - 1);
         let title = self.titles(top).find(|(_, place)| place.contains(at));
         let title = title.map(|(i, _)| i);
         let Hand::Menu(at, menu) = &mut self.hand else {
@@ -697,12 +700,12 @@ mod tests {
     fn letting_go_beside_an_open_menu_closes_it() {
         let mut bar = bar();
         bar.handle(&input(PRESS, 5, 5), 0);
-        assert_eq!(bar.handle(&input(RELEASE, 5, 5), 0), Some(Outcome::Open));
-        assert_eq!(
-            bar.handle(&input(RELEASE, 500, 400), 0),
-            Some(Outcome::Closed)
-        );
+        let release = input(RELEASE, 500, 400);
+        assert_eq!(bar.handle(&release, 0), Some(Outcome::Closed));
         assert!(!bar.is_open());
+        alt(&mut bar, 'v');
+        assert_eq!(bar.handle(&release, 0), Some(Outcome::Open));
+        assert!(bar.is_open(), "the button did not go down for it");
     }
 
     #[test]
@@ -722,7 +725,7 @@ mod tests {
         let mut bar = bar();
         let view = Font::System.width("View") + 2 * TITLE_MARGIN;
         for (x, y, open) in [
-            (0, 5, false),
+            (0, 5, true),
             (1, 0, false),
             (1, 1, true),
             (view, LINE, true),
