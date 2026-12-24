@@ -520,9 +520,8 @@ impl GameState {
             }
         }
 
-        // Minefields, out of the object section. The other kinds of THING —
-        // packets, wormholes, the Mystery Trader — are not modelled, so they
-        // are left where they are rather than half-loaded.
+        // Minefields, packets, wormholes and the Mystery Traders, out of the
+        // object section.
         for thing in stars_formats::thing_section(file).things {
             match thing.kind {
                 stars_formats::ThingKind::MineralPacket(packet) => {

@@ -77,9 +77,7 @@ impl Default for PlanetTask {
 /// - the planet already has a starbase with a real design index (0 to
 ///   [`STARBASE_LAST_DESIGN`]) — this routine only equips planets that have
 ///   none. **Replacing** an existing starbase is `FUpgradeAiStarbase`'s job,
-///   not this one, and is not modelled: it is gated on `Random(100)` rolls and
-///   its Macinti arm walks a per-turn recycling table (`vAiMacRecycleSB`), so
-///   it can only be checked statistically. Of the 2440 starbase orders in the
+///   which is [`upgrade_ai_starbase`]. Of the 2440 starbase orders in the
 ///   corpus, 1203 go to planets with no starbase (this routine) and 934 are
 ///   upgrades to a newer design (that one);
 /// - the planet's population is not above [`STARBASE_MIN_POP`];
@@ -87,8 +85,8 @@ impl Default for PlanetTask {
 /// - the queue already holds a starbase order.
 ///
 /// Exactly one is queued, with a count of one. Cyber picks its design through
-/// `iBuildCyberStarbase` (`1090:8...`) instead of taking the newest, which is
-/// not modelled; pass the slot that routine would choose.
+/// `iBuildCyberStarbase` (`1090:8...`) instead of taking the newest: pass
+/// the slot that routine would choose.
 ///
 /// `latest_starbase` is the player's newest starbase *design index* (0-9), not
 /// a queue slot; the returned value has [`STARBASE_SLOT_BASE`] added.

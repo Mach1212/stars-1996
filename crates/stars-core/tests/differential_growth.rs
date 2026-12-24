@@ -138,8 +138,8 @@ fn compare(before: &Path, after: &Path) -> Option<Tally> {
             continue;
         };
         // Terraforming runs *before* growth inside a turn, so a planet
-        // terraformed this year grows against its new environment. This crate
-        // does not simulate terraforming yet (Step 4), so we feed in the
+        // terraformed this year grows against its new environment. This test
+        // runs growth alone, so it feeds in the
         // environment the original recorded at the end of the step; that
         // isolates the growth formula from the terraforming system instead of
         // charging one system's gap to the other. Feeding the pre-terraform
@@ -226,9 +226,9 @@ fn exodus_consecutive_years_population_matches_the_original_engine() {
         "expected a meaningful sample, got {n} planet-years"
     );
 
-    // Population alone can be changed by things this crate does not yet
-    // simulate — freighters loading and dropping colonists is by far the most
-    // common — so an exact match is not expected on every planet of a 40-turn
+    // Population alone can be changed by things this test does not
+    // run (freighters loading and dropping colonists is by far the most
+    // common), so an exact match is not expected on every planet of a 40-turn
     // game. Two weaker signals cover those: the growth accumulator is touched
     // *only* by the growth formula, and a planet whose population moved can
     // still be explained if some starting population reproduces both the
@@ -237,7 +237,7 @@ fn exodus_consecutive_years_population_matches_the_original_engine() {
     // Measured on this fixture: 372 exact, 15 accumulator-only, 4 explained by
     // transfer, 35 unexplained. The unexplained residue is concentrated on a
     // few heavily-trafficked planets whose colonists move both before and
-    // after the growth step; revisit once order processing lands in Step 4.
+    // after the growth step.
     let accum_ok = total.exact + total.accum_only;
     assert!(
         accum_ok * 100 / n >= 90,

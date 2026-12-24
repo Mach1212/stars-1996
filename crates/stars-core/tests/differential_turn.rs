@@ -6,10 +6,9 @@
 //! runs together on a real game, and the result is compared field by field
 //! against what actually happened.
 //!
-//! It is expected to be *partly* wrong, because the pipeline does not yet do
-//! everything a turn does: fleets do not move, cargo is not transferred, no
-//! terraforming happens and ships are not built. The value is in measuring how
-//! much each field agrees, and in noticing when that gets worse.
+//! It is expected to differ in part, because the seed of the recorded turns is
+//! not known and the files hold only one player's orders. The value is in
+//! measuring how much each field agrees, and in noticing when that gets worse.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

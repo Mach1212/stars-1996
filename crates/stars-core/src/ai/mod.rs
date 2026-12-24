@@ -7,9 +7,8 @@
 //!
 //! The identification here is read straight out of `DoAiTurn` (`1088:0000`),
 //! whose `switch` on the player's mode word names all seven routines.
-//! [`production`] implements the AI's production-queue filling. The rest of the
-//! decision-making — colonisation, war, fleet dispatch — is mapped in
-//! `docs/formulas/ai.md` but not yet written.
+//! Each personality's turn has a module of its own, and the rest hold what they
+//! share. `docs/formulas/ai.md` describes them.
 
 pub mod automitron;
 pub mod colonise;

@@ -86,9 +86,7 @@ impl Prt {
     ///
     /// The captions of the ten radio buttons on page 4 of the race wizard
     /// (`IDD_RACE_WIZARD_4`, ids `0x10f`–`0x118`), hyphens and all. `It` is
-    /// **Interstellar Traveler**; this table called it "Inner Tech", which is
-    /// this project's own shorthand for the trait and not a name the game ever
-    /// shows.
+    /// **Interstellar Traveler**.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {

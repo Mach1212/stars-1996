@@ -426,8 +426,8 @@ pub mod window;
 ///
 /// `selector` is the value a far pointer carries — `0x1000` for the first
 /// segment, `0x1008` for the second and so on, eight apart, which is how the
-/// loader hands them out and how every address in this project's Ghidra notes
-/// is written. The segment table's own entries hold the offset in units of
+/// loader hands them out and how the addresses in `docs/` and in the comments
+/// are written. The segment table's own entries hold the offset in units of
 /// `1 << shift` bytes, with the shift in the NE header at `+0x32`.
 ///
 /// Returns `None` when the file is not an NE executable, when it has no such
