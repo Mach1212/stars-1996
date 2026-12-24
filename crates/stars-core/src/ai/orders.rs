@@ -170,6 +170,7 @@ impl PlayerFiles<'_> {
         let player = usize::from(number);
         let mut state = self.load(player)?;
         let mut log = OrderLog::new(0, [0; 11]);
+        let mut vacated = Vec::new();
         if let Control::Computer {
             personality: Some(kind),
             ..
@@ -188,6 +189,7 @@ impl PlayerFiles<'_> {
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
                 let report = super::play_one(&mut state, player, &profile, rng);
+                vacated = report.vacated;
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
                 }
@@ -309,7 +311,7 @@ impl PlayerFiles<'_> {
                 let mut fleet_orders = Vec::new();
                 let mut previous = &before.fleets;
                 for pass in report.fleet_passes.iter().chain([&state.fleets]) {
-                    fleet_orders.extend(changes(previous, pass, number));
+                    fleet_orders.extend(changes(previous, pass, number, &report.salvage));
                     previous = pass;
                 }
                 if kind == super::AiPersonality::Cyber {
@@ -320,10 +322,23 @@ impl PlayerFiles<'_> {
                     log.records.extend(fleet_orders);
                 }
                 log.records.extend(speed_orders);
+                for (id, items) in report.new_bases {
+                    if let Some(planet) = before.planets.iter_mut().find(|p| p.id == id) {
+                        planet.queue = items;
+                        write_queue(&mut log, queue(planet));
+                    }
+                }
                 let mut final_queues = Vec::new();
                 for (id, previous) in report.before_fill {
                     if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
                         final_queues.push(queue(planet));
+                        planet.queue = previous;
+                    }
+                }
+                let mut blocked = Vec::new();
+                for (id, previous) in report.blocked {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
+                        blocked.push(queue(planet));
                         planet.queue = previous;
                     }
                 }
@@ -340,7 +355,7 @@ impl PlayerFiles<'_> {
                         write_queue(&mut log, queue(planet));
                     }
                 }
-                for record in final_queues {
+                for record in blocked.into_iter().chain(final_queues) {
                     write_queue(&mut log, record);
                 }
             }
@@ -352,7 +367,7 @@ impl PlayerFiles<'_> {
         const NOON_MS: u32 = 12 * 60 * 60 * 1000;
         let salt =
             rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
-        let bytes = self.remember(&state.players[player], number);
+        let bytes = self.remember(&state.players[player], number, &vacated);
         let fleets = u16::try_from(
             state
                 .fleets
@@ -371,7 +386,7 @@ impl PlayerFiles<'_> {
         ))
     }
 
-    fn remember(&self, me: &crate::Player, number: u8) -> Vec<u8> {
+    fn remember(&self, me: &crate::Player, number: u8, vacated: &[(usize, usize, u16)]) -> Vec<u8> {
         let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
         match self.control {
             Control::Human
@@ -392,6 +407,11 @@ impl PlayerFiles<'_> {
                 }
                 let count = me.starbase_history.len().min(64);
                 bytes.resize(4 + 20 * count, 0);
+                for &(row, slot, id) in vacated {
+                    let offset = 8 + 20 * row + 2 * slot;
+                    bytes[offset..offset + 2]
+                        .copy_from_slice(&(id | (u16::from(number) << 9)).to_le_bytes());
+                }
                 bytes[2..4].copy_from_slice(&u16::try_from(count).unwrap_or(0).to_le_bytes());
                 for (entry, row) in me
                     .starbase_history
@@ -448,6 +468,7 @@ fn changes(
     before: &[crate::fleet::Fleet],
     after: &[crate::fleet::Fleet],
     player: u8,
+    salvage: &[stars_formats::CargoTransfer],
 ) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
@@ -461,6 +482,14 @@ fn changes(
                 fleet_id,
                 plan: fleet.battle_plan,
             }));
+        }
+        if old.cargo.minerals != fleet.cargo.minerals && old.stacks == fleet.stacks {
+            records.extend(
+                salvage
+                    .iter()
+                    .filter(|s| s.id1 == fleet_id)
+                    .map(LogRecord::cargo),
+            );
         }
         if let Some(planet) = old.orbiting {
             let delta = fleet.cargo.colonists - old.cargo.colonists;

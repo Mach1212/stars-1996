@@ -151,20 +151,29 @@ pub fn is_potent_war_fleet(fleet: &crate::fleet::Fleet, potency: &[u8; 4]) -> bo
     weight >= i32::from(potency[0])
 }
 
-/// `FIsAiAttack` (`1090:4a72`): a warship aboard — any design on a hull
-/// 6 to 10, a Frigate, or a Meta Morph or Nubian carrying under 500 kT.
+/// `FIsAiAttack` (18:2db2). A Frigate ends the search even when unarmed.
 #[must_use]
 pub fn is_attack_fleet(state: &GameState, player: usize, fleet: &crate::fleet::Fleet) -> bool {
-    fleet.stacks.iter().any(|s| {
-        s.count > 0
-            && state.designs[player]
-                .get(usize::from(s.design))
-                .is_some_and(|d| {
-                    (5..=10).contains(&d.hull_id)
-                        || ((d.hull_id == 29 || d.hull_id == 31)
-                            && d.cargo_capacity().unwrap_or(0) < 500)
-                })
-    })
+    for (slot, d) in state.designs[player].iter().take(16).enumerate() {
+        if !fleet
+            .stacks
+            .iter()
+            .any(|s| s.count > 0 && usize::from(s.design) == slot)
+        {
+            continue;
+        }
+        match d.hull_id {
+            6..=10 => return true,
+            5 => return crate::score::design_power(d) > 0,
+            29 | 31
+                if d.cargo_capacity().unwrap_or(0) < 500 && crate::score::design_power(d) > 0 =>
+            {
+                return true
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `FIsAiTransport` (`1090:4c08`): a freighter hull (0 to 3), a Privateer,
@@ -178,7 +187,9 @@ pub fn is_transport(state: &GameState, player: usize, fleet: &crate::fleet::Flee
                 .is_some_and(|d| {
                     (0..=3).contains(&d.hull_id)
                         || (11..=13).contains(&d.hull_id)
-                        || (d.hull_id == 31 && d.cargo_capacity().unwrap_or(0) > 499)
+                        || (d.hull_id == 31
+                            && d.cargo_capacity().unwrap_or(0) > 499
+                            && crate::score::design_power(d) > 0)
                 })
     })
 }
@@ -574,7 +585,7 @@ fn run(
         bases.refresh(state, player, rng, &mut report);
     }
     report.research = ensure_research(state, player, profile.plan, profile.research_pct(turn));
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
     let history_count =
         i32::try_from(state.players[player].starbase_history.len()).unwrap_or(i32::MAX);
 
@@ -1375,9 +1386,11 @@ pub(crate) fn target_attack(
     let mut best: Option<(i64, u16, Point)> = None;
     for pass in 0..2 {
         let bands = only_humans && pass == 0;
+        // The fleet pass prepends each sighting to the enemy list (17:0e1e).
         for other in state
             .fleets
             .iter()
+            .rev()
             .filter(|f| f.owner != me && !f.is_empty())
         {
             let computer = usize::try_from(other.owner)
@@ -1448,7 +1461,8 @@ pub(crate) fn target_attack(
         return None;
     }
     let f = &mut state.fleets[index];
-    f.waypoints.truncate(1);
+    // 18:26c3 updates the current order for a target already here.
+    f.waypoints.truncate(usize::from(f.position != at));
     f.waypoints.push(crate::fleet::Waypoint {
         position: at,
         target: word,

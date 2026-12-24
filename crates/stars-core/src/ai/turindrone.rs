@@ -73,6 +73,10 @@ pub struct Report {
     pub speed_changes: Vec<(u16, u8)>,
     /// Salvage can replace the selected fleet without changing its cached ID.
     pub(crate) stale_selection: Option<u16>,
+    /// Type 41 retains the ID in a slot after its hauler moves away.
+    pub(crate) vacated: Vec<(usize, usize, u16)>,
+    /// Individual mineral transfers in pickup order.
+    pub(crate) salvage: Vec<stars_formats::CargoTransfer>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
@@ -83,6 +87,10 @@ pub struct Report {
     pub production: Vec<(i16, Vec<QueueItem>)>,
     /// Queue before the last production pass, for planets that pass changes.
     pub before_fill: Vec<(i16, Vec<QueueItem>)>,
+    /// New bases are ordered in planet ID order before the shuffled upgrades.
+    pub(crate) new_bases: Vec<(i16, Vec<QueueItem>)>,
+    /// The queue submitted before the blocked-item ETA is recalculated.
+    pub(crate) blocked: Vec<(i16, Vec<QueueItem>)>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
     /// Fleets given the Scrap task, by fleet id.
@@ -256,7 +264,7 @@ pub fn turn_as(
     );
     // `ValidateStarbaseHistory`, which `IroEnsureAi` runs for the
     // personality: the planets the haulers work from.
-    validate_starbase_history(state, player, me);
+    validate_starbase_history(state, player, me, &mut report);
     let history_count =
         i32::try_from(state.players[player].starbase_history.len()).unwrap_or(i32::MAX);
 
@@ -1415,7 +1423,7 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 /// 2. Every own planet with a starbase not yet listed is added.
 /// 3. Every own planet without one that has 8,000 people or more, mines
 ///    and factories both past nineteen, and minerals worth 7,000 kT —
-///    each surface stock plus the square of its concentration over four
+///    each surface stock plus four times its squared concentration
 ///    — is added too, unless (the Robotoid only) it lies within fifty
 ///    light years of a listed planet.
 /// 4. Every own transport (`FIsAiTransport`: a hull from the Small
@@ -1427,7 +1435,12 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 ///
 /// The original keeps the table in the player's history file; here it
 /// lives with the [`crate::Player`] for the game in hand.
-pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me: i16) {
+pub(crate) fn validate_starbase_history(
+    state: &mut GameState,
+    player: usize,
+    me: i16,
+    report: &mut Report,
+) {
     use crate::ai::StarbaseHistoryEntry;
 
     let personality = match state.players[player].control {
@@ -1458,10 +1471,10 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
     }
 
     // 2. Every starbase of ours.
-    for planet in state
-        .planets
+    for planet in report
+        .planet_order
         .iter()
-        .filter(|p| p.owner == Some(me) && p.starbase)
+        .filter_map(|id| state.planets.iter().find(|p| p.id == *id && p.starbase))
     {
         if history.len() >= 64 {
             break;
@@ -1489,7 +1502,7 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
         let minerals: i64 = (0..3)
             .map(|k| {
                 let conc = i64::from(planet.min_conc[k]);
-                i64::from(planet.surface_min[k]) + conc * conc / 4
+                i64::from(planet.surface_min[k]) + conc * conc * 4
             })
             .sum();
         if minerals < 7000 {
@@ -1576,6 +1589,7 @@ pub(crate) fn validate_starbase_history(state: &mut GameState, player: usize, me
         let want = history[i].fleets.len() + 2;
         if let Some(j) = history.iter().position(|e| e.fleets.len() >= want) {
             if let Some(fleet) = history[j].fleets.pop() {
+                report.vacated.push((j, history[j].fleets.len(), fleet));
                 history[i].fleets.push(fleet);
             }
         }
@@ -1933,13 +1947,23 @@ pub(crate) fn target_freighter(
             continue;
         }
         let at = state.packets[p].position;
+        let packet = crate::orders::packet_word(state.packets[p].owner, state.packets[p].id);
         if at == from {
-            let take = |k: usize, state: &mut GameState| {
+            let mut take = |k: usize, state: &mut GameState| {
                 let room = (capacity - state.fleets[index].cargo.mass()).max(0);
                 let amount = i32::from(state.packets[p].minerals[k]).min(room);
                 if amount > 0 {
                     state.packets[p].minerals[k] -= i16::try_from(amount).unwrap_or(0);
                     state.fleets[index].cargo.minerals[k] += amount;
+                    report.salvage.push(stars_formats::CargoTransfer {
+                        id1: fleet.word(),
+                        id2: packet,
+                        grobj1: grobj::FLEET,
+                        grobj2: grobj::THING,
+                        items_mask: 1 << k,
+                        quantities: vec![amount],
+                        quantity_bytes: Vec::new(),
+                    });
                 }
             };
             if scarcity != 0 {
@@ -1953,8 +1977,9 @@ pub(crate) fn target_freighter(
             took = true;
             continue;
         }
-        let dx = (i64::from(at.x) - i64::from(from.x)).abs();
-        let dy = (i64::from(at.y) - i64::from(from.y)).abs();
+        // 18:24e3 compares the larger signed difference, not its magnitude.
+        let dx = i64::from(from.x) - i64::from(at.x);
+        let dy = i64::from(from.y) - i64::from(at.y);
         if dx.max(dy) > 200 {
             continue;
         }
@@ -1967,7 +1992,7 @@ pub(crate) fn target_freighter(
         let score = share * 100 / distance(at);
         if best.is_none_or(|(b, _, _)| score > b) {
             best = Some((score, -1, at));
-            salvage = Some((state.packets[p].id, at));
+            salvage = Some((packet, at));
         }
     }
     let held: i32 = state.fleets[index].cargo.mass();
@@ -1992,6 +2017,9 @@ pub(crate) fn target_freighter(
         if let Some(leg) = fleet.waypoints.get_mut(1) {
             leg.target = Some(id);
             leg.target_class = grobj::THING;
+            // 18:231b clears the task and valid bit, not the three load actions.
+            leg.flags = 0;
+            leg.task_data = vec![0, 16, 0, 16, 0, 16];
         }
         return Some(-1);
     }
@@ -2457,6 +2485,9 @@ pub(crate) fn basic_tasks(
             state.planets[index]
                 .queue
                 .push(crate::ai::ships::starbase_entry(slot));
+            report
+                .new_bases
+                .push((id, state.planets[index].queue.clone()));
             report.starbases.push(id);
         }
     }
@@ -2900,11 +2931,8 @@ fn ai_fling(
 /// mine cost, capped at what the planet could operate over what it has —
 /// or, when that is none, one auto alchemy.
 ///
-/// The original then re-estimates (`1090:1b7c`–`1090:1c41`) and takes the
-/// mines out again when the item's date has not come forward and the
-/// mines themselves take longer than the item did, or trims their count
-/// otherwise. Here the mines stay only when the item's date comes
-/// forward; the trim is not written.
+/// The queue is submitted at 18:110c before the selected copy is used
+/// to compare the delivery dates with mines and with alchemy.
 fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, report: &mut Report) {
     use crate::production::{eta, item, planetary_item_cost, QueueItem};
     use crate::race::RaceStat;
@@ -2914,7 +2942,10 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     let energy = i16::from(state.players[player].research.levels[0]);
     let who = Builder::player(&state.players[player]);
-    for index in 0..state.planets.len() {
+    for &id in &report.planet_order {
+        let Some(index) = state.planets.iter().position(|p| p.id == id) else {
+            continue;
+        };
         let planet = state.planets[index].clone();
         if planet.owner != Some(me) {
             continue;
@@ -2954,40 +2985,26 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
         if i64::from(cost) > resources * (due - 1) {
             continue;
         }
-        let room = (i64::from(crate::resources::max_operable_mines(&planet, &race, false))
+        let room = (i64::from(crate::resources::max_operable_mines(&planet, &race, true))
             - i64::from(planet.mines))
         .max(0);
         let each = i64::from(race.stat(RaceStat::MineBuild)).max(1);
         let mines = room.min(resources / each);
-        if mines < 1 {
-            state.planets[index].queue.insert(
-                0,
-                QueueItem {
-                    count: 1,
-                    item: item::AUTO_ALCHEMY,
-                    ship: false,
-                    completion: 0,
-                },
-            );
-            report.unblocked.push((planet.id, 0));
-            continue;
-        }
         let mines = i32::try_from(mines).unwrap_or(i32::MAX);
         state.planets[index].queue.insert(
             0,
             QueueItem {
-                count: mines,
-                item: item::MINE,
+                count: mines.max(1),
+                item: if mines == 0 {
+                    item::AUTO_ALCHEMY
+                } else {
+                    item::MINE
+                },
                 ship: false,
                 completion: 0,
             },
         );
-        let after = eta(&state.planets[index], &who, research_pct, &designs, 1).first;
-        let after = i64::from(if after == -1 { 600 } else { after });
-        if due <= after {
-            state.planets[index].queue.remove(0);
-            continue;
-        }
+        report.blocked.push((planet.id, planet.queue));
         report.unblocked.push((planet.id, mines));
     }
 }

@@ -1054,17 +1054,15 @@ queue and factories at the back. Of those:
   at 3,001 / 4,001 / 3,001 kT of ironium / boranium / germanium, fifteen
   at 1,501 / 2,251 / 1,501, else per mineral over 1,250 kT (boranium
   2,500) one packet of it per 200 kT over, one to twenty-five.
-* `AddMinesToBlockedQueues` (`1090:1792`): at every own planet whose
+* `AddMinesToBlockedQueues` (`18:0f1a`): at every own planet whose
   queue's head is not a mine, alchemy or terraforming and is not due
   next year (`PszProductionETA`; "as needed" is taken as 600 years),
   when the planet's resources after the research share over the years
   until it is due would cover its resource cost — so it is waiting on
   minerals — mines go in front of it: the resources divided by the
-  race's mine cost, at most the operable deficit; none affordable puts
-  one auto alchemy in front instead. The mines are then re-estimated
-  and taken out again when they do not help (`1090:1b7c`–`1090:1c41`;
-  the transcription keeps them only when the head's date comes forward
-  and does not write the count trim).
+  race's mine cost, at most the number of additional mines next year's
+  population can operate. If none fit, it adds one auto alchemy instead.
+  The order is written before the computer compares the two estimates.
 
 #### The starbase history
 
@@ -1077,8 +1075,8 @@ Macinti, from turn 20, keeps it: entries whose planet is no longer ours
 are dropped; every own planet with a starbase not yet listed is added;
 so is every own planet without one that has 8,000 people or more, mines
 and factories both past nineteen, and minerals worth 7,000 kT — each
-surface stock plus the square of its concentration over four
-(`1090:50b1`) — unless (the Robotoid only) it lies within fifty light
+surface stock plus four times its squared concentration
+(`18:312d`) — unless (the Robotoid only) it lies within fifty light
 years of a listed planet; every own transport (`FIsAiTransport`,
 `1090:4c08`: a hull from the Small Freighter to the Super Freighter, or
 the Privateer, Rogue or Galleon) listed nowhere is assigned to the
@@ -1189,7 +1187,7 @@ of the mode word (`Control::skill_bits`). In order:
    to `IdRandomPlanetNearby(pt, 105, avoid starbases)` (`1090:5f54`, a
    reservoir draw, redrawn up to twice when it lands on a starbase) at
    warp 4; the rest set Lay Mines on their current waypoint. Otherwise
-   an attack fleet (`FIsAiAttack` `1090:4a72`: hull 5–10, or a Meta
+   an attack fleet (`18:2db2`: hull 6–10, an armed Frigate, or an armed Meta
    Morph or Nubian with under 500 kT of cargo) loses a Lay Mines task
    and, with ships in 2–7, claims the planet it is bound for or sits at
    (`[+10] |= 0x80`); a transport (`FIsAiTransport`) with nothing aboard
