@@ -1354,7 +1354,11 @@ pub(crate) fn check_status(
             > recycle.cast_unsigned()
         {
             if existing == 0 {
-                state.designs[player][usize::from(slot)].obsolete = true;
+                let design = &mut state.designs[player][usize::from(slot)];
+                design.obsolete = true;
+                // 18:065a stamps the turn even on deletion. Subsequent
+                // slots compare their year against the stamped design.
+                design.designed = state.turn;
             } else if let Some(mark) = old.get_mut(usize::from(slot)) {
                 *mark = true;
             }
