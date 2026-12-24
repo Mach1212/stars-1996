@@ -240,7 +240,7 @@ fn draw_icon(canvas: &mut Canvas, icon: Icon, area: Rect) {
         Icon::Question => {
             canvas.fill_ellipse(area, TEXT);
             canvas.fill_ellipse(area.grow(-1, -1), Color(0, 128, 0));
-            let font = Font::Arial10Bold;
+            let font = Font::System;
             let x = area.left + (area.width() - font.width("?")) / 2;
             canvas.text(x, area.top + 6, "?", font, HILITE);
         }

@@ -13,7 +13,7 @@ use stars_formats::resources::Name;
 
 use crate::art::Art;
 use crate::game::Game;
-use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size};
+use crate::gfx::{Canvas, Color, Font, Pattern, Point, Rect, Size, Tile};
 use crate::names::MINERALS;
 use crate::win::look::{FACE, HILITE, SHADOW, TEXT};
 use crate::win::popup::Popup;
@@ -233,26 +233,20 @@ fn text_in(canvas: &mut Canvas, area: Rect, text: &str, font: Font) {
     canvas.text(x, y, text, font, TEXT);
 }
 
-/// One of the original's eight by eight brushes, from its two colors.
-fn brush(art: &Art, name: &str) -> Pattern {
+/// One of the original's eight by eight brushes.
+fn brush(art: &Art, name: &str) -> Tile {
     let picture = art.pack().bitmap(&Name::Text(name.to_string())).ok();
-    let pixel = |x: u32, y: u32| {
-        let (r, g, b, _) = picture.as_ref()?.pixel(x, y)?;
-        Some(Color(r, g, b))
-    };
-    let on = pixel(0, 0).unwrap_or(HILITE);
-    let mut off = None;
-    let mut rows = [0u8; 8];
-    for (y, row) in (0..8).zip(&mut rows) {
-        for x in 0..8 {
-            match pixel(x, y) {
-                Some(color) if color == on => *row |= 0x80 >> x,
-                Some(color) => off = Some(color),
-                None => {}
-            }
+    let mut tile = Tile([HILITE; 64]);
+    for (i, color) in tile.0.iter_mut().enumerate() {
+        let (x, y) = (
+            u32::try_from(i % 8).unwrap_or(0),
+            u32::try_from(i / 8).unwrap_or(0),
+        );
+        if let Some((r, g, b, _)) = picture.as_ref().and_then(|p| p.pixel(x, y)) {
+            *color = Color(r, g, b);
         }
     }
-    Pattern { rows, on, off }
+    tile
 }
 
 /// A ship's or starbase's picture, 64 pixels square, with the sunken frame around it or not.

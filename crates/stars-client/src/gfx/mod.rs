@@ -159,11 +159,17 @@ pub struct Pattern {
     pub off: Option<Color>,
 }
 
-/// What a shape is filled with.
+/// An 8 by 8 brush of any colors, row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tile(pub [Color; 64]);
+
+/// What a shape is filled with. A brush repeats from the origin of what is drawn, as Windows
+/// repeats it from the corner of a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
     Solid(Color),
     Pattern(Pattern),
+    Tile(Tile),
 }
 
 impl From<Color> for Paint {
@@ -175,6 +181,12 @@ impl From<Color> for Paint {
 impl From<Pattern> for Paint {
     fn from(pattern: Pattern) -> Self {
         Self::Pattern(pattern)
+    }
+}
+
+impl From<Tile> for Paint {
+    fn from(tile: Tile) -> Self {
+        Self::Tile(tile)
     }
 }
 
@@ -261,10 +273,10 @@ impl Canvas {
                     }
                 }
             }
-            Paint::Pattern(pattern) => {
+            paint => {
                 for y in real.top..real.bottom {
                     for x in real.left..real.right {
-                        if let Some(color) = self.sample(&pattern, x, y) {
+                        if let Some(color) = self.sample(&paint, x, y) {
                             self.blend(x, y, color, 1.0);
                         }
                     }
@@ -437,17 +449,27 @@ impl Canvas {
         (y * self.size.width + x) as usize * 4
     }
 
+    /// The color of a brush at a real pixel, counted from the origin.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss
     )]
-    fn sample(&self, pattern: &Pattern, x: i32, y: i32) -> Option<Color> {
-        let cell = |at: i32| ((at as f32 + 0.5) / self.scale) as usize % 8;
-        if pattern.rows[cell(y)] & (0x80 >> cell(x)) != 0 {
-            Some(pattern.on)
-        } else {
-            pattern.off
+    fn sample(&self, paint: &Paint, x: i32, y: i32) -> Option<Color> {
+        let cell = |at: i32, from: i32| {
+            (((at as f32 + 0.5) / self.scale) as i32 - from).rem_euclid(8) as usize
+        };
+        let (column, row) = (cell(x, self.origin.x), cell(y, self.origin.y));
+        match paint {
+            Paint::Solid(color) => Some(*color),
+            Paint::Pattern(pattern) => {
+                if pattern.rows[row] & (0x80 >> column) != 0 {
+                    Some(pattern.on)
+                } else {
+                    pattern.off
+                }
+            }
+            Paint::Tile(tile) => Some(tile.0[row * 8 + column]),
         }
     }
 
@@ -499,11 +521,7 @@ impl Canvas {
         rasterizer.for_each_pixel_2d(|x, y, share| {
             if share > 0.004 {
                 let (x, y) = (area.left + x as i32, area.top + y as i32);
-                let color = match &paint {
-                    Paint::Solid(color) => Some(*color),
-                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
-                };
-                if let Some(color) = color {
+                if let Some(color) = self.sample(&paint, x, y) {
                     self.blend(x, y, color, share);
                 }
             }
