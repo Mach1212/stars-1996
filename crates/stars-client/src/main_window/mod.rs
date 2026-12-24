@@ -19,6 +19,7 @@ use self::messages::MessagesPane;
 use self::pane::Pane;
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
+use crate::dialogs::battle_plans::BattlePlansDialog;
 use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::dialogs::research::ResearchDialog;
@@ -178,6 +179,7 @@ impl MainWindow {
         let window: Option<Box<dyn Window>> = match command {
             126 | 135 => ResearchDialog::new(world).map(|w| Box::new(w) as _),
             0x7d => Designer::new(world).map(|w| Box::new(w) as _),
+            0x7db | 0x7dc => BattlePlansDialog::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             PRINT_MAP => PrintMapDialog::new(world).map(|w| Box::new(w) as _),
             DUMP_UNIVERSE => return dump::universe(world),
@@ -346,6 +348,7 @@ impl Window for MainWindow {
             }
             Event::Key(Key::F(5)) => self.choose(135, world),
             Event::Key(Key::F(4)) => self.choose(0x7d, world),
+            Event::Key(Key::F(6)) => self.choose(0x7dc, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Tick => {
                 for answer in [self.play.tick(world), tutorial::tick(world)] {

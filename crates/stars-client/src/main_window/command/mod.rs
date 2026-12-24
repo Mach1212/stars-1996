@@ -26,6 +26,7 @@ use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
 use crate::art::pointer;
+use crate::dialogs::battle_plans::BattlePlansDialog;
 use crate::dialogs::merge::MergeDialog;
 use crate::dialogs::production::ProductionDialog;
 use crate::dialogs::split::SplitDialog;
@@ -80,6 +81,8 @@ enum Asked {
     ClearQueue,
     Rename,
     Customize,
+    /// The battle plans, opened from the list of a fleet: the plan shown last becomes the fleet's.
+    Plans,
     /// Ships to split off, to move to another fleet or to merge: the list of the others starts
     /// over when that was done.
     Ships,
@@ -130,8 +133,9 @@ pub fn open_ship_transfer(world: &mut World, fleet: u16, other: u16) -> Answer {
     open(SplitDialog::new(world, fleet, Some(other)))
 }
 
-pub fn open_battle_plans(_world: &mut World) -> Answer {
-    Answer::Nothing
+/// The battle plans. It answers with the number of the plan it showed last.
+pub fn open_battle_plans(world: &mut World) -> Answer {
+    open(BattlePlansDialog::new(world))
 }
 
 /// The note about a design of the player, with the corner it hangs from on the screen.

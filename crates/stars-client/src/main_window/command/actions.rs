@@ -24,7 +24,7 @@ use crate::game::Game;
 use crate::gfx::{Point, Rect};
 use crate::input::{Button as MouseButton, Event, Input, Key, Mods};
 use crate::view::{Command, Layout, Object, View};
-use crate::win::message::{Buttons, MessageBox};
+use crate::win::message::{Buttons, Icon, MessageBox};
 use crate::win::popup::PopupMenu;
 use crate::win::scroll::Scroll;
 use crate::win::{Answer, Reply};
@@ -556,7 +556,7 @@ impl CommandPane {
             (Button::Change, Command::Planet(id)) => return open_production(world, id),
             (Button::Clear, Command::Planet(_)) => {
                 let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo);
-                return self.ask(Asked::ClearQueue, Some(sure));
+                return self.ask(Asked::ClearQueue, Some(sure.with_icon(Icon::Question)));
             }
             (Button::Visit, _) => {
                 let planet = fleet.and_then(|fleet| fleet.orbiting);
@@ -840,7 +840,10 @@ impl CommandPane {
         let game = &mut session.game;
         let value = u16::try_from(item).unwrap_or(0);
         match drop {
-            Drop::Plan if item == 0 => return open_battle_plans(world),
+            Drop::Plan if item == 0 => {
+                self.asked = Some(Asked::Plans);
+                return open_battle_plans(world);
+            }
             Drop::Plan => {
                 orders::battle_plan(game, word, u8::try_from(item - 1).unwrap_or(0));
             }
@@ -961,6 +964,11 @@ impl CommandPane {
             }
             (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
                 orders::clear_queue(game, id);
+            }
+            (Some(Asked::Plans), Reply::Number(_), Command::Fleet(word)) => {
+                if let Some(plan) = number.and_then(|plan| u8::try_from(plan).ok()) {
+                    orders::battle_plan(game, word, plan);
+                }
             }
             (Some(Asked::Ships), Reply::Ok, _) => self.state.other = 0,
             (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
