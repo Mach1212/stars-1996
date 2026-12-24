@@ -30,8 +30,9 @@ Volatile — rather than by the stored `iStable` field. See
 **Where it goes** is chosen by trying up to a hundred positions and scoring each
 with `IValidateWormholePos` (`1110:064c`) — a jump picks anywhere in the galaxy,
 otherwise it drifts within twelve light years — and taking the first that scores
-zero, or the least bad. The score is a set of penalties: on top of a planet, a
-fleet or another object, or outside the galaxy, is unusable; near the edge or
+zero, or the least bad. The score is a set of penalties: on the very spot of a
+planet, a fleet, a minefield, a packet or any other object, or outside the galaxy, is
+unusable; near the edge or
 near a planet costs points; and **its own partner is kept furthest away of all**,
 the penalty reaching seventy light years rather than thirty. That last is what
 stops a pair collapsing into one corner, which would make it useless.

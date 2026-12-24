@@ -380,6 +380,9 @@ pub mod id {
     pub const MINEFIELD_GROWN: u16 = 0xc4;
     /// `idmHasAttemptedLayMinesOrderHasCanceled`: none of the ships can.
     pub const NO_MINES_TO_LAY: u16 = 0xbf;
+    /// `idmFailedLayMinesYearDueTechnicalDifficulties` (`0x17e`): space has
+    /// no room for another field.
+    pub const NO_ROOM_FOR_MINES: u16 = 0x17e;
     /// `idmHadOrdersMineFleetDoesntHaveAny`: remote mining without robots.
     pub const MINING_WITHOUT_ROBOTS: u16 = 0x75;
     /// `idmRemoteMiningRobotsHadOrdersMinePlanet`: over an inhabited planet.
@@ -806,7 +809,8 @@ pub mod id {
     /// fleet stands (the place).
     pub const STARGATE_NONE_HERE: u16 = 0xde;
     /// `idmAttemptedUseStargateReachCouldBecauseStargate`: no gate at the
-    /// destination (the source planet, then the place).
+    /// destination. The text wants the source planet and then the place, but
+    /// 2.60i hands it the destination for both (`22:21bc`).
     pub const STARGATE_NONE_THERE: u16 = 0xe2;
     /// `idmAttemptedUseStargateReachCouldBecauseDestination`: the
     /// destination is out of range (the source planet, the destination).
@@ -815,7 +819,8 @@ pub mod id {
     /// are too massive (the source, the destination, the design slot).
     pub const STARGATE_TOO_MASSIVE: u16 = 0xe4;
     /// `idmAttemptedUseStargateReachCouldBecauseStarbase`: the destination
-    /// gate is not a friend's (the source, the destination twice).
+    /// gate is not a friend's (the destination three times, though the text
+    /// wants the source first; `22:2257`).
     pub const STARGATE_BLOCKED_THERE: u16 = 0xe5;
     /// `idmAttemptedUseStargateCouldBecauseStarbaseOwned`: the source gate
     /// is not a friend's (the planet twice).
@@ -848,6 +853,9 @@ pub mod id {
     /// `idmUnableUseStargateBecauseHadColonistsBoard`: colonists aboard at
     /// a planet that is not yours (the planet).
     pub const STARGATE_COLONISTS_ABOARD: u16 = 0x15e;
+    /// `idmAttemptedReachViaStargateCouldBecauseStargate`: the leg ends in
+    /// empty space, where no gate can be (the place).
+    pub const STARGATE_TO_NOWHERE: u16 = 0x147;
 }
 
 /// The families of message ids the filter treats as one thing.
@@ -1429,6 +1437,11 @@ impl Message {
                 planet(param(1)),
                 place_at(2)
             ),
+            id::STARGATE_TO_NOWHERE => format!(
+                "{} tried to jump to {}, but no stargate could be found there.",
+                fleet(),
+                place_at(1)
+            ),
             id::STARGATE_TOO_FAR => format!(
                 "{} tried to jump from the stargate at {} to {}, but the destination is out of the gate's range.",
                 fleet(),
@@ -1607,6 +1620,7 @@ impl Message {
             ),
             id::FLEET_SWEPT => format!("{} swept {} mines.", fleet(), long(1)),
             id::MINES_LAID => format!("{} laid {} mines.", fleet(), long(1)),
+            id::NO_ROOM_FOR_MINES => format!("{} could not lay any mines this year.", fleet()),
             id::MINEFIELD_GROWN => format!(
                 "{} added {} mines to a minefield of yours.",
                 fleet(),

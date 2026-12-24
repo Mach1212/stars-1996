@@ -65,8 +65,12 @@ In order, each failure sending one message and leaving the fleet where it is:
 2. The source planet is the player's own or a **friend's** (`rgmdRelation ==
    1`); else `0xe6`.
 3. The leg ends at a planet — the one it names, or the one standing at its
-   coordinates — with a gate; else `0xe2`.
-4. That planet is the player's own or a friend's; else `0xe5`.
+   coordinates — with a gate; else `0xe2`, or `0x147` when there is no planet
+   at all.
+4. That planet is the player's own or a friend's; else `0xe5`. This message and
+   `0xe2` say "the stargate at" and then a planet, which should be the one the
+   fleet is at. 2.60i gives them the destination there too (`22:21bc`,
+   `22:2257`).
 5. Without a source gate, the destination gate stands in for it
    (`fSrcOnly`), and the cargo rule below is skipped.
 6. Unless the race is Interstellar Traveler: colonists aboard at a planet not
@@ -117,9 +121,14 @@ Worked examples on the 100/250 gate (test vectors in
 ## The jump (`FStargateJump`, `1080:0cfe`)
 
 Every design in the fleet is judged first; one refusal refuses the fleet. A
-design judged *lost* loses every ship. If no design is judged otherwise the
-fleet is gone — `fDead`, message `0xe7` — and the same if the losses below
-empty it.
+design judged *lost* loses every ship.
+
+The fleet is gone — `fDead`, message `0xe7` — when the count of designs left
+comes to exactly zero, both before the losses below and after them. A design
+judged *lost* is taken off that count twice, once each time (`16:0a2e`,
+`16:0cdf`), and one that dies by the losses once. So of two designs one that is
+lost takes the other along, unharmed as it is, and two that are lost and a third
+that dies by the losses leave a fleet without ships.
 
 For a design with damage `pct` in `1..=99`:
 
@@ -130,8 +139,15 @@ For a design with damage `pct` in `1..=99`:
 - **damage**: the design's armour `dp` gives `old = dp × pctDp / 500` (at least
   1 when any) and `new = dp × pct / 100` (at least 1). If `dp ≤ new + old` the
   already-damaged ships are finished too. The survivors' damage becomes
-  `((old × damaged + new × left) / left) × 500 / dp`, at least 1, and all of
-  them are now damaged (`pctSh = 100`);
+  `((old × damaged + new × left) / left) × 500 / dp`, 1 where that is zero and
+  cut to nine bits, and all of them are now damaged (`pctSh = 100`). `dp` is the
+  armour stored with the design, for which Regenerating Shields have halved what
+  is fitted;
+- the damaged ships that are finished are not all still there when some were
+  among the losses: `left` can go **below zero**. Such a fleet is on the map
+  until the end of the year, counts as minus one ship or more in its owner's
+  design, fights where it meets somebody, and is written to the file with no
+  ships at all, which removes it the year after;
 - the fleet is marked `fNoHeal` for the year.
 
 The player hears of any loss: `0xe8` for under a quarter of the ships that set

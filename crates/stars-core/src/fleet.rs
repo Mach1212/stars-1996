@@ -221,10 +221,12 @@ impl Fleet {
         &mut self.stacks[at]
     }
 
-    /// Whether the fleet still exists.
+    /// Whether the fleet is gone. A jump through a gate can leave one with less
+    /// than no ships ([`crate::stargate::jump`]), which goes on until the end of
+    /// the year.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.marks.gone || self.ships() == 0
+        self.marks.gone || self.stacks.iter().all(|s| s.count == 0)
     }
 
     /// Mass of the fleet in kT, given the designs its stacks name.

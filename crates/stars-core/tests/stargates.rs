@@ -203,6 +203,52 @@ fn an_overlong_jump_costs_ships_and_damages_the_rest() {
     assert_eq!(told[0].params, vec![1, 1, 2, 100 - left as i16]);
 }
 
+/// The damage is reckoned on the armour the design has with its race: half of
+/// what is fitted counts for one with Regenerating Shields.
+#[test]
+fn a_bad_jump_wears_the_armour_the_race_gets() {
+    use stars_core::race::lrt::REGENERATING_SHIELDS;
+    for (traits, worn) in [(0, 125), (1 << REGENERATING_SHIELDS, 120)] {
+        // 600 ly on a 300 ly gate: 25% of 100 points, or of 75.
+        let mut state = a_jump(600, 100, 1);
+        state.players[0].race.lrt_bits |= traits;
+        state.designs[0][0].slots.push(DesignSlot {
+            category: slot::ARMOR,
+            item: 0,
+            count: 1,
+        });
+        generate_turn(&mut state, &mut Rng::randomize(7));
+        assert_eq!(state.fleets[0].stacks[0].damage_pct, worn);
+    }
+}
+
+/// A design that cannot get through counts twice among those that are lost, so
+/// it takes a second one along that could have.
+#[test]
+fn a_lost_design_takes_another_along() {
+    // Five times the gate's 100 kT is what it destroys, and more it refuses.
+    let mut state = a_jump(100, 1, 0);
+    let mut heavy = state.designs[0][0].clone();
+    for (category, count) in [(slot::ARMOR, 7), (slot::SHIELD, 11)] {
+        heavy.slots.push(DesignSlot {
+            category,
+            item: 0,
+            count,
+        });
+    }
+    assert_eq!(heavy.mass(), Some(500));
+    state.designs[0][1] = heavy;
+    state.fleets[0].stacks.push(ShipStack {
+        design: 1,
+        count: 1,
+        damaged_pct: 0,
+        damage_pct: 0,
+    });
+    generate_turn(&mut state, &mut Rng::randomize(1));
+    assert!(state.fleets.is_empty(), "{:?}", state.fleets);
+    assert_eq!(messages(&state, id::STARGATE_ANNIHILATED).len(), 1);
+}
+
 /// An Interstellar Traveler's ships take the damage but never the loss.
 #[test]
 fn an_interstellar_traveler_loses_no_ships_to_a_bad_jump() {
@@ -283,7 +329,25 @@ fn a_destination_without_a_gate_refuses_the_jump() {
     assert_eq!(state.fleets[0].position, Point::new(1000, 1000));
     let told = messages(&state, id::STARGATE_NONE_THERE);
     assert_eq!(told.len(), 1, "{:?}", state.messages);
-    assert_eq!(told[0].params, vec![1, 1, -1, 2]);
+    assert_eq!(told[0].params, vec![1, 2, -1, 2]);
+}
+
+/// Neither is there one in empty space.
+#[test]
+fn a_leg_to_empty_space_refuses_the_jump() {
+    let mut state = a_jump(100, 1, 0);
+    state.fleets[0].waypoints[1] = Waypoint {
+        target_class: 4,
+        target: None,
+        position: Point::new(1100, 1001),
+        ..state.fleets[0].waypoints[1].clone()
+    };
+    generate_turn(&mut state, &mut Rng::randomize(1));
+
+    assert_eq!(state.fleets[0].position, Point::new(1000, 1000));
+    let told = messages(&state, id::STARGATE_TO_NOWHERE);
+    assert_eq!(told.len(), 1, "{:?}", state.messages);
+    assert_eq!(told[0].params, vec![1, 1100, 1001]);
 }
 
 /// A gate that belongs to somebody who is not a friend cannot be used.
@@ -299,4 +363,5 @@ fn an_enemys_gate_is_no_use() {
     assert_eq!(state.fleets[0].position, Point::new(1000, 1000));
     let told = messages(&state, id::STARGATE_BLOCKED_THERE);
     assert_eq!(told.len(), 1, "{:?}", state.messages);
+    assert_eq!(told[0].params, vec![1, 2, 2, 2]);
 }

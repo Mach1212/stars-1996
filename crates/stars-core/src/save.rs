@@ -937,7 +937,7 @@ fn others_in_view(state: &GameState, player: usize, view: &mut View) -> Others {
             continue;
         }
         out.players.insert(owner);
-        for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
+        for stack in fleet.stacks.iter().filter(|s| s.count != 0) {
             out.design(owner, usize::from(stack.design), war_monger);
         }
     }

@@ -85,8 +85,6 @@ fn starting_squares_match_the_table() {
                 "{players} players, side {side}"
             );
         }
-        // One past the last side has no square.
-        assert_eq!(start_square(players, players), None);
     }
 }
 
@@ -444,31 +442,27 @@ fn target_classes_match_the_filter() {
     assert!(!is_target_of(&freighter, TargetClass::ArmedShips));
 }
 
-/// The starting-square table covers up to twelve players, and its rows are
-/// laid out triangularly.
-///
-/// Verified byte for byte against `rgbrcStart` at `10f0:0000`.
+/// The starting-square table covers all sixteen players, and its rows are laid
+/// out triangularly.
 #[test]
-fn the_starting_square_table_covers_twelve_players() {
+fn the_starting_square_table_covers_sixteen_players() {
     use stars_core::battle::{start_square, Square};
 
     // Two players face each other across the board.
     assert_eq!(start_square(2, 0), Some(Square { x: 1, y: 4 }));
     assert_eq!(start_square(2, 1), Some(Square { x: 8, y: 5 }));
 
-    // The rows recovered beyond the original transcription.
     assert_eq!(start_square(9, 8), Some(Square { x: 4, y: 4 }));
     assert_eq!(start_square(12, 11), Some(Square { x: 8, y: 7 }));
+    assert_eq!(start_square(16, 0), Some(Square { x: 1, y: 1 }));
+    assert_eq!(start_square(16, 15), Some(Square { x: 6, y: 6 }));
+    // A starbase that fights nobody stands where the next layout begins.
+    assert_eq!(start_square(2, 2), start_square(3, 0));
 
-    // Every count up to twelve resolves every side, and nothing beyond does.
-    for players in 1..=12u8 {
-        for side in 0..players {
-            assert!(
-                start_square(players, side).is_some(),
-                "{players} players, side {side}"
-            );
-        }
-        assert_eq!(start_square(players, players), None);
+    // No two sides share a square.
+    for players in 1..=16u8 {
+        let squares = (0..players).map(|side| start_square(players, side).unwrap());
+        let squares: std::collections::HashSet<_> = squares.map(|s| (s.x, s.y)).collect();
+        assert_eq!(squares.len(), usize::from(players));
     }
-    assert_eq!(start_square(13, 0), None);
 }

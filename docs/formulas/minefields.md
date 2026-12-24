@@ -72,7 +72,10 @@ toward the fleet, weighted by the two mine counts:
 centre = (fleet × laid + centre × held) / (laid + held)
 ```
 
-Otherwise a new field starts where the fleet is. Because each kind is laid
+Otherwise a new field starts where the fleet is. There is no room for one when
+the player has 511 fields already, or when 4,050 minefields, packets, salvages,
+wormholes and Mystery Traders are in space (`LpthNew`, `33:0000` in 2.60i): the
+player is told of "technical difficulties" (`0x17e`). Because each kind is laid
 separately, one fleet can leave a standard field and a speed bump on the same
 spot — which is exactly what the fixtures show, for instance player 13's 681
 standard mines and 271 speed-bump mines sharing `(1079, 1844)`.

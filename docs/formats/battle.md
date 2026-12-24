@@ -194,22 +194,22 @@ Exodus never fires beyond 4 because it never researches missiles.
 
 `rgbrcStart` at `10f0:0000` is a flat concatenation of the layouts for 1 to 12
 players; the row for `n` begins at `n(n-1)/2`. It is transcribed in
-`stars-core::battle::START_SQUARES` and verified byte for byte against the
-binary, all 78 bytes.
+`stars-core::battle::START_SQUARES` and verified byte for byte against 2.60i
+(`30:0306`), all 136 bytes for up to sixteen players.
 
 ### It does not fit the 2.66 game's three-player battles
 
 Two-player battles agree across both fixture games. A three-player battle does
 not: `2429` battle `0x0c02` in the 2.66 game puts its three sides at (3,1),
-(1,8) and (8,6), where the 2.7j table's three-player row is (4,1), (8,8),
+(1,8) and (8,6), where the three-player row of 2.60i and 2.7j is (4,1), (8,8),
 (1,8). Only one of the three matches.
 
 The other two squares do appear in the table, but in rows for larger player
 counts — (8,6) in the seven-player row, (3,1) in the six- and eight-player
-rows — and no single row of the 2.7j table contains all three.
+rows — and no single row of the table contains all three.
 
-The table is 2.7j's, and the version split that governs the action record above plausibly
-reaches it too. The starting-square test therefore runs on the Exodus corpus, which is
+The version split that governs the action record above plausibly reaches the table too.
+The starting-square test therefore runs on the Exodus corpus, which is
 2.81.
 
 Two format details depend on the version, then, and most formats in `docs/formats` were

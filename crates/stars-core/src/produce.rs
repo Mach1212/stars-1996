@@ -396,7 +396,7 @@ fn build_ships(
         tell(state, owner, id::PLANS_LOST, planet_id, params);
         return false;
     };
-    let armor = design.armor(false).unwrap_or(0);
+    let armor = i32::from(design.stored_armor);
     let fuel = design.fuel_capacity().unwrap_or(0) * count;
     let word = design_word(owner as i16, slot);
     let owned = |f: &Fleet| usize::try_from(f.owner) == Ok(owner);

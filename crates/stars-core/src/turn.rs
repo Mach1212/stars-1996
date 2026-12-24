@@ -1196,6 +1196,7 @@ pub(crate) fn mine_remotely(
 /// else loses a year.
 pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnReport) {
     use crate::message::{fleet_object, id, Message};
+    use crate::minefield::Place;
     use stars_formats::task::{LAY_MINES, NONE};
     let fleet = &state.fleets[index];
     let Ok(owner) = usize::try_from(fleet.owner) else {
@@ -1209,7 +1210,7 @@ pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnRe
         return;
     }
     let (number, word) = (fleet.id, fleet.word());
-    let laid = crate::minefield::lay(&mut state.minefields, fleet, &state.designs[owner], moved);
+    let laid = crate::minefield::lay(state, index, moved);
     let mut tell = |id: u16, more: &[i16]| {
         state.messages.push(Message {
             player: owner,
@@ -1226,7 +1227,11 @@ pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnRe
     // Once some have gone into a field of their kind, all of them are said to.
     let mut joined = false;
     for field in laid {
-        joined |= field.joined;
+        if field.place == Place::NoRoom {
+            tell(id::NO_ROOM_FOR_MINES, &[]);
+            continue;
+        }
+        joined |= field.place == Place::Grown;
         let kind_of_news = if joined {
             id::MINEFIELD_GROWN
         } else {
@@ -2420,7 +2425,12 @@ fn move_wormholes(state: &mut GameState, rng: &mut Rng) -> Vec<u16> {
         .chain(state.known_planets.iter())
         .filter_map(|p| p.position)
         .collect();
-    let fleets: Vec<crate::movement::Point> = state.fleets.iter().map(|f| f.position).collect();
+    // An end keeps off the spots of fleets and of everything else in space.
+    let taken: Vec<crate::movement::Point> = (state.fleets.iter().map(|f| f.position))
+        .chain(state.minefields.iter().map(|f| f.position))
+        .chain(state.packets.iter().map(|p| p.position))
+        .chain(state.traders.iter().map(|t| t.position))
+        .collect();
 
     let mut jumped = Vec::new();
     for index in 0..state.wormholes.len() {
@@ -2461,7 +2471,7 @@ fn move_wormholes(state: &mut GameState, rng: &mut Rng) -> Vec<u16> {
                 continue;
             }
             let score =
-                crate::wormhole::position_score(at, size, partner, &others, &planets, &fleets);
+                crate::wormhole::position_score(at, size, partner, &others, &planets, &taken);
             if score == 0 {
                 best = Some((0, at));
                 break;
@@ -2651,7 +2661,7 @@ fn heal_ships(state: &mut GameState) {
         };
         let designs = state.designs.get(owner).cloned().unwrap_or_default();
         let mut bonus = 0;
-        for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
+        for stack in fleet.stacks.iter().filter(|s| s.count != 0) {
             match designs.get(usize::from(stack.design)).map(|d| d.hull_id) {
                 Some(26) => bonus = HEAL_SUPER_FUEL_XPORT,
                 Some(25) if bonus < 5 => bonus = HEAL_FUEL_TRANSPORT,

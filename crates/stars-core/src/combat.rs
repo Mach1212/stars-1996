@@ -57,20 +57,15 @@ pub struct Encounter {
     pub skipped: Vec<usize>,
     /// For each player, the players they attack (`rggrfAttack`).
     pub attack: [u16; 16],
-    /// The players in the battle (`grfPlayer`).
+    /// The players on the board (`grfPlayer`). A starbase stands on it even when
+    /// its owner fights nobody there, unless they have a fleet there as well.
     pub present: u16,
+    /// How many of them fight (what `CplrBattle` returns).
+    pub players: u8,
     /// The players who see it happen without being in it — a planet's
     /// owner with no starbase, or a fleet whose plan attacks nobody
     /// (`grfSpectator`).
     pub spectators: u16,
-}
-
-impl Encounter {
-    /// How many players fight.
-    #[must_use]
-    pub fn players(&self) -> u8 {
-        self.present.count_ones().min(16) as u8
-    }
 }
 
 /// What one battle did — for the turn report and the tests.
@@ -183,8 +178,9 @@ fn plan_of(state: &GameState, owner: usize, plan: u8) -> Option<&stars_formats::
 /// **fighting**; anyone attacking a fighter joins them, and a fighter
 /// fights back against everyone attacking it. A present player attacked
 /// by nobody joins on a **friend's** side, taking that friend's targets,
-/// unless one of those targets is a friend too. Everyone else present is
-/// a spectator, and so is the owner of a planet with no starbase.
+/// unless one of those targets is a friend too. That is asked of the players
+/// with a fleet there, in the order of the fleets. Those who do not join are
+/// spectators, and so is the owner of a planet with no starbase.
 #[must_use]
 pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) -> Option<Encounter> {
     let count = state.players.len().min(16);
@@ -264,39 +260,29 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
             }
         }
     }
-    // The rest present: on a friend's side, or out.
-    loop {
-        let mut changed = false;
-        for p in 0..count {
-            let bit = 1u16 << p;
-            if present & bit == 0 || fighting & bit != 0 {
+    // The rest with a fleet there: on a friend's side, or out.
+    for &index in fleets {
+        let Ok(p) = usize::try_from(state.fleets[index].owner) else {
+            continue;
+        };
+        if p >= 16 || present & !fighting & (1 << p) == 0 {
+            continue;
+        }
+        attack[p] = 0;
+        for q in 0..count {
+            if q == p || relation(state, p, q) != 1 || fighting & (1 << q) == 0 {
                 continue;
             }
-            attack[p] = 0;
-            for q in 0..count {
-                if q == p || relation(state, p, q) != 1 || fighting & (1 << q) == 0 {
-                    continue;
-                }
-                if attack[p] & (1 << q) != 0 {
-                    attack[p] = 0;
-                    break;
-                }
-                attack[p] |= attack[q];
+            if attack[p] & (1 << q) != 0 {
+                attack[p] = 0;
+                break;
             }
-            if attack[p] == 0 {
-                present &= !bit;
-            } else {
-                fighting |= bit;
-            }
-            changed = true;
+            attack[p] |= attack[q];
         }
-        if !changed {
-            break;
-        }
-    }
-    for (p, mask) in attack.iter_mut().enumerate().take(count) {
-        if present & (1 << p) == 0 {
-            *mask = 0;
+        if attack[p] == 0 {
+            present &= !(1 << p);
+        } else {
+            fighting |= 1 << p;
         }
     }
     // Fleets of players not in it watch.
@@ -308,7 +294,8 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
             }
         }
     }
-    if fighting.count_ones() < 2 {
+    let players = fighting.count_ones() as u8;
+    if players < 2 {
         return None;
     }
     let position = fleets
@@ -316,13 +303,7 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
         .map(|&i| state.fleets[i].position)
         .or_else(|| planet.and_then(|i| state.planets[i].position))?;
     let bases = usize::from(starbase_owner.is_some_and(|o| present & (1 << o) != 0));
-    let skipped = kept_out(
-        state,
-        fleets,
-        present,
-        bases,
-        fighting.count_ones() as usize,
-    );
+    let skipped = kept_out(state, fleets, present, bases, usize::from(players));
     Some(Encounter {
         position,
         planet,
@@ -330,6 +311,7 @@ pub fn who_fights(state: &GameState, fleets: &[usize], planet: Option<usize>) ->
         skipped,
         attack,
         present,
+        players,
         spectators,
     })
 }
@@ -692,7 +674,7 @@ fn worth_shooting(state: &GameState, owner: usize, design: &crate::design::ShipD
 }
 
 fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: &mut Rng) -> Board {
-    let players = encounter.players();
+    let players = encounter.players;
     let mut side_of = [0u8; 16];
     let mut side = 0u8;
     for (p, slot) in side_of.iter_mut().enumerate() {
@@ -799,7 +781,7 @@ fn build_board(state: &GameState, encounter: &Encounter, dumped: &[usize], rng: 
         let capacity = fleet.cargo_capacity(designs).max(0);
         let cargo = fleet.cargo.mass();
         for stack in &fleet.stacks {
-            if stack.count <= 0 || tokens.len() >= MAX_TOKENS {
+            if stack.count == 0 || tokens.len() >= MAX_TOKENS {
                 continue;
             }
             let Some(design) = designs.get(usize::from(stack.design)) else {
@@ -1110,7 +1092,7 @@ fn fight(
 
     let record = BattleRecord {
         id: battle_id,
-        players: encounter.players(),
+        players: encounter.players,
         player_mask: encounter.present,
         planet: encounter
             .planet
@@ -1414,7 +1396,7 @@ fn send_messages(
     let object = i16::from_le_bytes((battle_id | 0x4000).to_le_bytes());
     let planet_owner = encounter.planet.and_then(|i| state.planets[i].owner);
     let base_lost = outcome.starbase_destroyed.is_some();
-    let races = i16::from(encounter.players());
+    let races = i16::from(encounter.players);
     let base = forces.starbase.map(|(owner, slot)| Part {
         word: design_word(owner, slot),
         lost: i32::from(base_lost),
