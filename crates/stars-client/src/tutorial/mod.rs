@@ -677,6 +677,8 @@ fn complete_turn(world: &mut World, orders: Vec<LogRecord>) {
         }
     }
     read_all(session);
+    // The original takes the orders for ones that are saved already.
+    session.game.changed = false;
 }
 
 /// A dialog tells the tutorial that it is up, or that it closes with this answer.

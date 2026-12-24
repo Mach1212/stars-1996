@@ -194,7 +194,11 @@ impl Window for TutorWindow {
             return Answer::Close(Reply::Cancel);
         }
         if input.event == Event::Tick {
-            return super::tick(world);
+            return match super::tick(world) {
+                // The tutorial is over, and what says so takes the window's place.
+                Answer::Open(message) if !world.tutorial.is_running() => Answer::Replace(message),
+                answer => answer,
+            };
         }
         let Some(Act { id, .. }) = self.form.handle(input) else {
             return Answer::Nothing;
