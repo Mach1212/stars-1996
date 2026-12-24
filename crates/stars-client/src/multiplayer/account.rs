@@ -166,7 +166,7 @@ impl Window for AccountDialog {
         };
         match (act.id, act.what) {
             (OK, What::Clicked) if !self.waiting.is_on() => {
-                world.online.ask(Ask::SetMail(self.choices()));
+                world.online.tell(Ask::SetMail(self.choices()));
                 let name = self.form.text(NAME);
                 self.waiting.ask(world, Ask::SetName { name });
             }
