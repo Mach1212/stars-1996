@@ -111,6 +111,26 @@ impl Game {
         for (owner, slot, record) in report.designs_seen {
             self.designs_seen.insert((owner, slot), record);
         }
+        // Others' designs once seen inside stay known inside.
+        for (owner, designs) in old
+            .designs
+            .iter()
+            .enumerate()
+            .filter(|(o, _)| *o != self.me)
+        {
+            for (slot, design) in designs.iter().enumerate().filter(|(_, d)| d.hull_id >= 0) {
+                if state.designs.len() <= owner {
+                    state.designs.resize_with(owner + 1, Vec::new);
+                }
+                let known = &mut state.designs[owner];
+                if known.len() <= slot {
+                    known.resize_with(slot + 1, ShipDesign::none);
+                }
+                if known[slot].hull_id < 0 {
+                    known[slot] = design.clone();
+                }
+            }
+        }
         if let Some(player) = old.players.get(self.me) {
             if let Some(me) = state.players.get_mut(self.me) {
                 me.message_filter = player.message_filter;

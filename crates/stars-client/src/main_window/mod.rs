@@ -17,6 +17,7 @@ use self::messages::MessagesPane;
 use self::pane::Pane;
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
+use crate::dialogs::designer::Designer;
 use crate::dialogs::relations::RelationsDialog;
 use crate::gfx::{Canvas, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
@@ -128,6 +129,7 @@ impl MainWindow {
     /// Does what a line of the menu says, by its number in the original.
     fn choose(&mut self, command: u16, world: &mut World) -> Answer {
         let window: Option<Box<dyn Window>> = match command {
+            0x7d => Designer::new(world).map(|w| Box::new(w) as _),
             0x7de | 0x7df => RelationsDialog::new(world).map(|w| Box::new(w) as _),
             _ => None,
         };
@@ -201,6 +203,7 @@ impl Window for MainWindow {
             None => {}
         }
         match input.event {
+            Event::Key(Key::F(4)) => self.choose(0x7d, world),
             Event::Key(Key::F(7)) => self.choose(0x7de, world),
             Event::Key(_) | Event::Text(_) | Event::Tick => self.everyone(input, world),
             _ => self.mouse(input, world),

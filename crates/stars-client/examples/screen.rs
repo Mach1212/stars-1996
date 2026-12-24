@@ -6,7 +6,9 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`.
+//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms`, `shot:file.png` or
+//! `orders:file.x1`, which writes the orders given so far. A mouse step takes the keys held with
+//! it in front, as `shift+release:x,y`.
 
 use std::path::Path;
 
@@ -71,6 +73,10 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "orders" => {
+                let game = &self.world.session.as_ref().ok_or("no game")?.game;
+                std::fs::write(how, game.orders_file(false)?)?;
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {
@@ -91,7 +97,13 @@ impl Player {
             _ => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
                 self.at = Point::new(x.parse()?, y.parse()?);
-                self.tell(Event::Move, Mods::default());
+                let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
+                let mods = Mods {
+                    shift: held.contains("shift"),
+                    ctrl: held.contains("ctrl"),
+                    alt: held.contains("alt"),
+                };
+                self.tell(Event::Move, mods);
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
@@ -107,7 +119,7 @@ impl Player {
                     _ => return Err(format!("there is no step {what}").into()),
                 };
                 for event in events {
-                    self.tell(*event, Mods::default());
+                    self.tell(*event, mods);
                 }
             }
         }
