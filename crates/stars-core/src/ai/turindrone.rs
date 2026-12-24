@@ -2989,6 +2989,7 @@ pub(crate) fn basic_tasks(
         }
         if state.planets[index].queue != planet.queue {
             validate_ship_entries(&mut state.planets[index], &designs);
+            validate_installations(&mut state.planets[index], &race);
             // Macinti can submit Genesis and terraforming even without
             // either in inventory. On reopening, 26:0343 tests planetary
             // part 14 and 26:05ec checks the remaining improvements.
@@ -3469,6 +3470,23 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
     }
 }
 
+/// 26:041d and 26:0491 omit factories and mines with no room left.
+/// 26:0734 replaces their old entries with zero-count alchemy.
+pub(super) fn validate_installations(planet: &mut crate::Planet, race: &crate::race::Race) {
+    use crate::production::item;
+    let full_mines = planet.mines >= crate::resources::max_mines(planet, race);
+    let full_factories = planet.factories >= crate::resources::max_factories(planet, race);
+    for entry in &mut planet.queue {
+        if !entry.ship
+            && ((entry.item == item::MINE && full_mines)
+                || (entry.item == item::FACTORY && full_factories))
+        {
+            entry.item = item::ALCHEMY;
+            entry.count = 0;
+        }
+    }
+}
+
 /// Reopening production matches entries against the inventory. Submit
 /// the corrected copy only when this pass writes the queue (26:0734).
 pub(super) fn validate_ship_entries(
@@ -3547,6 +3565,7 @@ pub(crate) fn fill_production_queues(
             state.planets[index].queue = selected;
         }
         validate_ship_entries(&mut state.planets[index], &state.designs[player]);
+        validate_installations(&mut state.planets[index], &race);
         let (mines, factories) = (decision.mines, decision.factories);
         for entry in decision.entries() {
             if entry.item == crate::production::item::FACTORY

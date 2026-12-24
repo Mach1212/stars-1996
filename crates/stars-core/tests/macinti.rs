@@ -105,3 +105,15 @@ fn planet_capacity_is_a_percentage() {
     let pct = stars_core::ai::macinti::capacity(planet, &state.players[1].race, &state.designs[1]);
     assert!((1..=999).contains(&pct), "{pct}");
 }
+
+#[test]
+fn a_populated_ar_world_without_a_station_has_one_resource() {
+    let race = &stars_core::opponents::opponent(5, 0).unwrap().race;
+    let mut state = tutorial_world(0);
+    let planet = state.planets.iter_mut().find(|p| p.homeworld).unwrap();
+    planet.starbase = false;
+    planet.starbase_design = None;
+    planet.pop = 150;
+    let budget = stars_core::ai::production::resources_available(planet, race, 15, 26);
+    assert_eq!(budget[3], 1);
+}

@@ -146,8 +146,13 @@ pub(super) fn budget(
 
     // 18:35b0 calls 9:4de8, which caps the working population at
     // 9:4e2e using the installed station, including for AR colonies.
-    let mut resources =
-        i32::from(resources_at_planet_with_starbase(planet, race, energy_tech, hull).unwrap_or(0));
+    let mut resources = if race.is_ar() && !planet.starbase && planet.pop > 0 {
+        // 9:492e returns zero capacity. 9:4e78 caps working population
+        // at twice that even when zero, leaving the one-resource floor.
+        1
+    } else {
+        i32::from(resources_at_planet_with_starbase(planet, race, energy_tech, hull).unwrap_or(0))
+    };
     if !planet.no_research {
         resources -= resources * i32::from(research_pct) / 100;
     }

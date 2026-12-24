@@ -844,7 +844,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // million people, one time in four, with no packet queued: a
         // mineral over 5,000 kT, from a random one of the three round,
         // goes to the own planet with the least of it that has such a
-        // driver within 302 light years — a fifth of the stock, at most
+        // driver within 302 light years and less than a fifth of the
+        // sender's stock. Send that fifth, at most
         // 20,000 kT, in hundred-kT packets, at warp 11.
         let mut done = false;
         if turn > 120 {
@@ -875,8 +876,10 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         }
                         best = Some((other.surface_min[m], other.id));
                     }
-                    if let Some((_, target)) = best {
-                        let amount = (planet.surface_min[m] / 5).min(20_000);
+                    // 20:0a28 compares before the cap at 20:0a3f.
+                    let fifth = planet.surface_min[m] / 5;
+                    if let Some((_, target)) = best.filter(|&(stock, _)| stock < fifth) {
+                        let amount = fifth.min(20_000);
                         let packets = amount / 100;
                         if packets > 0 {
                             items.push((
@@ -1180,6 +1183,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     }
                 }
             }
+        }
+        if !added.is_empty() || !items.is_empty() {
+            super::turindrone::validate_installations(&mut state.planets[index], &race);
         }
         report.queue_groups(&mut state.planets[index], &added, &items);
         // 26:0865 writes back changed production. The saved BP at

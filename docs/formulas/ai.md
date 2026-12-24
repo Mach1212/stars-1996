@@ -1704,7 +1704,9 @@ there. In order:
      million people, one roll in four, with no packet queued: the first
      mineral over 5,000 kT from a random start round the three goes to
      the own planet with the least of it (under 100,000) that has such a
-     driver within 302 light years — a fifth of the stock, at most
+     driver within 302 light years. It sends only when the recipient
+     has less than a fifth of the sender's stock (`20:0a28`). It sends
+     that fifth, at most
      20,000 kT, in hundred-kT packets at warp 11 — and the planet is
      done;
    - a freighter (newest of 10, 11), one roll in three, under 64 fleets
