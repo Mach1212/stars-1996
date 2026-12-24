@@ -1145,6 +1145,8 @@ pub(super) fn turn_with_yearly(
                     if Some(id) != orbiting {
                         if let Some(at) = position_of(id) {
                             // `0x1146`: a leg at warp 4 ending in Lay Mines.
+                            // 21:0b1b clears only the current task nibble.
+                            state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                             move_fleet(
                                 &mut state.fleets[index],
                                 at,
@@ -1152,7 +1154,8 @@ pub(super) fn turn_with_yearly(
                                 grobj::PLANET,
                                 4,
                                 stars_formats::task::LAY_MINES,
-                                vec![5, 0],
+                                // 21:0b44 sets only the task and speed.
+                                Vec::new(),
                             );
                             report.scouted.push((fleet_id, id));
                             continue;
@@ -2302,12 +2305,23 @@ fn cyber_packets(
         }
     }
     // Supply, attack and scanner packets all reopen production (26:0734).
-    for old in &report.before_packets {
-        if let Some(planet) = state
-            .planets
-            .iter_mut()
-            .find(|p| p.id == old.id && p.queue != old.queue)
-        {
+    for (position, old) in report.before_packets.iter_mut().enumerate() {
+        let Some(planet) = state.planets.iter_mut().find(|p| p.id == old.id) else {
+            continue;
+        };
+        // 21:146a writes the selected planet back before routing. If it
+        // still holds the ETA edit, that queue replaces the mines order.
+        if let Some((id, selected)) = &report.selected_queue {
+            if position == 0
+                && *id == old.id
+                && planet.queue == old.queue
+                && (planet.fling_dest != old.fling_dest || planet.fling_warp != old.fling_warp)
+            {
+                planet.queue.clone_from(selected);
+                old.queue.clone_from(selected);
+            }
+        }
+        if planet.queue != old.queue {
             super::turindrone::validate_ship_entries(planet, &state.designs[player]);
         }
     }

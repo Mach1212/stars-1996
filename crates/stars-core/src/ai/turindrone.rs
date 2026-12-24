@@ -1516,11 +1516,11 @@ fn first_pass(
                 blow_away(state, report);
                 continue;
             }
-            let at_planet = !has_orders
-                && fleet.waypoints.first().is_some_and(|w| {
-                    w.target_class == grobj::PLANET && w.target == u16::try_from(dest).ok()
-                });
-            if at_planet {
+            let at_planet = fleet.waypoints.first().is_some_and(|w| {
+                w.target_class == grobj::PLANET && w.target == u16::try_from(dest).ok()
+            });
+            let order_index = usize::from(!at_planet);
+            if let Some(order) = state.fleets[index].waypoints.get_mut(order_index) {
                 let mut items = [ItemAction {
                     quantity: 0,
                     action: XferAction::None,
@@ -1529,14 +1529,13 @@ fn first_pass(
                     quantity: 0,
                     action: XferAction::UnloadAll,
                 };
-                let first = &mut state.fleets[index].waypoints[0];
-                // 17:30be builds a fresh order, not a task change on
-                // the arriving leg. The drop takes place at warp zero.
-                first.warp = 0;
-                first.flags = stars_formats::waypoint_flags::VALID_TASK;
-                first.task = task::TRANSPORT;
-                first.transport = Some(TransportTask { items });
-                first.task_data = Vec::new();
+                // 17:313e uses waypoint one if the destination is still
+                // ahead. The speed pass adjusts the fresh zero-warp order.
+                order.warp = 0;
+                order.flags = stars_formats::waypoint_flags::VALID_TASK;
+                order.task = task::TRANSPORT;
+                order.transport = Some(TransportTask { items });
+                order.task_data = Vec::new();
             }
             // `vlpbAiPlanet[+3] |= 0x80`: claimed, so no hauler goes for it
             // this turn.
@@ -3299,7 +3298,7 @@ fn add_mines_to_blocked_queues(state: &mut GameState, player: usize, me: i16, re
                 completion: 0,
             },
         );
-        if mines > 0 && report.planet_order.first() == Some(&id) {
+        if mines > 0 {
             // 18:1125 compares the original item (now row one) with
             // mines in front, then with a single auto-alchemy in front.
             let mut selected = state.planets[index].clone();
