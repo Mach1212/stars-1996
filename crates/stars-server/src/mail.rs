@@ -82,6 +82,7 @@ impl Mailer {
     fn write(&self, letter: &Letter) -> Result<Message, MailError> {
         let mut builder = Message::builder()
             .from(self.from.clone())
+            .message_id(None)
             .to(Mailbox::new(None, letter.to.parse::<Address>()?))
             .subject(&letter.subject);
         if let Some(stop) = &letter.stop {
