@@ -6,15 +6,18 @@
 //! ```
 //!
 //! A step is `width:1600`, `click:x,y`, `double:x,y`, `right:x,y`, `press:x,y`, `move:x,y`,
-//! `release:x,y`, `key:F7`, `key:ctrl+f`, `text:words`, `wait:ms` or `shot:file.png`. A mouse step
-//! takes the keys held with it first, as in `shift+ctrl+press:x,y`.
+//! `release:x,y`, `rpress:x,y`, `key:F7`, `key:ctrl+f`, `key:shift+n`, `text:words`, `wait:ms`,
+//! `shot:file.png`, `orders:file.x` for the orders given so far, `set:Name=value` for a setting
+//! `settings:file.txt` for all of them, and `lobby:file.json` to open the Multiplayer window as if
+//! the server had sent that. A mouse step takes the keys held with it first, as in
+//! `shift+ctrl+press:x,y`.
 //!
 //! `open:transfer,<fleet>,<target>` opens the cargo transfer of a fleet, by its owner and number in
 //! one word, with a planet by its number, `f<fleet>`, `t<packet or salvage>` or `space`, and
-//! `open:cargo,<planet>,<target>` that of a planet, `open:split,<fleet>` the split of a fleet and
-//! `open:split,<fleet>,<fleet>` the ship transfer between two, `open:merge,<fleet>` the merge. `splitall:<fleet>` splits a fleet
-//! into its ships, `command:<fleet>` takes command of one, `command:?` says who is in command
-//! and `orders:file.x` writes the orders given so far.
+//! `open:cargo,<planet>,<target>` that of a planet, `open:split,<fleet>` the split of a fleet,
+//! `open:split,<fleet>,<fleet>` the ship transfer between two and `open:merge,<fleet>` the merge.
+//! `splitall:<fleet>` splits a fleet into its ships, `command:<fleet>` takes command of one and
+//! `command:?` says who is in command.
 
 use std::path::Path;
 
@@ -26,6 +29,8 @@ use stars_client::game::{Game, TurnFiles};
 use stars_client::gfx::{Canvas, Point};
 use stars_client::input::{Button, Event, Input, Key, Mods};
 use stars_client::main_window::MainWindow;
+use stars_client::multiplayer::MultiplayerWindow;
+use stars_client::online::Line;
 use stars_client::view::{Command, Object};
 use stars_client::win::{Desk, Window};
 use stars_client::world::World;
@@ -48,11 +53,12 @@ fn main() -> Result<(), Failure> {
         |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
     let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
     let history = read(&format!("H{player}")).ok();
+    let orders = read(&format!("X{player}")).ok();
     let game = Game::open(&TurnFiles {
         universe: &universe,
         turn: &turn,
         history: history.as_deref(),
-        orders: None,
+        orders: orders.as_deref(),
     })?;
     world.start(format!("{base}.M{player}").to_lowercase(), game);
     let mut player = Player {
@@ -83,6 +89,28 @@ impl Player {
         match what {
             "width" => self.canvas.resize(how.parse()?),
             "shot" => self.shot(how)?,
+            "lobby" => {
+                let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
+                self.world.online.lobby = Some(lobby);
+                self.world.online.line = Line::Open;
+                let window = Box::new(MultiplayerWindow::new(&self.world));
+                self.desk.open(window, &self.world);
+            }
+            "orders" => {
+                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                std::fs::write(how, session.game.orders_file(false)?)?;
+            }
+            "set" => {
+                let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
+                self.world.settings.set(name, value);
+            }
+            "settings" => {
+                let lines = self.world.settings.0.iter();
+                let lines: Vec<String> = lines
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                std::fs::write(how, lines.join("\n"))?;
+            }
             "wait" => {
                 let until = self.world.now + how.parse::<f64>()?;
                 while self.world.now < until {
@@ -102,10 +130,6 @@ impl Player {
                     "?" => println!("{:?}", session.view.command),
                     fleet => session.view.take_command(Command::Fleet(number(fleet)?)),
                 }
-            }
-            "orders" => {
-                let session = self.world.session.as_ref().ok_or("no game is open")?;
-                std::fs::write(how, session.game.orders_file(false)?)?;
             }
             "key" => {
                 let (mods, name) = how.rsplit_once('+').unwrap_or(("", how));
@@ -129,6 +153,8 @@ impl Player {
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
+                    "rpress" => &[Event::Press(Button::Right)],
+                    "rrelease" => &[Event::Release(Button::Right)],
                     "release" => &[Event::Release(left)],
                     "click" => &[Event::Press(left), Event::Release(left)],
                     "right" => &[Event::Press(Button::Right), Event::Release(Button::Right)],

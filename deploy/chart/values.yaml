@@ -1,0 +1,79 @@
+image:
+  repository: ghcr.io/mach1212/stars-1996
+  # Empty for the chart's appVersion.
+  tag: ""
+imagePullSecrets: []
+
+# Where people open the game, without a slash at the end.
+url: https://stars.example.com
+
+# The original game, release 2.60i, which is not in the image: a folder with STARS.exe and STARS!.HLP.
+# deploy/upload-original.sh makes a claim from such a folder.
+original:
+  existingClaim: stars-original
+  # A container image with the two files in its root, instead of a claim. Kubernetes 1.35 or newer.
+  image: ""
+
+# Where people, games and turns are kept: files on a volume, or SurrealDB, whose password goes into the
+# Secret below as SURREAL_PASS.
+storage:
+  size: 5Gi
+  # Empty for the cluster's default.
+  storageClassName: ""
+  surreal:
+    enabled: false
+    # Such as wss://surreal.example.com.
+    endpoint: ""
+    user: root
+    namespace: stars
+    database: prod
+
+# Accounts are Clerk's (clerk.com). Without a key people can only play alone. The secret key goes into
+# the Secret below as CLERK_SECRET_KEY.
+clerk:
+  publishableKey: ""
+
+# Emails for invitations, new years, starts and ends. Without a host there are none. The password goes
+# into the Secret below as SMTP_PASSWORD.
+smtp:
+  host: ""
+  port: 465
+  username: ""
+  from: Stars! <stars@example.com>
+
+# An invitation to a Discord server.
+discordUrl: ""
+
+# A Secret with whatever of these is needed: CLERK_SECRET_KEY, SMTP_PASSWORD, SURREAL_PASS, and
+# STATS_KEY, which lets another program read /api/stats. Any setting above can also be given there, by
+# the name the server knows it by: docs/hosting.md lists them.
+existingSecret: ""
+# Change this to start the server again after the Secret changed.
+secretVersion: ""
+
+# A claim with a folder for each extension (docs/extensions.md).
+extensions:
+  existingClaim: ""
+
+# How people get there: an Ingress, or an IngressRoute of Traefik.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tlsSecretName: ""
+traefik:
+  enabled: false
+  entryPoints: [websecure]
+  # Empty for the certificate that Traefik has for the name itself.
+  tlsSecretName: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 1Gi
+
+nodeSelector: {}
+affinity: {}
+tolerations: []

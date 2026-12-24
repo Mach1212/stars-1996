@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -213,9 +213,18 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
         area.left + 4 + shift,
         area.top + (area.height() - high) / 2 - 1 + shift,
     );
+    if disabled {
+        // One that cannot be used is carved in: the dark arrow stands a pixel up and left of a light one.
+        draw_arrow(canvas, Point::new(x, y), arrow, HILITE);
+        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW);
+    } else {
+        draw_arrow(canvas, Point::new(x, y), arrow, TEXT);
+    }
+}
+
+fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: Color) {
     // Widths of the arrow's rows from its point on, in a square of 7 pixels.
     let rows: &[i32] = &[1, 3, 5, 7, 3, 3, 3];
-    let color = if disabled { SHADOW } else { TEXT };
     for (i, width) in rows.iter().enumerate() {
         let i = i32::try_from(i).unwrap_or(0);
         let from = (7 - width) / 2;
@@ -269,7 +278,14 @@ pub fn without_mark(label: &str) -> String {
 }
 
 /// Writes a label with the letter underlined that `&` marks, and says how wide it is.
-pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, color: Color) -> i32 {
+pub fn marked_text(
+    canvas: &mut Canvas,
+    at: Point,
+    label: &str,
+    font: Font,
+    paint: impl Into<Paint>,
+) -> i32 {
+    let color = paint.into();
     let mut x = at.x;
     let mut letters = label.chars();
     while let Some(letter) = letters.next() {

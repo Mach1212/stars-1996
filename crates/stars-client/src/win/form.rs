@@ -740,7 +740,10 @@ pub struct Item<'a> {
 
 pub fn plain_item(canvas: &mut Canvas, item: &Item) {
     let y = item.area.top + (item.area.height() - LINE) / 2;
-    canvas.clipped(item.area, |canvas| {
+    let mut area = item.area;
+    // Some letters go below their line.
+    area.bottom += 2;
+    canvas.clipped(area, |canvas| {
         canvas.text(item.area.left, y, item.text, Font::Dialog, item.color);
     });
 }

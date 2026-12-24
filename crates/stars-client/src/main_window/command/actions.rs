@@ -1,0 +1,859 @@
+//! What the presses, drags and keys in the tiles do.
+
+use stars_core::bombing::best_defence_part;
+use stars_core::components::{best_planetary_scanner, slot, PLANETARY};
+use stars_core::fleet::{grobj, Fleet, Waypoint};
+use stars_core::production::mass_driver;
+use stars_core::Planet;
+use stars_formats::{task as tasks, TransportTask, XferAction};
+
+use super::controls::{list_bar, list_item_at, ListLook, Style};
+use super::orbit::Other;
+use super::ui::{Button, Ctx, Drop, Focus, Gauge, Info, List, Zone};
+use super::{
+    composition, menus, open_battle_plans, open_cargo, open_design_note, open_merge,
+    open_production, open_ship_transfer, open_split, orbit, orders, starbase, task, waypoints,
+    Asked, CommandPane, Held,
+};
+use crate::dialogs::rename::RenameDialog;
+use crate::dialogs::zip_orders::{self, ZipOrdersDialog};
+use crate::game::Game;
+use crate::gfx::{Point, Rect};
+use crate::input::{Input, Key, Mods};
+use crate::view::{Command, Object, View};
+use crate::win::message::{Buttons, MessageBox};
+use crate::win::popup::PopupMenu;
+use crate::win::scroll::Scroll;
+use crate::win::{Answer, Reply};
+use crate::world::World;
+
+const CLEAR_SURE: u16 = 0x1e1;
+const AMOUNT_LIMITS: u16 = 0x01f;
+/// The most of a cargo, and the most of a hold in percent, that a transport can be told.
+const MOST_AMOUNT: i32 = 4000;
+const MOST_PERCENT: i32 = 100;
+/// The first mass driver among the parts of starbases is two below the warp it throws at.
+const DRIVER_BELOW_WARP: usize = 2;
+const FIRST_DEFENSE: usize = 9;
+
+/// The steps of a bar, how far it can be set, and what it is at.
+pub struct Range {
+    pub steps: i32,
+    pub least: i32,
+    pub most: i32,
+    pub now: i32,
+}
+
+/// The part a row of a planet's tiles is about, by its category and number.
+pub fn part(ctx: &Ctx, info: Info, planet: &Planet) -> Option<(u16, usize)> {
+    let player = ctx.game.player();
+    let levels = player.research.levels;
+    let number = |part: &stars_core::components::Planetary| {
+        PLANETARY.iter().position(|other| other.id == part.id)
+    };
+    match info {
+        Info::Scanner if player.race.is_ar() => None,
+        Info::Scanner => {
+            let best = best_planetary_scanner(&player.race, &levels)?;
+            Some((slot::PLANETARY, number(best)?))
+        }
+        Info::Defense => {
+            let best = best_defence_part(levels)?;
+            Some((slot::PLANETARY, number(best).unwrap_or(FIRST_DEFENSE)))
+        }
+        Info::Driver => {
+            let warp = mass_driver(planet, ctx.game.designs()).warp;
+            let item = usize::try_from(warp).ok()? + DRIVER_BELOW_WARP;
+            Some((slot::SPECIAL_SB, item))
+        }
+        _ => None,
+    }
+}
+
+fn set_word(waypoint: &mut Waypoint, number: usize, value: u16) {
+    if waypoint.task_data.len() < 10 {
+        waypoint.task_data.resize(10, 0);
+    }
+    waypoint.task_data[2 * number..2 * number + 2].copy_from_slice(&value.to_le_bytes());
+    let transport = waypoint.task == tasks::TRANSPORT;
+    waypoint.transport = transport.then(|| TransportTask::decode(&waypoint.task_data));
+}
+
+fn set_transport(waypoint: &mut Waypoint, orders: &TransportTask) {
+    waypoint.task_data = orders.encode();
+    waypoint.transport = Some(*orders);
+}
+
+/// Gives a waypoint another task. What the task before kept beside it is gone, a mine layer is
+/// set to go on without an end, and a fleet that is to merge is pointed at a fleet there is.
+fn set_task(game: &Game, fleet: &Fleet, waypoint: &mut Waypoint, new: u8) {
+    waypoint.task = new;
+    waypoint.task_data = vec![0; 10];
+    waypoint.transport = None;
+    match new {
+        tasks::NONE => waypoint.task_data.clear(),
+        tasks::LAY_MINES => set_word(waypoint, 0, task::FOR_EVER),
+        tasks::TRANSPORT => waypoint.transport = Some(TransportTask::decode(&[])),
+        tasks::MERGE if waypoint.target_class != grobj::FLEET => {
+            if let Some(other) = merge_target(game, fleet, waypoint) {
+                waypoint.target_class = grobj::FLEET;
+                waypoint.target = Some(other);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The fleet a fleet is to merge with at a waypoint: one of the player's there with ships of the
+/// design this fleet has most of, and of those rather one that stays there.
+fn merge_target(game: &Game, fleet: &Fleet, waypoint: &Waypoint) -> Option<u16> {
+    let count = |fleet: &Fleet, design: u8| {
+        let stack = fleet.stacks.iter().find(|stack| stack.design == design);
+        stack.map_or(0, |stack| stack.count)
+    };
+    let main = (1..16).fold(0, |main, design| {
+        if count(fleet, design) > count(fleet, main) {
+            design
+        } else {
+            main
+        }
+    });
+    let there = game.own_fleets().filter(|other| {
+        other.position == waypoint.position && other.word() != fleet.word() && !other.is_empty()
+    });
+    let mut best: Option<&Fleet> = None;
+    for other in there {
+        let stays = other.waypoints.len() == 1;
+        if count(other, main) > 0 {
+            best = Some(other);
+            if stays {
+                break;
+            }
+        } else if best.is_none_or(|best| best.waypoints.len() > 1 && stays) {
+            best = Some(other);
+        }
+    }
+    best.map(Fleet::word)
+}
+
+/// The player's planets and fleets in the order Prev and Next go through them: by name.
+fn planets_in_order(game: &Game) -> Vec<i16> {
+    let mut planets: Vec<i16> = game.own_planets().map(|planet| planet.id).collect();
+    planets.sort_by_key(|id| game.planet_name(*id).to_string());
+    planets
+}
+
+fn fleets_in_order(world: &World, game: &Game) -> Vec<u16> {
+    let mut fleets: Vec<u16> = game.own_fleets().map(Fleet::word).collect();
+    fleets.sort_by_key(|word| game.fleet_name(*word, &world.art));
+    fleets
+}
+
+fn neighbor<T: Copy + PartialEq>(all: &[T], of: T, step: i32) -> Option<T> {
+    let at = all.iter().position(|other| *other == of)?;
+    let count = i32::try_from(all.len()).ok()?;
+    let next = (i32::try_from(at).ok()? + step).rem_euclid(count);
+    all.get(usize::try_from(next).ok()?).copied()
+}
+
+/// The next of the player's planets with a starbase that has a dock, in the order of their numbers.
+fn starbase_neighbor(game: &Game, of: i16, forward: bool) -> Option<i16> {
+    let docks = game.own_planets().filter(|planet| {
+        let hull = starbase::design(game, planet).and_then(stars_core::ShipDesign::hull);
+        hull.is_some_and(|hull| hull.cargo_max != 0)
+    });
+    let docks: Vec<i16> = docks.map(|planet| planet.id).collect();
+    if forward {
+        let after = docks.iter().find(|id| **id > of);
+        after.or(docks.first()).copied()
+    } else {
+        let before = docks.iter().rev().find(|id| **id < of);
+        before.or(docks.last()).copied()
+    }
+}
+
+fn object(command: Command) -> Object {
+    match command {
+        Command::Planet(id) => Object::Planet(id),
+        Command::Fleet(word) => Object::Fleet(word),
+    }
+}
+
+fn other_object(other: Other) -> Object {
+    match other {
+        Other::Fleet(word) => Object::Fleet(word),
+        Other::Packet(word) => Object::Thing(word),
+    }
+}
+
+impl CommandPane {
+    fn chosen_other(&self, game: &Game, view: &View) -> Option<Other> {
+        orbit::others(game, view).get(self.state.other).copied()
+    }
+
+    /// Takes command of a planet or a fleet. What was commanded before is then the one chosen
+    /// among those there, when the player went from one to the other at the same place.
+    fn command(&mut self, world: &mut World, command: Command, keep: bool) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let before = session.view.command;
+        session.view.take_command(command);
+        self.sync(world);
+        let Some(session) = &world.session else {
+            return;
+        };
+        if let (true, Command::Fleet(word)) = (keep, before) {
+            let others = orbit::others(&session.game, &session.view);
+            let came_from = others.iter().position(|other| *other == Other::Fleet(word));
+            self.state.other = came_from.unwrap_or(0);
+        }
+    }
+
+    fn step(&mut self, world: &mut World, step: i32, starbases: bool) {
+        let Some(session) = &world.session else {
+            return;
+        };
+        let game = &session.game;
+        let next = match session.view.command {
+            Command::Planet(id) if starbases => {
+                starbase_neighbor(game, id, step > 0).map(Command::Planet)
+            }
+            Command::Planet(id) => neighbor(&planets_in_order(game), id, step).map(Command::Planet),
+            Command::Fleet(word) => {
+                neighbor(&fleets_in_order(world, game), word, step).map(Command::Fleet)
+            }
+        };
+        if let Some(next) = next {
+            self.command(world, next, false);
+        }
+    }
+
+    /// Goes to the first of the player's planets, or from there to the first of their fleets.
+    fn first(&mut self, world: &mut World) {
+        let Some(session) = &world.session else {
+            return;
+        };
+        let (game, now) = (&session.game, session.view.command);
+        let planet = game
+            .own_planets()
+            .next()
+            .map(|planet| Command::Planet(planet.id));
+        let fleet = game
+            .own_fleets()
+            .next()
+            .map(|fleet| Command::Fleet(fleet.word()));
+        let first = [planet, fleet]
+            .into_iter()
+            .flatten()
+            .find(|first| *first != now);
+        if let Some(first) = first.filter(|_| planet != Some(now) || fleet.is_some()) {
+            self.command(world, first, false);
+        }
+    }
+
+    pub(super) fn gauge_range(&self, gauge: Gauge, world: &World) -> Option<Range> {
+        let ctx = self.ctx(world)?;
+        let waypoint = || ctx.fleet()?.waypoints.get(ctx.view.waypoint);
+        Some(match gauge {
+            Gauge::Warp => Range {
+                steps: waypoints::WARP_STEPS,
+                least: 0,
+                most: waypoints::WARP_STEPS,
+                now: i32::from(waypoint()?.warp),
+            },
+            Gauge::PatrolWarp => Range {
+                steps: 10,
+                least: 0,
+                most: 10,
+                now: i32::from(task::word(waypoint()?, 0)),
+            },
+            Gauge::DriverWarp => {
+                let planet = ctx.planet()?;
+                let driver = mass_driver(planet, ctx.game.designs()).warp;
+                Range {
+                    steps: driver - 1,
+                    least: 1,
+                    most: driver - 1,
+                    now: i32::from(planet.fling_warp),
+                }
+            }
+            Gauge::Fuel => {
+                let mine = ctx.fleet()?;
+                let Some(Other::Fleet(word)) = self.chosen_other(ctx.game, ctx.view) else {
+                    return None;
+                };
+                let other = ctx.game.fleet(word)?;
+                let designs = ctx.game.designs();
+                let room = mine.fuel_capacity(designs) - mine.cargo.fuel;
+                let tank = other.fuel_capacity(designs);
+                Range {
+                    steps: tank,
+                    least: (other.cargo.fuel - room).max(0),
+                    most: tank.min(other.cargo.fuel + mine.cargo.fuel),
+                    now: other.cargo.fuel,
+                }
+            }
+        })
+    }
+
+    /// Sets a bar to where the pointer is, a step being as wide as the bar has room for.
+    pub(super) fn drag_gauge(&mut self, gauge: Gauge, area: Rect, x: i32, world: &World) {
+        let Some(range) = self.gauge_range(gauge, world) else {
+            return;
+        };
+        let width = i64::from(area.width() - 2);
+        if width <= 0 || range.steps <= 0 {
+            return;
+        }
+        let steps = i64::from(range.steps);
+        let half = (width / (steps + 1)) >> 1;
+        let value = (i64::from(x - area.left) + half) * steps / width;
+        let value = i32::try_from(value).unwrap_or(range.most).min(range.most);
+        let value = value.max(range.least);
+        let shown = if gauge == Gauge::DriverWarp {
+            value + 4
+        } else {
+            value
+        };
+        self.state.dragged = Some((gauge, shown));
+    }
+
+    pub(super) fn set_gauge(&mut self, gauge: Gauge, world: &mut World) {
+        let Some((_, value)) = self.state.dragged.take() else {
+            return;
+        };
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let other = self.chosen_other(&session.game, &session.view);
+        let (game, view) = (&mut session.game, &session.view);
+        let small = u8::try_from(value).unwrap_or(0);
+        match (gauge, view.command) {
+            (Gauge::Warp, Command::Fleet(word)) => {
+                orders::change_waypoint(game, word, view.waypoint, |waypoint| {
+                    waypoint.warp = small;
+                });
+            }
+            (Gauge::PatrolWarp, Command::Fleet(word)) => {
+                orders::change_waypoint(game, word, view.waypoint, |waypoint| {
+                    set_word(waypoint, 0, u16::from(small));
+                });
+            }
+            (Gauge::DriverWarp, Command::Planet(id)) => {
+                orders::route(game, id, |planet| {
+                    planet.fling_warp = small.saturating_sub(4)
+                });
+            }
+            (Gauge::Fuel, Command::Fleet(word)) => {
+                if let Some(Other::Fleet(other)) = other {
+                    orders::move_fuel(game, other, word, value - self.state.dragged_from);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn list_parts(&mut self, list: List) -> (&mut Scroll, ListLook) {
+        let look = |style, always_bar| ListLook {
+            style,
+            selected: None,
+            always_bar,
+        };
+        match list {
+            List::Waypoints => (&mut self.state.waypoints, look(Style::System, true)),
+            List::Ships => (&mut self.state.ships.1, look(Style::Plain, false)),
+            List::Queue => (&mut self.state.queue.1, look(Style::Plain, false)),
+        }
+    }
+
+    pub(super) fn scroll(&mut self, list: List, area: Rect, input: &Input) {
+        let (scroll, look) = self.list_parts(list);
+        if let Some(bar) = list_bar(area, scroll, look.always_bar) {
+            scroll.handle(input, bar);
+        }
+    }
+
+    pub(super) fn press_list(
+        &mut self,
+        list: List,
+        area: Rect,
+        input: &Input,
+        world: &mut World,
+    ) -> Answer {
+        let (scroll, look) = self.list_parts(list);
+        let bar = list_bar(area, scroll, look.always_bar);
+        if let Some(bar) = bar.filter(|bar| bar.contains(input.at)) {
+            if scroll.furthest() > 0 {
+                scroll.handle(input, bar);
+                self.held = Some(Held::Scroll(list, area));
+            }
+            return Answer::Nothing;
+        }
+        self.focus = Some(Focus::List(list));
+        self.held = Some(Held::Items(list, area));
+        let picked = self.pick_item(list, area, input, world);
+        let (Some(design), List::Ships) = (picked, list) else {
+            return Answer::Nothing;
+        };
+        // The note hangs from a spot a little into the list, wherever the mouse is.
+        let corner = Point::new(
+            input.screen.x - input.at.x + area.left + 11,
+            input.screen.y - input.at.y + area.top + 11,
+        );
+        let answer = open_design_note(world, design, corner);
+        if matches!(answer, Answer::Open(_)) {
+            self.asked = Some(Asked::Note);
+        }
+        answer
+    }
+
+    /// Chooses the item of a list the pointer is on. For the ships of a fleet it says which
+    /// design that is.
+    pub(super) fn pick_item(
+        &mut self,
+        list: List,
+        area: Rect,
+        input: &Input,
+        world: &mut World,
+    ) -> Option<usize> {
+        let session = world.session.as_mut()?;
+        let fleet = match session.view.command {
+            Command::Fleet(word) => session.game.fleet(word),
+            Command::Planet(_) => None,
+        };
+        let (scroll, look) = self.list_parts(list);
+        let count = scroll.total.max(0).unsigned_abs() as usize;
+        let item = list_item_at(area, scroll, look, count, input.at)?;
+        match list {
+            List::Waypoints => {
+                session.view.waypoint = item;
+                None
+            }
+            List::Queue => {
+                self.state.queue.0 = item;
+                None
+            }
+            List::Ships => {
+                self.state.ships.0 = Some(item);
+                let design = composition::designs(fleet?).get(item).copied();
+                design.map(usize::from)
+            }
+        }
+    }
+
+    pub(super) fn open_hold(&mut self, other: bool, world: &mut World) -> Answer {
+        let Some(session) = &world.session else {
+            return Answer::Nothing;
+        };
+        let (game, view) = (&session.game, &session.view);
+        let commanded = object(view.command);
+        if other {
+            let chosen = self.chosen_other(game, view);
+            return chosen.map_or(Answer::Nothing, |chosen| {
+                open_cargo(world, commanded, other_object(chosen))
+            });
+        }
+        let Command::Fleet(word) = view.command else {
+            return Answer::Nothing;
+        };
+        let Some(fleet) = game.fleet(word) else {
+            return Answer::Nothing;
+        };
+        let planet = fleet.orbiting.and_then(|id| i16::try_from(id).ok());
+        let packet = game
+            .state
+            .packets
+            .iter()
+            .any(|p| p.position == fleet.position);
+        match planet {
+            Some(id) => open_cargo(world, commanded, Object::Planet(id)),
+            None if packet => Answer::Nothing,
+            None => open_cargo(world, commanded, Object::Space(fleet.position)),
+        }
+    }
+
+    pub(super) fn click(&mut self, zone: Zone, shift: bool, world: &mut World) -> Answer {
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        match zone {
+            Zone::Button(button) => return self.button(button, shift, world),
+            Zone::Aim(aim) => {
+                let view = &mut session.view;
+                view.aim = (view.aim != Some(aim)).then_some(aim);
+            }
+            Zone::Check => {
+                if let Command::Fleet(word) = session.view.command {
+                    let repeats = session.game.fleet(word).is_some_and(|f| f.repeat_orders);
+                    orders::repeat_orders(&mut session.game, word, !repeats);
+                }
+            }
+            _ => {}
+        }
+        Answer::Nothing
+    }
+
+    fn button(&mut self, button: Button, shift: bool, world: &mut World) -> Answer {
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        let command = session.view.command;
+        let other = self.chosen_other(&session.game, &session.view);
+        let fleet = match command {
+            Command::Fleet(word) => session.game.fleet(word),
+            Command::Planet(_) => None,
+        };
+        match (button, command) {
+            (Button::Prev, _) => self.step(world, -1, shift),
+            (Button::Next, _) => self.step(world, 1, shift),
+            (Button::Rename, Command::Fleet(word)) => {
+                let name = session.game.fleet_name(word, &world.art);
+                return self.ask(Asked::Rename, RenameDialog::fleet(world, &name));
+            }
+            (Button::Goto, _) => {
+                if let Some(Other::Fleet(word)) = other {
+                    self.command(world, Command::Fleet(word), true);
+                }
+            }
+            (Button::Merge, Command::Fleet(word)) => {
+                if let Some(Other::Fleet(other)) = other {
+                    return open_ship_transfer(world, word, other);
+                }
+            }
+            (Button::Cargo, _) => {
+                if let Some(other) = other {
+                    return open_cargo(world, object(command), other_object(other));
+                }
+            }
+            (Button::Change, Command::Planet(id)) => return open_production(world, id),
+            (Button::Clear, Command::Planet(_)) => {
+                let sure = MessageBox::new(world.text(CLEAR_SURE), Buttons::YesNo);
+                return self.ask(Asked::ClearQueue, Some(sure));
+            }
+            (Button::Visit, _) => {
+                let planet = fleet.and_then(|fleet| fleet.orbiting);
+                if let Some(id) = planet.and_then(|id| i16::try_from(id).ok()) {
+                    self.command(world, Command::Planet(id), true);
+                }
+            }
+            (Button::Transfer, _) => return self.open_hold(false, world),
+            (Button::Split, Command::Fleet(word)) => return open_split(world, word),
+            (Button::SplitAll, Command::Fleet(word)) => {
+                orders::split_all(&mut session.game, word);
+            }
+            (Button::MergeAll, Command::Fleet(word)) => return open_merge(world, word),
+            _ => {}
+        }
+        Answer::Nothing
+    }
+
+    fn ask<W: crate::win::Window + 'static>(&mut self, why: Asked, window: Option<W>) -> Answer {
+        let Some(window) = window else {
+            return Answer::Nothing;
+        };
+        self.asked = Some(why);
+        Answer::Open(Box::new(window))
+    }
+
+    /// Makes the commanded fleet fly a leg a warp faster or slower.
+    fn nudge_warp(world: &mut World, step: i32) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let (Command::Fleet(word), chosen) = (session.view.command, session.view.waypoint) else {
+            return;
+        };
+        let legs = session.game.fleet(word).map_or(0, |f| f.waypoints.len());
+        if legs < 2 {
+            return;
+        }
+        orders::change_waypoint(&mut session.game, word, chosen.max(1), |waypoint| {
+            let warp = i32::from(waypoint.warp) + step;
+            if (0..=waypoints::WARP_STEPS).contains(&warp) {
+                waypoint.warp = u8::try_from(warp).unwrap_or(0);
+            }
+        });
+    }
+
+    /// Takes the chosen waypoint out of the fleet's orders, and the one after it if the fleet
+    /// would fly to the same place twice in a row.
+    fn delete_waypoint(world: &mut World) {
+        let Some(session) = &mut world.session else {
+            return;
+        };
+        let (game, view) = (&mut session.game, &mut session.view);
+        let (Command::Fleet(word), chosen) = (view.command, view.waypoint) else {
+            return;
+        };
+        if chosen == 0 || !orders::delete_waypoint(game, word, chosen) {
+            return;
+        }
+        view.waypoint = chosen - 1;
+        let twice = game.fleet(word).is_some_and(|fleet| {
+            let stops = fleet
+                .waypoints
+                .get(chosen - 1)
+                .zip(fleet.waypoints.get(chosen));
+            stops.is_some_and(|(before, after)| before.position == after.position)
+        });
+        if twice {
+            orders::delete_waypoint(game, word, chosen);
+        }
+    }
+
+    pub(super) fn key(&mut self, key: Key, mods: Mods, world: &mut World) -> Answer {
+        if let Some(focus) = self.focus {
+            return self.focused_key(focus, key, world);
+        }
+        if mods.ctrl || mods.alt {
+            return Answer::Nothing;
+        }
+        let command = world.session.as_ref().map(|session| session.view.command);
+        match (key, command) {
+            (Key::Delete | Key::Backspace, Some(Command::Fleet(_))) => Self::delete_waypoint(world),
+            (Key::Char('f'), _) => self.first(world),
+            (Key::Char('q'), Some(Command::Planet(id))) => return open_production(world, id),
+            (Key::Char('n'), _) => self.step(world, 1, mods.shift),
+            (Key::Char('p'), _) => self.step(world, -1, mods.shift),
+            (Key::Char('r'), Some(Command::Fleet(_))) => {
+                return self.button(Button::Rename, false, world);
+            }
+            (Key::Char(','), _) => Self::nudge_warp(world, -1),
+            (Key::Char('.'), _) => Self::nudge_warp(world, 1),
+            _ => {}
+        }
+        Answer::Nothing
+    }
+
+    fn focused_key(&mut self, focus: Focus, key: Key, world: &mut World) -> Answer {
+        let step: i32 = match key {
+            Key::Up | Key::Left => -1,
+            Key::Down | Key::Right => 1,
+            Key::Backspace if focus == Focus::Quantity => {
+                self.state.quantity.write(crate::input::Event::Key(key));
+                return self.set_quantity(world);
+            }
+            _ => return Answer::Nothing,
+        };
+        let moved = |at: usize, count: usize| {
+            let next = i32::try_from(at).unwrap_or(0) + step;
+            usize::try_from(next).ok().filter(|next| *next < count)
+        };
+        match focus {
+            Focus::Drop(drop) => {
+                let items = self.ctx(world).and_then(|ctx| self.drop_items(&ctx, drop));
+                let next = items.and_then(|(items, chosen, ..)| moved(chosen?, items.len()));
+                if let Some(next) = next {
+                    return self.choose(drop, next, world);
+                }
+            }
+            Focus::List(List::Waypoints) => {
+                if let Some(session) = &mut world.session {
+                    let count = self.state.waypoints.total.max(0).unsigned_abs() as usize;
+                    let next = moved(session.view.waypoint, count);
+                    session.view.waypoint = next.unwrap_or(session.view.waypoint);
+                }
+            }
+            Focus::List(List::Queue) => {
+                let count = self.state.queue.1.total.max(0).unsigned_abs() as usize;
+                self.state.queue.0 = moved(self.state.queue.0, count).unwrap_or(self.state.queue.0);
+            }
+            Focus::List(List::Ships) | Focus::Quantity => {}
+        }
+        Answer::Nothing
+    }
+
+    pub(super) fn write(&mut self, letter: char, world: &mut World) -> Answer {
+        if self.focus != Some(Focus::Quantity) {
+            return Answer::Nothing;
+        }
+        if self.state.quantity.write(crate::input::Event::Text(letter)) {
+            return self.set_quantity(world);
+        }
+        Answer::Nothing
+    }
+
+    /// Orders what was written into the field of an amount, as far as an amount can go.
+    fn set_quantity(&mut self, world: &mut World) -> Answer {
+        let Some(ctx) = self.ctx(world) else {
+            return Answer::Nothing;
+        };
+        let (kind, chosen) = (task::cargo_kind(&ctx), ctx.view.waypoint);
+        let Some(waypoint) = ctx.fleet().and_then(|fleet| fleet.waypoints.get(chosen)) else {
+            return Answer::Nothing;
+        };
+        let action = task::transport(waypoint).items[kind].action;
+        let percent = matches!(action, XferAction::FillPercent | XferAction::WaitPercent);
+        let most = if percent { MOST_PERCENT } else { MOST_AMOUNT };
+        let written = self.state.quantity.value();
+        let amount = written.min(most);
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        let Command::Fleet(word) = session.view.command else {
+            return Answer::Nothing;
+        };
+        orders::change_waypoint(&mut session.game, word, chosen, |waypoint| {
+            let mut orders = task::transport(waypoint);
+            orders.items[kind].quantity = u16::try_from(amount).unwrap_or(0);
+            set_transport(waypoint, &orders);
+        });
+        if amount == written {
+            return Answer::Nothing;
+        }
+        self.state.quantity.set(amount);
+        MessageBox::answer(world.text(AMOUNT_LIMITS), Buttons::Ok)
+    }
+
+    /// What choosing an item of a list that drops down does.
+    fn choose(&mut self, drop: Drop, item: usize, world: &mut World) -> Answer {
+        if drop == Drop::Others {
+            self.state.other = item;
+            return Answer::Nothing;
+        }
+        if drop == Drop::Second && self.task(world) == Some(tasks::TRANSPORT) {
+            self.state.cargo = item;
+            return Answer::Nothing;
+        }
+        let kind = self.ctx(world).map_or(0, |ctx| task::cargo_kind(&ctx));
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        let (Command::Fleet(word), chosen) = (session.view.command, session.view.waypoint) else {
+            return Answer::Nothing;
+        };
+        let game = &mut session.game;
+        let value = u16::try_from(item).unwrap_or(0);
+        match drop {
+            Drop::Plan if item == 0 => return open_battle_plans(world),
+            Drop::Plan => {
+                orders::battle_plan(game, word, u8::try_from(item - 1).unwrap_or(0));
+            }
+            Drop::Task => {
+                let Some(fleet) = game.fleet(word).cloned() else {
+                    return Answer::Nothing;
+                };
+                let new = u8::try_from(item).unwrap_or(0);
+                let mut changed = None;
+                if fleet.waypoints.get(chosen).is_some_and(|w| w.task != new) {
+                    let mut waypoint = fleet.waypoints[chosen].clone();
+                    set_task(game, &fleet, &mut waypoint, new);
+                    changed = Some(waypoint);
+                }
+                if let Some(changed) = changed {
+                    orders::change_waypoint(game, word, chosen, |waypoint| *waypoint = changed);
+                    self.shown = None;
+                }
+            }
+            Drop::Second => {
+                orders::change_waypoint(game, word, chosen, |waypoint| match waypoint.task {
+                    tasks::LAY_MINES => {
+                        set_word(waypoint, 0, value);
+                        set_word(waypoint, 1, value);
+                    }
+                    tasks::PATROL => set_word(waypoint, 1, value),
+                    tasks::TRANSFER => set_word(waypoint, 0, value),
+                    _ => {}
+                });
+            }
+            Drop::Action => {
+                orders::change_waypoint(game, word, chosen, |waypoint| {
+                    let mut orders = task::transport(waypoint);
+                    orders.items[kind].action =
+                        XferAction::from_raw(u8::try_from(item).unwrap_or(0));
+                    set_transport(waypoint, &orders);
+                });
+            }
+            Drop::Others => {}
+        }
+        Answer::Nothing
+    }
+
+    fn task(&self, world: &World) -> Option<u8> {
+        let ctx = self.ctx(world)?;
+        let waypoint = ctx.fleet()?.waypoints.get(ctx.view.waypoint)?;
+        Some(waypoint.task)
+    }
+
+    /// The menus that the right button of the mouse opens on the two diamonds.
+    pub(super) fn menu(&mut self, input: &Input, world: &mut World) -> Answer {
+        let mut zones = self.zones(world).into_iter();
+        let Some((_, zone)) = zones.find(|(area, _)| area.contains(input.at)) else {
+            return Answer::Nothing;
+        };
+        let Some(ctx) = self.ctx(world) else {
+            return Answer::Nothing;
+        };
+        let (items, asked) = match zone {
+            Zone::Info(Info::Target) => {
+                let Some((items, targets)) = menus::targets(&ctx) else {
+                    return Answer::Nothing;
+                };
+                (items, Asked::Target(targets))
+            }
+            Zone::Info(Info::ZipOrders) => {
+                let (items, zips) = menus::zips(&ctx);
+                (items, Asked::Zip(zips))
+            }
+            _ => return Answer::Nothing,
+        };
+        self.asked = Some(asked);
+        PopupMenu::answer(items, input.screen)
+    }
+
+    pub(super) fn answered(&mut self, reply: Reply, world: &mut World) -> Answer {
+        let asked = self.asked.take();
+        let number = match &reply {
+            Reply::Number(number) => usize::try_from(*number).ok(),
+            _ => None,
+        };
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        let (game, view) = (&mut session.game, &session.view);
+        match (asked, reply, view.command) {
+            (Some(Asked::Drop(drop)), Reply::Number(_), _) => {
+                return number.map_or(Answer::Nothing, |item| self.choose(drop, item, world));
+            }
+            (Some(Asked::Target(targets)), Reply::Number(_), Command::Fleet(word)) => {
+                if let Some(target) = number.and_then(|at| targets.get(at)) {
+                    orders::change_waypoint(game, word, view.waypoint, |waypoint| {
+                        menus::aim_at(waypoint, *target);
+                    });
+                }
+            }
+            (Some(Asked::Zip(zips)), Reply::Number(_), Command::Fleet(word)) => {
+                match number.and_then(|at| zips.get(at)) {
+                    Some(menus::Zip::Customize) => {
+                        let waypoint = game
+                            .fleet(word)
+                            .and_then(|f| f.waypoints.get(view.waypoint));
+                        let now = waypoint.map(task::transport);
+                        return self.ask(Asked::Customize, ZipOrdersDialog::new(world, now));
+                    }
+                    Some(zip) => {
+                        let kept = zip_orders::kept(&world.settings);
+                        orders::change_waypoint(game, word, view.waypoint, |waypoint| {
+                            let mut orders = task::transport(waypoint);
+                            menus::apply(&mut orders, *zip, &kept);
+                            set_transport(waypoint, &orders);
+                        });
+                        self.shown = None;
+                    }
+                    None => {}
+                }
+            }
+            (Some(Asked::ClearQueue), Reply::Yes, Command::Planet(id)) => {
+                orders::clear_queue(game, id);
+            }
+            (Some(Asked::Rename), Reply::Text(name), Command::Fleet(word))
+                if name != game.fleet_name(word, &world.art) =>
+            {
+                orders::rename(game, word, &name);
+            }
+            _ => {}
+        }
+        Answer::Nothing
+    }
+}

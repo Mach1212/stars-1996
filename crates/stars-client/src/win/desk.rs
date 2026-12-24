@@ -24,6 +24,8 @@ pub enum Reply {
     No,
     Text(String),
     Number(i32),
+    /// The bytes of a file.
+    File(Vec<u8>),
 }
 
 /// What comes of something the player did in a window.

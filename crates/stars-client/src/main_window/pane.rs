@@ -18,6 +18,14 @@ pub trait Pane {
         Answer::Nothing
     }
 
+    /// A button of the mouse went down somewhere else: what had the keyboard here lets go of it.
+    fn blur(&mut self) {}
+
+    /// Whether something here has the keyboard, so that keys go to this pane alone.
+    fn has_keyboard(&self) -> bool {
+        false
+    }
+
     /// The name of the pointer over a place, or nothing for the arrow.
     fn pointer(&self, _at: Point, _size: Size, _world: &World) -> Option<&'static str> {
         None
