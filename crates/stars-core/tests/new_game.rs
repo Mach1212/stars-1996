@@ -994,6 +994,16 @@ fn exhausted_random_races_keep_only_the_singular_name() {
         assert_eq!(player.race, stock.race);
         assert_eq!(player.plural_name, stock.plural);
         assert_eq!(player.logo, stock.emblem);
+
+        let files = stars_core::host::new_game(
+            &config,
+            &[Some(template.emblem)],
+            seed,
+            &stars_core::host::Resources::default(),
+        )
+        .unwrap();
+        let (saved, _) = GameState::from_file(&StarsFile::decode(&files.host).unwrap());
+        assert_eq!(saved.players[0].logo, stock.emblem);
     }
 }
 

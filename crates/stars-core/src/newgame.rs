@@ -284,8 +284,8 @@ pub struct NewGame {
     /// years.
     pub accelerated: bool,
     /// The game is **the tutorial** (`fTutorial`, bit 3 of the flag word).
-    /// The one thing the engine reads it for: a Jack of All Trades' built-in
-    /// scanner is a fixed 40/20 rather than scaled by Electronics
+    /// The tutorial uses its own starting templates and skips the wizard.
+    /// A Jack of All Trades' built-in scanner is a fixed 40/20 rather than scaled by Electronics
     /// (`GetShdefScannerRange`, `1038:50d0`).
     pub tutorial_game: bool,
     /// The players, in order.
@@ -554,6 +554,15 @@ pub const MAX_PLAYERS: usize = 16;
 /// [`MAX_PLAYERS`]; [`NewGameError::Universe`] if the generated positions
 /// cannot be packed into a `.xy` (which would be a bug here, not bad input).
 pub fn generate(config: &NewGame, rng: &mut Rng) -> Result<Created, NewGameError> {
+    generate_with_emblems(config, &[], rng)
+}
+
+/// Wizard emblems precede the player template copies at 28:41a9 and 15:4851.
+pub(crate) fn generate_with_emblems(
+    config: &NewGame,
+    emblems: &[Option<u8>],
+    rng: &mut Rng,
+) -> Result<Created, NewGameError> {
     let players = config.players.len();
     if players == 0 || players > MAX_PLAYERS {
         return Err(NewGameError::PlayerCount(players));
@@ -563,7 +572,8 @@ pub fn generate(config: &NewGame, rng: &mut Rng) -> Result<Created, NewGameError
     let names = name_planets(positions.len(), rng);
     let mut planets = describe_planets(config, &positions, &names, rng);
     let homes = place_homeworlds(config, &positions, rng);
-    let (state_players, homes) = settle_players(config, &mut planets, &positions, homes, rng);
+    let (state_players, homes) =
+        settle_players(config, emblems, &mut planets, &positions, homes, rng);
     let (fleets, designs) = starting_ships(&state_players, &planets, &positions, &homes);
     let wormholes = place_wormholes(config, &positions, &fleets, rng);
 
@@ -1412,6 +1422,7 @@ fn place_homeworlds(config: &NewGame, positions: &[(i16, i16)], rng: &mut Rng) -
 /// advantage points buy.
 fn settle_players(
     config: &NewGame,
+    emblems: &[Option<u8>],
     planets: &mut [Planet],
     positions: &[(i16, i16)],
     mut homes: Vec<usize>,
@@ -1437,7 +1448,7 @@ fn settle_players(
         let mut plural = config.players[i].plural_name.clone();
         // A race carrying `ibitRaceAIPlayer` — the wizard's "Random" — is
         // rolled here (`GenerateWorld`, `1078:13d0`).
-        let mut logo = 0;
+        let mut logo = emblems.get(i).copied().flatten().unwrap_or(0);
         if race.has_lrt(lrt::AI_PLAYER) {
             let (chosen, fallback) = roll_race(&mut race, rng, &name, &config.random_names);
             if let Some(chosen) = chosen {

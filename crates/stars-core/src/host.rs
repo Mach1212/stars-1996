@@ -204,26 +204,29 @@ pub fn new_game_with_rng(
             }
         }
     }
-    let created = newgame::generate(&setup, rng)?;
+    let created = newgame::generate_with_emblems(&setup, &logos, rng)?;
     let mut state = created.state;
     state.writing_initial_files = true;
     // 7:20fb writes just the class and valid-task bits. The first waypoint
     // list follows the planet allocation (56 bytes each, paragraph aligned);
     // each list takes 4 + 3*18 bytes and a two-byte allocation header.
     // Pool 7 (DS:0xdb2) holds ten players' starting tables per block.
-    let tables = if state.players.len() > 10 { 17_472 } else { 0 };
-    let start = ((state.planets.len() * 56) & !15).max(4064) + tables;
-    for (i, fleet) in state.fleets.iter_mut().enumerate() {
-        if let Some(bits) = resources.waypoint_flags.get(start + 60 * i) {
-            fleet.waypoints[0].flags |= bits;
+    // The tutorial bypasses the wizard. Its fresh lists have zero high
+    // bits, not the bitmap storage left behind by the wizard.
+    if !setup.tutorial_game {
+        let tables = if state.players.len() > 10 { 17_472 } else { 0 };
+        let start = ((state.planets.len() * 56) & !15).max(4064) + tables;
+        for (i, fleet) in state.fleets.iter_mut().enumerate() {
+            if let Some(bits) = resources.waypoint_flags.get(start + 60 * i) {
+                fleet.waypoints[0].flags |= bits;
+            }
         }
     }
     // 15:36b7 initializes computers while looking for a single human.
     // At the second human (15:36e3) the scan ends, leaving later seats
     // with the computer template's original marker.
     let mut humans = 0;
-    for (player, emblem) in state.players.iter_mut().zip(logos) {
-        player.logo = emblem.unwrap_or(player.logo);
+    for player in &mut state.players {
         if player.control.is_computer() {
             player.password = if humans < 2 { 0x094D_ABEE } else { u32::MAX };
         } else {
