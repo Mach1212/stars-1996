@@ -2096,8 +2096,7 @@ pub(crate) fn target_freighter(
             && planet.owner != Some(me)
             // 18:1cb0 walks the recorded planets, including a minimal
             // sighting with no known owner or measured environment.
-            && (planet.owner.is_some() || state.players[player].explored.contains(&planet.id)
-                || state.players[player].minimal_sightings.contains(&planet.id))
+            && state.players[player].has_planet_record(planet)
             && ((home.pop > 1100 && estimate < 62) || (home.pop > 300 && estimate < 15))
         {
             6500 / distance(at)

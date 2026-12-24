@@ -933,11 +933,7 @@ pub(crate) fn target_scout(
                 for planet in &state.planets {
                     let Some(p) = planet.position else { continue };
                     // 18:3e54 walks the recorded planets, not the XY map.
-                    let player = &state.players[player];
-                    if planet.owner.is_none()
-                        && !player.explored.contains(&planet.id)
-                        && !player.minimal_sightings.contains(&planet.id)
-                    {
+                    if !state.players[player].has_planet_record(planet) {
                         continue;
                     }
                     if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {

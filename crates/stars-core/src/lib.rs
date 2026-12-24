@@ -280,6 +280,14 @@ pub fn default_battle_plans(player: usize) -> Vec<stars_formats::BattlePlanRecor
 }
 
 impl Player {
+    /// Whether this world is represented in the player's planet records,
+    /// rather than only by a position in the universe file.
+    pub(crate) fn has_planet_record(&self, planet: &Planet) -> bool {
+        planet.owner.is_some()
+            || self.explored.contains(&planet.id)
+            || self.minimal_sightings.contains(&planet.id)
+    }
+
     /// The highest technology level the player can reach.
     #[must_use]
     pub fn tech_limit(&self) -> u8 {
