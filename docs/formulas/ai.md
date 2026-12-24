@@ -93,6 +93,9 @@ the second lowest. If ironium is lowest, even in a tie, they treat it
 as very scarce and collect only ironium (`18:1a49`).
 
 TurinDrone turns off research on habitable colonies below 20,000 people.
+For colony-ship production it counts favourable unowned planets even if
+a fleet has claimed them. Favourable foreign planets count once the
+planet pass reaches them (`17:2584`, `17:26b1`, `17:2899`).
 Robotoid, Rototill and Macinti can send a colony ship through a wormhole
 from an owned planet before turn 120. Macinti measures how full a colony
 is against the hull of its starbase. Its haulers unload all three minerals

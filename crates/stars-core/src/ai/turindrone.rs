@@ -320,7 +320,16 @@ pub fn turn_as(
     }
 
     let mut marks = marks(state, player, me, &explored, profile.personality);
-    let anywhere_to_settle = marks.contains(&Mark::Colonisable);
+    // 17:2584 counts good empty worlds before any queue is filled.
+    // A fleet claim affects its destination search, not this count.
+    let race = &state.players[player].race;
+    let levels = state.players[player].research.levels;
+    let empty_world = state.planets.iter().any(|p| {
+        p.owner.is_none()
+            && explored.contains(&p.id)
+            && pct_planet_opt_value(p, race, crate::terraform::optimal_env(p, race, levels)) > 0
+    });
+    let mut valued = valued_planets(state, player, me);
 
     // `CheckAiShdefStatus` over each slot range: how many ships of the
     // range exist, the newest design in it, and the recycling of old ones.
@@ -377,7 +386,6 @@ pub fn turn_as(
     let planet_count = i32::try_from(state.planets.len()).unwrap_or(0);
     let owned =
         i32::try_from(state.planets.iter().filter(|p| p.owner == Some(me)).count()).unwrap_or(0);
-    let levels = state.players[player].research.levels;
     let potency = potency(state.turn);
     state.ai_armada_potency = potency;
     for index in 0..state.planets.len() {
@@ -431,7 +439,9 @@ pub fn turn_as(
                 }
             }
         }
-        if anywhere_to_settle && colony_ships < 2 {
+        // 17:26b1 also counts favourable foreign planets, but only
+        // as the queue pass reaches them in planet-number order.
+        if colony_ships < 2 && (empty_world || valued.planets.range(..id).next().is_some()) {
             if let Some(design) = colony_design {
                 added.push((design, 4));
             }
@@ -561,7 +571,6 @@ pub fn turn_as(
     let mut worth = mineral_worth(state, &explored, marks.len());
     // The first walk over the fleets: stale orders cut, colonists dropped
     // where they would be wanted, and the miners' planets claimed.
-    let mut valued = valued_planets(state, player, me);
     first_pass(state, player, me, &mut valued, &mut worth, &mut report);
     let mut drop_targets = BTreeSet::new();
     report.fleet_passes.push(
