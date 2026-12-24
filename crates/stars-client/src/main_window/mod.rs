@@ -13,8 +13,8 @@ use stars_core::research::NextField;
 use stars_formats::resources::window::MenuItem;
 
 use self::circle::Circle;
-pub use self::command::open_part_note;
 use self::command::CommandPane;
+pub use self::command::{next_planet, open_part_note};
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;

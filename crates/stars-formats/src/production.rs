@@ -509,9 +509,9 @@ pub const TEMPLATE_SLOTS: usize = 4;
 
 /// How many the `stars.ini` section carries.
 ///
-/// The array is `ZIPPRODQ[5]` and both the reader and the writer walk all five,
-/// but the dialog only ever reaches the first four — so the fifth round-trips
-/// through the file without ever being usable.
+/// The array is `ZIPPRODQ[5]` and both the reader and the writer walk all five.
+/// The dialog reaches the first four; the fifth is the default one of the
+/// tutorial, which takes the first place while that runs.
 pub const TEMPLATE_INI_SLOTS: usize = 5;
 
 /// The longest name a template may have, which is its 13-byte field less the

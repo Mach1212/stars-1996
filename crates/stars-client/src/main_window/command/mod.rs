@@ -21,6 +21,7 @@ pub(super) mod waypoints;
 
 use stars_formats::{XferAction, CARGO_ORDER};
 
+pub use self::actions::next_planet;
 use self::controls::{DropList, Item, Style};
 use self::tile::{Kind, Tiles};
 use self::ui::{Ctx, Drop, Focus, Gauge, Info, List, State, Ui, Zone};
