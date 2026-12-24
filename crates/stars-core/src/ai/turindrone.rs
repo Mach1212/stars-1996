@@ -1002,7 +1002,7 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
             task_data: Vec::new(),
         });
     }
-    fleet.waypoints.push(Waypoint {
+    let order = Waypoint {
         position: at,
         target: u16::try_from(planet).ok(),
         target_class: grobj::PLANET,
@@ -1011,8 +1011,16 @@ pub(crate) fn lay_leg(fleet: &mut crate::fleet::Fleet, at: Point, planet: i16, t
         task,
         transport: None,
         task_data: Vec::new(),
-    });
-    fleet.warp = Some(warp);
+    };
+    // 18:26c3 compares coordinates, not planet IDs. Colonizing in
+    // place updates waypoint zero and never reaches the speed pass.
+    if task == stars_formats::task::COLONIZE && fleet.waypoints[0].position == at {
+        fleet.waypoints[0] = order;
+        fleet.warp = None;
+    } else {
+        fleet.waypoints.push(order);
+        fleet.warp = Some(warp);
+    }
 }
 
 /// `EnsureTurinDroneShdefs` (`1088:58ba`): fill the slots the personality
@@ -2342,10 +2350,10 @@ pub(crate) fn armada_dest(
     rng: &mut Rng,
 ) -> Option<(i16, Point)> {
     let explored = &state.players[player].explored;
-    let robot = matches!(
+    let population_score = matches!(
         state.players[player].control,
         super::Control::Computer {
-            personality: Some(AiPersonality::Robotoid),
+            personality: Some(AiPersonality::Robotoid | AiPersonality::Cyber),
             ..
         }
     );
@@ -2361,14 +2369,17 @@ pub(crate) fn armada_dest(
             let (Some(owner), Some(at)) = (planet.owner, planet.position) else {
                 continue;
             };
-            if owner == me || planet.id == base || (!robot && !explored.contains(&planet.id)) {
+            if owner == me
+                || planet.id == base
+                || (!population_score && !explored.contains(&planet.id))
+            {
                 continue;
             }
             if only_humans && !human(owner) {
                 continue;
             }
             let mut score: u8 = if planet.starbase { 2 } else { 1 };
-            if robot {
+            if population_score {
                 score +=
                     u8::try_from((planet.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(5);
             }

@@ -674,7 +674,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
     let attack_str = attack_strength(turn);
     let _own_potency = potency(turn);
-    let potency = state.ai_armada_potency;
     let recycle = recycle_period(turn);
 
     // `CheckAiShdefStatus`: the Destroyers, the starbase defenders and
@@ -764,7 +763,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     // (10 kT for the small starbases); the other players' planets are
     // worth a point per 250 colonists, at most six, plus one for a
     // starbase.
-    let mut worth_marks: Vec<u8> = vec![0; planet_count];
+    let mut claims = BTreeSet::new();
     for planet in &state.planets {
         let Ok(id) = usize::try_from(planet.id) else {
             continue;
@@ -776,33 +775,18 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let down = (*w - 0x20) & lasting::COOLDOWN;
             *w = (*w & !lasting::COOLDOWN) | down;
         }
-        match planet.owner {
-            Some(o) if o == me => {
-                if planet.starbase {
-                    let floor = if small_starbase(planet) { 10 } else { 1000 };
-                    let bits = [
-                        yearly::SHORT_IRONIUM,
-                        yearly::SHORT_BORANIUM,
-                        yearly::SHORT_GERMANIUM,
-                    ];
-                    for (m, bit) in planet.surface_min.iter().zip(bits) {
-                        if *m < floor {
-                            yearly[id] |= bit;
-                        }
-                    }
+        if planet.owner == Some(me) && planet.starbase {
+            let floor = if small_starbase(planet) { 10 } else { 1000 };
+            let bits = [
+                yearly::SHORT_IRONIUM,
+                yearly::SHORT_BORANIUM,
+                yearly::SHORT_GERMANIUM,
+            ];
+            for (m, bit) in planet.surface_min.iter().zip(bits) {
+                if *m < floor {
+                    yearly[id] |= bit;
                 }
             }
-            Some(_) => {
-                let mut v = ((planet.pop / 4) & 0xfff) / 250 + 1;
-                if v > 6 {
-                    v = 6;
-                }
-                if planet.starbase {
-                    v += 1;
-                }
-                worth_marks[id] = u8::try_from(v).unwrap_or(7);
-            }
-            None => {}
         }
     }
 
@@ -856,10 +840,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 } else {
                     fleet.orbiting
                 };
-                if let Some(w) = dest.map(usize::from).and_then(|i| worth_marks.get_mut(i)) {
-                    if *w != 0 {
-                        *w |= 0x80;
-                    }
+                if let Some(id) = dest {
+                    claims.insert(id);
                 }
                 bound += 1;
             }
@@ -968,9 +950,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 if has_leg {
                     scratch = 0x32ed;
                 }
-                if let Some(to) =
-                    target_cyber_armada(state, player, me, index, &potency, skill, rng)
+                if let Some(to) = target_cyber_armada(state, player, me, index, skill, &claims, rng)
                 {
+                    if let Some(leg) = state.fleets[index]
+                        .waypoints
+                        .get(1)
+                        .filter(|w| w.target_class == grobj::PLANET)
+                    {
+                        claims.extend(leg.target);
+                    }
                     if !has_leg && orbiting.is_some() {
                         report.cyber_armadas.push((fleet.word(), frame));
                     }
@@ -1300,7 +1288,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         *saved = word;
     }
     fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
-    let _ = BTreeSet::<i16>::new();
     report
 }
 
@@ -1623,8 +1610,8 @@ fn target_cyber_armada(
     player: usize,
     me: i16,
     index: usize,
-    potency: &[u8; 4],
     skill: u8,
+    claims: &BTreeSet<u16>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = &state.fleets[index];
@@ -1638,8 +1625,18 @@ fn target_cyber_armada(
     };
     let weight = count(6) + count(7) + count(8) * 2 + count(10) + count(11) + count(12) * 2;
     let bombers = count(9) + count(13);
+    let potency = state.ai_armada_potency;
     target_potent_armada(
-        state, player, me, index, potency, skill, weight, bombers, rng,
+        state,
+        player,
+        me,
+        index,
+        &potency,
+        skill,
+        weight,
+        bombers,
+        Some(claims),
+        rng,
     )
 }
 
@@ -1657,6 +1654,7 @@ pub(crate) fn target_potent_armada(
     skill: u8,
     weight: i32,
     bombers: i32,
+    claims: Option<&BTreeSet<u16>>,
     rng: &mut Rng,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
@@ -1734,6 +1732,9 @@ pub(crate) fn target_potent_armada(
             .filter_map(|p| p.position.map(|at| (d2(at, from), p.id, at)))
             .min_by_key(|(d, _, _)| *d)
             .map(|(_, id, at)| (id, at))
+    } else if let Some(claimed) = claims {
+        // 21:062d keeps first-pass claims even after a fleet leaves.
+        armada_dest(state, player, me, here.id, from, claimed, rng)
     } else {
         let claimed: BTreeSet<u16> = state
             .fleets
@@ -1966,12 +1967,17 @@ fn cyber_packets(
                         if target.surface_min[m] < floor && planet.surface_min[m] > 700 {
                             let count = n.min(7);
                             if count > 0 {
-                                state.planets[index].queue.push(QueueItem {
-                                    count,
-                                    item: items[m],
-                                    ship: false,
-                                    completion: 0,
-                                });
+                                // 21:131c, 1371, 13c6 all pass insertion
+                                // mode zero: each mineral goes to the front.
+                                state.planets[index].queue.insert(
+                                    0,
+                                    QueueItem {
+                                        count,
+                                        item: items[m],
+                                        ship: false,
+                                        completion: 0,
+                                    },
+                                );
                                 n -= count;
                                 yearly[tidx] &= !bits[m];
                                 queued = true;

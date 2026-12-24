@@ -460,15 +460,17 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     }
                     n += 1;
                 }
-                if n > 0 {
-                    added.push((latest, n));
+                // 19:09c1 and 19:0a85 add warships individually. Mine
+                // layers and bombers are single counted groups.
+                for _ in 0..n {
+                    added.push((latest, 1));
                 }
                 if !paid {
                     break;
                 }
             }
         }
-        report.queue(&mut state.planets[index], &added, &[]);
+        report.queue_groups(&mut state.planets[index], &added, &[]);
     }
 
     // --- The first fleet pass: `drop_pass`, with `FIsAiAttack` listing

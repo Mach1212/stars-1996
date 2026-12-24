@@ -1523,6 +1523,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 skill,
                 weight,
                 bombers_aboard,
+                None,
                 rng,
             ) {
                 report.attacking.push((fleet_id, to));

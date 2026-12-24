@@ -1566,7 +1566,8 @@ never builds them:
    the warps are the two drivers' (`IWarpMAFromLppl` `1090:5d5e`, plus
    one for a pair) — `FEnumNeedMinerals` (`10a8:3f5e`); for each such
    mineral up to seven packets (of the `res/2/5`) are queued and the
-   driver aimed at the lesser of the two drivers' warps.
+   driver aimed at the lesser of the two drivers' warps. Each batch
+   goes to the front, so germanium precedes boranium and ironium.
 2. **Attack**, otherwise, at skill 2 or more or at skill 1 one in three:
    the throwable — each mineral less 70 kT summed, capped at `70 × ((res
    /2 − 5)/5)` — over 150 kT finds the nearest other player's planet
