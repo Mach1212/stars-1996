@@ -15,6 +15,7 @@ pub struct OrderRun {
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
     production_hab_header: u8,
+    priced_base_weapons: bool,
     design_years: [i16; 16],
     colony_count: u32,
     armada_potency: [u8; 4],
@@ -63,6 +64,7 @@ impl OrderRun {
             factory_frame: None,
             fitting_header: 0,
             production_hab_header: 0,
+            priced_base_weapons: false,
             design_years: [0; 16],
             colony_count: 0,
             armada_potency: [0; 4],
@@ -530,6 +532,39 @@ impl PlayerFiles<'_> {
                 const STACK_POINTER_HIGH: u8 = 0b101;
                 let previous_fitting = run.fitting_header;
                 let previous_hab = std::mem::take(&mut run.production_hab_header);
+                let priced_base_weapons = std::mem::take(&mut run.priced_base_weapons);
+                if kind == super::AiPersonality::Macinti {
+                    // Same-hull upgrade pricing calls 10:7c5a for occupied
+                    // weapon slots. The saved BP at 28:21f1 overlaps the
+                    // following Cyber ship header (21:2d85).
+                    use crate::components::slot::{BEAM, BOMB, TORPEDO};
+                    let designs = &state.designs[player];
+                    run.priced_base_weapons = state
+                        .planets
+                        .iter()
+                        .filter(|p| p.owner == Some(i16::from(number)) && p.starbase)
+                        .any(|p| {
+                            let Some(old) = p
+                                .starbase_design
+                                .and_then(|s| designs.get(16 + usize::from(s)))
+                            else {
+                                return false;
+                            };
+                            p.queue
+                                .iter()
+                                .filter(|q| q.ship && q.item >= 16)
+                                .filter_map(|q| designs.get(usize::from(q.item)))
+                                .any(|new| {
+                                    old.hull_id == new.hull_id
+                                        && old.slots.iter().zip(&new.slots).any(|(a, b)| {
+                                            a.count > 0
+                                                && b.count > 0
+                                                && (matches!(a.category, BEAM | BOMB | TORPEDO)
+                                                    || matches!(b.category, BEAM | BOMB | TORPEDO))
+                                        })
+                                })
+                        });
+                }
                 if let Some(last) = report
                     .planet_order
                     .last()
@@ -723,7 +758,11 @@ impl PlayerFiles<'_> {
                     let header_high = if kind == super::AiPersonality::Cyber && slot < 16 {
                         // 21:2f3a is deeper than base fitting. The scratch
                         // word at 0xa0e8 holds the low bits of 9:48ae's product.
-                        0
+                        if priced_base_weapons {
+                            STACK_POINTER_HIGH
+                        } else {
+                            0
+                        }
                     } else if kind == super::AiPersonality::Robotoid
                         && (11..=13).contains(&slot)
                         && design.hull_id == 11
