@@ -10,6 +10,11 @@
 dockerTools.buildLayeredImage {
   name = "ghcr.io/mach1212/stars-1996";
   tag = server.version;
+  # A new volume of Docker takes over whose the folder is that it is mounted on.
+  fakeRootCommands = ''
+    mkdir data
+    chown 65532:65532 data
+  '';
   config = {
     Entrypoint = [
       "${tini}/bin/tini"
