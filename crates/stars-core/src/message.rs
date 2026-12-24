@@ -838,12 +838,10 @@ pub mod id {
     /// count too big for a word (a long count).
     pub const STARGATE_LOST_UNBELIEVABLE: u16 = 0xeb;
     /// `idmHasUnloadedKtMineralsPreparationJumpingThrough`: the minerals
-    /// were put down on the planet first (a long kT, the kT again, the
-    /// planet).
+    /// were put down on the planet first (a long kT, the planet).
     pub const STARGATE_UNLOADED_MINERALS: u16 = 0xec;
     /// `idmHasUnloadedColonistsPreparationJumpingThroughSta`: the
-    /// colonists were put down first (a long count, the count again, the
-    /// planet).
+    /// colonists were put down first (a long count, the planet).
     pub const STARGATE_UNLOADED_COLONISTS: u16 = 0xed;
     /// `idmHasUnloadedColonistsKtMineralsPreparationJumping`: both were
     /// (a long count, a long kT, the planet).
@@ -1495,13 +1493,13 @@ impl Message {
                 "{} put {}kT of minerals down on {} before jumping through the stargate.",
                 fleet(),
                 long(1),
-                planet(param(4))
+                planet(param(3))
             ),
             id::STARGATE_UNLOADED_COLONISTS => format!(
                 "{} put {} colonists down on {} before jumping through the stargate.",
                 fleet(),
                 i64::from(long(1)) * 100,
-                planet(param(4))
+                planet(param(3))
             ),
             id::STARGATE_UNLOADED_BOTH => format!(
                 "{} put {} colonists and {}kT of minerals down on {} before jumping through the stargate.",

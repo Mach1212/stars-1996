@@ -664,12 +664,12 @@ fn stargate_leg(state: &mut GameState, index: usize, rng: &mut Rng) -> Option<i3
             } else if colonists != 0 {
                 (
                     id::STARGATE_UNLOADED_COLONISTS,
-                    vec![fleet_param, c_lo, c_hi, c_lo, src.id],
+                    vec![fleet_param, c_lo, c_hi, src.id],
                 )
             } else {
                 (
                     id::STARGATE_UNLOADED_MINERALS,
-                    vec![fleet_param, m_lo, m_hi, m_lo, src.id],
+                    vec![fleet_param, m_lo, m_hi, src.id],
                 )
             };
             tell(state, which, params.clone());
