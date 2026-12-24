@@ -175,7 +175,14 @@ Captured at: `../vectors/planetary-economy.json` (`mining`).
 ## Remote mining
 
 A fleet orbiting a planet with the Remote Mining waypoint task (task 3) mines
-it from orbit. Two pieces:
+it from orbit. Three pieces:
+
+**When it may** — on pass 3 of the orders, for a fleet that has been there all
+turn; one that has moved waits a year. With no planet below (`0x77`), no mining
+robots aboard (`0x75`) or somebody living on the planet (`0x76`) the player is
+told and the order is cancelled. An Alternate Reality race's fleet at an
+inhabited planet keeps its order, because it mines the race's own planets while
+they produce (below).
 
 **How many mines the fleet is worth** — `CMineFromLpfl` (`1080:2600`),
 implemented as `remote_mines`. Each design contributes the sum of its mining

@@ -138,8 +138,10 @@ dead and not yet marked `fBombed`, in orbit of a planet owned by somebody
 else and inhabited, with **no starbase** there, whose battle plan attacks
 that player (`FAttackPlayer`, `10f0:2ac6`: attack-who 1 enemies by
 `rgmdRelation == 2`, 2 anyone not a friend, 3 everyone, 4+ the named
-player) bombs it. `FCalcFleetBombDamage` adds up every fleet of the same
-player at the planet (marking them bombed, `fMulti` when more than one),
+player) bombs it. A fleet that was left out of a battle for want of room
+(`combat.md`, *Who fights*) is marked `fBombed` and does not.
+`FCalcFleetBombDamage` adds up every fleet of the same player at
+the planet (marking them bombed, `fMulti` when more than one),
 `CalcPctSurvive` scales the buckets by what the defences let through, the
 installations and people go as *Bombing a planet* above says, **Retro
 Bombs** undo terraforming (`10f0:b7d1`: `pctTerra`, the count of bombs,

@@ -726,9 +726,6 @@ pub mod id {
     /// A packet landed on a planet with no driver and did no harm; as
     /// [`PACKET_CAUGHT`].
     pub const PACKET_HARMLESS: u16 = 0x146;
-    /// A packet hit a planet of yours with nobody on it; the planet, the
-    /// thrower.
-    pub const PACKET_HIT_EMPTY: u16 = 0x181;
     /// Your packet moved a planet's original environment: whether upward,
     /// the variable, the planet, the clicks.
     pub const PACKET_TERRAFORMED_ORIG: u16 = 0x131;
@@ -1980,12 +1977,6 @@ impl Message {
             id::PACKET_WIPED_OUT => format!(
                 "A mineral packet from player {} has struck {} and killed every last \
                  colonist there; the planet is no longer yours.",
-                param(1) + 1,
-                planet(param(0))
-            ),
-            id::PACKET_HIT_EMPTY => format!(
-                "A mineral packet from player {} has struck {}, where nobody lives; its \
-                 defences are destroyed.",
                 param(1) + 1,
                 planet(param(0))
             ),

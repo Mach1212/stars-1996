@@ -143,7 +143,8 @@ year:
 
 (The three special cases are checked in that order, so year 71 beats the
 `& 0x7f` test even when both hold.) When the roll lands, `LpthNew` makes a
-Trader `THING` and the draws fill it in:
+Trader `THING` with the lowest number no other Trader has, and the draws fill
+it in:
 
 - **warp** `Random(5) + 8`, 8 to 12, in the low four bits of the word at
   `+0xa`;

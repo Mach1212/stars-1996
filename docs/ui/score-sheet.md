@@ -33,18 +33,19 @@ sheet comes back to the same view. The title changes with the face — string id
 
 ## Where the figures come from
 
-The host works them out in `UpdatePlayerScores` (`10b8:6258`) and writes a
-`SCOREX` per player into every player's file; the client only ever reads them.
+The host works them out in `UpdatePlayerScores` (`10b8:6258`) and writes into
+each player's file a `SCOREX` for everybody whose figures that player may see;
+the client only ever reads them.
 That is the whole reason the sheet is not recomputed at this end: **a player
 file describes only its own player's planets and fleets**, so every other row
 in it is knowledge that cannot be derived, only read.
 
 Three flags in the first word of a score block decide how a row is used:
 
-* `fValid` (bit 5) — the row carries figures. A file holds a row for every
-  player and fills in only the ones this player may see, so a game without
-  Public Player Scores gives fifteen **blank** columns, not fifteen columns of
-  zeroes;
+* `fValid` (bit 5) — the row carries figures. A file holds the player's own row
+  and those of the dead, and everybody's once the game is over or, with Public
+  Player Scores, from turn 20 on. A player without a row gets a **blank**
+  column, not a column of zeroes;
 * `fWinner` (bit 14) — this player has met enough conditions to win;
 * `fHistory` (bit 15) — the row is one year of a `.hN` timeline rather than the
   current standing, and the second word is then the **turn** rather than the

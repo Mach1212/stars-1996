@@ -35,12 +35,19 @@ round-trip test a real check of it.
 
 **A block is a run of messages, not one message.** The host appends every
 message for a player into a single buffer (`FSendPlrMsg`, `1030:7ee8`) and the
-writer emits the buffer whole, so a 16-byte block can be two 8-byte messages.
-`MessageRecord::decode_all` walks them.
+writer puts as many into a block as fit, so a 16-byte block can be two 8-byte
+messages. It begins another block when fewer than 20 of the 1,023 bytes are left
+(`WritePlayerMessages`, `6:8308` in 2.60i). `MessageRecord::decode_all` walks
+them.
 
 A parameter is written as **one byte when it fits in one**, so the same message
 id produces records of different lengths depending on its arguments. A count
 that will not fit in sixteen bits is passed as two parameters, low word first.
+
+**A fleet is named by its full word**, `owner << 9 | number`, and not by its
+number alone: player 1's fleet 3 is `0x203`. As the object the word has bit 15
+set as well. Some messages about a fleet that is gone carry a name word instead,
+described under *The ids*.
 
 ## Who gets one
 
@@ -57,20 +64,37 @@ right routine:
 
 | id | name | sent by |
 |---:|------|---------|
+| `0x25` | `idmPopulationHasDecreased` | the population update, a hostile planet; `[planet, before lo, before hi, after lo, after hi]` |
+| `0x26` | `idmPopulationHasDecreasedColonistsDueOvercrowding` | the same, an overcrowded one; `[planet, lost lo, lost hi]` |
 | `0x27` | `idmHasRunFuel` | `MoveFleets`, a fleet dry and unable to move at any warp; `[fleet, 0]` |
 | `0x2b`–`0x2e` | `idmHasLoaded`, `idmHasBeamed`, `idmHasUnloaded`, `idmHasBeamed2` | `SatisfyOrders`, a Transport task taking minerals (colonists: beamed) aboard or putting them down; `[fleet, amount lo, amount hi, kind, target class, target]` |
 | `0x3e` | `idmHasCompletedOrdersProductionQueueEmpty` | `Produce` (`10b8:0371`), every year a planet with resources has an empty queue — empty to begin with or worked through; `[planet]` |
 | `0x4e` | `idmHasCompletedAssignedOrders` | `KillUsedWaypoints` (`1080:189a`), a fleet at the last of its waypoints with no task there that reports for itself; `[fleet, 0]` |
 | `0xaa`…`0xae`, `0x15d` | `idmHaveFound…` | written by the **client** on reading a planet record flagged first-year (`file.c`): occupied `[planet, owner\|0x30]`, hostile / habitable / terraformable `[figure, planet]`, unknown `[planet, 0]`, Claim Adjuster `[planet, value]` |
 | `0x4e` | `idmHasCompletedAssignedOrders` | `SatisfyOrders`, when a fleet runs out of orders |
+| `0x75` | `idmHadOrdersMineFleetDoesntHaveAny` | `SatisfyOrders`, remote mining without robots; `[fleet, planet]` |
+| `0x76` | `idmRemoteMiningRobotsHadOrdersMinePlanet` | the same, over an inhabited planet; `[fleet, planet]` |
+| `0x77` | `idmRemoteMiningRobotsHadOrdersMineDeep` | the same, with no planet below; `[fleet]` |
 | `0x8b` | `idmHasRunFuelFleetsSpeedHasDecreased` | `MoveFleets`, a fleet dry and slowed to a free warp; `[fleet, warp]` |
 | `0xbe` | `idmSomeoneHasSweptMinesMineField` | `SweepForMines`, to the field's owner |
+| `0xbf` | `idmHasAttemptedLayMinesOrderHasCanceled` | the lay-mines arm, a fleet with no mine layers; `[fleet]` |
 | `0xc2` | `idmHasSweptMinesMineField` | `SweepForMines`, to the sweeping fleet's owner |
-| `0xc3` | `idmHasDispersedMines` | the lay-mines arm at `10b0:999e` |
+| `0xc3` | `idmHasDispersedMines` | the lay-mines arm at `10b0:999e`, a new field; `[fleet, mines lo, mines hi]` |
+| `0xc4` | `idmHasIncreasedMinefieldMines` | the same, into a field already there |
 | `0xf4` | `idmStarbaseHasSweptMinesMineField` | `SweepForMines`, for a planet's starbase |
+| `0xf5` | `idmUnableCompleteMergeOrdersWaypointDestinationWasn` | the merge arm, no fleet where the waypoint says; `[fleet]` |
+| `0xf6` | `idmUnableCompleteMergeOrdersDestinationFleetWasnt` | the same, another player's fleet; `[fleet]` |
+| `0xf7` | `idmHasMerged` | the merge arm; `[name word of the fleet that is gone, the other fleet]` |
+| `0xff` | `idmPatrollingHasTargetedIntercept` | the patrol search as a player's file is written; `[patrol, target]` |
+| `0x117` | `idmRaceDefinitionHasTamperedStatisticsHaveAltered` | the check of the races once the orders are in; a person's race was over budget and has been cut down |
+| `0x12c`, `0x12d` | `idmHasImprovedValue`, `idmCurrentlyUnableImproveValueBeyond` | `RemoteTerraforming`, a friendly fleet; `[fleet, planet, value before, value after]`, or the one value |
+| `0x15a`, `0x15b` | `idmHasDegradedValue`, `idmCurrentlyUnableDegradeValueBeyond` | the same, a hostile fleet |
+| `0x156` | `idmHasAutoTerraformedValue` | `AutoTerraform`; `[planet, value]` |
+| `0x15c` | `idmEngineersHaveManagedImproveUnderlying1` | `AutoTerraform`, the drift of the original value; `[planet, variable]` |
+| `0x180` | `idmDueExcessiveFleetManeuveringBattleAreaFleets` | the battle, no room on the board for some of the player's fleets; the place |
 | `0xc0` | `idmMysteryTraderHasDecidedMakeAnotherPass` | `MoveThings`, `10b0:1e86` — to **every** player |
 | `0x108` | `idmMysteryTraderHasRefusedGiveCaptainAudience` | `DoThingInteractions`, `1110:0cad` |
-| `0x110` | `idmMysteryTraderHeadingHasVanishedOrdersHave` | the waypoint check as a player's file is written |
+| `0x110` | `idmMysteryTraderHeadingHasVanishedOrdersHave` | never: the waypoint check sends it for a Trader out of view, and none ever is |
 | `0x130` | `idmMysteryTraderHasUnexplicablyChangedHisCourse` | `MoveThings`, `10b0:1b40` — to **every** player |
 | `0x109` | `idmHasAbsorbedMysteryTraderTraderHasGiven` | `1110:0f57` — technology for a load of minerals |
 | `0x10a` | `idmHasAbsorbedMysteryTraderReturnTraderHas` | `1110:0f5f` — the same, for a player who holds every part |
@@ -86,14 +110,15 @@ right routine:
 Two of the Trader's messages go to **every player at once** rather than to one:
 what it is doing is the one thing the whole galaxy learns together. They carry
 the object `-6`, which stands for the Trader itself rather than for anything of
-the player's own.
+the player's own, and the Trader's full id, `0x6000 | number`, as the parameter.
 
 A message about a fleet the Mystery Trader has just absorbed cannot point at
 it, because it no longer exists. Those pass `-1` as the object and a packed
 name word from `WFromLpfl` (`1038:2b10`) as the first parameter instead: the
 fleet number in the low nine bits, its main design in the next four, and bit 13
 set when the fleet held more than one design — enough to say "Long Range Scout
-#7" rather than a bare "Fleet #7".
+#7" rather than a bare "Fleet #7". The messages about a merge (`0xf7`) and a
+gift (`0x14d`, `0x14e`) name a fleet by the same word.
 
 The colonists one is worth pointing at: the check it reports — a fleet carrying
 colonists cannot be given away — was read out of the binary as a comparison

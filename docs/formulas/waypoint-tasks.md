@@ -15,7 +15,7 @@ pass it belongs to.
 | 0 | none | — | — |
 | 1 | Transport | every pass: odd unload, even load | transcribed (`transport.rs`, below) |
 | 2 | Colonize | the first it is seen on | simulated |
-| 3 | Remote Mining | 3 | simulated, in its own pass (`mining.rs`) |
+| 3 | Remote Mining | 3 | simulated (`mining.md`) |
 | 4 | Merge | 2 and 4 | simulated |
 | 5 | Scrap | 1 | simulated |
 | 6 | Lay Minefield | 3 | simulated (`minefields.md`) |
@@ -34,6 +34,14 @@ Transport still in progress or a Lay Minefield (`10b0:33c5`).
 The task is **consumed** when it runs, which is why every waypoint in a saved
 game that has already been reached reads `0`.
 
+A fleet whose task has ended, done or refused, and which has no waypoint beyond
+it, has completed its orders, and the player is told so once (`0x4e`). A fleet
+that is gone says nothing. Neither does a Route, nor a Lay Minefield whose
+years have run out.
+
+A fleet that was kept out of a battle for want of room (`combat.md`, *Who
+fights*) performs no task for the rest of the year.
+
 ## Transport (1)
 
 `10b0:686a`–`80f5`, transcribed in `crates/stars-core/src/transport.rs`. The
@@ -43,7 +51,8 @@ else — and nothing at all can be *loaded* there). What may be **taken** is
 `iSteal`: 3 at the player's own planet, 1 for their own fleet, else the
 scanners' allowance — a Pick Pocket (scanner 5) lets a fleet be robbed, a
 Robber Baron (14) a planet too. A load from a side that may not be taken from
-waits, and on pass 4 is given up with `0x11f`/`0x120`/`0x123`.
+waits, even when there is nothing to load, and on pass 4 is given up with
+`0x11f`/`0x120`/`0x123`.
 
 Two stand-ins: at an **unowned** planet with another fleet of the player's
 here all turn and carrying mining robots, the load is that fleet's dig (the
@@ -72,11 +81,13 @@ the need the task waits, and says why on pass 2 (`0x3c`/`0x3d`) or gives up on
 pass 4 (`0x126`).
 
 Unloading **colonists** onto a planet not the player's is a landing
-(`FQueueColonistDrop`, `ground.md`) — refused with a message onto an empty
-planet (`0x55`: it must be colonised), by an Alternate Reality captain
+(`FQueueColonistDrop`, `ground.md`) — refused with a message onto a planet
+nobody lives on (`0x55`: it must be colonised), by an Alternate Reality captain
 (`0x56`), or under a starbase (`0x135`); colonists cannot go to another
 player's fleet (`0x155`) or into space (`0x165`); a fleet whose owner counts
-the player an enemy takes nothing at all.
+the player an enemy takes nothing at all. Whether somebody lives on a planet is
+noted as `DoOrders` begins, before the battles (`PLANET.fWasInhabited`), so
+troops may still land on one that has only just been bombed empty.
 
 An unload pass keeps the task with each item done set to nothing; a load pass
 consumes it (`idmHasCompletedAssignedOrders` when nothing lies beyond) unless
@@ -109,8 +120,14 @@ The waypoint must name a **fleet** — the class nibble decides, since a bare id
 cannot tell planet 7 from fleet 7 — belonging to the same player, alive, and not
 this fleet. Its ships and cargo move into that fleet and this one ceases to
 exist: the original is `Merge2Fleets(dest, this, 1)`, so the fleet *carrying*
-the order is the one that goes. Anything else (a planet target, another
-player's fleet, itself) sends a message and cancels the order.
+the order is the one that goes. Anything else cancels the order: where the
+waypoint names no fleet, or one that is gone, with `0xf5`, for another player's
+fleet with `0xf6`, and for the fleet itself without a word.
+
+A merge that goes through is told with `0xf7`: the fleet that is gone by its
+name word and the other by its full word (`../formats/message.md`). If the
+fleet that is gone had said it completed its orders (`0x4e`), that is taken
+back.
 
 ## Scrap (5)
 
@@ -169,13 +186,21 @@ field does to a fleet that flies through it. The arm is at `10b0:999e`:
 if (iPass != 3) skip
 if (!fleet.fHereAllTurn && GetRaceStat(player, rsMajorAdv) != raMines) skip
 cMines = CLayMinesFromLpfl(lpfl, -1, -1);
-if (cMines == 0) { message "no mine layers"; cancel }
+if (cMines == 0) { message 0xbf, "no mine layers"; cancel }
 if (this waypoint's task is still 6) {
     if (ord.union.word0 == 0)      ord.grTask = 0;    // the years ran out
     else if (ord.union.word0 != 5) ord.union.word0 -= 1;
 }
 ... lay cMines mines ...
 ```
+
+A **Space Demolition** fleet also lays on the way: with no task where it is and
+Lay Minefield on its next waypoint, it lays on pass 3 and spends no year of the
+countdown.
+
+The player is told how many mines of each kind were laid, with `0xc3` for a new
+field and `0xc4` for one that was there already. Once one kind has gone into a
+field that was there, the kinds after it are told with `0xc4` as well.
 
 The task's payload is a **countdown of years**, and `5` means *indefinitely* —
 it is never decremented and the task is never cleared. All 6,836 well-formed
@@ -209,13 +234,21 @@ union. The first word is the patrol's warp. The rules are in `save.c`:
   battle plan will attack
   (`FAttackPlayer`, `10f0:ae06`) and must match the plan's **primary target
   class** (`FMatchTarget`, `1038:6612`).
-- **One patroller per target.** A target nobody has claimed this pass beats a
-  nearer one that somebody has, and the chosen target is claimed.
+- **One patroller per target.** A target that is not marked (`FLEET.fMark`)
+  beats a nearer one that is, and the chosen target is marked, even if it turns
+  out to be too far away. The marks last from one player's file to the next, so
+  a target of one player's patrol counts as taken for everybody's. A fleet that
+  only follows another has the same bit set, and counts as marked too.
 - **The range** is `iDist × 50 + 50` light years, except that the tenth
   setting, which would be 550, means *as far as it takes*. Every patrol in the
   fixtures is set to `0`, so fifty light years.
-- If the best target is inside the range, a waypoint naming that **fleet** is
-  inserted after the first, and the player is told.
+- If the best target is inside the range, and not where the patroller already
+  is, a waypoint naming that **fleet** is inserted after the first, and the
+  player is told (`0xff`, with both fleets).
+- **The new leg** is a copy of the next one, task and all, if there is one. If
+  not, it is a Patrol with the same settings, and with Repeat Orders a second
+  leg leads back to where the fleet is now. Its warp is the one in its
+  settings, or the fleet's ideal warp when that is `0`.
 
 Two rules worth having on their own, because combat wants them too:
 
@@ -228,7 +261,8 @@ table.
 is fitted to it. `1` is a freighter, `2..=4` the armed hulls, `5` a bomber and
 `7` a fuel transport; "unarmed ships" means a fleet with no armed hull in it.
 The original also takes an "exact" flag, and with it clear — which is how the
-patrol search calls it — anything matches None, Any or Starbase.
+patrol search calls it — anything matches None, Any or Starbase. With it set,
+as `ValidateWaypoints` calls it (`movement.md`), nothing does.
 
 ## Give (9)
 
@@ -245,10 +279,12 @@ the game.
 `FLEET.rgwtMin[3]`). People are not a gift.
 
 **The receiving player must have room for the designs.** Each design the fleet
-uses is looked for in the recipient's own list first — an identical design is
-reused rather than copied — and only the rest need a free slot, which the
+uses is looked for first among those the recipient was **given** before
+(`fGift`), by hull and by what is fitted (`IshFindSimilarDesign`). One of their
+own does not count, however alike. Only the rest need a free slot, which the
 original finds by walking their design array for one whose in-use bit is clear.
-If any design has nowhere to go, the whole gift is refused.
+If any design has nowhere to go, the whole gift is refused. At the end of every
+year a design its owner could not build is marked as given too.
 
 **Then it changes hands**: the original builds a fleet for the recipient and
 copies the position and orders across; this engine renumbers the fleet into the
@@ -260,10 +296,13 @@ on the binary alone. The refusals and their words are the original's
 (`10b0:932b`): a player not in the game or dead (`0x148`); a **computer
 player**, who takes nothing, or anyone whose relation to the giver is
 *enemy* (`0x14c`, "snub your gift"); colonists aboard (`0x149`); no free
-design slot for a design the recipient lacks, or 512 fleets already
-(`0x14a` to the giver, `0x14b` to the recipient). A gift that goes through
-is announced to both (`0x14d`, `0x14e`, the fleet named by owner and
-number), and a design gained this way starts with nothing built.
+design slot for a design the recipient was not given before, or 512 fleets
+already (`0x14a` to the giver, `0x14b` to the recipient). A gift that goes through
+is announced to both (`0x14d`, `0x14e`). Both messages point at the fleet as the
+recipient has it and carry its name word (`../formats/message.md`), the giver's
+with the old number and design, the recipient's with the new ones. A design
+gained this way starts with nothing built, and then the ships of the gift are
+counted.
 
 ## Source
 

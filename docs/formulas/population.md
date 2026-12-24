@@ -120,11 +120,16 @@ agree to the digit is the strongest single confirmation in this spec.
   starbase, routes, the lot. The tutorial's Wallaby, whose people die off
   faster than the freighters can bring them, is the worked case; the
   engine does the same in `generate_turn` after `update_population`.
+- **A planet that loses people but keeps some** is reported to its owner. If
+  its value to them is negative the message is `0x25`, with the count before and
+  after, and otherwise `0x26`, overcrowding, with the loss. The counts are
+  longs, in hundreds.
 - Colonists put down by a **freighter** on a planet that is not the
   fleet's owner's — an empty one, or another player's — are a landing,
   settled with the year's colony drops (`resolve_colonist_drops`), not an
-  addition to the count; a Transport's Unload All at a planet that has
-  died is how the tutorial's Wallaby is settled again.
+  addition to the count. A Transport's Unload All does not settle a planet
+  that has died: the task is refused where nobody lived when the orders were
+  begun (`waypoint-tasks.md`).
 - A planet within 10 units of capacity neither grows nor shrinks, and the
   accumulator is left untouched.
 - A death or growth computation that rounds to zero is forced to a minimum of

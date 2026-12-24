@@ -188,7 +188,9 @@ pub fn resolve_landings(ground: Ground, landings: &[Landing]) -> Resolution {
         }
     };
     let held_by = ground.defender.map(|(owner, _, _)| owner);
-    let troops_survive = (1.0 - ground.pct_survive) / 4.0 + ground.pct_survive;
+    // Kept as a `float`, like the bombs' share.
+    #[allow(clippy::cast_possible_truncation)]
+    let troops_survive = f64::from(((1.0 - ground.pct_survive) / 4.0 + ground.pct_survive) as f32);
 
     // Per player, colonists and power.
     let mut colonists = [0i64; 16];
@@ -882,12 +884,13 @@ mod tests {
         // Bombs get 60% through; troops 60% + 40% / 4 = 70%.
         ground.pct_survive = 0.6;
         let out = resolve_landings(ground, &[landing(2, 200, Prt::Joat)]);
-        // Power 220 × 0.7 = 154; 200 × (154 − 100) / 154 = 70.
+        // As a `float` 0.7 is a little less, so the power is 153 of 220;
+        // 200 × (153 − 100) / 153 = 69.
         assert_eq!(
             out.outcome,
             Outcome::Taken {
                 player: 2,
-                colonists: 70,
+                colonists: 69,
                 loser: 0
             }
         );

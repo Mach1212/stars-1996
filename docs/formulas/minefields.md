@@ -1,8 +1,8 @@
 # Minefields
 
 Status: **in progress** — laying, growth, traversal, damage, decay, sweeping
-and detonation are simulated. What is left is the merging of overlapping
-intervals of one kind, and the visibility a Space Demolition owner gains.
+and detonation are simulated. What is left is two special cases of laying,
+noted below.
 
 A minefield is a circle in the galaxy and a `THING` in the file
 ([`thing.md`](../formats/thing.md), `ith = 0`). It stores a centre and a mine
@@ -39,8 +39,10 @@ The Lay Minefield waypoint task, run in the same pass as remote mining. The arm
 is `10b0:999e` and the placement loop `10b0:9aa9`.
 
 **Who may lay.** A fleet must have been *here all turn*. The exception is a
-Space Demolition player (`rsMajorAdv == raMines`), who lays while moving — and
-a fleet that moved lays **half** as many mines.
+Space Demolition player (`rsMajorAdv == raMines`), who lays while moving, and
+also on the way to a waypoint where the fleet is to lay. A fleet that moved lays
+**half** as many mines. One that has no layers is told so (`0xbf`) and its order
+is cancelled. What the others are told is in `waypoint-tasks.md`.
 
 **How many.** `CLayMinesFromLpfl` (`1080:2886`):
 
@@ -115,7 +117,7 @@ fields rolling as one.
 A hit costs the **field** as well: `cMines / 20`, or `cMines / 100` once the
 first would pass fifty, with floors of ten and fifty — about 5% of a small field
 and 1% of a large one (`10b0:2097`). The fleet's owner also learns the field is
-there, which is the one piece of minefield visibility this engine maintains.
+there, and sees it this year.
 
 ### The damage
 
@@ -156,7 +158,8 @@ before shields, is what the messages report, capped at `0x7ff8`.
 of their own and `FleetTransferCargoBalance` (`10b0:5d3a`) moves them their
 share of the cargo — the part the survivors' holds can no longer carry —
 which `DropSalvage` (`10b0:5f2c`) leaves as a stationary packet where the
-fleet was stopped. A fleet left with nothing is gone.
+fleet was stopped, or adds to one that lies there already, whosever it is. A
+detonation leaves no salvage. A fleet left with nothing is gone.
 
 **Detonation** (`ThingDecay`, `10b8:70c6`) runs the same routine with no roll
 over **every** fleet inside the field — the owner's own included, all but its
@@ -174,7 +177,7 @@ field's id), and `0x162` when the fleet was its own. A detonation says
 `0xca`/`0xcb` pairs. The wordings here are this project's.
 
 A Space Demolition field owner learns the designs its field hit
-(`10b0:6174` sets a seen-by bit on each), for which the state has no place.
+(`10b0:6174` sets a seen-by bit on each): `GameState::revealed_designs`.
 
 ### Worked example
 
@@ -238,15 +241,20 @@ but only a fleet at the very centre — or one whose sweep exceeds the whole fie
 ## Detonation
 
 A field with `fDetonate` set goes off under everyone standing in it, at the top
-of `ThingDecay`: every fleet inside that does not belong to the field's owner
-takes the damage it would have taken flying into it, with no roll. The field
+of `ThingDecay`: every fleet inside, the owner's own included, takes the damage
+it would have taken flying into it, with no roll. Only the owner's ships on the
+two mine layer hulls are spared. The field
 then decays 25 percentage points faster for the privilege.
 
 ## Visibility
 
-`grbitPlr` and `grbitPlrNow` say who has seen a field: set for a player who
-hits or sweeps one, and at the year's end for everyone whose scanners reach
-it — `scanning.md`, *The space objects*. A Space Demolition owner's field
+`grbitPlr` says who has ever detected a field, and `grbitPlrNow` who sees it
+this year. Hitting a field sets both and sweeping one sets the first. At the
+year's end both are set for everyone whose scanners reach it: `scanning.md`,
+*The space objects*. When a starbase sweeps, the mark goes to the owner of the
+last fleet in the game and not to the starbase's (`23:4a72` in 2.60i).
+
+A Space Demolition owner's field
 reads the designs of what it hits (`10b0:6174`, `GameState::revealed_designs`),
 which their file that year describes in full (`../formats/writing.md`).
 

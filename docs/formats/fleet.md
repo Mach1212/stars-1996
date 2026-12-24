@@ -94,7 +94,10 @@ offset 12 u16  ship-design bitmask (which of 16 design slots are present)
 ### 1. Ship counts
 
 For each set bit in the ship-design bitmask (slots 0..=15), read the count as
-**1 byte** if `fByteCsh` is set, else **2 bytes** (little-endian).
+**1 byte** if `fByteCsh` is set, else **2 bytes** (little-endian). The original
+reads that bit into the one for a finished move (`fDone`), which decides how a
+fleet that is gone before anything moves is chased: `../formulas/movement.md`,
+*Chasing a fleet*.
 
 ### 2. Cargo hold — detail >= 4
 
@@ -107,14 +110,19 @@ For each set bit in the ship-design bitmask (slots 0..=15), read the count as
 
 - **Damage bitmask** (2 bytes): which design slots have damage.
 - For each set bit, a 2-byte value: `pctSh = value & 0x7F` (percent of ships
-  damaged), `pctDp = (value >> 7) & 0x1FF` (armor damage percent).
+  damaged), `pctDp = (value >> 7) & 0x1FF` (armor damage in 500ths). The
+  original takes no more than 499 of it back in (`FReadFleet`).
 - **Battle plan** (1 byte, 0-based index).
 - **Waypoint count** (1 byte): number of waypoint blocks (19/20) that follow.
 
 ### 3b. Partial-fleet tail — types 17/18
 
-- **dirLong** (4 bytes): `dirFltX` (i8), `dirFltY` (i8), `iwarpFlt` (low 4 bits
-  of the third byte), one unused byte.
+- **dirLong** (4 bytes): `dirFltX` and `dirFltY` (one byte each, with 127
+  added), `iwarpFlt` (low 4 bits of the third byte, whose bit 4 is set for a
+  fleet the player's scanners found), one unused byte. The direction is the way
+  from where the fleet last set out this year to where it was bound, halved
+  until neither part is over 127, and the warp is the one it flew at. All are 0
+  for a fleet that has not flown.
 - **mass** (4 bytes, little-endian) — total estimated fleet mass.
 
 ## Related blocks (documented, not yet typed here)

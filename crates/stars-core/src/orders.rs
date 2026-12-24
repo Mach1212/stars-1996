@@ -816,7 +816,7 @@ fn merge_into_target(state: &mut GameState, index: usize) -> bool {
 
 /// The slot of a design somebody gave the player before that is built like
 /// `design` (`IshFindSimilarDesign`): one of their own does not count.
-fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option<usize> {
+pub(crate) fn given_before(theirs: &[ShipDesign], design: &ShipDesign) -> Option<usize> {
     let alike = |a: &DesignSlot, b: &DesignSlot| a == b || (a.count == 0 && b.count == 0);
     let limit = usize::from(crate::startup::FIRST_STARBASE_SLOT);
     theirs.iter().take(limit).position(|d| {

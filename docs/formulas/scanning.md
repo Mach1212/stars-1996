@@ -3,7 +3,7 @@
 - **Status:** verified — combination rule, planetary and ship ranges, what the passes reveal and the detail levels; the space-object marks transcribed from the decompiled passes
 - **Ghidra routine(s):** `1038:4c02` `GetPlanetScannerRange`, `1038:50d0` `GetShdefScannerRange`, `1038:4fb8` `GetFleetScannerRange`, `1008:60be` `LookupBestPlanetaryScanner`
 - **Manual reference:** `MANUAL.PDF` p. 17-2 ("Scanners are Additive"), p. 20-13 (No Advanced Scanners)
-- **Uses RNG:** no
+- **Uses RNG:** only for cloaked fleets in a Space Demolition race's minefields
 - **Implemented in:** `crates/stars-core/src/scanning.rs`
 
 Stars! tracks two ranges per scanner. The **normal** range finds fleets in deep
@@ -96,7 +96,7 @@ raise but never lower. Transcribed as `stars_core::visibility::Detail`:
 | Level | Planet | Fleet |
 |---|---|---|
 | Minimal (1) | one of the player's fleets sits at it with no scanner aboard (`SetVisPFInit`, `1070:9654`): id, owner, starbase — nothing else | — |
-| Obscure (2) | within penetrating range, but its cloaked starbase keeps it out of the cut-down reach (`1070:ab3c`); written as 3 with `fInclude` clear | — |
+| Obscure (2) | within penetrating range, but its cloaked starbase keeps it out of the cut-down reach (`1070:ab3c`); written as 3 without the starbase | — |
 | Some (3) | scanned: environment, concentrations, the owner's population and defence guesses | scanned: ships, heading, warp, mass |
 | More (4) | a Robber Baron in orbit (`iSteal & 2`), or an unowned planet the player is remote-mining from a fleet that stayed all year: the surface minerals too | a Pick Pocket at the same spot (`iSteal & 1`): the minerals aboard too |
 | Full (7) | the player's own | the player's own |
@@ -117,19 +117,18 @@ sees, and leave marks on the objects that the host file keeps:
   Physics** race sees every packet in flight (`SetVisPFInit`, `1070:9654`);
 * a **Mystery Trader** always (`1070:9654`);
 * a **wormhole** end within the normal range once seen before
-  (`THWORM.grbitPlr`), else within the penetrating range; seeing it sets
-  the bit, which a jump clears;
+  (`THWORM.grbitPlr`), else within a quarter of it or within the penetrating
+  range; seeing it sets the bit, which a jump clears;
 * a **minefield** within the normal range once detected before
-  (`THMINE.grbitPlr`), within the penetrating range regardless, and always
-  from inside it (the squared distance to its centre no more than its
-  mine count). A planet's scanner considers only the fields within its
-  normal range (`1070:abde`), a fleet's every field (`1070:a100`). Seeing
+  (`THMINE.grbitPlr`), within a quarter of it or within the penetrating range
+  regardless, and always for a fleet inside it (the squared distance to its
+  centre no more than its mine count). A planet's scanner considers only the
+  fields within its normal range (`1070:abde`), a fleet's every field
+  (`1070:a100`). Seeing
   a field sets `grbitPlr`, for good, and `grbitPlrNow`, which
-  `UnmarkMineFields` (`10b8:7638`) clears at the start of every turn; the
-  player's file carries every field with `grbitPlr` set, and its owner
-  is known to them while `grbitPlrNow` is;
-* a **Space Demolition** race's own fields scan to their radius, normal
-  and penetrating alike (`SetVisPFThings`, `1070:b9ee`).
+  `UnmarkMineFields` (`10b8:7638`) clears at the start of every turn. A field
+  a fleet ran into has both set as well. The player's file carries their own
+  fields and every one with `grbitPlrNow` set, and they know its owner.
 
 The turn engine runs the passes for every player at the year's end
 (`turn::detect_things`) so the marks are made whether or not a file is
@@ -201,11 +200,12 @@ dilution by cargo, a detector's five per cent, and the manual's table.
   penetrating, to the **square of their warp** — fleets (cloak counted, no
   detectors), planets (starbase cloak counted) and space objects alike; a
   **Space Demolition** race's minefields show every fleet **loose** inside
-  them — not one in orbit — a cloaked one on a `Random(100) >= cloak` roll,
-  the one place the visibility pass draws on the generator. Both are in
-  `stars_core::visibility` (`tests/visibility.rs`); the roll is seeded from
-  the game seed, the year and the player so a frontend recomputing the view
-  sees the same answer all year, where the host rolls the game's own once.
+  them, not one in orbit, and nothing else: no planets and no space objects. A
+  cloaked fleet that nothing else of the player's sees is caught on a
+  `Random(100) >= cloak` roll, the one place the visibility pass draws on the
+  generator. Both are in `stars_core::visibility` (`tests/visibility.rs`). The
+  roll is made once, at the year's end, and `GameState::caught_in_minefields`
+  keeps what it caught, so a view worked out later in the year shows the same.
 
 ## Worked example (becomes a test vector)
 

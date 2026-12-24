@@ -163,6 +163,12 @@ stands, and then covers
   two fleets chasing each other close in steps rather than one of them
   jumping the whole way at once.
 
+A fleet that is gone before anything moves, scrapped or merged by the orders
+before movement, never flies. Whether it counts as having finished depends on
+its record: the bit that says it counts its ships in bytes (`fByteCsh`) is read
+into the one for a finished move (`fDone`). If its ships were counted in bytes,
+a chaser goes all it has left at once. If not, the chaser closes in by fifths.
+
 A chaser that arrives, or runs out of allowance, or covers nothing, leaves
 the chase; a chase that is still going after ten passes is left where it
 is. Arriving on a fleet does not by itself put the chaser in orbit — only
@@ -183,10 +189,11 @@ After the terraforming and before the turn is counted, every fleet is held
 inside the galaxy (`1000..=1000 + dGal` on each axis, its first waypoint with
 it), and each leg beyond the first is looked at:
 
-- aimed at a **thing**, it follows the thing to where it now is — a wormhole
-  or the Trader having moved — unless the thing is gone, or is a wormhole the
-  player has never seen (`grbitPlr`) and it has moved, when the leg becomes a
-  point in space where it last was and the player is told (`0xf8`);
+- aimed at a **thing**, it follows the thing to where it now is, a wormhole
+  or the Trader having moved. If the thing is gone, the leg becomes a point in
+  space where it last was, without a word. The same happens for a wormhole that
+  has moved and that the player has never seen (`grbitPlr`), and then the player
+  is told (`0xf8`);
 - aimed at a **fleet**, not marked `fNoAutoTrack`, whose fleet is gone or no
   longer where the leg points, it is aimed at the heaviest fleet of the same
   owner still there that the chaser's battle plan would target
@@ -209,15 +216,19 @@ After the scores, for each player from their own view of the galaxy
 the fleets on the player's map — every fleet of theirs not transporting
 and with somewhere to go has its legs checked:
 
-- aimed at a **thing** that is off their map — the Trader gone (`0x110`),
-  a minefield they have not detected (`0x111`), a wormhole end their
-  scanners do not reach this year (`0xf8`) — the leg becomes a point in
-  space where it was;
+- aimed at a **thing** that is there but off their map, a minefield they do
+  not see this year (`0x111`) or a wormhole end their scanners do not reach
+  this year (`0xf8`), the leg becomes a point in space where it was. A leg at a
+  thing that is gone becomes one without a word. The Trader and the packets
+  need not be seen, only be there;
 - aimed at a **fleet**, the `fNoAutoTrack` mark is taken off, and if the
   fleet is gone (`0x28`, with the fleet), or off their map — at a planet
   and not marked, "ducked behind" it (`0x29`, with the planet); in space
   or marked, "outrun" (`0x2a`) — the leg becomes a point in space where it
   was, or the planet standing exactly there.
+
+A fleet whose first waypoint is still aimed at another fleet, transporting or
+not, has it aimed at the planet there instead, or at the point in space.
 
 Tests: `crates/stars-core/tests/validate_waypoints.rs`.
 
@@ -244,7 +255,7 @@ waypoint back at the **end** of the route instead — task and all, so the
 route circles: `[A, B, A]` arriving at `B` becomes `[B, A, B]`. Three
 things stop the recycling: a route of one leg (`cord == 2`, nothing to go
 round), the last waypoint already standing where the reached one does,
-and a Merge with a fleet (`1080:1bfb`). The engine does the same in
+and a Patrol that has caught its fleet. The engine does the same in
 `move_fleet`; it is how the tutorial's Teamster keeps going back to Prune.
 
 A fleet that reaches the last of its orders is told so (`0x4e`), unless
@@ -281,13 +292,14 @@ first, as many as it gave; a taker with no damage of its own takes the giver's
 `pctDp`; one with damage already averages the two, ship-weighted and rounded
 up — `(moved × giver.pctDp + taker's damaged × taker.pctDp + n − 1) / n`; and
 each side's `pctSh` becomes its damaged ships over its ships now, rounded up.
+A giver with no damaged ship left has its `pctDp` cleared as well.
 `crate::fleet::balance_damage`, run by the replay's split and merge, the merge
 task and the computer players' own transfers.
 
 ## Edge cases & clamps
 
 - A fleet with a chase order (`grobj == 2`) re-runs the movement loop up to
-  eight times as its target moves.
+  ten times as its target moves.
 - Warp 11 is the stargate path (`stargates.md`) and skips the mine-field
   check.
 - Engines with id 10 (the radiating ram scoop) kill colonists in transit; the

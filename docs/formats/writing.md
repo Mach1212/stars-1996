@@ -199,7 +199,8 @@ reveals*). What the passes mark goes into the file as:
   this year, each with `fInclude` set. Who knows of a minefield or a wormhole
   is noted as the files are written one after the other, so a file does not
   yet name the players after its own who found it this year;
-- of the **messages** to a computer player only four kinds.
+- of the **messages** to a computer player only four kinds, unless it only keeps
+  house for a person, when it gets them all.
 
 Checked in `crates/stars-core/tests/player_files.rs`, and against the original
 with `PLAYER_FILES=1` in the `compare_turn` example. The turn-0 fixture
@@ -209,7 +210,9 @@ files, with nothing yet in range of anybody, rebuild as before.
 
 - **Battle recordings** beyond the year's own. Messages, the year's
   recordings and the score rows *are* written: a turn file carries the
-  player's own standing and, when the game's scores are public, everyone's.
+  player's own standing and that of everybody who is dead. It carries
+  everyone's once the game is over and, when the scores are public, from turn
+  20 on.
 - A **fleet's name** *is* written, in the type-21 block after its waypoints, but
   no fixture has one to check against; see `fleet.md`.
 - The `.xN` order log **is** written — see `orders-x.md` — but with a zero

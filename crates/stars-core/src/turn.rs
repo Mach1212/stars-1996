@@ -2249,10 +2249,9 @@ fn trade_with_one(
 /// numbers, and a long game gives more of them — except in a single-player
 /// game, which is held to the early-game figures.
 ///
-/// The ships need a design slot. An identical design the player already has is
-/// reused (`IshFindSimilarDesign`, `1038:7c5e`: same hull, same slot counts,
-/// and the same item and category in every slot that is filled); failing that
-/// the first free slot is taken. With no slot free, or with 512 fleets already,
+/// The ships need a design slot. An identical design the player was given before
+/// is reused (`IshFindSimilarDesign`, `1038:7c5e`); failing that the first free
+/// slot is taken. With no slot free, or with 512 fleets already,
 /// the Trader is reported as having tried and failed.
 ///
 /// An AI player is given nothing at all, and not told either.
@@ -2290,13 +2289,8 @@ fn give_trader_ship(
     let template = MT_LIFEBOAT + usize::try_from(offset).unwrap_or(0).min(2);
     let design = SHIPS[template].design();
 
-    // A design of the player's own that is already the same ship, or the first
-    // slot they have not used.
     let designs = state.designs.get(owner).map_or(&[][..], Vec::as_slice);
-    let slot = designs
-        .iter()
-        .take(SHIP_SLOTS)
-        .position(|d| same_design(d, &design))
+    let slot = crate::orders::given_before(designs, &design)
         .or_else(|| (0..SHIP_SLOTS).find(|i| designs.get(*i).is_none_or(|d| d.hull_id < 0)));
     let fleets = state
         .fleets
@@ -2342,8 +2336,11 @@ fn give_trader_ship(
             slots: Vec::new(),
         });
     }
-    if !same_design(&designs[slot], &design) {
-        designs[slot] = design;
+    if designs[slot].hull_id < 0 {
+        designs[slot] = crate::design::ShipDesign {
+            gift: true,
+            ..design
+        };
     }
     let designs = designs.clone();
 
@@ -2395,21 +2392,6 @@ fn give_trader_ship(
         design: template,
         ships,
     })
-}
-
-/// Whether two designs are the same ship, whatever they are called.
-///
-/// `IshFindSimilarDesign` (`1038:7c5e`) compares the hull, the number of slots
-/// and then each slot: the **count** always, and the item and its category
-/// whenever the slot is filled. An empty slot matches any other empty slot, and
-/// the design's name is not part of it.
-fn same_design(design: &crate::design::ShipDesign, other: &crate::design::ShipDesign) -> bool {
-    design.hull_id >= 0
-        && design.hull_id == other.hull_id
-        && design.slots.len() == other.slots.len()
-        && design.slots.iter().zip(&other.slots).all(|(a, b)| {
-            a.count == b.count && (a.count == 0 || (a.item == b.item && a.category == b.category))
-        })
 }
 
 /// Let the wormholes wander.

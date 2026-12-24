@@ -58,11 +58,15 @@ Header-word bit layout (`type` high 6 bits, `size` low 10 bits):
 | 8      | 2    | version   | `major = w>>12`, `minor = (w>>5)&0x7F`, `inc = w&0x1F` |
 | 10     | 2    | turn      | year = `2400 + turn`                                 |
 | 12     | 2    | player    | `player = w & 0x1F` (0-based; 31 = shared/host); `salt = w >> 5` (11 bits) |
-| 14     | 2    | dts       | `file_type = w & 0xFF`; flags in bits 8..12         |
+| 14     | 2    | dts       | `file_type = w & 0xFF`; flags in bits 8..12; `wGen` in bits 13..15 |
 
 `dts` low byte → file type: `0 .xy`, `1 .x`, `2 .hst`, `3 .m`, `4 .h`, `5 .r`.
 Flags (bit above the low byte): `8 done(.x)`, `9 in_use`, `10 multi(.m)`,
 `11 game_over`, `12 shareware`.
+
+`wGen` says which of eight times the year may have been generated this was. An
+order file has to carry the number of the turn file it was made from, so orders
+for a year that was generated again are not taken.
 
 **Verified values** (sample game): `game_id = 0x2a031dd8`, `version = 0x2840`
 (→ 2.x); `turn = 0` for the turn-0 set and `turn = 1` for the turn-1 set; player

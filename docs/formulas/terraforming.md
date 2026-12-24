@@ -256,6 +256,9 @@ survives and each bound is clamped at the ideal. The result is exactly
 Implemented as `terraform::auto_terraform` and run by `generate_turn`; it is a
 no-op, consuming no RNG draw, for every non-Claim-Adjuster race.
 
+The owner is told of each: `0x15c` with the variable whose original value
+drifted, and `0x156` with the planet's new value when the environment jumped.
+
 ### Why this matters beyond the Claim Adjuster
 
 It is the reason **Rototill queues no terraforming**, which `ai.md` had recorded
@@ -341,6 +344,14 @@ and takes the **absolute** change, so a hostile adjuster picks the variable that
 does the most damage per click using the identical arithmetic. It returns a
 signed one-based index — `+(v + 1)` to move up, `-(v + 1)` to move down, `0` for
 nothing — and ties keep the lowest index.
+
+### What the players are told
+
+The message carries the fleet, the planet and the planet's value to its **owner**
+before and after: `0x12c` for a friendly fleet, `0x15a` for a hostile one. When
+the value has not changed it is `0x12d` or `0x15b`, with the one value. The
+fleet's owner always hears. The planet's owner, if that is somebody else, gets
+the same message when the value has changed.
 
 ### Status of this section
 

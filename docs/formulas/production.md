@@ -152,7 +152,7 @@ packets are thrown (`packets.md`); and a **starbase** (a design slot of 16
 and up) goes up over the planet, `turn::install_starbase`:
 
 - the planet's base becomes the design, a new one where there was none, and
-  the old design gives back one of its built count;
+  the old design has one base fewer in play (`cExist`);
 - a base replacing one with a **smaller hull number** empties the ships out
   of the planet's queue (`KillQueuedShips`, `10c8:6c3a`), the starbase items
   keeping their place but losing their progress;
@@ -160,9 +160,10 @@ and up) goes up over the planet, `turn::install_starbase`:
   and the packet items come off the queue too (`KillQueuedMassPackets`,
   `10c8:6a52`) with the fling setting cleared; one, and the fling warp is set
   to the driver's, a pair counting one faster (`10b8:1bdb`);
-- the owner is told (`0xcd`; `0xce` for a base with a dock, `0xcf` for one
-  that builds any size) with the planet, the design word and the dock's
-  size.
+- the owner is told (`0xcd`) with the planet and the design word. There are
+  two more wordings, `0xce` for a base with a dock and `0xcf` for one that
+  builds any size, but 2.60i looks for the dock in the design instead of the
+  hull and never uses them (`23:0ecf`).
 
 `tests/differential_production.rs::a_queued_starbase_goes_up_over_the_planet`
 covers it; before it a queued base was launched as a ship.

@@ -43,13 +43,15 @@ bits. The field names are `SCOREX`'s own, from the NB09 symbols:
 Three of those decide how a row is read, and the Score sheet turns on all
 three — see `docs/ui/score-sheet.md`:
 
-* **`fValid`.** A player file holds a row for *every* player and fills in only
-  the ones that player may see. Without Public Player Scores the other fifteen
-  rows are present and empty, which is why the sheet shows blank columns rather
-  than zeroes. `fixtures/games/no-random-events/2500/Game.m1` has all sixteen
-  filled in; `fixtures/games/all-computer-players/2450/Game.m1` has one.
+* **`fValid`.** A player file holds a row only for those whose figures that
+  player may see: their own, everybody's who is dead, and all of them once the
+  game is over or, with Public Player Scores, from turn 20 on. For the others
+  there is no row, which is why the sheet shows blank columns rather than
+  zeroes. `fixtures/games/no-random-events/2500/Game.m1` has all sixteen;
+  `fixtures/games/all-computer-players/2450/Game.m1` has one.
 * **`fWinner`.** Set by `UpdatePlayerScores` (`10b8:6258`) once a player has met
-  as many conditions as the game requires and the year is late enough.
+  as many conditions as the game requires and the year is late enough. It is
+  never set in a game of one, nor once at most one player is left alive.
 * **`fHistory`.** The row is one year of a `.hN` timeline, and the word at
   offset 2 is then the **turn** rather than the rank. `io.c` files every score
   block it reads into that player's timeline, keeping one row per turn in turn

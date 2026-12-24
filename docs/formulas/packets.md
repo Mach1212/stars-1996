@@ -120,13 +120,13 @@ same routine a bombing run meets ([`bombing.md`](bombing.md)), and
 Reality (`10b0:2940`):
 
 - **colonists killed** = `max(pop × damage / 1000, damage)` in hundreds
-  (`10b0:2adb`), the manual's rule exactly; a planet left with nothing is
-  `UninhabitPlanet`ed (`10b0:2aaf`) and its owner gets message `0xda`;
+  (`10b0:2adb`), the manual's rule exactly; if that is at least the population,
+  even a population of zero, the planet is `UninhabitPlanet`ed (`10b0:2aaf`) and
+  its owner gets message `0xda`;
 - **defences destroyed** = `defences × damage / 1000` (`10b0:2b61`) — when that
   is zero and there are defences, one with `Random(20) < damage` (`10b0:2b24`)
   — but never fewer than `damage / 20` (`10b0:2b89`) and never more than there
-  are;
-- a planet with nobody on it loses every defence (message `0x181`).
+  are.
 
 An unowned planet, an AR owner, or a hit whose damage rounds to nothing gets
 message `0xd5` (the planet has a driver) or `0x146` (it has none); otherwise
@@ -154,8 +154,9 @@ thrower **immune** to a variable does the opposite: half the clicks, pushing
 the value *away* from the middle — down toward 1 below 50, up toward 99
 from 50 — and the original the same way at full strength.
 
-The thrower is told with `0x131`/`0x132` (a permanent change; on its own
-planet, on somebody else's) and `0x133`/`0x134` (an ordinary one). The
+The thrower is told of a permanent change with `0x131` and of an ordinary one
+with `0x133`. On somebody else's planet a second message with the same
+parameters follows each, `0x132` or `0x134`. The
 manual's claim that Packet Physics packets do a third of the damage (p. 6-12)
 is not in this routine.
 

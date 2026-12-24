@@ -40,7 +40,8 @@ looked at in turn:
 
 `pctSurvive` is `CalcPctSurvive`'s share for the planet — what its defences let
 through of a bomb — raised for troops to `pct + (1 − pct) / 4`
-(`10b8:35c0`, the constants at `1120:1d8e` and `1d92` being 1.0 and 4.0).
+(`10b8:35c0`, the constants at `1120:1d8e` and `1d92` being 1.0 and 4.0). The
+raised share is kept as a 32-bit `float`.
 
 ## Resolution
 
@@ -50,7 +51,7 @@ if the planet is held:
     if defence > Σ power:
         each attacker: massacred (0x00 / 0x03), or, when pctSurvive < 1,
             "\P were destroyed by planetary defenses" (0x01 / 0x04) with
-            P = 10000 × (pctSurvive − 1) — a negative number, the original's
+            P = 10000 × (1 − pctSurvive), in hundredths of a percent
         population -= population × Σ power / defence
         done
     UninhabitPlanet; the attackers now fight over an empty planet

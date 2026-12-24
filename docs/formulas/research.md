@@ -93,7 +93,9 @@ The scan walks the component categories from the engines up — one
 *available* and its requirement **in the field that advanced equals the
 new level**, so a part that was waiting on another field is reported when
 that field catches up, and a part already reachable is not reported
-twice. A Total Terraforming race skips terraforming items 8, 12 and 16.
+twice. When a year brings several levels, each is looked at without those that
+came after it, so a part that needs a later one is reported with that one. A
+Total Terraforming race skips terraforming items 8, 12 and 16.
 The message is one of five:
 
 | category | message | object |

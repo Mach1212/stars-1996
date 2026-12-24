@@ -144,7 +144,8 @@ gate, the movement loop stops updating it, `ValidateWaypoints` leaves it
 alone, and the year's end (`FWriteDataFile`, `1070:5964`) clears the mark
 and, the quarry being out of sight, turns the leg into the gate planet with
 the "outrun" word (`0x2a`) — see `movement.md`, *The year's end*. The mark
-lives on `GameState::no_auto_track` for the one generation it exists.
+is a bit of the leg's flags (`../formats/waypoint.md`) and lasts the one
+generation.
 
 ## Open questions
 

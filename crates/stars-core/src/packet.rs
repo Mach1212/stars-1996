@@ -414,8 +414,7 @@ pub struct Landing {
 /// The messages are the original's ids with wordings of this project's:
 /// `0xd5`/`0x146` caught or harmless, `0xd6`–`0xd9` damage with or
 /// without a driver and with or without defences lost, `0xda` a planet
-/// wiped out, `0x181` a planet with nobody on it, and `0x131`–`0x134` the
-/// terraforming, to the thrower.
+/// wiped out, and `0x131`–`0x134` the terraforming, to the thrower.
 pub fn land(
     state: &mut crate::GameState,
     packet: &Packet,
@@ -526,20 +525,9 @@ pub fn land(
 
     let planet = &mut state.planets[index];
     let defences = i32::from(planet.defenses);
-    if planet.pop == 0 {
-        // Nobody to kill: every defence goes.
-        state.messages.push(Message {
-            player: o,
-            id: id::PACKET_HIT_EMPTY,
-            object: planet_id,
-            params: vec![planet_id, packet.owner],
-        });
-        out.defences_destroyed = defences;
-        planet.defenses = 0;
-        return Some(out);
-    }
     let killed = (i64::from(planet.pop) * i64::from(dmg) / 1000).max(i64::from(dmg));
-    if planet.pop > 0 && i64::from(planet.pop) <= killed {
+    // So does one whose people have all just left.
+    if i64::from(planet.pop) <= killed {
         state.messages.push(Message {
             player: o,
             id: id::PACKET_WIPED_OUT,

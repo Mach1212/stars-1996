@@ -888,20 +888,29 @@ anyone attacking a fighter joins; a fighter fights back against all its
 attackers; a present player attacked by nobody joins on a friend's side,
 with the friend's targets, unless one of those is itself a friend. The
 rest present are spectators, and so is the owner of a planet without a
-starbase (`grfSeen`). The exclusion of fleets past 255 tokens is not
-written.
+starbase (`grfSeen`).
+
+The board holds **255 tokens**, the starbase's among them. If the fleets of the
+players in the battle bring more, each player gets an equal share of the 255,
+and a fleet that would take its owner over that share is put aside. Those put
+aside are then gone through once more in order, and each is let in if the board
+still has room for it. A fleet left out (`FLEET.fSkipped`) does nothing for the
+rest of the year: it does not fight, dump its cargo or bomb, and performs no
+task.
 
 ### The tokens — `InitializeBoard` (`10f0:45b4`)
 
 One token per design stack with ships, plus the starbase (design `16 +
 isb`, one ship, its `pctDamage` as damage, tactic Maximise Damage,
-targets Any, class armed or unarmed by its weapons, no movement), placed
+targets Any, or None and Any without weapons, class armed even then
+(`30:2df2` in 2.60i), no movement), placed
 by `rgbrcStart[players (players − 1) / 2 + side]`, the side being the
 player's rank among those present; then shuffled (`RandomizeTokOrder`, a
 forward `Random` shuffle). The fields:
 
 * `CheckTarget` (`10f0:212a`): the class — armed, bomber
-  (`FHullHasBombs`), fuel transport (`FFuelTanker`), unarmed (no cargo
+  (`FHullHasBombs`, for which an Orbital Construction Module is a bomb too),
+  fuel transport (`FFuelTanker`, the two tanker hulls), unarmed (no cargo
   space), else freighter; the plan's two targets; the plan's tactic for
   an **armed** ship and Disengage for anything else, with `dzDis = 7`
   moves before a disengaging token leaves.
@@ -927,7 +936,8 @@ forward `Random` shuffle). The fields:
   up, and two for a War Monger; less the ship's mass — the design's plus
   its share of the fleet's cargo — over 70, per engine; clamped to
   `0..=8`. A dampening field then takes four off every ship. A `Random(15)`
-  is drawn per token for the movement jitter (`dwt`).
+  is drawn per token for the movement jitter (`dwt`); a starbase draws none
+  and has 0.
 * Shields `DpShieldOfShdef`, armour `dp`, ships and the stack's damage
   word from the fleet.
 
@@ -965,17 +975,16 @@ Reality's), its queued ships and packets cancelled. `SendBattleMessages`
 (`10f0:9c0e`) then tells every player present, in one of a dozen
 wordings by outcome (ids `0x8d`–`0xa8`, `0x113`–`0x116`), with the
 battle id and bit 14 as the object and the place first among the
-parameters; spectators get `0xf9`/`0xfa`; a player whose fleets were
-excluded `0x180`; and wreckage teaches tech (`ITechLearnATech`,
+parameters; spectators get `0xf9`/`0xfa`; a player some of whose fleets were
+left out for want of room `0x180`, once, with the place; and wreckage teaches
+tech (`ITechLearnATech`,
 `10f0:9918` — see `ground.md`, *Wreckage*): every ship killed marks the
 highest technology its hull and parts asked for and the Mystery Trader
 parts it carried (`MarkTechsSeen`, `1080:36b6`, from `KillShips`), and
 then a player who fought and was not beaten to the last ship — unless the
 battle was in orbit of somebody else's planet — picks through it (`0xef`),
-as does the planet's owner who did not fight (`0xf0`) and a spectator with
-a fleet there (`0xf1`). The transcription sends one wording (`0xa8`) with
-the two sides' ships and losses; the wreckage is learned as the original
-learns it. The recording — header, tokens,
-actions — goes to every player in `grfSpectator` (the present mask) and
-is written to their file as type-31 blocks continued in type-39 blocks
+as does the planet's owner who did not fight (`0xf1`) and a spectator with
+a fleet there (`0xf0`). The recording — header, tokens,
+actions — goes to the players who are in the battle, and not to the spectators.
+It is written to their file as type-31 blocks continued in type-39 blocks
 (`WriteBattles`, `1070:709c`).

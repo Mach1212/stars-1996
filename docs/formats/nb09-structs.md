@@ -79,8 +79,8 @@ typedef struct _rtbof {
 
 Confirms [`FileHeader`](../../crates/stars-formats/src/header.rs) field-for-field
 (magic, `game_id`, the packed version, turn, `iPlayer`/`lSaltTime` split, and the
-`dt`+flags word feeding the cipher seed). The only field we don't yet surface is
-`wGen` (bits 13–15). `confirmed`.
+`dt`+flags word feeding the cipher seed, and `wGen` in bits 13–15 as
+`generation`). `confirmed`.
 
 ## Planet block (`RTPLANET`, `rt = 13/14/15`)
 

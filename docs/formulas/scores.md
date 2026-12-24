@@ -99,7 +99,7 @@ game is playing for it (`GetVCCheck`, `1078:b60c`) and the low seven bits are a
 | 8 | how many must be met | `n`, capped by how many are switched on |
 | 9 | the earliest year a win counts | `n × 10 + 30` |
 
-Three things about how they are applied are worth stating, because none of them
+Five things about how they are applied are worth stating, because none of them
 is obvious:
 
 - **A met condition is flagged whether or not the game is playing for it.** The
@@ -108,8 +108,14 @@ is obvious:
   condition met in a game nobody can win that way.
 - **The two comparative conditions are the sole leader's alone.** "Exceeds
   second place" and "holds the highest score" are not offered to a tie.
-- **The last player standing wins**, whatever the game was set up for and
-  however early it is.
+- **The last player left ends the game, but has not won it.** With at most one
+  player alive in a game of several the game is over, whatever it was set up for
+  and however early it is, and nobody is marked as a winner. "Exceeds second
+  place" is not asked any more then.
+- **Nobody wins a game of one.** Its player can meet conditions, but not the two
+  comparative ones, and is never marked as a winner.
+- **The dead can still meet conditions.** A dead player who meets enough of them
+  is a winner like any other.
 
 The capital-ship count is compared after a round trip through the scoreboard's
 [packing](#the-score-calcplayerscore-103858a6), so a large fleet is compared
@@ -146,15 +152,18 @@ Who has won is told to everyone, the messages put at the **front** of the
 year's news (`FSendPrependedPlrMsg`): the sole winner hears `0xb6`, winners
 together `0xb7` with the others as a player mask, everybody else alive
 `0xb5` with the winners' mask, and the dead `0xb8`. With one player left
-standing the game is over regardless: the leader hears `0xbc`, the rest
-`0xb8`. Either way `gd.fGameOverMan` is set — `GameState::game_over`, the
-host file header's game-over bit — and the game may be played on.
+standing the game is over regardless: the leader hears `0xbc`, unless dead, and
+the rest `0xb8`. Either way `gd.fGameOverMan` is set — `GameState::game_over`,
+the host file header's game-over bit — and the game may be played on. The flag
+is worked out anew every year: in a year with no winner and more than one player
+alive it is clear again.
 `turn::declare_the_winners`; `crates/stars-core/tests/endgame.rs`.
 
 It is also where a player is **marked dead**: the score is computed first, and a
 player with nothing left — no planet and no ship, unarmed, escort or
 capital — is marked afterwards, and everybody else is told (`0xbb`, the
-player as `player | 0x30`; `turn::mark_the_dead`). That ordering shows in the files
+player as `player | 0x30`; `turn::mark_the_dead`). Their designs are forgotten
+at the start of the next year. That ordering shows in the files
 — a dead player's last scoreboard row still counts the tech levels the next
 year's row will not — and it is why the differential test skips a player the
 file marks dead.

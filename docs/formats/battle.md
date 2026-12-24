@@ -30,7 +30,7 @@ BTLREC ...     6 bytes + 8 per kill, repeated until cbData is reached
 | 0 | 2 | `id` | battle id; low byte counts battles within the turn |
 | 2 | 1 | `cplr` | number of players involved |
 | 3 | 1 | `ctok` | number of tokens |
-| 4 | 2 | `grfPlr` | bitmask of participating players |
+| 4 | 2 | `grfPlr` | bitmask of participating players, without those who only look on |
 | 6 | 2 | `cbData` | total size of the record |
 | 8 | 2 | `idPlanet` | planet the battle happened at |
 | 10 | 4 | `pt` | universe location, two `int16` |
@@ -47,7 +47,7 @@ BTLREC ...     6 bytes + 8 per kill, repeated until cbData is reached
 | 6 | 1 | `initBase` | hull initiative |
 | 7 | 1 | `initMin` | lowest firing initiative |
 | 8 | 1 | `initMac` | highest firing initiative |
-| 9 | 1 | `itokTarget` | token being targeted |
+| 9 | 1 | `itokTarget` | token being targeted; written as 0 |
 | 10 | 1 | `pctCloak` | cloaking % |
 | 11 | 1 | `pctJam` | torpedo jamming % |
 | 12 | 1 | `pctBC` | battle-computer accuracy % |
@@ -103,10 +103,13 @@ From the 47 Exodus recordings:
 
 ## Large battles
 
-A record of 1024 bytes or more is split by the writer: the first block (type
-31) carries the header and as many tokens as fit, and the remainder follows in
-`rtContinue` blocks (type 39). `battle_records_in` stitches them back together,
-so a caller always sees whole recordings. None of the 47 Exodus battles is
+A record of 1024 bytes or more is split by the writer (`WriteBattles`, `14:4706`
+in 2.60i): the first block (type 31) carries the header and as many tokens as
+fit, and the remainder follows in `rtContinue` blocks (type 39). It is always cut
+after the last token, and otherwise between two tokens or two actions, with as
+many to a block as fit. Only an action too long for a block is cut itself.
+`battle_records_in` stitches them back together, so a caller always sees
+whole recordings. None of the 47 Exodus battles is
 large enough to split, so that path is implemented from the writer in `save.c`
 but not yet exercised by a fixture.
 

@@ -48,6 +48,14 @@ MineMinerals → per-planet resource split and build queue →
 UpdatePopulations → UpdateResearchStatus → RandomEvents
 ```
 
+Between steps 4 and 5, once the orders are in, 2.60i holds every race to the
+bounds of the race wizard (`22:06e0`). A person's race that costs more than its
+budget is then cut down until it does not (`22:0773`): the growth rate goes
+first, then the research settings, one field after the other, each to its most
+expensive, and then its people make fewer resources. This is checked every
+year, and a player whose race is cut down is told (`0x117`). A computer
+player's race is not held to the budget.
+
 ## Orderings that matter
 
 - **Mining precedes production**, so minerals dug this year can be spent this
@@ -106,10 +114,11 @@ Trader's and the packets' movement, `MoveFleets` with its first-pass mishaps,
 stargate jumps, fuel, minefields, ramscoops and wormholes, `ThingDecay`,
 `Produce` end to end (mining, resources, the build queue with ships and
 starbases, population, research, random events), the packets' second half,
-`FuelFleets`, battles and bombing, the two order passes after movement,
-trading with the Trader, laying and remote mining, `SweepForMines`,
-`HealShips`, the scores and victory conditions, patrol, the two
-terraformings, and `UpdateGuesses` — the population and defence estimates
+`FuelFleets`, battles and bombing, trading with the Trader, the two order
+passes after movement (the first of which lays mines and mines from orbit),
+`SweepForMines`, `HealShips`, the two terraformings, `UpdateGuesses`, the
+scores and victory conditions, and patrol as the files are written.
+`UpdateGuesses` works out the population and defence estimates
 other players' scanners report: a quarter of the population in hundreds,
 jittered by `Random(pop / 4) − pop / 8` and held to `1..=4090` (`0` for an
 Alternate Reality planet), and `(104 − pct) / 6` in `1..=15` for the defences,
@@ -119,6 +128,9 @@ marks the file-writing passes leave on the space objects — the fields
 detected and the wormhole ends seen (`SetVisiblePlanFleet`, run for each
 player by `FWriteDataFile`) — are made for every player at the year's end
 (`detect_things`), whether or not a file is written; see `scanning.md`.
+The files take numbers from the same generator: `Random(8)` before the first
+player's look, for the year's `wGen`, and `Random(2000)` after each player's
+and once more at the end, for the salts.
 `TurnReport::skipped` names what a caller left out — the
 order files, when none were given, and random events, when the game has
 none — rather than anything the engine cannot do.

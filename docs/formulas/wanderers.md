@@ -92,8 +92,9 @@ square of its warp toward wherever it is going.
 
 ### Arriving, and leaving
 
-Reaching its destination ends the pass (`10b0:1da3`), and what happens then
-turns on whether the galaxy holds another Trader:
+Reaching its destination ends the pass (`10b0:1da3`). It gets there when the
+distance, cut to whole light years, is no more than a year's flight. What
+happens then turns on whether the galaxy holds another Trader:
 
 * **another Trader exists** — this one leaves for good;
 * **it is the only one** — a coin flip decides between leaving and staying.
@@ -116,11 +117,9 @@ same year may find itself alone by the time its own turn comes — and then get
 the coin flip that the first one did not.
 
 **A fleet on its way to a Trader that has gone** has its waypoint turned into a
-plain position at the Trader's last known spot, and is told so
-(`idmMysteryTraderHeadingHasVanishedOrdersHave`, `0x110`). The original does
-this per player as it writes their file, and applies it to a Trader that is
-merely *out of view* as well; only the *gone* half is modelled here, because
-this engine has no per-player visibility pass.
+plain position at the Trader's last known spot, without a word
+(`ValidateWaypoints`, `movement.md`). A Trader is never out of view, so that is
+the only way a leg loses one.
 
 ### Trading with it
 
@@ -230,8 +229,8 @@ So the Lifeboat comes alone or in pairs, the other two can come in numbers, and
 a long game gives more of them — except a **single-player** game, which is held
 to the early-game figures (`GAME.fSinglePlr`, bit 2 of `wCrap`).
 
-The ships need one of the player's sixteen design slots. A design they already
-have that is the same ship is reused — `IshFindSimilarDesign` (`1038:7c5e`)
+The ships need one of the player's sixteen design slots. A design they were
+**given** before (`fGift`) that is the same ship is reused — `IshFindSimilarDesign` (`1038:7c5e`)
 compares the hull, the number of slots and then each slot's **count**, plus its
 item and category wherever the slot is filled, so the *name* does not matter —
 and failing that the first free slot is taken. With no slot free, or with 512
@@ -284,9 +283,9 @@ are checked against the binary, and by construction in
 
 ## Visibility and the legs that follow
 
-A leg aimed at a Trader that is gone, a minefield the player has not
-detected, or a wormhole end their scanners do not reach this year is cut
-loose as the player's file is written (`0x110`, `0x111`, `0xf8`), and who
+A leg aimed at a minefield the player does not see this year, or at a
+wormhole end their scanners do not reach this year, is cut
+loose as the player's file is written (`0x111`, `0xf8`), and who
 can see a wormhole end is recomputed from every player's scanners at the
 year's end — `movement.md`, *The orders are looked over once more*, and
 `scanning.md`, *The space objects*. A fleet chasing one that goes through
