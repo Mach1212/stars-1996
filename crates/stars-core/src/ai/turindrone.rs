@@ -933,7 +933,12 @@ pub(crate) fn marks(
         let Ok(at) = usize::try_from(planet.id) else {
             continue;
         };
-        if !explored.contains(&planet.id) && planet.owner.is_none() {
+        // 18:09ff classifies every recorded planet. Even a minimal
+        // sighting is no longer unknown to a scout (18:0e44).
+        if !explored.contains(&planet.id)
+            && !state.players[player].minimal_sightings.contains(&planet.id)
+            && planet.owner.is_none()
+        {
             continue;
         }
         // `PctPlanetOptValue`: the planet as terraforming could leave it.
