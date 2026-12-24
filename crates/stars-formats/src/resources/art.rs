@@ -72,9 +72,9 @@ pub fn component(ibmp: u16) -> Option<Cell> {
 /// The two sheets whose colour table the game rewrites with the button
 /// face when it reads the system colours (`FGetSystemColors`, `1018:08d2`):
 /// entry 253 of the toolbar (id 178), which is the magenta its background
-/// is keyed with, and entry 249 of the designer's plaque (id 449). Each is
+/// is keyed with, and entry 249 of the designer's plaque. Each is
 /// `(bitmap id, colour-table entry)`; see [`super::read_dib_recoloured`].
-pub const SYSTEM_COLOURED: [(u16, usize); 2] = [(178, 253), (449, 249)];
+pub const SYSTEM_COLOURED: [(u16, usize); 2] = [(178, 253), (PLAQUE, 249)];
 
 /// The seven icons the battle VCR animates with (`rghiconVCR`, loaded by
 /// name in `FCreateStuff`), 32 pixels square each: three bursts of growing
@@ -90,19 +90,16 @@ pub const VCR_ICONS: [&str; 7] = [
 pub const EMPTY_SLOT_SHEET: u16 = 119;
 
 /// The category masks `IEmptyBmpFromGrhst` (`10c8:6716`) knows, in the
-/// order it walks them at `1120:0c52`: the position of the first that equals
-/// a slot's mask is the cell to draw, and a mask it does not know gets cell
-/// 0, the "Combo" picture.
+/// order it walks them: the position of the first that equals a slot's mask
+/// is the cell to draw, and a mask it does not know gets cell 0, the "Combo"
+/// picture.
 ///
-/// Entries 16 to 19 are **byte-swapped in the binary** — `0x000a`, `0x0019`,
-/// `0x0008` and `0x0010` where the pictures under them read *Orbital or
-/// Elect* (`0x0a00`), *Mine Elect Mech* (`0x1900`), *Elect* (`0x0800`) and
-/// *Mech* (`0x1000`) — so those four pictures are never drawn and an empty
-/// Elect, Mech, Orbital-or-Elect or Mine-Elect-Mech slot wears the Combo
-/// picture in the original. The table is kept as the binary has it.
+/// Release 2.6j has entries 16 to 19 byte-swapped, so that an empty Elect,
+/// Mech, Orbital-or-Elect or Mine-Elect-Mech slot wears the Combo picture
+/// there; 2.60i draws the four pictures made for them.
 pub const EMPTY_SLOT_MASKS: [u16; 21] = [
     0x19ff, 0x0001, 0x0002, 0x0004, 0x0030, 0x193e, 0x1800, 0x1802, 0x0040, 0x000c, 0x0008, 0x0080,
-    0x180a, 0x0034, 0x0100, 0x0200, 0x000a, 0x0019, 0x0008, 0x0010, 0x1804,
+    0x180a, 0x0034, 0x0100, 0x0200, 0x0a00, 0x1900, 0x0800, 0x1000, 0x1804,
 ];
 
 /// The picture an empty slot with this category mask wears.
@@ -438,14 +435,13 @@ pub const CATALOGUE: [(&str, Which, &str); 38] = [
         Which::Id(199),
         "a strip of monochrome glyphs, blitted through a mask",
     ),
+    ("unnamed", Which::Id(449), "a starry sky of 800 by 600"),
     (
         "hdibPlaque",
-        Which::Id(449),
-        "the picture behind the ship designer",
-    ),
-    (
-        "unnamed",
-        Which::Id(1079),
-        "loaded from somewhere this project has not found",
+        Which::Id(PLAQUE),
+        "the plaque under the ship designer's picture, 60 by 30",
     ),
 ];
+
+/// The plaque the designer counts a design's ships on (`hdibPlaque`).
+pub const PLAQUE: u16 = 1079;

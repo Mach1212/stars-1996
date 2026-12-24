@@ -319,37 +319,31 @@ impl Canvas {
     }
 
     /// The edge of a rectangle, a pixel wide and inside it.
-    pub fn frame(&mut self, area: Rect, color: Color) {
+    pub fn frame(&mut self, area: Rect, paint: impl Into<Paint>) {
+        let paint = paint.into();
         let Rect {
             left,
             top,
             right,
             bottom,
         } = area;
-        self.fill(Rect::new(left, top, right, top + 1), color);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), color);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), color);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), color);
+        self.fill(Rect::new(left, top, right, top + 1), paint);
+        self.fill(Rect::new(left, bottom - 1, right, bottom), paint);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), paint);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), paint);
     }
 
     /// The dotted rectangle that shows what has the keyboard.
     pub fn focus_frame(&mut self, area: Rect) {
-        let dots = Pattern {
-            rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
-            on: Color::BLACK,
-            off: None,
-        };
-        let Rect {
-            left,
-            top,
-            right,
-            bottom,
-        } = area;
-        self.fill(Rect::new(left, top, right, top + 1), dots);
-        self.fill(Rect::new(left, bottom - 1, right, bottom), dots);
-        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
-        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+        self.frame(area, Self::DOTS);
     }
+
+    /// Every other pixel, black.
+    pub const DOTS: Pattern = Pattern {
+        rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+        on: Color::BLACK,
+        off: None,
+    };
 
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
     #[allow(clippy::cast_precision_loss)]

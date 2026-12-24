@@ -48,6 +48,8 @@ pub struct List {
     /// How high an item is.
     pub line: i32,
     pub scroll: Scroll,
+    /// Whether the window draws its items whole, selection and all.
+    pub owner_drawn: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -227,11 +229,18 @@ impl Form {
         let area = self.get(id).area;
         let kind = &mut self.get_mut(id).kind;
         let height = match kind {
-            Kind::Combo(combo) => combo.full - area.height(),
+            Kind::Combo(combo) => combo.list_height(area),
             _ => area.height(),
         };
         if let Kind::List(list) | Kind::Combo(Combo { list, .. }) = kind {
             list.fill(items, selected, height);
+        }
+    }
+
+    /// How high a list is with its dropped-down part.
+    pub fn drop_height(&mut self, id: u16, full: i32) {
+        if let Kind::Combo(combo) = &mut self.get_mut(id).kind {
+            combo.full = full;
         }
     }
 
@@ -510,11 +519,14 @@ impl Form {
         }
         let at = self.focus?;
         let id = self.controls[at].id;
-        let height = self.controls[at].area.height();
+        let area = self.controls[at].area;
         let changed = match &mut self.controls[at].kind {
             Kind::Edit(edit) => edit.key(key, input),
-            Kind::List(list) => list.key(key, height),
-            Kind::Combo(combo) => combo.list.key(key, combo.full - height),
+            Kind::List(list) => list.key(key, area.height()),
+            Kind::Combo(combo) => {
+                let height = combo.list_height(area);
+                combo.list.key(key, height)
+            }
             Kind::Radio(_) => return self.next_choice(at, key),
             _ => false,
         };
@@ -689,7 +701,7 @@ impl Control {
             }
             Kind::List(list) => list.draw(canvas, area, self.id, item),
             Kind::Combo(combo) => {
-                canvas.fill(area, FACE);
+                canvas.fill(area, HILITE);
                 canvas.frame(area, TEXT);
                 let button = Rect::new(area.right - BAR, area.top, area.right, area.bottom);
                 let field = Rect::new(area.left + 1, area.top + 1, button.left, area.bottom - 1);
@@ -783,9 +795,14 @@ pub fn wrapped(canvas: &mut Canvas, area: Rect, text: &str, align: Align, color:
 }
 
 impl Combo {
+    /// How high the list below the field is: the rest of the full height, sharing a border with it.
+    fn list_height(&self, area: Rect) -> i32 {
+        self.full - area.height() + 1
+    }
+
     /// Where its list drops down to.
     fn drop(&self, area: Rect) -> Rect {
-        let room = (self.full - area.height() - 2) / self.list.line.max(1);
+        let room = (self.list_height(area) - 2) / self.list.line.max(1);
         let lines = i32::try_from(self.list.items.len()).unwrap_or(room);
         let height = lines.clamp(1, room.max(1)) * self.list.line + 2;
         Rect::at(area.left, area.bottom - 1, area.width(), height)
@@ -926,8 +943,12 @@ impl List {
                     Some(marked) => marked[index],
                     None => self.selected == Some(index),
                 };
-                if selected {
-                    canvas.fill(place, ACTIVE);
+                let mut area = place;
+                if !self.owner_drawn {
+                    if selected {
+                        canvas.fill(place, ACTIVE);
+                    }
+                    area.left += 2;
                 }
                 item(
                     canvas,
@@ -935,7 +956,7 @@ impl List {
                         list: id,
                         index,
                         text: &self.items[index],
-                        area: Rect::new(place.left + 2, place.top, place.right, place.bottom),
+                        area,
                         selected,
                         color: TEXT,
                     },

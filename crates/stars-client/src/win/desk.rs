@@ -1,6 +1,6 @@
 //! The windows on the screen, one above the other.
 
-use super::look::{raise, without_mark, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
+use super::look::{raise, Arrow, ACTIVE, FACE, HILITE, SHADOW, TEXT};
 use crate::gfx::{Canvas, Font, Point, Rect, Size, SCREEN};
 use crate::input::{Button, Event, Input, Key};
 use crate::world::World;
@@ -240,7 +240,7 @@ impl Open {
                 }
             }
         }
-        let text = without_mark(&self.window.title(world));
+        let text = self.window.title(world);
         canvas.clipped(writing, |canvas| {
             canvas.text_in(writing, &text, Font::System, TEXT);
         });

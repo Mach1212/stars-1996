@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Paint, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -58,6 +58,11 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
 
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
+    push_button_in(canvas, area, label, Font::Dialog, state);
+}
+
+/// A push button with its label in another font, as a message box has the system's.
+pub fn push_button_in(canvas: &mut Canvas, area: Rect, label: &str, font: Font, state: State) {
     let thick = if state.default { 2 } else { 1 };
     outline(canvas, area, thick);
     let inner = area.grow(-thick, -thick);
@@ -74,14 +79,21 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
     } else {
         raise(canvas, inner, 2, 2);
     }
-    let font = Font::Dialog;
     let plain = without_mark(label);
     let width = font.width(&plain);
     let shift = i32::from(state.down);
     let x = area.left + (area.width() - width) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
-    let color = if state.disabled { SHADOW } else { TEXT };
-    marked_text(canvas, Point::new(x, y), label, font, color);
+    marked_text(canvas, Point::new(x, y), label, font, TEXT);
+    if state.disabled {
+        // A disabled label is grayed by taking every other pixel out of it.
+        let dots = Pattern {
+            rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+            on: FACE,
+            off: None,
+        };
+        canvas.fill(Rect::at(x, y, width, font.height() + 1), dots);
+    }
     if state.focused {
         canvas.focus_frame(Rect::at(x - 2, y - 1, width + 4, font.height() + 2));
     }
@@ -239,6 +251,56 @@ fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: C
     }
     if arrow == Arrow::Drop {
         canvas.fill(Rect::at(x + 1, y + 9, 7, 1), color);
+    }
+}
+
+/// A button of the game's own with a plain triangle on it, like the pair under the designer's
+/// picture. The triangle is 8 by 4 on an eleventh of the button's face, as the game scales it.
+pub fn triangle_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool) {
+    game_button_blank(canvas, area, down);
+    let face = area.width() - 5;
+    let scale = |v: i32| v * face / 11;
+    // The point, one corner of the base, and that corner mirrored.
+    let mut points = [(scale(4), 0), (0, scale(4)), (0, scale(4))];
+    points[2].0 = points[0].0 * 2 - points[1].0;
+    let (wide, high) = (scale(8), scale(4));
+    let shift = i32::from(down);
+    let mut offset = (
+        (area.width() - wide) / 2 + shift,
+        (area.height() - high) / 2 + shift,
+    );
+    let sideways = matches!(arrow, Arrow::Left | Arrow::Right);
+    if sideways {
+        offset = (offset.1, offset.0);
+    }
+    for (x, y) in &mut points {
+        if matches!(arrow, Arrow::Down | Arrow::Drop) {
+            *y = high - *y;
+        }
+        if sideways {
+            (*x, *y) = (*y, wide - *x);
+            if arrow == Arrow::Right {
+                *x = high - *x;
+            }
+        }
+        *x += area.left + offset.0;
+        *y += area.top + offset.1;
+    }
+    let [_, base, mirror] = points;
+    if sideways {
+        let step = if arrow == Arrow::Left { -1 } else { 1 };
+        let (mut x, mut y, mut length) = (base.0, mirror.1, base.1 - mirror.1 + 1);
+        while length > 0 {
+            canvas.fill(Rect::at(x, y, 1, length), TEXT);
+            (x, y, length) = (x + step, y + 1, length - 2);
+        }
+    } else {
+        let step = if arrow == Arrow::Up { -1 } else { 1 };
+        let (mut x, mut y, mut length) = (base.0, base.1, mirror.0 - base.0 + 1);
+        while length > 0 {
+            canvas.fill(Rect::at(x, y, length, 1), TEXT);
+            (x, y, length) = (x + 1, y + step, length - 2);
+        }
     }
 }
 

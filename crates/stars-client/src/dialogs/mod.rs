@@ -1,5 +1,6 @@
 //! The dialogs of the game.
 
+pub mod designer;
 pub mod merge;
 pub mod relations;
 pub mod rename;
