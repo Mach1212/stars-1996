@@ -15,6 +15,7 @@ pub struct OrderRun {
     factory_frame: Option<FactoryFrame>,
     fitting_header: u8,
     design_years: [i16; 16],
+    colony_count: u32,
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
 }
@@ -61,6 +62,7 @@ impl OrderRun {
             factory_frame: None,
             fitting_header: 0,
             design_years: [0; 16],
+            colony_count: 0,
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
         }
@@ -398,9 +400,22 @@ impl PlayerFiles<'_> {
                         &mut run.cyber_yearly,
                         sightings.last().copied(),
                     )
+                } else if kind == super::AiPersonality::TurinDrone {
+                    super::turindrone::turn_with_colony_count(
+                        &mut state,
+                        player,
+                        rng,
+                        &profile,
+                        run.colony_count,
+                    )
                 } else {
                     super::play_one(&mut state, player, &profile, rng)
                 };
+                // 14:01c5 replaces cExist when a design is read. A
+                // missing record leaves the previous player's count.
+                if state.designs[player].get(1).is_some_and(|d| d.hull_id >= 0) {
+                    run.colony_count = state.ships_of(player, 1);
+                }
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
                 // 7:0210 searches only recorded planets. Its upper bound
