@@ -263,8 +263,10 @@ struct Moving {
     number: u32,
     outline: Rect,
     sizing: Option<[bool; 4]>,
-    /// Where the pointer was last seen, as the outline follows it too.
+    /// Where the pointer was last seen, as the outline follows it too when it is sized.
     pointer: Option<Point>,
+    /// Whether a key was pressed since: the title follows the pointer only then.
+    keyed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -878,6 +880,7 @@ impl Desk {
                     outline: open.area(),
                     sizing: (line == SIZE).then_some([false; 4]),
                     pointer: None,
+                    keyed: false,
                 });
             }
             MINIMIZE if open.window.frame() == Frame::Sizable => self.minimize(at),
@@ -979,7 +982,7 @@ impl Desk {
                 (Some(_), Event::Double(Button::Left)) if on_box && closes => {
                     Outcome::Chosen(CLOSE)
                 }
-                (Some(_), _) if input.is_about(Button::Right) || input.is_middle() => Outcome::Open,
+                _ if input.is_about(Button::Right) || input.is_middle() => Outcome::Open,
                 (Some(menu), Event::Release(_)) if on_box => {
                     menu.rest();
                     Outcome::Open
@@ -1046,15 +1049,21 @@ impl Desk {
                 _ => {}
             }
         }
-        // A dialog has no menu bar, so these two keys take its system box in hand.
-        let dialog = &self.windows[at];
-        if matches!(input.event, Event::Key(Key::F(10) | Key::Alt))
-            && matches!(dialog.window.frame(), Frame::Dialog)
-            && dialog.window.is_modal()
-            && dialog.button(FrameButton::System).is_some()
-        {
+        // In a window without a menu bar Alt takes its system box in hand, and so does F10 while a
+        // dialog keeps that from the game.
+        let in_dialog = self.in_dialog();
+        let open = &mut self.windows[at];
+        let barless = matches!(open.window.frame(), Frame::Dialog | Frame::Sizable)
+            && open.window.menu_bar().is_none()
+            && open.icon.is_none();
+        let takes = match input.event {
+            Event::Key(Key::Alt) => true,
+            Event::Key(Key::F(10)) => in_dialog,
+            _ => false,
+        };
+        if takes && barless && open.button(FrameButton::System).is_some() {
             self.system = Some(SystemMenu {
-                number: dialog.number,
+                number: open.number,
                 menu: None,
             });
             return;
@@ -1339,6 +1348,7 @@ impl Desk {
         let least = self.windows[at].window.least();
         let (mut dx, mut dy) = (0, 0);
         let mut settles = false;
+        moving.keyed |= matches!(input.event, Event::Key(_));
         match input.event {
             Event::Key(Key::Escape) => {
                 self.moving = None;
@@ -1350,7 +1360,16 @@ impl Desk {
             Event::Key(Key::Up) => dy = -STEP,
             Event::Key(Key::Down) => dy = STEP,
             Event::Move => {
-                if let Some(last) = moving.pointer {
+                // Windows puts the pointer on the middle of the title with every key.
+                let title = Point::new(
+                    moving.outline.center().x,
+                    moving.outline.top + TITLE / 2 + 4,
+                );
+                let from = match moving.sizing {
+                    None => moving.keyed.then_some(title),
+                    Some(_) => moving.pointer,
+                };
+                if let Some(last) = from {
                     (dx, dy) = (input.at.x - last.x, input.at.y - last.y);
                 }
                 moving.pointer = Some(input.at);
@@ -1693,7 +1712,7 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
-                Event::Key(Key::F(10)) if self.name == "guide" => {
+                Event::Key(Key::F(9)) if self.name == "guide" => {
                     self.on_top = !self.on_top;
                     Answer::Nothing
                 }
@@ -2063,7 +2082,7 @@ mod tests {
             desk.handle(&input(Event::Release(Button::Left), at), world);
         };
         let (on_guide, on_browser) = (Point::new(420, 420), Point::new(650, 350));
-        let toggle = Event::Key(Key::F(10));
+        let toggle = Event::Key(Key::F(9));
         click(&mut desk, &mut world, on_guide);
         assert_eq!(titles(&desk, &world), "main browser guide");
         desk.handle(&input(toggle, on_guide), &mut world);

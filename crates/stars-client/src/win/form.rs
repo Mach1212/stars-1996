@@ -154,6 +154,8 @@ pub struct Form {
     own_default_too: bool,
     /// The control the mouse went down on, and whether the pointer is still on it.
     held: Option<(usize, bool)>,
+    /// The last key was the marked letter of a control: what it writes is then for nobody.
+    took_letter: bool,
 }
 
 /// Where the frame of a dialog opens for its inside to begin at a point of its owner's inside, as
@@ -188,6 +190,7 @@ impl Form {
             left_default: None,
             own_default_too: false,
             held: None,
+            took_letter: false,
         };
         form.focus_next(false);
         form.own_default_too = true;
@@ -823,8 +826,10 @@ impl Form {
             )
         };
         let writing = self.focus.is_some_and(|at| takes(&self.controls[at].kind));
+        self.took_letter = false;
         if let Key::Char(letter) = key {
             if input.mods.alt || !(writing || input.mods.ctrl) {
+                self.took_letter = letter != ' ';
                 return self.marked(letter);
             }
         }
@@ -947,6 +952,9 @@ impl Form {
     }
 
     fn write(&mut self, letter: char) -> Option<Act> {
+        if std::mem::take(&mut self.took_letter) {
+            return None;
+        }
         let at = self.focus?;
         let id = self.controls[at].id;
         let what = What::Changed;
@@ -1782,6 +1790,26 @@ mod tests {
                 chosen,
                 "from line {pressed} to {moved:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_marked_letter_moves_the_keyboard_to_a_list_and_chooses_nothing_there() {
+        let mut form = Form::new(&template(&[
+            (Class::Static, 0, 29, "&Player:"),
+            (Class::ListBox, 0, 30, ""),
+            (Class::Button, 0, 1, "Close"),
+        ]));
+        form.fill(
+            30,
+            ["Ferret", "Picardi"].map(String::from).to_vec(),
+            Some(0),
+        );
+        form.focus(1);
+        for chosen in [Some(0), Some(1)] {
+            form.handle(&input(Event::Key(Key::Char('p')), 0, 0));
+            form.handle(&input(Event::Text('p'), 0, 0));
+            assert_eq!((form.focused(), form.selected(30)), (Some(30), chosen));
         }
     }
 
