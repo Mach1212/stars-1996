@@ -1,0 +1,20 @@
+[package]
+name = "stars-client"
+description = "The player's side of Stars!: its windows, drawn and handled without a system's own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+stars-core.workspace = true
+stars-formats.workspace = true
+stars-protocol.workspace = true
+ab_glyph_rasterizer = "0.1"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+png = "0.18"
+serde_json.workspace = true

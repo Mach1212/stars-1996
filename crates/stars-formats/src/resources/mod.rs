@@ -7,15 +7,11 @@
 //! the player already has and decodes what it finds, so the game's artwork
 //! stays where it is and the reimplementation borrows it at run time.
 //!
-//! Two layers, both pure functions over bytes:
-//!
-//! * [`resources`] walks the NE resource table and says what is in it and
-//!   where;
-//! * [`read_dib`] decodes one device-independent bitmap to straight RGBA.
-//!
-//! [`art`] then names them — which resource is the race emblems, how the
-//! component pictures are tiled — transcribed from the calls that load and
-//! blit them.
+//! * [`resources`] walks the NE resource table and says what is in it and where;
+//! * [`read_dib`] decodes one device-independent bitmap to straight RGBA;
+//! * [`text`] reads the texts, and [`window`] the dialogs and menus;
+//! * [`art`] names the pictures: which one is the race emblems, how the component pictures are tiled;
+//! * [`pack`] puts what the client needs of all that into one file.
 //!
 //! See `docs/formats/resources.md`.
 
@@ -170,15 +166,6 @@ pub fn resources(exe: &[u8]) -> Result<Vec<Resource>> {
     Ok(out)
 }
 
-/// Find one resource by type and name.
-#[must_use]
-pub fn find(exe: &[u8], kind: u16, name: &Name) -> Option<Resource> {
-    resources(exe)
-        .ok()?
-        .into_iter()
-        .find(|r| r.kind == Name::Id(kind) && r.name.matches(name))
-}
-
 /// A decoded picture: straight RGBA, top row first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -236,25 +223,6 @@ impl Image {
 /// compressed bitmap, or one whose pixels run off the end of the resource.
 pub fn read_dib(data: &[u8]) -> Result<Image> {
     read_dib_recoloured(data, &[])
-}
-
-/// A bitmap resource by name, with some of its colour-table entries
-/// replaced — see [`read_dib_recoloured`].
-///
-/// # Errors
-/// As [`read_bitmap`].
-pub fn read_bitmap_recoloured(
-    exe: &[u8],
-    name: &Name,
-    recolour: &[(usize, [u8; 3])],
-) -> Result<Image> {
-    let resource = find(exe, RT_BITMAP, name).ok_or_else(|| {
-        FormatError::Malformed(format!("the executable has no bitmap named {name:?}"))
-    })?;
-    let data = resource
-        .data(exe)
-        .ok_or_else(|| FormatError::Malformed("the bitmap runs off the end".to_string()))?;
-    read_dib_recoloured(data, recolour)
 }
 
 /// [`read_dib`], with the colour-table entries named in `recolour` — an
@@ -410,86 +378,49 @@ pub fn write_bmp(image: &Image) -> Vec<u8> {
     out
 }
 
-/// The resource type of an icon group (`RT_GROUP_ICON`).
-pub const RT_GROUP_ICON: u16 = 14;
-
-/// Read one icon by the name of its group and decode its first image, with
-/// the icon's AND mask turned into alpha.
+/// Decodes the image of an icon or a cursor, with its mask turned into alpha.
 ///
-/// `LoadIcon` takes the group's name — `BANG1ICO`, `TORP1ICO` and the like —
-/// and the group (`RT_GROUP_ICON`, 14) lists its images: six bytes of
-/// header, then fourteen per entry, the entry's `RT_ICON` id in its last
-/// word. The image is a `BITMAPINFOHEADER` DIB whose height is **doubled**:
-/// the colour bits (the XOR mask) come first, then a one-bit AND mask of the
-/// same size, set where the screen shows through.
+/// It is a bitmap whose header says twice its height, because the mask follows the colours: one bit a
+/// pixel of the same size, set where the screen shows through.
 ///
 /// # Errors
-/// [`FormatError::Malformed`] when the group or its image is missing or does
-/// not read.
-pub fn read_icon(exe: &[u8], group: &Name) -> Result<Image> {
-    let bad = |what: &str| FormatError::Malformed(format!("not a readable icon: {what}"));
-    let resource = find(exe, RT_GROUP_ICON, group)
-        .ok_or_else(|| FormatError::Malformed(format!("no icon group named {group:?}")))?;
-    let data = resource
-        .data(exe)
-        .ok_or_else(|| bad("the group runs off the end"))?;
-    let id = u16_at(data, 6 + 12).ok_or_else(|| bad("truncated group"))?;
-    let image = find(exe, RT_ICON, &Name::Id(id))
-        .ok_or_else(|| bad("the group names an image that is not there"))?;
-    let data = image
-        .data(exe)
-        .ok_or_else(|| bad("the image runs off the end"))?;
-
-    // The header says twice the height; read the colour half as a bitmap of
-    // its own by patching the height, then the mask after it.
-    let header = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-    let doubled = i32::from_le_bytes([data[8], data[9], data[10], data[11]]);
+/// As [`read_dib`].
+pub fn read_masked(data: &[u8]) -> Result<Image> {
+    let short = || FormatError::Malformed("an icon that ends early".to_string());
+    let field = |at: usize| {
+        let bytes = data.get(at..at + 4).ok_or_else(short)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
     let mut halved = data.to_vec();
-    halved[8..12].copy_from_slice(&(doubled / 2).to_le_bytes());
-    let mut picture = read_dib_recoloured(&halved, &[])?;
-    let bpp = u32::from(u16_at(data, 14).ok_or_else(|| bad("truncated header"))?);
-    let used = u32::from_le_bytes([data[32], data[33], data[34], data[35]]);
-    let colours = if used == 0 { 1u32 << bpp } else { used } as usize;
-    let xor_stride = ((picture.width * bpp) as usize).div_ceil(32) * 4;
-    let mask_at = header + colours * 4 + xor_stride * picture.height as usize;
-    let mask_stride = (picture.width as usize).div_ceil(32) * 4;
-    for row in 0..picture.height as usize {
-        // Bottom-up, like the colour bits.
-        let source = picture.height as usize - 1 - row;
-        let Some(line) =
-            data.get(mask_at + source * mask_stride..mask_at + (source + 1) * mask_stride)
-        else {
-            break;
-        };
-        for column in 0..picture.width as usize {
-            let bit = (line[column / 8] >> (7 - column % 8)) & 1;
-            if bit == 1 {
-                let at = (row * picture.width as usize + column) * 4;
-                picture.pixels[at..at + 4].copy_from_slice(&[0, 0, 0, 0]);
+    halved
+        .get_mut(8..12)
+        .ok_or_else(short)?
+        .copy_from_slice(&(field(8)? / 2).to_le_bytes());
+    let mut picture = read_dib(&halved)?;
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    let bits = usize::from(u16_at(data, 14).ok_or_else(short)?);
+    let colours = match field(32)? {
+        0 => 1 << bits,
+        used => used as usize,
+    };
+    let row = |bits: usize| (width * bits).div_ceil(32) * 4;
+    let mask = field(0)? as usize + colours * 4 + row(bits) * height;
+    for (y, line) in picture.pixels.chunks_exact_mut(width * 4).enumerate() {
+        let at = mask + (height - 1 - y) * row(1);
+        let bits = data.get(at..at + row(1)).ok_or_else(short)?;
+        for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if bits[x / 8] & (0x80 >> (x % 8)) != 0 {
+                pixel[3] = 0;
             }
         }
     }
     Ok(picture)
 }
 
-/// Read one bitmap resource by name and decode it.
-///
-/// # Errors
-///
-/// [`FormatError::Malformed`] if there is no such bitmap, or it will not
-/// decode.
-pub fn read_bitmap(exe: &[u8], name: &Name) -> Result<Image> {
-    let resource = find(exe, RT_BITMAP, name).ok_or_else(|| {
-        FormatError::Malformed(format!("the executable has no bitmap named {name:?}"))
-    })?;
-    let data = resource
-        .data(exe)
-        .ok_or_else(|| FormatError::Malformed("the bitmap runs off the end".to_string()))?;
-    read_dib(data)
-}
-
 pub mod art;
+pub mod pack;
 pub mod text;
+pub mod window;
 
 /// Where a segment of an NE executable starts in the file.
 ///

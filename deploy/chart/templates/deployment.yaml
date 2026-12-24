@@ -1,0 +1,158 @@
+{{- $surreal := .Values.storage.surreal }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: stars
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # One server knows who is online and which years are being generated, so there is never a second.
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stars
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stars
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        stars/secret-version: {{ .Values.secretVersion | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: stars
+          image: {{ printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PUBLIC_URL
+              value: {{ .Values.url | quote }}
+            {{- if $surreal.enabled }}
+            - name: SURREAL_ENDPOINT
+              value: {{ $surreal.endpoint | quote }}
+            - name: SURREAL_USER
+              value: {{ $surreal.user | quote }}
+            - name: SURREAL_NAMESPACE
+              value: {{ $surreal.namespace | quote }}
+            - name: SURREAL_DATABASE
+              value: {{ $surreal.database | quote }}
+            {{- else }}
+            - name: DATA_DIR
+              value: /data
+            {{- end }}
+            {{- with .Values.clerk.publishableKey }}
+            - name: CLERK_PUBLISHABLE_KEY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.smtp }}
+            {{- if .host }}
+            - name: SMTP_HOST
+              value: {{ .host | quote }}
+            - name: SMTP_PORT
+              value: {{ .port | quote }}
+            - name: SMTP_USERNAME
+              value: {{ .username | quote }}
+            - name: SMTP_FROM
+              value: {{ .from | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.discordUrl }}
+            - name: DISCORD_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.extensions.existingClaim }}
+            - name: EXTENSIONS_DIR
+              value: /extensions
+            {{- end }}
+          {{- with .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          volumeMounts:
+            - name: original
+              mountPath: /original
+              readOnly: true
+            {{- if not $surreal.enabled }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+            {{- if .Values.extensions.existingClaim }}
+            - name: extensions
+              mountPath: /extensions
+              readOnly: true
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: original
+          {{- if .Values.original.image }}
+          image:
+            reference: {{ .Values.original.image | quote }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ required "original.existingClaim or original.image is needed" .Values.original.existingClaim | quote }}
+          {{- end }}
+        {{- if not $surreal.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+        {{- end }}
+        {{- with .Values.extensions.existingClaim }}
+        - name: extensions
+          persistentVolumeClaim:
+            claimName: {{ . | quote }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

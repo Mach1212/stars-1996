@@ -1,0 +1,106 @@
+//! What shows only as long as a mouse button is held, and menus that open at the pointer.
+
+use super::desk::{Answer, Frame, Reply, Window};
+use super::look::TEXT;
+use super::menu::{Item, Menu, Outcome};
+use crate::gfx::{Canvas, Color, Point, Rect, Size, SCREEN};
+use crate::input::{Event, Input};
+use crate::world::World;
+
+type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
+
+/// A note above and to the left of the pointer, gone when the button is let go.
+pub struct Popup {
+    pointer: Point,
+    size: Size,
+    paper: Color,
+    draw: Draw,
+}
+
+impl Popup {
+    /// `pointer` is on the screen ([`Input::screen`]), `size` is with the border, and `draw` draws from
+    /// the corner within the border.
+    #[must_use]
+    pub fn answer(
+        pointer: Point,
+        size: Size,
+        paper: Color,
+        draw: impl FnMut(&mut Canvas, &World) + 'static,
+    ) -> Answer {
+        Answer::Open(Box::new(Self {
+            pointer,
+            size,
+            paper,
+            draw: Box::new(draw),
+        }))
+    }
+}
+
+impl Window for Popup {
+    fn frame(&self) -> Frame {
+        Frame::Bare
+    }
+
+    fn title(&self, _world: &World) -> String {
+        String::new()
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn place(&self, _world: &World) -> Option<Point> {
+        let Size { width, height } = self.size;
+        Some(Point::new(self.pointer.x - width, self.pointer.y - height))
+    }
+
+    fn draw(&mut self, canvas: &mut Canvas, world: &World) {
+        let area = Rect::at(0, 0, self.size.width, self.size.height);
+        canvas.fill(area, self.paper);
+        canvas.frame(area, TEXT);
+        canvas.within(area.grow(-1, -1), |canvas| (self.draw)(canvas, world));
+    }
+
+    fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
+        match input.event {
+            Event::Release(_) => Answer::Close(Reply::Ok),
+            _ => Answer::Nothing,
+        }
+    }
+}
+
+/// A menu at the pointer. It replies with the number of what was chosen, or [`Reply::Cancel`].
+pub struct PopupMenu(Menu);
+
+impl PopupMenu {
+    #[must_use]
+    pub fn answer(items: Vec<Item>, at: Point) -> Answer {
+        Answer::Open(Box::new(Self(Menu::open(items, at))))
+    }
+}
+
+impl Window for PopupMenu {
+    fn frame(&self) -> Frame {
+        Frame::Bare
+    }
+
+    fn title(&self, _world: &World) -> String {
+        String::new()
+    }
+
+    fn size(&self) -> Size {
+        SCREEN
+    }
+
+    fn draw(&mut self, canvas: &mut Canvas, _world: &World) {
+        self.0.draw(canvas);
+    }
+
+    fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
+        match self.0.handle(input) {
+            Outcome::Open => Answer::Nothing,
+            Outcome::Closed => Answer::Close(Reply::Cancel),
+            Outcome::Chosen(id) => Answer::Close(Reply::Number(i32::from(id))),
+        }
+    }
+}

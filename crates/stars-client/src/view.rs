@@ -1,0 +1,173 @@
+//! What the player is looking at in the main window.
+
+use stars_core::movement::Point;
+
+use crate::game::Game;
+
+/// Whose orders the panes at the left show: one of the player's own planets or fleets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Planet(i16),
+    /// By [`stars_core::fleet::Fleet::word`].
+    Fleet(u16),
+}
+
+/// Something on the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Object {
+    Planet(i16),
+    /// By [`stars_core::fleet::Fleet::word`].
+    Fleet(u16),
+    /// A minefield, packet, wormhole or trader, by its number with its kind and owner.
+    Thing(u16),
+    /// A place where nothing is.
+    Space(Point),
+}
+
+/// What the map shows of the planets, in the order of the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MapMode {
+    #[default]
+    Normal,
+    SurfaceMinerals,
+    Concentrations,
+    Value,
+    Population,
+    NoPlayers,
+}
+
+impl MapMode {
+    pub const ALL: [Self; 6] = [
+        Self::Normal,
+        Self::SurfaceMinerals,
+        Self::Concentrations,
+        Self::Value,
+        Self::Population,
+        Self::NoPlayers,
+    ];
+}
+
+/// How the panes of the main window are divided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layout {
+    /// The map on all of the right.
+    Large,
+    /// The map above the summary of what is selected.
+    #[default]
+    Medium,
+    /// As the medium one, with narrower tiles.
+    Small,
+}
+
+/// The percentages the map can be shown at.
+pub const ZOOMS: [i32; 9] = [25, 38, 50, 75, 100, 125, 150, 200, 400];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub command: Command,
+    /// The waypoint of the commanded fleet that its orders are shown of.
+    pub waypoint: usize,
+    /// What is selected on the map.
+    pub selected: Object,
+    pub mode: MapMode,
+    /// An index into [`ZOOMS`].
+    pub zoom: usize,
+    /// The point in the middle of the map.
+    pub center: Point,
+    pub add_waypoints: bool,
+    pub coverage: bool,
+    /// How well scanners are taken to work, in percent.
+    pub coverage_percent: i32,
+    pub fleet_paths: bool,
+    pub planet_names: bool,
+    pub ship_counts: bool,
+    pub idle_fleets: bool,
+    /// Whether only fleets with some of [`Self::designs`] are shown of the player's own.
+    pub filter_designs: bool,
+    /// A bit for each of the player's ship designs.
+    pub designs: u16,
+    /// The same for others' ships, by class.
+    pub filter_classes: bool,
+    pub classes: u8,
+    /// Whose minefields are shown: a bit each for the player's, friends', neutrals' and enemies'.
+    pub minefields: u8,
+    pub player_colors: bool,
+    pub toolbar: bool,
+    pub layout: Layout,
+    /// Which message is shown, or nothing before the first.
+    pub message: Option<usize>,
+    /// Whether filtered messages are shown too.
+    pub filtered_messages: bool,
+    /// The most kT the mineral bars show.
+    pub mineral_scale: i32,
+}
+
+impl View {
+    /// What is shown when a game is opened: the player's home, or whatever they still have.
+    #[must_use]
+    pub fn new(game: &Game) -> Self {
+        let home = game.player().home.and_then(|id| game.planet(id));
+        let home = home.filter(|p| game.is_mine(p));
+        let planet = home.or_else(|| game.own_planets().next());
+        let command = match (planet, game.own_fleets().next()) {
+            (Some(planet), _) => Command::Planet(planet.id),
+            (None, Some(fleet)) => Command::Fleet(fleet.word()),
+            (None, None) => Command::Planet(-1),
+        };
+        let selected = match command {
+            Command::Planet(id) => Object::Planet(id),
+            Command::Fleet(word) => Object::Fleet(word),
+        };
+        let mut view = Self {
+            command,
+            waypoint: 0,
+            selected,
+            mode: MapMode::default(),
+            zoom: 4,
+            center: Point::new(1400, 1400),
+            add_waypoints: false,
+            coverage: true,
+            coverage_percent: 100,
+            fleet_paths: true,
+            planet_names: false,
+            ship_counts: false,
+            idle_fleets: false,
+            filter_designs: false,
+            designs: u16::MAX,
+            filter_classes: false,
+            classes: u8::MAX,
+            minefields: 0xf,
+            player_colors: false,
+            toolbar: true,
+            layout: Layout::default(),
+            message: None,
+            filtered_messages: false,
+            mineral_scale: 5000,
+        };
+        if let Some(at) = view.position(game, selected) {
+            view.center = at;
+        }
+        view
+    }
+
+    /// Where something is on the map.
+    #[must_use]
+    pub fn position(&self, game: &Game, object: Object) -> Option<Point> {
+        match object {
+            Object::Planet(id) => game.planet(id)?.position,
+            Object::Fleet(word) => Some(game.fleet(word)?.position),
+            Object::Space(at) => Some(at),
+            Object::Thing(_) => None,
+        }
+    }
+
+    /// Takes command of one of the player's planets or fleets, and selects it on the map.
+    pub fn take_command(&mut self, command: Command) {
+        self.command = command;
+        self.waypoint = 0;
+        self.selected = match command {
+            Command::Planet(id) => Object::Planet(id),
+            Command::Fleet(word) => Object::Fleet(word),
+        };
+    }
+}

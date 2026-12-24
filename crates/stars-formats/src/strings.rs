@@ -45,6 +45,42 @@ pub const ENCODES_D: &[u8; 16] = b"6789bcdfgjkmpquv";
 /// Two-nibble table selected by a leading `0xE` nibble.
 pub const ENCODES_E: &[u8; 16] = b"wxyz+-,!.?:;'*%$";
 
+/// A character of Windows code page 1252: Latin-1, with printable characters in its gap from `0x80` to
+/// `0x9f`.
+#[must_use]
+pub fn windows_1252(byte: u8) -> char {
+    match byte {
+        0x80 => '€',
+        0x82 => '‚',
+        0x83 => 'ƒ',
+        0x84 => '„',
+        0x85 => '…',
+        0x86 => '†',
+        0x87 => '‡',
+        0x88 => 'ˆ',
+        0x89 => '‰',
+        0x8a => 'Š',
+        0x8b => '‹',
+        0x8c => 'Œ',
+        0x8e => 'Ž',
+        0x91 => '‘',
+        0x92 => '’',
+        0x93 => '“',
+        0x94 => '”',
+        0x95 => '•',
+        0x96 => '–',
+        0x97 => '—',
+        0x98 => '˜',
+        0x99 => '™',
+        0x9a => 'š',
+        0x9b => '›',
+        0x9c => 'œ',
+        0x9e => 'ž',
+        0x9f => 'Ÿ',
+        _ => char::from(byte),
+    }
+}
+
 /// Decode a Stars! packed string **field**, whose first byte is the length
 /// prefix (the count of packed bytes that follow).
 ///

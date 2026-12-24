@@ -15,12 +15,10 @@ impl Catalogue {
     /// Read the data once, then share it across players and years.
     #[must_use]
     pub fn read(exe: &[u8]) -> Option<Self> {
-        use stars_formats::resources::{segment_offset, text::string_260i};
+        use stars_formats::resources::{segment_offset, text::STRINGS};
         let (base, len) = segment_offset(exe, 0x1088)?;
         let segment = exe.get(base..base + len)?;
-        let names = (0x421..0x42e)
-            .map(|id| string_260i(exe, id))
-            .collect::<Option<Vec<_>>>()?;
+        let names = STRINGS.read(exe)?.get(0x421..0x42e)?.to_vec();
         let recipes = segment.get(0x311..0x366)?.to_vec();
         let macinti = segment.get(0x30b..0x311)?.try_into().ok()?;
         Some(Self {
