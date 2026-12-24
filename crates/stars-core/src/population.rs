@@ -13,6 +13,8 @@
 use crate::hab::{calc_planet_max_pop_with_starbase, pct_planet_desirability};
 use crate::planet::Planet;
 use crate::race::{Prt, Race};
+use crate::rng::Rng;
+use crate::GameState;
 
 /// The result of one year of population change on a planet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +24,57 @@ pub struct PopChange {
     pub delta: i32,
     /// The planet's new fractional-population accumulator.
     pub delta_accum: u8,
+}
+
+/// Inner Strength colonists multiply aboard their fleets, at half the race's
+/// growth rate and by at least one hundred one year in three
+/// (`BreedColonistsInTransit`, `23:4aa4` in 2.60i). Those there is no room for
+/// go down to the planet, if the fleet is at one of its own.
+pub(crate) fn breed_in_transit(state: &mut GameState, rng: &mut Rng) {
+    use crate::message::{fleet_object, id, Message};
+
+    for fleet in &mut state.fleets {
+        let Ok(player) = usize::try_from(fleet.owner) else {
+            continue;
+        };
+        let race = &state.players[player].race;
+        let colonists = fleet.cargo.colonists;
+        if fleet.is_empty() || colonists == 0 || race.prt() != Some(Prt::Is) {
+            continue;
+        }
+        let mut born = colonists.wrapping_mul(i32::from(race.pct_ideal_growth)) / 200;
+        if born <= 0 {
+            if rng.random(3) != 0 {
+                continue;
+            }
+            born = 1;
+        }
+        let room = fleet.cargo_capacity(&state.designs[player]) - fleet.cargo.mass();
+        let aboard = born.min(room);
+        fleet.cargo.colonists += aboard;
+        let mut tell = |id: u16, params: Vec<i16>| {
+            state.messages.push(Message {
+                player,
+                id,
+                object: fleet_object(fleet.id),
+                params,
+            });
+        };
+        let number = fleet.id as i16;
+        if aboard > 0 {
+            tell(id::BRED_IN_TRANSIT, vec![number, aboard as i16]);
+        }
+        let below = fleet.orbiting.and_then(|o| i16::try_from(o).ok());
+        let planet = state
+            .planets
+            .iter_mut()
+            .find(|p| Some(p.id) == below && p.owner == Some(fleet.owner));
+        if let Some(planet) = planet.filter(|_| aboard < born) {
+            let [low, high] = Message::long(born - aboard);
+            planet.pop += born - aboard;
+            tell(id::BRED_BEYOND_ROOM, vec![number, low, high, planet.id]);
+        }
+    }
 }
 
 /// The race's true maximum growth rate, as a percentage per year.

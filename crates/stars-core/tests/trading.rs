@@ -195,8 +195,7 @@ fn the_trader_gives_what_it_carries() {
     assert_eq!(report.trades, vec![(1, Gift::Part(part::SHIELD))]);
     assert_eq!(state.players[0].trader_parts, part::SHIELD);
     // The fleet is gone: the Trader absorbed it, cargo and all.
-    assert!(state.fleets[0].stacks.is_empty());
-    assert_eq!(state.fleets[0].cargo.minerals, [0, 0, 0]);
+    assert!(state.fleets.is_empty());
     // And the Trader will not trade with this player again.
     assert_eq!(state.traders[0].detected_by, 1);
 
@@ -375,7 +374,7 @@ fn the_trader_does_not_bother_with_the_ai() {
     let mut rng = Rng::randomize(ship_seed);
     generate_turn(&mut state, &mut rng);
     // The fleet was still taken; the AI simply gets nothing back.
-    assert_eq!(state.fleets.len(), 1);
+    assert!(state.fleets.is_empty());
     assert!(state
         .messages
         .iter()

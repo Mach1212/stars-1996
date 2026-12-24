@@ -85,31 +85,56 @@ fn by_type(bytes: &[u8]) -> Result<BTreeMap<u8, Vec<Block>>, Failure> {
     Ok(blocks)
 }
 
+/// The lines of a debug printout, each after the names of the fields it is in.
+fn fields(value: &impl std::fmt::Debug) -> Vec<String> {
+    let mut within: Vec<String> = Vec::new();
+    let mut lines = Vec::new();
+    for line in format!("{value:#?}").lines() {
+        let depth = (line.len() - line.trim_start().len()) / 4;
+        within.truncate(depth);
+        let path = within.concat();
+        let line = line.trim();
+        let name = line.split_once(": ").map_or("", |(name, _)| name);
+        within.resize(depth, String::new());
+        within.push(if name.is_empty() {
+            String::new()
+        } else {
+            format!("{name}.")
+        });
+        lines.push(format!("{path}{line}"));
+    }
+    lines
+}
+
 /// The lines of two debug printouts that differ, ours before the original's.
 fn show_fields(
     name: &str,
     ours: Option<&impl std::fmt::Debug>,
     theirs: Option<&impl std::fmt::Debug>,
 ) {
-    let print =
-        |value: Option<String>| value.map(|v| v.lines().map(str::to_owned).collect::<Vec<_>>());
-    let a = print(ours.map(|v| format!("{v:#?}")));
-    let b = print(theirs.map(|v| format!("{v:#?}")));
-    match (a, b) {
-        (Some(a), Some(b)) if a == b => {}
-        (Some(a), Some(b)) if a.len() == b.len() => {
-            println!("{name}");
-            for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y) {
-                println!("    {} | {}", x.trim(), y.trim());
-            }
-        }
-        (Some(a), Some(b)) => {
-            println!("{name}\n  ours {}\n  original {}", a.join(" "), b.join(" "))
-        }
-        (Some(a), None) => println!("{name} only ours {}", a.join(" ")),
-        (None, Some(b)) => println!("{name} only the original's {}", b.join(" ")),
-        (None, None) => {}
+    let (a, b) = match (ours.map(fields), theirs.map(fields)) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(a), None) => return println!("{name} only ours {}", a.join(" ")),
+        (None, Some(b)) => return println!("{name} only the original's {}", b.join(" ")),
+        (None, None) => return,
+    };
+    if a == b {
+        return;
     }
+    println!("{name}");
+    if a.len() == b.len() {
+        for (x, y) in a.iter().zip(&b).filter(|(x, y)| x != y) {
+            println!("    {x} | {y}");
+        }
+        return;
+    }
+    let same = |pairs: &mut dyn Iterator<Item = (&String, &String)>| {
+        pairs.take_while(|(x, y)| x == y).count()
+    };
+    let head = same(&mut a.iter().zip(&b));
+    let tail = same(&mut a[head..].iter().rev().zip(b[head..].iter().rev()));
+    println!("    ours     {}", a[head..a.len() - tail].join(" "));
+    println!("    original {}", b[head..b.len() - tail].join(" "));
 }
 
 /// Compares two host files as games rather than as bytes.

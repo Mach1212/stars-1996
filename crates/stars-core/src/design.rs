@@ -604,6 +604,10 @@ fn component_stats(s: &DesignSlot) -> Option<(i32, i32, [i32; 3])> {
     None
 }
 
+/// The last of the defences among the planetary items; the planetary scanners
+/// come before them and the Genesis Device after.
+const LAST_DEFENCE: usize = 13;
+
 /// What one component actually costs this player, after miniaturisation.
 ///
 /// Every technology level you hold **above** what a component needs makes it
@@ -617,23 +621,29 @@ fn component_stats(s: &DesignSlot) -> Option<(i32, i32, [i32; 3])> {
 /// against the player's weakest field instead. Nineteen levels of margin is as
 /// far as it counts.
 ///
-/// Source: `GetTruePartCost` (`1050:cd00`). `MANUAL.PDF` p. 20-14 states the
-/// same two curves; p. 8-2 says 5% and 75% in passing, which matches neither
-/// and is the page to distrust.
+/// Some races pay less or more for some parts on top of that: weapons are a
+/// quarter cheaper for War Mongers and a quarter dearer for Inner Strength,
+/// stargates a quarter cheaper for Interstellar Travelers, terraforming half
+/// the resources for Claim Adjusters, and engines half price with Cheap
+/// Engines.
+///
+/// Source: `GetTruePartCost` (`1050:cd00`; `10:7aa8` in 2.60i). `MANUAL.PDF`
+/// p. 20-14 states the same two curves; p. 8-2 says 5% and 75% in passing,
+/// which matches neither and is the page to distrust.
 #[must_use]
 pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> Cost {
     use crate::components::slot;
-    use crate::race::lrt;
+    use crate::race::{lrt, Prt};
 
     let mut cost = Cost {
         resources: part.resource_cost,
         minerals: part.ore_cost,
     };
 
-    // Terraforming modules never get cheaper, and of the planetary items only
-    // the five defences do — not the scanners, and not the Genesis Device.
+    // Terraforming modules never get cheaper with technology, nor do planetary
+    // scanners and defences: of the planetary items only the Genesis Device does.
     let discountable = part.category & slot::TERRA == 0
-        && (part.category & slot::PLANETARY == 0 || (9..=13).contains(&part.item));
+        && (part.category & slot::PLANETARY == 0 || part.item > LAST_DEFENCE);
 
     let bet = who.race.has_lrt(lrt::BLEEDING_EDGE_TECH);
     let mut excess = 0;
@@ -666,6 +676,24 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
                 }
             }
         }
+    }
+
+    // What the race itself pays more or less for.
+    let prt = who.race.prt();
+    let weapon = matches!(part.category, slot::BEAM | slot::TORPEDO | slot::BOMB);
+    let stargate = part.category == slot::SPECIAL_SB && part.item < crate::stargate::GATES;
+    let change = |value: &mut i32| match prt {
+        Some(Prt::It) if stargate => *value -= *value / 4,
+        Some(Prt::Wm) if weapon => *value -= *value / 4,
+        Some(Prt::Is) if weapon => *value += *value / 4,
+        _ if part.category == slot::ENGINE && who.race.has_lrt(lrt::CHEAP_ENGINES) => {
+            *value -= *value / 2;
+        }
+        _ => {}
+    };
+    cost.iter_mut().for_each(change);
+    if prt == Some(Prt::Ca) && part.category == slot::TERRA {
+        cost.resources /= 2;
     }
 
     // Bleeding Edge Technology's price for that: until you are past *every*

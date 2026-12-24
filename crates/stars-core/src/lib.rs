@@ -58,6 +58,7 @@ pub mod design;
 pub mod dismantle;
 pub mod events;
 pub mod fleet;
+mod flight;
 pub mod ground;
 pub mod hab;
 pub mod load;

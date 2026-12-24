@@ -1389,9 +1389,7 @@ fn push_things(
             moved: packet.moved,
             include: packet.include || player.is_some(),
             minerals: packet.minerals,
-            // `wtMax` is the remaining mass over ten, rounded up, which
-            // `FPacketDecay` recomputes every time it takes a bite.
-            mass_max: u16::try_from((packet.mass() + 9) / 10).unwrap_or(0),
+            mass_max: packet.size,
             decay_rate: packet.decay_rate,
         };
         let thing = stars_formats::Thing {

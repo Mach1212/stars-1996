@@ -28,7 +28,7 @@ use stars_formats::{
     PlanetRoutingOrder, ResearchOrder, ShipDesignChange, WaypointOrder,
 };
 
-use crate::fleet::Waypoint;
+use crate::fleet::{Fleet, ShipStack, Waypoint};
 use crate::movement::Point;
 use crate::orders::CARGO_KINDS;
 use crate::production::QueueItem;
@@ -621,12 +621,12 @@ fn move_ships(state: &mut GameState, player: usize, transfer: &CargoTransfer) ->
     };
     // The other end may not exist yet: a split names the fleet it is about to
     // create.
-    let to = match find_fleet(state, player, transfer.id2) {
-        Some(index) => index,
-        None => match new_fleet(state, player, transfer.id2, from) {
-            Some(index) => index,
-            None => return false,
-        },
+    if find_fleet(state, player, transfer.id2).is_none() {
+        new_fleet(state, player, transfer.id2, from);
+    }
+    let ends = [transfer.id1, transfer.id2].map(|id| find_fleet(state, player, id));
+    let [Some(from), Some(to)] = ends else {
+        return false;
     };
     if from == to {
         return false;
@@ -703,9 +703,12 @@ fn move_ships(state: &mut GameState, player: usize, transfer: &CargoTransfer) ->
         };
         crate::fleet::balance_cargo([first, second], [&before[0], &before[1]], &designs);
         crate::fleet::balance_damage([first, second], [&before[0], &before[1]]);
-        // A fleet with nothing left in it no longer exists. Removing shifts
-        // the indices, so do it after both ends are settled.
-        state.fleets.retain(|f| !f.is_empty());
+        // A fleet with nothing left in it no longer exists.
+        for index in [high, low] {
+            if state.fleets[index].is_empty() {
+                state.delete_fleet(index);
+            }
+        }
     }
     moved
 }
@@ -735,50 +738,84 @@ fn new_fleet(state: &mut GameState, player: usize, id: u16, beside: usize) -> Op
         repeat_orders: source.repeat_orders,
         direction: None,
     };
-    state.fleets.push(fleet);
-    Some(state.fleets.len() - 1)
+    Some(state.add_fleet(fleet))
 }
 
-/// Merge fleets into the first of them.
+/// Merge fleets into the first of them (`FFleetMergeAll`), or, if it is the
+/// only one named, all of the player's fleets where it is.
 ///
 /// Everything the absorbed fleets hold — ships, cargo — joins the survivor, and
-/// they cease to exist. A fleet the state does not hold is skipped rather than
+/// they cease to exist. The damage of a design is spread over as many ships as
+/// had any before. A fleet the state does not hold is skipped rather than
 /// failing the whole operation, because the host may have destroyed it since
 /// the player's client last saw the game.
 fn merge_fleets(state: &mut GameState, player: usize, merge: &FleetMerge) -> bool {
-    let Some(survivor_id) = merge.survivor() else {
+    let Some(survivor) = merge
+        .survivor()
+        .and_then(|id| find_fleet(state, player, id))
+    else {
         return false;
     };
-    let Some(survivor) = find_fleet(state, player, survivor_id) else {
-        return false;
+    let survivor = &state.fleets[survivor];
+    let (into, at) = (survivor.word(), survivor.position);
+    let absorbed: Vec<u16> = if merge.absorbed().is_empty() {
+        let there = state.fleets.iter().filter(|f| f.position == at);
+        there
+            .map(Fleet::word)
+            .filter(|word| usize::from(object_owner(*word)) == player)
+            .collect()
+    } else {
+        merge.absorbed().to_vec()
     };
 
+    // How many ships of each design are damaged, and their damage added up.
+    let mut damage: std::collections::BTreeMap<u8, [i32; 2]> = std::collections::BTreeMap::new();
+    let mut note_damage = |stack: &ShipStack| {
+        if stack.damage_pct != 0 || stack.damaged_pct != 0 {
+            let ships = (stack.count * stack.damaged_pct / 100).max(1);
+            let [damaged, sum] = damage.entry(stack.design).or_default();
+            *damaged += ships;
+            *sum += stack.damage_pct * ships;
+        }
+    };
+    survivor.stacks.iter().for_each(&mut note_damage);
+
     let mut merged = false;
-    for absorbed_id in merge.absorbed() {
-        let Some(absorbed) = find_fleet(state, player, *absorbed_id) else {
+    for word in absorbed.into_iter().filter(|word| *word != into) {
+        let Some(index) = find_fleet(state, player, word) else {
             continue;
         };
-        if absorbed == survivor {
-            continue;
-        }
-        let taken = state.fleets[absorbed].clone();
-        let into = &mut state.fleets[survivor];
-        for stack in taken.stacks {
+        let taken = std::mem::take(&mut state.fleets[index].stacks);
+        let cargo = state.fleets[index].cargo;
+        state.delete_fleet(index);
+        let Some(index) = find_fleet(state, player, into) else {
+            return merged;
+        };
+        let into = &mut state.fleets[index];
+        for stack in taken {
+            note_damage(&stack);
             match into.stacks.iter_mut().find(|s| s.design == stack.design) {
                 Some(existing) => existing.count += stack.count,
                 None => into.stacks.push(stack),
             }
         }
-        for (kind, amount) in taken.cargo.minerals.iter().enumerate() {
-            into.cargo.minerals[kind] += amount;
+        for (held, more) in into.cargo.minerals.iter_mut().zip(cargo.minerals) {
+            *held += more;
         }
-        into.cargo.colonists += taken.cargo.colonists;
-        into.cargo.fuel += taken.cargo.fuel;
-        state.fleets[absorbed].stacks.clear();
+        into.cargo.colonists += cargo.colonists;
+        into.cargo.fuel += cargo.fuel;
         merged = true;
     }
-    if merged {
-        state.fleets.retain(|f| !f.is_empty());
+    if let Some(index) = find_fleet(state, player, into) {
+        for stack in &mut state.fleets[index].stacks {
+            (stack.damaged_pct, stack.damage_pct) = match damage.get(&stack.design) {
+                Some([damaged, sum]) => {
+                    let share = (damaged * 100 + stack.count - 1) / stack.count;
+                    (share, sum / damaged)
+                }
+                None => (0, 0),
+            };
+        }
     }
     merged
 }
@@ -909,12 +946,23 @@ fn set_research(state: &mut GameState, player: usize, order: ResearchOrder) -> b
     true
 }
 
-/// Change a planet's routing and no-research settings.
+/// Change a planet's routing, its mass driver's target and speed, and whether
+/// it gives to research. A target is stored one over, zero being none.
 fn set_routing(state: &mut GameState, player: usize, order: PlanetRoutingOrder) -> bool {
     let Some(index) = find_planet(state, player, order.planet_id) else {
         return false;
     };
-    state.planets[index].no_research = order.no_research;
+    let target = |id: u16| {
+        i16::try_from(id)
+            .ok()
+            .filter(|id| *id != 0)
+            .map(|id| id - 1)
+    };
+    let planet = &mut state.planets[index];
+    planet.no_research = order.no_research;
+    planet.fling_dest = target(order.fling_target);
+    planet.fling_warp = order.fling_warp;
+    planet.route_dest = target(order.route_target);
     true
 }
 

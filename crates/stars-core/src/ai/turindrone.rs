@@ -1660,7 +1660,7 @@ pub(crate) fn split_out_designs(
         let source_id = source.id;
         crate::fleet::balance_cargo([source, &mut split], [&before, &[]], &designs);
         crate::fleet::balance_damage([source, &mut split], [&before, &[]]);
-        state.fleets.push(split);
+        state.add_fleet(split);
         report.split.push((source_id, new_id));
     }
 }

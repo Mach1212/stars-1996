@@ -942,10 +942,11 @@ pub struct FleetMerge {
 impl FleetMerge {
     /// Decode a **decrypted** type-37 payload.
     ///
-    /// Returns `None` if the payload does not name at least two fleets.
+    /// One that names a single fleet merges everything its player has at the
+    /// same place into it. Returns `None` if the payload names none.
     #[must_use]
     pub fn decode(data: &[u8]) -> Option<Self> {
-        if data.len() < 4 {
+        if data.len() < 2 {
             return None;
         }
         Some(Self {

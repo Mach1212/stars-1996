@@ -29,7 +29,7 @@
 
 use crate::fleet::Fleet;
 use crate::mining::mine_minerals;
-use crate::movement::{advance, distance, travel_this_year, Point};
+use crate::movement::Point;
 use crate::planet::Planet;
 use crate::population::update_population;
 use crate::production::{auto_build_cap, build_item, item, planetary_item_cost, COST_PARTS};
@@ -72,14 +72,14 @@ use crate::fleet::grobj::{FLEET as GROBJ_FLEET, POSITION as GROBJ_POSITION, THIN
 /// would be caught by anything else that happened to be object 1. Every one of
 /// the 3,686 thing waypoints in the fixtures carries its kind: 3,346 name a
 /// mineral packet and 340 a wormhole.
-fn names_thing(target: Option<u16>, ith: u16, id: u16) -> bool {
+pub(crate) fn names_thing(target: Option<u16>, ith: u16, id: u16) -> bool {
     target.is_some_and(|t| t >> 13 == ith && t & 0x01FF == id)
 }
 
 /// `ith` for a minefield.
 const ITH_MINEFIELD: u16 = 0;
 /// `ith` for a wormhole.
-const ITH_WORMHOLE: u16 = 2;
+pub(crate) const ITH_WORMHOLE: u16 = 2;
 /// `ith` for the Mystery Trader.
 const ITH_TRADER: u16 = 3;
 
@@ -270,257 +270,17 @@ pub fn generate_turn_with_orders(
         validate_waypoints(state, &mut chases, &nobody, rng);
     }
 
-    // --- MoveFleets, which happens before Produce. Which fleets moved is
-    // remembered for the tasks that want a fleet to have been **here all
-    // turn** (`fHereAllTurn`): laying mines and remote mining.
-    // Fleets that travelled this year, by `(owner, id)` — a fleet can be
-    // pruned before this is read, so an index would not do.
-    let mut moved_this_turn: std::collections::BTreeSet<(i16, u16)> =
-        std::collections::BTreeSet::new();
-    // A fleet whose next waypoint is another **fleet** chases it
-    // (`10b0:426f`): it does not move in the first pass, and in the passes
-    // after — up to ten — it flies toward wherever its quarry now is, all
-    // of what it has left once the quarry has finished moving, a fifth of
-    // it (`(left + used + 4) / 5`) while the quarry is still on the move,
-    // so that two fleets chasing each other close on one another in steps.
-    let mut chase: Vec<(usize, usize, i32, i32)> = Vec::new();
-    let mut deferred: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-    // Fleets that went through a stargate this year, by `(owner, id)`,
-    // with where they left from: a fleet chasing one is left pointed at
-    // that spot (`NoAutoTrackFleet`, `1080:…`), and none of them heals
-    // this year (`fNoHeal`).
-    let mut jumped_from: std::collections::BTreeMap<(i16, u16), crate::movement::Point> =
-        std::collections::BTreeMap::new();
-    let mut no_heal: std::collections::BTreeSet<(i16, u16)> = std::collections::BTreeSet::new();
-    for index in 0..state.fleets.len() {
-        let fleet = &state.fleets[index];
-        let Some(leg) = fleet.waypoints.get(1) else {
-            continue;
-        };
-        if leg.target_class != crate::fleet::grobj::FLEET || leg.warp == 0 {
-            continue;
-        }
-        let Some(word) = leg.target else {
-            continue;
-        };
-        let (owner, id) = crate::orders::split_fleet_id(word);
-        if let Some(quarry) = state
-            .fleets
-            .iter()
-            .position(|f| f.owner == owner && f.id == id && !f.is_empty())
-        {
-            let allowance = crate::movement::travel_per_year(i16::from(leg.warp));
-            chase.push((index, quarry, allowance, 0));
-            deferred.insert(index);
-        }
-    }
-    let mut blown_up: std::collections::BTreeSet<(i16, u16)> = std::collections::BTreeSet::new();
-    let mut in_chase: Vec<usize> = (0..state.fleets.len()).collect();
-    let mut passes = 0;
-    while !in_chase.is_empty() && passes <= 10 {
-        let this_pass = std::mem::take(&mut in_chase);
-        for index in this_pass {
-            // A fleet still transporting at its waypoint, or laying mines
-            // there, stays (`MoveFleets`, `10b0:33c5`: `grTask` 1 or 6 on
-            // the current order).
-            if state.fleets[index].waypoints.first().is_some_and(|w| {
-                w.task == stars_formats::task::TRANSPORT || w.task == stars_formats::task::LAY_MINES
-            }) {
-                deferred.remove(&index);
-                continue;
-            }
-            // The first pass has the mishaps, each fleet's right before it
-            // flies: engines that will not start, colonists who cannot take
-            // the acceleration, engines that cannot take warp 10. A chaser
-            // has its own too, and then waits for its quarry.
-            if passes == 0 {
-                let fleet = (state.fleets[index].owner, state.fleets[index].id);
-                match mishap(state, index, rng) {
-                    Mishap::None => {}
-                    Mishap::Grounded => {
-                        deferred.remove(&index);
-                        continue;
-                    }
-                    Mishap::BlownUp => {
-                        blown_up.insert(fleet);
-                        deferred.remove(&index);
-                        continue;
-                    }
-                }
-                if deferred.contains(&index) {
-                    continue;
-                }
-            }
-            let cap =
-                chase
-                    .iter()
-                    .find(|(i, _, _, _)| *i == index)
-                    .map(|&(_, quarry, left, used)| {
-                        // Where the quarry now stands is where the leg now points
-                        // (`10b0:3d21`) — unless it went through a gate or a
-                        // wormhole, when the leg was fixed where it left from.
-                        let q = &state.fleets[quarry];
-                        let at = q.position;
-                        let chaser = &state.fleets[index];
-                        let fixed = state.no_auto_track.contains(&(chaser.owner, chaser.id, 1));
-                        if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
-                            if !fixed {
-                                leg.position = at;
-                            }
-                        }
-                        let quarry_done = !deferred.contains(&quarry);
-                        if quarry_done {
-                            left
-                        } else {
-                            left.min((left + used + 4) / 5)
-                        }
-                    });
-            let owner = usize::try_from(state.fleets[index].owner).unwrap_or(usize::MAX);
-            let designs = state.designs.get(owner).cloned().unwrap_or_default();
-            let ife = state
-                .players
-                .get(owner)
-                .is_some_and(|p| p.race.has_lrt(crate::race::lrt::IFE));
-            let from = state.fleets[index].position;
-            let bound_for = state.fleets[index]
-                .waypoints
-                .get(1)
-                .map_or(from, |w| w.position);
-            let leg_length = distance(from, bound_for);
-            let leg_warp = state.fleets[index].waypoints.get(1).map_or(0, |w| w.warp);
-            // A waypoint is consumed when the fleet reaches it, so the list
-            // getting shorter is how this pass knows the fleet arrived.
-            let waypoints = state.fleets[index].waypoints.len();
-            // A leg at "Use Stargate" is not flown but jumped.
-            let jump = state.fleets[index]
-                .waypoints
-                .get(1)
-                .is_some_and(|w| w.warp >= crate::stargate::WARP);
-            let outcome = if jump {
-                stargate_leg(state, index, rng, &mut jumped_from)
-            } else {
-                move_fleet(&mut state.fleets[index], &designs, ife, cap)
-            };
-            settle_where_it_stands(state, index);
-            if let Some(entry) = chase.iter_mut().find(|(i, _, _, _)| *i == index) {
-                let travelled = outcome.map_or(0, |(t, _)| t);
-                entry.2 -= travelled;
-                entry.3 += travelled;
-                let arrived = state.fleets[index].waypoints.len() < waypoints;
-                if entry.2 > 0 && !arrived && travelled > 0 {
-                    // Still chasing: another pass.
-                    in_chase.push(index);
-                } else {
-                    deferred.remove(&index);
-                }
-            }
-            if let Some((travelled, dry)) = outcome {
-                report.moved.push((state.fleets[index].id, travelled));
-                if travelled > 0 {
-                    let f = &state.fleets[index];
-                    moved_this_turn.insert((f.owner, f.id));
-                }
-                let fleet_id = state.fleets[index].id;
-                match dry {
-                    RanDry::No => {}
-                    RanDry::Stuck => state.messages.push(crate::message::Message {
-                        player: owner,
-                        id: crate::message::id::OUT_OF_FUEL,
-                        object: crate::message::fleet_object(fleet_id),
-                        params: vec![fleet_id as i16, 0],
-                    }),
-                    RanDry::SlowedTo(warp) => state.messages.push(crate::message::Message {
-                        player: owner,
-                        id: crate::message::id::OUT_OF_FUEL_SLOWED,
-                        object: crate::message::fleet_object(fleet_id),
-                        params: vec![fleet_id as i16, i16::from(warp)],
-                    }),
-                }
-                // FTravelThroughMineFields: the leg is flown, and somewhere along
-                // it the fleet may find somebody else's mines. A jump crosses
-                // nothing.
-                let mut mined = false;
-                if !jump {
-                    if let Some(hit) =
-                        cross_minefields(state, index, [from, bound_for], travelled, rng)
-                    {
-                        report.mine_hits.push((state.fleets[index].id, hit));
-                        // A fleet the mines caught does not heal this year
-                        // (`FTravelThroughMineFields`, `10b0:…`, `fNoHeal`).
-                        let f = &state.fleets[index];
-                        no_heal.insert((f.owner, f.id));
-                        mined = true;
-                    }
-                }
-                // The ramscoops gather on the way (`10b0:484b`), unless a mine
-                // cut the leg short or the tank ran dry.
-                if !jump && !mined && dry == RanDry::No && travelled > 0 {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let short = (leg_length - 0.99999) as i32;
-                    ramscoop_gain(state, index, &designs, leg_warp, travelled.min(short));
-                }
-                // A Radiating Hydro-Ram Scoop's radiation, on the colonists
-                // aboard a fleet that moved (`10b0:4b2d`), in the first two
-                // passes only.
-                if !jump && travelled > 0 && passes <= 1 {
-                    radiation_deaths(state, index, &designs);
-                }
-                // And a fleet that has arrived may have arrived at a wormhole, in
-                // which case it is not where it thinks it is.
-                if waypoints > state.fleets[index].waypoints.len() {
-                    if let Some((entered, left)) = traverse_wormhole(state, index) {
-                        report
-                            .wormhole_trips
-                            .push((state.fleets[index].id, entered, left));
-                    }
-                    // `KillUsedWaypoints` (`1080:189a`): a fleet that has
-                    // reached the last of its orders says so — unless the
-                    // waypoint carries a task that will report for itself when
-                    // it runs. Merge and Transfer do not, and neither does a
-                    // Route at anything but a planet of yours with a route set,
-                    // which this engine does not model.
-                    let fleet = &state.fleets[index];
-                    let task = fleet.waypoints.first().map_or(0, |w| w.task);
-                    let reports_itself = matches!(
-                        task,
-                        stars_formats::task::TRANSPORT
-                            | stars_formats::task::COLONIZE
-                            | stars_formats::task::REMOTE_MINING
-                            | stars_formats::task::SCRAP
-                            | stars_formats::task::LAY_MINES
-                            | stars_formats::task::PATROL
-                    );
-                    if fleet.waypoints.len() == 1 && !reports_itself {
-                        let id = fleet.id;
-                        state.messages.push(crate::message::Message {
-                            player: owner,
-                            id: crate::message::id::ORDERS_COMPLETE,
-                            object: crate::message::fleet_object(id),
-                            params: vec![id as i16],
-                        });
-                    }
-                }
-            }
-        }
-        if passes == 0 {
-            // Everyone else has moved: the chasers' turn, in as many passes
-            // as it takes.
-            in_chase.extend(chase.iter().map(|c| c.0).filter(|i| deferred.contains(i)));
-        }
-        passes += 1;
-    }
-
-    // A fleet a minefield emptied is gone, and so is one whose engines
-    // blew up at warp 10.
-    prune_destroyed(state, &report.mine_hits);
-    state
-        .fleets
-        .retain(|f| !blown_up.contains(&(f.owner, f.id)));
+    // --- MoveFleets, which happens before Produce.
+    let mut travels = crate::flight::move_fleets(state, &chases.following, &mut report, rng);
 
     // --- ThingDecay: an armed field goes off under everyone inside it, and
     // then every field loses a slice of itself. A field that runs out is gone.
     report.mine_hits.extend(detonate_minefields(state, rng));
     report.mines_decayed = decay_minefields(state);
+    decay_packets(state);
+
+    // --- BreedColonistsInTransit.
+    crate::population::breed_in_transit(state, rng);
 
     // --- Produce: mine first, so this year's minerals are on the surface
     // before anything can spend them.
@@ -534,8 +294,34 @@ pub fn generate_turn_with_orders(
         let Some(race) = owner_race(state, index) else {
             continue;
         };
-        let mined = mine_minerals(&mut state.planets[index], &race, None, rng);
+        let mut mined = mine_minerals(&mut state.planets[index], &race, None, rng);
         let id = state.planets[index].id;
+        // An Alternate Reality race's own fleets in orbit mine along with it,
+        // and have then done their work for the year.
+        if race.is_ar() && state.planets[index].pop != 0 {
+            let here = |f: &Fleet| {
+                f.owner == state.planets[index].owner.unwrap_or(-1)
+                    && f.orbiting == u16::try_from(id).ok()
+                    && matches!(&f.waypoints[..], [here] if here.task == TASK_REMOTE_MINE)
+            };
+            let miners: Vec<(i16, u16, i32)> = state
+                .fleets
+                .iter()
+                .filter(|f| here(f))
+                .filter_map(|f| {
+                    let designs = state.designs.get(usize::try_from(f.owner).ok()?)?;
+                    let mines = crate::mining::remote_mines(designs, &f.stacks);
+                    (mines > 0).then_some((f.owner, f.id, mines))
+                })
+                .collect();
+            for (owner, fleet, mines) in miners {
+                let more = mine_minerals(&mut state.planets[index], &race, Some(mines), rng);
+                for (sum, more) in mined.iter_mut().zip(more) {
+                    *sum += more;
+                }
+                travels.moved.insert((owner, fleet));
+            }
+        }
         report.mined.push((id, mined));
     }
 
@@ -895,11 +681,11 @@ pub fn generate_turn_with_orders(
     // first of the two passes.
     for pass in [3u8, 4] {
         let (done, drops) =
-            crate::orders::execute_tasks_pass(state, pass, &moved_this_turn, rng, &mut recycled);
+            crate::orders::execute_tasks_pass(state, pass, &travels.moved, rng, &mut recycled);
         report.tasks_done.extend(done);
         if pass == 3 {
-            lay_mines(state, &moved_this_turn, &mut report);
-            remote_mine(state, &moved_this_turn, rng, &mut report);
+            lay_mines(state, &travels.moved, &mut report);
+            remote_mine(state, &travels.moved, rng, &mut report);
         }
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
         report.colonised.extend(settled);
@@ -912,7 +698,6 @@ pub fn generate_turn_with_orders(
     // --- HealShips: damaged ships mend a share of their armour, faster
     // the safer they sit; a fleet that fought, hit a mine or jumped a gate
     // this year does not, and neither does a starbase that was attacked.
-    no_heal.extend(jumped_from.keys().copied());
     let mut attacked_planets: std::collections::BTreeSet<i16> = std::collections::BTreeSet::new();
     for battle in &report.battles {
         for token in &battle.record.tokens {
@@ -921,11 +706,12 @@ pub fn generate_turn_with_orders(
                     attacked_planets.insert(planet);
                 }
             } else {
-                no_heal.insert((i16::from(token.player), token.id & 0x1ff));
+                let fleet = (i16::from(token.player), token.id & 0x1ff);
+                travels.no_heal.insert(fleet);
             }
         }
     }
-    heal_ships(state, &no_heal, &attacked_planets, &moved_this_turn);
+    heal_ships(state, &travels.no_heal, &attacked_planets, &travels.moved);
 
     // --- Patrol: every patrolling fleet looks for something to intercept.
     // The original does this as it writes each player's file, after
@@ -1025,6 +811,8 @@ pub fn generate_turn_with_orders(
     // --- ValidateWaypoints: legs aimed at things that moved follow them,
     // legs aimed at fleets that are gone from the spot pick another there.
     validate_waypoints(state, &mut chases, &nobody, rng);
+    // The fleets destroyed during the year are not written out.
+    state.fleets.retain(|f| !f.is_empty());
 
     // --- UpdateGuesses: what everybody else's scanners will say of each
     // inhabited planet next year.
@@ -1544,7 +1332,7 @@ fn add_ships_to_orbiting_fleet(
         .unwrap_or(0)
         * count;
     let id = next_fleet_id(state, owner);
-    state.fleets.push(crate::fleet::Fleet {
+    let index = state.add_fleet(crate::fleet::Fleet {
         name: None,
         repeat_orders: false,
         direction: None,
@@ -1569,8 +1357,12 @@ fn add_ships_to_orbiting_fleet(
             task_data: Vec::new(),
         }],
     });
-    let index = state.fleets.len() - 1;
-    auto_route_fleet(state, index, planet);
+    let routed = state.planets.iter().find(|p| p.id == planet);
+    if routed.is_some_and(|p| p.route_dest.is_some()) {
+        auto_route_fleet(state, index, planet);
+    } else {
+        crate::orders::auto_fleet_order(state, index);
+    }
     Some(id)
 }
 
@@ -1809,71 +1601,6 @@ fn lay_mines_for_fleet(state: &mut GameState, index: usize, moved: bool) -> Vec<
     laid
 }
 
-/// Fly one leg past everybody else's minefields.
-///
-/// Wraps [`crate::minefield::traverse`]: it needs the fleet's race for its
-/// mine expertise, the relations table to know whose fields are friendly —
-/// those whose owner regards the fleet's as a friend — and it moves the fleet
-/// back to where it was stopped when it hits one. The leg is given by where
-/// the fleet set out and where it is bound for.
-fn cross_minefields(
-    state: &mut GameState,
-    index: usize,
-    [from, bound_for]: [crate::movement::Point; 2],
-    travelled: i32,
-    rng: &mut Rng,
-) -> Option<crate::minefield::MineHit> {
-    let owner = usize::try_from(state.fleets[index].owner).ok()?;
-    let player = state.players.get(owner)?;
-    let expertise = crate::minefield::mine_expertise(&player.race);
-    let friends: Vec<bool> = state
-        .players
-        .iter()
-        .map(|p| p.relations.get(owner) == Some(&crate::relations::Relation::Friend.value()))
-        .collect();
-    let friendly = |other: i16| usize::try_from(other).is_ok_and(|o| friends.get(o) == Some(&true));
-    let to = state.fleets[index].position;
-    let (field_index, at) = crate::minefield::traverse(
-        &state.minefields,
-        &state.fleets[index],
-        crate::minefield::Leg {
-            from,
-            to: bound_for,
-            travelled,
-        },
-        expertise,
-        &friendly,
-        rng,
-    )?;
-
-    // The fleet stops where it was hit.
-    let stopped = crate::movement::advance(from, to, at);
-    let fleet = &mut state.fleets[index];
-    fleet.position = stopped;
-    if stopped != to {
-        fleet.orbiting = None;
-    }
-
-    let field = state.minefields[field_index].clone();
-    let hit = mine_hit(state, index, &field, at, false, rng)?;
-
-    // The field pays for it too, and the player who found it can now see it.
-    if let Some(field) = state
-        .minefields
-        .iter_mut()
-        .find(|f| f.id == hit.field && f.owner == hit.field_owner && f.kind == hit.kind)
-    {
-        let cost = crate::minefield::hit_cost(field.mines);
-        field.mines -= cost;
-        if let Ok(bit) = u32::try_from(state.fleets[index].owner) {
-            field.detected_by |= u16::try_from(1u32 << (bit & 15)).unwrap_or(0);
-            field.visible_to |= u16::try_from(1u32 << (bit & 15)).unwrap_or(0);
-        }
-    }
-    state.minefields.retain(|f| f.mines > 0);
-    Some(hit)
-}
-
 /// What a minefield does to a fleet once it has it: the damage
 /// ([`crate::minefield::apply_damage`]), the cargo the dead ships can no
 /// longer carry dropped as salvage where the fleet stands
@@ -1884,7 +1611,7 @@ fn cross_minefields(
 /// Demolition field owner's learning of the designs it hit (`10b0:6174`)
 /// is not modelled. The fleet, if emptied, is left for the movement pass
 /// to prune.
-fn mine_hit(
+pub(crate) fn mine_hit(
     state: &mut GameState,
     index: usize,
     field: &crate::minefield::Minefield,
@@ -2133,23 +1860,31 @@ fn detonate_minefields(
             }
         }
     }
-    prune_destroyed(state, &hits);
     hits
 }
 
-/// Drop the fleets a minefield left nothing of.
-fn prune_destroyed(state: &mut GameState, hits: &[(u16, crate::minefield::MineHit)]) {
-    let gone: Vec<u16> = hits
-        .iter()
-        .filter(|(_, hit)| hit.fleet_destroyed)
-        .map(|(id, _)| *id)
-        .collect();
-    if gone.is_empty() {
-        return;
-    }
-    state
-        .fleets
-        .retain(|f| !(f.is_empty() && gone.contains(&f.id)));
+/// Decay the packets and the salvage in space (`ThingDecay`). A packet loses a
+/// year's worth of its decay rate; salvage that was there last year loses a
+/// tenth of each mineral, and at least ten kilotons of it.
+fn decay_packets(state: &mut GameState) {
+    let players = &state.players;
+    state.packets.retain_mut(|packet| {
+        if packet.warp != 0 {
+            let thrower = usize::try_from(packet.owner).ok();
+            let physics = thrower
+                .and_then(|o| players.get(o))
+                .is_some_and(|p| p.race.prt() == Some(crate::race::Prt::Pp));
+            return !crate::packet::decay(packet, physics, 100);
+        }
+        if std::mem::take(&mut packet.moved) {
+            return true;
+        }
+        for mineral in &mut packet.minerals {
+            *mineral = (*mineral - (*mineral / 10).max(10)).max(0);
+        }
+        packet.size = packet.size_after_decay();
+        packet.mass() != 0
+    });
 }
 
 /// Decay every minefield, and remove the ones that run out.
@@ -2375,11 +2110,7 @@ fn move_packets(
             // It got there. What is left of it decays for the fraction of the
             // move it actually used before it lands.
             #[allow(clippy::cast_possible_truncation)]
-            let part = if range > 0 {
-                ((distance * 100.0 / f64::from(range)) as i32).clamp(0, 100)
-            } else {
-                0
-            };
+            let part = ((distance as i32 * 100 + range / 2) / range).clamp(0, 100);
             let part = if after_production { part / 2 } else { part };
             if crate::packet::decay(packet, physics, part) {
                 arrived.push(index);
@@ -2391,8 +2122,9 @@ fn move_packets(
             }
             arrived.push(index);
         } else {
-            let part = if after_production { 50 } else { 100 };
-            if crate::packet::decay(packet, physics, part) {
+            // Those that were under way all year decay with everything else
+            // in space ([`decay_packets`]).
+            if after_production && crate::packet::decay(packet, physics, 50) {
                 arrived.push(index);
             }
         }
@@ -2560,71 +2292,6 @@ fn orders_lose_their_trader(state: &mut GameState, trader: &crate::wormhole::Mys
             params: vec![fleet as i16],
         });
     }
-}
-
-/// `NoAutoTrackFleet` (`1080:1d32`): a fleet is about to vanish through a
-/// gate or a wormhole, so every other player's leg aimed at it is marked
-/// `fNoAutoTrack` and fixed where the fleet is now — the chase ends there.
-fn no_auto_track_fleet(state: &mut GameState, quarry: usize) {
-    let target = (state.fleets[quarry].owner, state.fleets[quarry].id);
-    let at = state.fleets[quarry].position;
-    for index in 0..state.fleets.len() {
-        let chaser = &state.fleets[index];
-        if chaser.owner == target.0 || chaser.waypoints.len() < 2 {
-            continue;
-        }
-        let key = (chaser.owner, chaser.id);
-        for leg in 1..state.fleets[index].waypoints.len() {
-            let w = &mut state.fleets[index].waypoints[leg];
-            if w.target_class == crate::fleet::grobj::FLEET
-                && w.target
-                    .is_some_and(|t| crate::orders::split_fleet_id(t) == target)
-            {
-                w.position = at;
-                state.no_auto_track.insert((key.0, key.1, leg));
-            }
-        }
-    }
-}
-
-/// Take a fleet that has just reached a wormhole out of the far end.
-///
-/// `MoveFleets` (`10b0:4ce4`), immediately after the leg is flown: a fleet
-/// whose waypoint named a wormhole and that actually arrived is moved to the
-/// partner end, and both ends are marked as travelled by that player — the far
-/// one becomes visible to them too, which is how the other end of a wormhole is
-/// discovered. The waypoint follows the fleet, so the next leg starts from
-/// where it came out.
-///
-/// Returns the two ends, near then far.
-fn traverse_wormhole(state: &mut GameState, index: usize) -> Option<(u16, u16)> {
-    let fleet = &state.fleets[index];
-    let owner = usize::try_from(fleet.owner).ok()?;
-    let waypoint = fleet.waypoints.first()?;
-    if waypoint.target_class != GROBJ_THING {
-        return None;
-    }
-    let target = waypoint.target;
-    let near = state
-        .wormholes
-        .iter()
-        .position(|w| names_thing(target, ITH_WORMHOLE, w.id))?;
-    let partner = state.wormholes[near].partner & 0x01FF;
-    let far = state.wormholes.iter().position(|w| w.id == partner)?;
-
-    let bit = 1u16 << (owner & 0x0F);
-    no_auto_track_fleet(state, index);
-    state.wormholes[near].traversed_by |= bit;
-    state.wormholes[far].traversed_by |= bit;
-    state.wormholes[far].detected_by |= bit;
-    let out = state.wormholes[far].position;
-
-    let fleet = &mut state.fleets[index];
-    fleet.position = out;
-    if let Some(here) = fleet.waypoints.first_mut() {
-        here.position = out;
-    }
-    Some((state.wormholes[near].id, state.wormholes[far].id))
 }
 
 /// Which design a message should name a fleet by, and whether it is mixed.
@@ -3134,7 +2801,7 @@ fn give_trader_ship(
     };
     // Full tanks.
     fleet.cargo.fuel = fleet.fuel_capacity(&designs);
-    state.fleets.push(fleet);
+    state.add_fleet(fleet);
 
     state.messages.push(Message {
         player: owner,
@@ -3411,9 +3078,17 @@ fn run_queue(
     let mut completed: Vec<(u16, i32)> = Vec::new();
     let mut queue = std::mem::take(&mut planet.queue);
     let last = queue.len().saturating_sub(1);
-    // The part-built unit an auto-build entry leaves behind, as a concrete
-    // entry to go in front of it: `(index of the auto entry, entry)`.
-    let mut leftovers: Vec<(usize, crate::production::QueueItem)> = Vec::new();
+    // The part-built unit an auto-build entry leaves behind, or alchemy for
+    // another entry does, as a concrete entry to go in front of the queue.
+    let part_done = |item: u16, completion: i32| {
+        (completion > 0).then_some(crate::production::QueueItem {
+            count: 1,
+            item,
+            ship: false,
+            completion,
+        })
+    };
+    let mut leftover: Option<crate::production::QueueItem> = None;
     // What one unit of alchemy costs, and whether the entry just passed over
     // was auto alchemy — which is what lets the next item ask for some.
     let alchemy_cost = planetary_item_cost(item::ALCHEMY, race, tutorial).map(|c| c.resources);
@@ -3472,6 +3147,7 @@ fn run_queue(
             if outcome.alchemised > 0 {
                 completed.push((item::ALCHEMY, outcome.alchemised));
             }
+            leftover = part_done(item::ALCHEMY, outcome.alchemy_pct);
             if outcome.built > 0 {
                 ships_built.push((slot, outcome.built));
             }
@@ -3524,11 +3200,13 @@ fn run_queue(
         if outcome.alchemised > 0 {
             completed.push((item::ALCHEMY, outcome.alchemised));
         }
+        leftover = part_done(item::ALCHEMY, outcome.alchemy_pct);
         if outcome.built > 0 {
             match item::auto_builds(entry.item).unwrap_or(entry.item) {
                 item::MINE => planet.mines += i16::try_from(outcome.built).unwrap_or(0),
                 item::FACTORY => planet.factories += i16::try_from(outcome.built).unwrap_or(0),
                 item::DEFENSE => planet.defenses += i16::try_from(outcome.built).unwrap_or(0),
+                item::ALCHEMY => available[..3].iter_mut().for_each(|m| *m += outcome.built),
                 item::TERRAFORM => {
                     for _ in 0..outcome.built {
                         if !crate::terraform::terraform_one_step(planet, race, tech) {
@@ -3544,22 +3222,12 @@ fn run_queue(
         if auto {
             // An auto-build entry keeps no progress of its own. What was
             // part-paid this year becomes a **concrete** entry for one of the
-            // item, in front of the auto entry, which is how a real file
+            // item, at the front of the queue, which is how a real file
             // shows it — `Factory ×1 at 87%` ahead of `Factories (Auto Build)
             // 100` — and why the tutorial finds three entries in a queue it
             // put two things into.
-            if outcome.completion_pct > 0 {
-                let concrete = item::auto_builds(entry.item).unwrap_or(entry.item);
-                leftovers.push((
-                    index,
-                    crate::production::QueueItem {
-                        count: 1,
-                        item: concrete,
-                        ship: false,
-                        completion: outcome.completion_pct,
-                    },
-                ));
-            }
+            let concrete = item::auto_builds(entry.item).unwrap_or(entry.item);
+            leftover = leftover.or(part_done(concrete, outcome.completion_pct));
             entry.completion = 0;
         } else {
             entry.count = outcome.remaining;
@@ -3571,13 +3239,11 @@ fn run_queue(
     }
 
     // Drop anything finished; an auto-build entry stays even at zero, because
-    // it becomes buildable again as the planet grows. The part-built units
-    // go in ahead of the auto entries that started them, last first so the
-    // indices stay good.
-    for (index, leftover) in leftovers.into_iter().rev() {
-        queue.insert(index, leftover);
-    }
+    // it becomes buildable again as the planet grows.
     queue.retain(|e| e.count > 0 || e.is_auto());
+    if let Some(leftover) = leftover {
+        queue.insert(0, leftover);
+    }
     planet.queue = queue;
     completed
 }
@@ -3657,389 +3323,6 @@ fn genesis_device(state: &mut GameState, index: usize, rng: &mut Rng) {
     }
     planet.env = env;
     planet.env_orig = Some(env);
-}
-
-/// What running out of fuel did to a fleet's leg.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RanDry {
-    /// It did not.
-    No,
-    /// The tank is empty and the engines cannot turn for nothing at any
-    /// warp: the fleet is stranded (`idmHasRunFuel`).
-    Stuck,
-    /// The tank is empty, so the leg has been slowed to the fastest warp
-    /// the engines run free at (`idmHasRunFuelFleetsSpeedHasDecreased`).
-    SlowedTo(u8),
-}
-
-/// A fleet that has moved and stands in deep space exactly on a planet is
-/// in orbit of it: `MoveFleets` (`10b0:4ddb`) asks `FFindNearestObject`
-/// for a planet at the fleet's own point — mask `0x81`, planets within
-/// no distance at all — and writes its id in when one is there, which is
-/// how a chaser that catches a fleet over a planet ends up orbiting the
-/// planet. Then, as `KillUsedWaypoints` has it (`1080:1bfb`), a first
-/// waypoint still aimed at a **fleet** — with no Transport or Merge on
-/// it — is rewritten to say where the fleet now is: the planet, or a
-/// point in space.
-fn settle_where_it_stands(state: &mut GameState, index: usize) {
-    let at = state.fleets[index].position;
-    if state.fleets[index].orbiting.is_none() {
-        let here = state
-            .planets
-            .iter()
-            .find(|p| p.position == Some(at))
-            .and_then(|p| u16::try_from(p.id).ok());
-        state.fleets[index].orbiting = here;
-    }
-    let orbiting = state.fleets[index].orbiting;
-    if let Some(first) = state.fleets[index].waypoints.first_mut() {
-        if first.target_class == crate::fleet::grobj::FLEET
-            && first.task != stars_formats::task::TRANSPORT
-            && first.task != stars_formats::task::MERGE
-        {
-            match orbiting {
-                Some(planet) => {
-                    first.target_class = crate::fleet::grobj::PLANET;
-                    first.target = Some(planet);
-                }
-                None => {
-                    first.target_class = crate::fleet::grobj::POSITION;
-                    first.target = None;
-                }
-            }
-        }
-    }
-}
-
-/// A fleet has reached its next waypoint: the waypoint is done with, and
-/// the fleet is orbiting whatever it named. Its current-leg warp becomes
-/// the next leg's, or nothing when there is none.
-fn arrive(fleet: &mut Fleet) {
-    fleet.warp = fleet.waypoints.get(2).map(|w| w.warp);
-    // Only a waypoint aimed at a **planet** puts the fleet in orbit: one
-    // aimed at a fleet, a wormhole or a point in space names no planet, so
-    // arriving there leaves the fleet in deep space.
-    fleet.orbiting = fleet
-        .waypoints
-        .get(1)
-        .filter(|w| w.target_class == crate::fleet::grobj::PLANET)
-        .and_then(|w| w.target);
-    // `KillUsedWaypoints` copies the waypoint reached over the one left
-    // and drops it — `DeleteWpFar(lpfl, 1, fRepOrders)` (`1050:9e28`) —
-    // and with **Repeat Orders** on, the drop puts it back at the end of
-    // the route instead, task and all, so the route circles. Not when
-    // there is only the one leg, not when the last waypoint already stands
-    // where this one does, and not for a Merge with a fleet (`1080:1bfb`).
-    if fleet.waypoints.len() > 1 {
-        let reached = fleet.waypoints.remove(1);
-        let merge_with_fleet = reached.task == stars_formats::task::MERGE
-            && reached.target_class == crate::fleet::grobj::FLEET;
-        let recycle = fleet.repeat_orders
-            && !merge_with_fleet
-            && fleet.waypoints.len() > 1
-            && fleet.waypoints.last().map(|w| w.position) != Some(reached.position);
-        fleet.waypoints[0] = reached.clone();
-        if recycle {
-            fleet.waypoints.push(reached);
-        }
-    }
-}
-
-/// Move one fleet along its current leg.
-///
-/// A fleet covers `warp^2` light years a year toward its next waypoint,
-/// stopping exactly on it if that would overshoot. On arrival the waypoint is
-/// consumed, so the following one becomes the next leg.
-///
-/// Fuel: `MoveFleets` first asks whether the tank covers the **whole of the
-/// rest of the leg** (`EstFuelUse` over the remaining distance). If it does,
-/// the year's travel is flown and paid for, and the fuel range is not
-/// consulted at all — a fleet with exactly enough arrives on its last drop.
-/// If it does not, the fleet goes as far as the tank's range allows this
-/// year and the tank is **zeroed**, not debited (`10b0:42c3`). Then, when
-/// that leaves it dry and short of the waypoint, the original looks for the
-/// fastest warp at which the rest of the leg costs nothing — counting up
-/// from 1 until one costs fuel, and taking the one before — and writes that
-/// onto the leg, so a stranded freighter creeps on at warp 1 rather than
-/// sitting still; if even warp 1 costs fuel it stays where it is. Either way
-/// the player is told.
-///
-/// Returns the distance travelled and what the fuel did, or `None` if the
-/// fleet had nowhere to go.
-/// Put a fleet through the stargates at both ends of its leg — the
-/// stargate branch of `MoveFleets` (`10b0:354f`–`3d0d`).
-///
-/// The fleet must stand at a planet whose starbase has a gate (unless
-/// every ship carries a Jump Gate), the leg must end at a planet with one,
-/// and both must be the player's own or a friend's. A race that is not
-/// Interstellar Traveler cannot take cargo through: minerals and
-/// colonists are put down on the planet first — colonists only on a
-/// planet of its own, else the jump is refused. The jump itself is
-/// [`crate::stargate::jump`]. Returns the leg's length on arrival, as a
-/// flown leg's travel, or `None` when the fleet stays where it is.
-fn stargate_leg(
-    state: &mut GameState,
-    index: usize,
-    rng: &mut Rng,
-    jumped_from: &mut std::collections::BTreeMap<(i16, u16), crate::movement::Point>,
-) -> Option<(i32, RanDry)> {
-    use crate::message::{fleet_object, id, Message};
-    use crate::relations::{regard, Relation};
-
-    let fleet = &state.fleets[index];
-    let Ok(owner) = usize::try_from(fleet.owner) else {
-        return None;
-    };
-    let fleet_id = fleet.id;
-    let from = fleet.position;
-    let here = fleet.waypoints.first()?;
-    let leg = fleet.waypoints.get(1)?.clone();
-    let designs = state.designs.get(owner).cloned().unwrap_or_default();
-    let player_designs = |state: &GameState, who: Option<i16>| -> Vec<crate::design::ShipDesign> {
-        who.and_then(|w| usize::try_from(w).ok())
-            .and_then(|w| state.designs.get(w))
-            .cloned()
-            .unwrap_or_default()
-    };
-    let find_planet = |state: &GameState, pred: &dyn Fn(&Planet) -> bool| -> Option<Planet> {
-        state
-            .planets
-            .iter()
-            .chain(state.known_planets.iter())
-            .find(|p| pred(p))
-            .cloned()
-    };
-    let friendly = |state: &GameState, host: i16| -> bool {
-        host == fleet.owner
-            || usize::try_from(host).is_ok_and(|h| regard(state, h, owner) == Relation::Friend)
-    };
-    let tell = |state: &mut GameState, id: u16, params: Vec<i16>| {
-        state.messages.push(Message {
-            player: owner,
-            id,
-            object: fleet_object(fleet_id),
-            params,
-        });
-    };
-    let fleet_param = fleet_id as i16;
-
-    // The gate the fleet leaves from: the planet it stands at.
-    let source = if here.target_class == crate::fleet::grobj::PLANET {
-        here.target
-            .and_then(|t| i16::try_from(t).ok())
-            .and_then(|pid| find_planet(state, &|p| p.id == pid))
-    } else {
-        None
-    };
-    let source_gate = source
-        .as_ref()
-        .and_then(|p| crate::stargate::gate_of(p, &player_designs(state, p.owner)));
-    let source_only_dst = source_gate.is_none();
-    if source_gate.is_none() && !crate::stargate::can_jumpgate(fleet, &designs) {
-        let place = source
-            .as_ref()
-            .map_or(vec![from.x, from.y], |p| vec![-1, p.id]);
-        tell(
-            state,
-            id::STARGATE_NONE_HERE,
-            [vec![fleet_param], place].concat(),
-        );
-        return None;
-    }
-    if let (Some(src), Some(_)) = (&source, source_gate) {
-        if let Some(host) = src.owner {
-            if !friendly(state, host) {
-                tell(
-                    state,
-                    id::STARGATE_BLOCKED_HERE,
-                    vec![fleet_param, src.id, src.id],
-                );
-                return None;
-            }
-        }
-    }
-
-    // The gate it arrives at: the planet the leg names, or the planet
-    // standing where the leg points.
-    let destination = if leg.target_class == crate::fleet::grobj::PLANET {
-        leg.target
-            .and_then(|t| i16::try_from(t).ok())
-            .and_then(|pid| find_planet(state, &|p| p.id == pid))
-    } else {
-        find_planet(state, &|p| p.position == Some(leg.position))
-    };
-    let src_param = source.as_ref().map_or(-1, |p| p.id);
-    let Some(dst) = destination else {
-        tell(
-            state,
-            id::STARGATE_NONE_THERE,
-            vec![fleet_param, src_param, leg.position.x, leg.position.y],
-        );
-        return None;
-    };
-    let Some(dst_gate) = crate::stargate::gate_of(&dst, &player_designs(state, dst.owner)) else {
-        tell(
-            state,
-            id::STARGATE_NONE_THERE,
-            vec![fleet_param, src_param, -1, dst.id],
-        );
-        return None;
-    };
-    if let Some(host) = dst.owner {
-        if !friendly(state, host) {
-            tell(
-                state,
-                id::STARGATE_BLOCKED_THERE,
-                vec![fleet_param, src_param, dst.id, dst.id],
-            );
-            return None;
-        }
-    }
-    let src_gate = source_gate.unwrap_or(dst_gate);
-
-    // Cargo does not go through, except an Interstellar Traveler's.
-    let interstellar = state
-        .players
-        .get(owner)
-        .is_some_and(|p| p.race.prt() == Some(crate::race::Prt::It));
-    if !source_only_dst && !interstellar {
-        let src = source.as_ref()?;
-        let cargo = state.fleets[index].cargo;
-        if cargo.colonists > 0 && src.owner != Some(fleet.owner) {
-            tell(
-                state,
-                id::STARGATE_COLONISTS_ABOARD,
-                vec![fleet_param, src.id],
-            );
-            return None;
-        }
-        let minerals: i32 = cargo.minerals.iter().sum();
-        let colonists = cargo.colonists;
-        if minerals != 0 || colonists != 0 {
-            if let Some(planet) = state.planets.iter_mut().find(|p| p.id == src.id) {
-                for (kind, held) in cargo.minerals.iter().enumerate() {
-                    planet.surface_min[kind] += held;
-                }
-                planet.pop += colonists;
-            }
-            let f = &mut state.fleets[index];
-            f.cargo.minerals = [0; 3];
-            f.cargo.colonists = 0;
-            let [c_lo, c_hi] = Message::long(colonists);
-            let [m_lo, m_hi] = Message::long(minerals);
-            let (which, params) = if colonists != 0 && minerals != 0 {
-                (
-                    id::STARGATE_UNLOADED_BOTH,
-                    vec![fleet_param, c_lo, c_hi, m_lo, m_hi, src.id],
-                )
-            } else if colonists != 0 {
-                (
-                    id::STARGATE_UNLOADED_COLONISTS,
-                    vec![fleet_param, c_lo, c_hi, c_lo, src.id],
-                )
-            } else {
-                (
-                    id::STARGATE_UNLOADED_MINERALS,
-                    vec![fleet_param, m_lo, m_hi, m_lo, src.id],
-                )
-            };
-            tell(state, which, params.clone());
-            // The planet's owner hears of it too, when it is somebody else.
-            if let Some(host) = src.owner.and_then(|h| usize::try_from(h).ok()) {
-                if host != owner {
-                    state.messages.push(Message {
-                        player: host,
-                        id: which,
-                        object: src.id,
-                        params,
-                    });
-                }
-            }
-        }
-    }
-
-    // The jump, judged on the straight-line distance as `DGetDistance`
-    // reports it, truncated to a whole light year.
-    #[allow(clippy::cast_possible_truncation)]
-    let span = distance(from, leg.position) as i32;
-    let before = state.fleets[index].stacks.clone();
-    match crate::stargate::jump(
-        &mut state.fleets[index],
-        &designs,
-        interstellar,
-        src_gate,
-        dst_gate,
-        span,
-        rng,
-    ) {
-        Err(crate::stargate::Refused::TooFar) => {
-            tell(
-                state,
-                id::STARGATE_TOO_FAR,
-                vec![fleet_param, src_param, dst.id],
-            );
-            None
-        }
-        Err(crate::stargate::Refused::TooMassive(slot)) => {
-            tell(
-                state,
-                id::STARGATE_TOO_MASSIVE,
-                vec![fleet_param, src_param, dst.id, i16::from(slot)],
-            );
-            None
-        }
-        Err(crate::stargate::Refused::Annihilated) => {
-            tell(
-                state,
-                id::STARGATE_ANNIHILATED,
-                vec![fleet_param, src_param, dst.id],
-            );
-            // Nothing is left to arrive: the fleet is gone with its cargo.
-            let f = &mut state.fleets[index];
-            f.stacks.clear();
-            f.cargo = crate::fleet::Cargo::default();
-            None
-        }
-        Ok(jump) => {
-            if jump.lost != 0 {
-                if jump.lost > i32::from(i16::MAX) {
-                    let [lo, hi] = Message::long(jump.lost);
-                    tell(
-                        state,
-                        id::STARGATE_LOST_UNBELIEVABLE,
-                        vec![fleet_param, src_param, dst.id, lo, hi],
-                    );
-                } else {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let lost = jump.lost as i16;
-                    tell(
-                        state,
-                        crate::stargate::loss_message(jump.sent, jump.lost),
-                        vec![fleet_param, src_param, dst.id, lost],
-                    );
-                }
-                // The dead ships' share of the cargo goes with them.
-                let mut dead = Fleet {
-                    stacks: jump.dead.clone(),
-                    cargo: crate::fleet::Cargo::default(),
-                    ..state.fleets[index].clone()
-                };
-                crate::fleet::balance_cargo(
-                    [&mut state.fleets[index], &mut dead],
-                    [&before, &[]],
-                    &designs,
-                );
-            }
-            // Through: the fleet stands at the far gate, its leg done, and
-            // whoever was chasing it stops at the gate it left by.
-            no_auto_track_fleet(state, index);
-            let f = &mut state.fleets[index];
-            jumped_from.insert((f.owner, f.id), from);
-            f.position = leg.position;
-            arrive(f);
-            Some((span, RanDry::No))
-        }
-    }
 }
 
 /// Repair rates (`HealShips`, `10b8:444c`), in 500ths of the armour a
@@ -4462,372 +3745,4 @@ fn update_guesses(state: &mut GameState, rng: &mut Rng) {
         planet.pop_guess = u32::try_from(guess * 400).ok();
         planet.defense_guess = u8::try_from(defence).ok();
     }
-}
-
-/// The five engines rated for warp 10 (`MoveFleets`, `10b0:3fd1`): the
-/// Interspace-10, Enigma Pulsar, Trans-Star 10, Trans-Galactic Mizer
-/// Scoop and Galaxy Scoop, by index in [`crate::components::ENGINES`].
-const SAFE_AT_WARP_TEN: [u8; 5] = [7, 8, 9, 0xe, 0xf];
-
-/// The Radiating Hydro-Ram Scoop's index in [`crate::components::ENGINES`]
-/// (`EstFuelUse` sets `gd.fRadiatingEngine` for engine id 10).
-const RADIATING_ENGINE: u8 = 10;
-
-/// What became of a fleet before it could fly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mishap {
-    /// Nothing that keeps it from flying.
-    None,
-    /// Its engines did not start.
-    Grounded,
-    /// All of its ships are gone.
-    BlownUp,
-}
-
-/// What the first pass of `MoveFleets` does to a fleet before it moves
-/// (`10b0:3496`–`423d`), if it has a leg to fly:
-///
-/// * a **Cheap Engines** race's fleet ordered above warp 6 (and not
-///   through a gate) fails to start one year in ten (`Random(10) == 0`)
-///   and stays put, told by `idmUnableEngageEngines…` (`0xf2`);
-/// * an **Alternate Reality** fleet carrying more than ten hundred
-///   colonists loses `(colonists × 3 + 33) / 100` hundred of them to the
-///   acceleration (`0xc1`);
-/// * at **warp 10**, every ship whose engine is not one of the five rated
-///   for it blows up one time in ten. One lost is `0xdf`, more are `0xe0`,
-///   all of them `0xe1` and the fleet is gone; the dead ships' share of
-///   the cargo goes with them.
-///
-/// A fleet that blew up is left without ships, for the caller to remove.
-fn mishap(state: &mut GameState, index: usize, rng: &mut Rng) -> Mishap {
-    use crate::message::{fleet_object, id, Message};
-
-    let fleet = &state.fleets[index];
-    let Some(leg) = fleet.waypoints.get(1) else {
-        return Mishap::None;
-    };
-    if leg.warp == 0 || fleet.is_empty() {
-        return Mishap::None;
-    }
-    let warp = leg.warp;
-    let Ok(owner) = usize::try_from(fleet.owner) else {
-        return Mishap::None;
-    };
-    let fleet_id = fleet.id;
-    let Some(player) = state.players.get(owner) else {
-        return Mishap::None;
-    };
-    let cheap = player.race.has_lrt(crate::race::lrt::CHEAP_ENGINES);
-    let alternate = player.race.prt() == Some(crate::race::Prt::Ar);
-    let designs = state.designs.get(owner).cloned().unwrap_or_default();
-    let tell = |state: &mut GameState, id: u16, params: Vec<i16>| {
-        state.messages.push(Message {
-            player: owner,
-            id,
-            object: fleet_object(fleet_id),
-            params,
-        });
-    };
-    let fleet_param = fleet_id as i16;
-
-    if cheap && warp > 6 && warp != crate::stargate::WARP && rng.random(10) == 0 {
-        tell(state, id::BALKY_ENGINES, vec![fleet_param]);
-        return Mishap::Grounded;
-    }
-    if warp >= crate::stargate::WARP {
-        return Mishap::None;
-    }
-
-    if alternate && state.fleets[index].cargo.colonists > 10 {
-        let colonists = i64::from(state.fleets[index].cargo.colonists);
-        let die = (colonists * 3 + 33) / 100;
-        if die > 0 {
-            #[allow(clippy::cast_possible_truncation)]
-            let die = die as i32;
-            state.fleets[index].cargo.colonists -= die;
-            let [lo, hi] = Message::long(die);
-            tell(
-                state,
-                id::WARP_ACCELERATION_KILLED,
-                vec![lo, hi, fleet_param],
-            );
-        }
-    }
-
-    if warp == 10 {
-        let before = state.fleets[index].stacks.clone();
-        let mut lost_total = 0i32;
-        for stack in &mut state.fleets[index].stacks {
-            if stack.count <= 0 {
-                continue;
-            }
-            let engine = designs
-                .get(usize::from(stack.design))
-                .and_then(|d| {
-                    d.slots
-                        .iter()
-                        .find(|s| s.is(crate::components::slot::ENGINE))
-                })
-                .map(|s| s.item);
-            if engine.is_some_and(|e| SAFE_AT_WARP_TEN.contains(&e)) {
-                continue;
-            }
-            let mut lost = 0;
-            for _ in 0..stack.count {
-                if rng.random(10) == 0 {
-                    lost += 1;
-                }
-            }
-            stack.count -= lost;
-            lost_total += lost;
-        }
-        if lost_total == 0 {
-            return Mishap::None;
-        }
-        if state.fleets[index].is_empty() {
-            tell(state, id::WARP_TEN_LOST_FLEET, vec![fleet_param]);
-            let f = &mut state.fleets[index];
-            f.stacks.clear();
-            f.cargo = crate::fleet::Cargo::default();
-            return Mishap::BlownUp;
-        }
-        let mut dead = Fleet {
-            stacks: before
-                .iter()
-                .zip(&state.fleets[index].stacks)
-                .map(|(was, now)| crate::fleet::ShipStack {
-                    design: was.design,
-                    count: was.count - now.count,
-                    damaged_pct: 0,
-                    damage_pct: 0,
-                })
-                .collect(),
-            cargo: crate::fleet::Cargo::default(),
-            ..state.fleets[index].clone()
-        };
-        crate::fleet::balance_cargo(
-            [&mut state.fleets[index], &mut dead],
-            [&before, &[]],
-            &designs,
-        );
-        if lost_total == 1 {
-            tell(state, id::WARP_TEN_LOST_ONE, vec![fleet_param, 0]);
-        } else {
-            #[allow(clippy::cast_possible_truncation)]
-            tell(
-                state,
-                id::WARP_TEN_LOST_SHIPS,
-                vec![lost_total as i16, fleet_param],
-            );
-        }
-    }
-    Mishap::None
-}
-
-/// What a fleet's ramscoops gather over `travelled` light years at `warp`
-/// (`LCalcFuelGainFromRamScoops`, `1038:56b8`), into the tank as far as it
-/// has room (`ChgCargo`), and the player told the whole figure, capped at
-/// 32,500 (`10b0:484b`–`494e`).
-///
-/// Per ship whose engine burns nothing at this warp: the engine count,
-/// plus twice it when the next warp is free too, three times for the one
-/// after and four for the one after that — the more headroom the scoop
-/// has, the more it gathers. Nothing at warp 10 or above.
-fn ramscoop_gain(
-    state: &mut GameState,
-    index: usize,
-    designs: &[crate::design::ShipDesign],
-    warp: u8,
-    travelled: i32,
-) {
-    use crate::message::{fleet_object, id, Message};
-
-    if warp >= 10 || travelled <= 0 {
-        return;
-    }
-    let fleet = &state.fleets[index];
-    let room = fleet.fuel_capacity(designs) - fleet.cargo.fuel;
-    if room <= 0 {
-        return;
-    }
-    let mut per_ly: i64 = 0;
-    for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
-        let Some(design) = designs.get(usize::from(stack.design)) else {
-            continue;
-        };
-        let Some(slot) = design
-            .slots
-            .iter()
-            .find(|s| s.is(crate::components::slot::ENGINE))
-        else {
-            continue;
-        };
-        let Some(engine) = crate::components::ENGINES.get(usize::from(slot.item)) else {
-            continue;
-        };
-        let free = |w: u8| {
-            engine
-                .fuel_used
-                .get(usize::from(w))
-                .is_some_and(|f| *f == 0)
-        };
-        let engines = i64::from(slot.count);
-        let mut share = 0i64;
-        if free(warp) {
-            share += engines;
-            if free(warp + 1) {
-                share += engines * 2;
-                if warp < 9 && free(warp + 2) {
-                    share += engines * 3;
-                    if warp < 8 && free(warp + 3) {
-                        share += engines * 4;
-                    }
-                }
-            }
-        }
-        per_ly += share * i64::from(stack.count);
-    }
-    let gain = per_ly * i64::from(travelled);
-    if gain <= 0 {
-        return;
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    let taken = gain.min(i64::from(room)) as i32;
-    let fleet = &mut state.fleets[index];
-    fleet.cargo.fuel += taken;
-    let (owner, fleet_id) = (fleet.owner, fleet.id);
-    #[allow(clippy::cast_possible_truncation)]
-    let said = gain.min(32_500) as i16;
-    if let Ok(player) = usize::try_from(owner) {
-        state.messages.push(Message {
-            player,
-            id: id::RAMSCOOP_FUEL,
-            object: fleet_object(fleet_id),
-            params: vec![fleet_id as i16, said],
-        });
-    }
-}
-
-/// The radiation of a Radiating Hydro-Ram Scoop, on the colonists aboard
-/// a fleet that moved (`MoveFleets`, `10b0:4b2d`–`4ce0`).
-///
-/// A race whose radiation range reaches 170 in total (`min + max`), or
-/// that is immune to it, is untouched. Otherwise `(86 − mid) / 2` percent
-/// of the colonists die, `mid` the middle of the range, at least one
-/// hundred and never more than are aboard (`0x74`).
-fn radiation_deaths(state: &mut GameState, index: usize, designs: &[crate::design::ShipDesign]) {
-    use crate::message::{fleet_object, id, Message};
-
-    let fleet = &state.fleets[index];
-    if fleet.cargo.colonists <= 0 {
-        return;
-    }
-    let radiating = fleet.stacks.iter().filter(|s| s.count > 0).any(|s| {
-        designs.get(usize::from(s.design)).is_some_and(|d| {
-            d.slots
-                .iter()
-                .any(|h| h.is(crate::components::slot::ENGINE) && h.item == RADIATING_ENGINE)
-        })
-    });
-    if !radiating {
-        return;
-    }
-    let Ok(owner) = usize::try_from(fleet.owner) else {
-        return;
-    };
-    let Some(player) = state.players.get(owner) else {
-        return;
-    };
-    let (low, high) = (
-        i32::from(player.race.env_min[2]),
-        i32::from(player.race.env_max[2]),
-    );
-    if high < 0 || low + high >= 170 {
-        return;
-    }
-    let mid = (low + high) / 2;
-    let colonists = fleet.cargo.colonists;
-    let dead = (((86 - mid) >> 1) * colonists / 100).max(1).min(colonists);
-    let fleet_id = fleet.id;
-    #[allow(clippy::cast_possible_truncation)]
-    state.messages.push(Message {
-        player: owner,
-        id: id::ENGINE_RADIATION_KILLED,
-        object: fleet_object(fleet_id),
-        params: vec![dead as i16, fleet_id as i16],
-    });
-    state.fleets[index].cargo.colonists -= dead;
-}
-
-fn move_fleet(
-    fleet: &mut Fleet,
-    designs: &[crate::design::ShipDesign],
-    ife: bool,
-    cap: Option<i32>,
-) -> Option<(i32, RanDry)> {
-    let (target, warp) = fleet.next_leg()?;
-    let from = fleet.position;
-    let d = distance(from, target);
-    if d <= 0.0 {
-        // Already standing on the waypoint — a chase whose quarry has
-        // gone, say: the leg is done with, and the waypoint is consumed as
-        // if it had just been reached.
-        arrive(fleet);
-        return Some((0, RanDry::No));
-    }
-    // A chase is flown in pieces: this piece is at most `cap`.
-    let year = |warp: u8| {
-        let full = travel_this_year(i16::from(warp), d, None);
-        cap.map_or(full, |c| full.min(c.max(0)))
-    };
-
-    let mut dry = RanDry::No;
-    let travel = if designs.is_empty() {
-        year(warp)
-    } else {
-        let wanted = year(warp);
-        #[allow(clippy::cast_possible_truncation)]
-        let whole_leg = fleet.fuel_use(designs, warp, (d + 0.9999) as i32, ife);
-        if fleet.cargo.fuel >= whole_leg {
-            let burned = fleet.fuel_use(designs, warp, wanted, ife);
-            fleet.cargo.fuel = (fleet.cargo.fuel - burned).max(0);
-            wanted
-        } else {
-            let range = fleet.fuel_range(designs, warp, ife);
-            let travel = wanted.min(range);
-            fleet.cargo.fuel = 0;
-            // Dry, and short of the waypoint: the leg is slowed to what the
-            // fleet can still fly.
-            if f64::from(travel) < d - 0.99999 {
-                #[allow(clippy::cast_possible_truncation)]
-                let left = ((d - f64::from(travel)).ceil() as i32).max(1);
-                let mut probe: u8 = 1;
-                while probe < 10 && fleet.fuel_use(designs, probe, left, ife) == 0 {
-                    probe += 1;
-                }
-                dry = if probe < 2 {
-                    RanDry::Stuck
-                } else {
-                    if let Some(leg) = fleet.waypoints.get_mut(1) {
-                        leg.warp = probe - 1;
-                    }
-                    RanDry::SlowedTo(probe - 1)
-                };
-            }
-            travel
-        }
-    };
-    let to = advance(from, target, travel);
-    fleet.position = to;
-
-    if to == target {
-        arrive(fleet);
-    } else {
-        fleet.orbiting = None;
-        // The leg continues from where the fleet now is.
-        if let Some(here) = fleet.waypoints.first_mut() {
-            here.position = to;
-        }
-    }
-    Some((travel, dry))
 }

@@ -639,7 +639,8 @@ const MINE_LAYER_HULLS: [i16; 2] = [27, 28];
 /// a minefield — and every design's share is **multiplied by its engine
 /// count** (`10b0:5a85`). Design by design:
 ///
-/// 1. the design's shields, pooled across its ships, absorb what they can;
+/// 1. the design's shields, pooled across its ships, absorb what they can, up
+///    to half of it (`22:377a` in 2.60i);
 /// 2. the damage the ships already carried is added to what is left
 ///    (`armour × damaged ships × damage‰ / 500`, `10b0:5b99`);
 /// 3. the total is spread evenly over the ships: if a ship's share exceeds
@@ -673,7 +674,8 @@ pub fn apply_damage(
     let mut total = 0i64;
     let mut lost = 0i64;
     for stack in &mut fleet.stacks {
-        if stack.count <= 0 {
+        // A speed bump stops a fleet and does nothing else to it.
+        if stack.count <= 0 || per_ship == 0 {
             continue;
         }
         let Some(design) = designs.get(usize::from(stack.design)) else {
@@ -694,7 +696,7 @@ pub fn apply_damage(
         let mut damage = (per_ship * count + top_up) * engines;
         top_up = 0;
         total += damage;
-        let absorbed = damage.min(shields);
+        let absorbed = shields.min(damage / 2);
         damage -= absorbed;
         // What the ships already carried, back in damage points.
         let damaged_ships = count * i64::from(stack.damaged_pct) / 100;
@@ -1249,8 +1251,8 @@ mod tests {
         assert_eq!(f.stacks[0].damage_pct, 250);
     }
 
-    /// Shields absorb first, pooled over the design's ships, and the engine
-    /// count multiplies the blow.
+    /// Shields absorb first, pooled over the design's ships and up to half of
+    /// it, and the engine count multiplies the blow.
     #[test]
     fn shields_absorb_and_engines_multiply() {
         let field = a_field(0);
@@ -1260,12 +1262,13 @@ mod tests {
             item: 0, // Mole-skin, 25 dp
             count: 4,
         });
-        // Ten ships, 1,000 shield points between them: all of it absorbed.
+        // Ten ships, 1,000 shield points between them: half of it absorbed,
+        // and 50 each for hulls of 400.
         let mut f = fleet(vec![stack(0, 10)]);
         let hit = apply_damage(&mut f, &[shielded.clone()], false, &field, 0, false);
         assert_eq!(hit.damage, 1000);
-        assert_eq!(f.stacks[0].damaged_pct, 100, "marked all the same");
-        assert_eq!(f.stacks[0].damage_pct, 1, "at least one");
+        assert_eq!(f.stacks[0].damaged_pct, 100);
+        assert_eq!(f.stacks[0].damage_pct, 62);
 
         // Two engines: 2,000 damage, 1,000 through the shields, 100 each.
         shielded.slots[0].count = 2;

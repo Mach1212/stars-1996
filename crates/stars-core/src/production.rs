@@ -392,6 +392,9 @@ pub struct BuildOutcome {
     /// How many units of mineral alchemy were performed on this item's behalf
     /// — nothing unless there was auto alchemy in front of it in the queue.
     pub alchemised: i32,
+    /// How far, as a percentage, the resources left over from that went into
+    /// one more unit of it, which waits at the front of the queue.
+    pub alchemy_pct: i32,
     /// How the year went for this item, which is what decides whether the
     /// queue carries on behind it.
     pub status: BuildStatus,
@@ -493,6 +496,7 @@ pub fn build_item(
                 completion_pct: pct,
                 mineral_blocked: false,
                 alchemised,
+                alchemy_pct: 0,
                 status: status_of(auto_build, built, remaining, false),
             };
         }
@@ -564,6 +568,7 @@ pub fn build_item(
                     completion_pct: pct,
                     mineral_blocked: true,
                     alchemised,
+                    alchemy_pct: 0,
                     status: status_of(auto_build, built, remaining, true),
                 };
             }
@@ -583,6 +588,7 @@ pub fn build_item(
                     completion_pct: pct,
                     mineral_blocked: short_of_a_mineral,
                     alchemised,
+                    alchemy_pct: 0,
                     status: status_of(auto_build, built, remaining, false),
                 };
             }
@@ -603,12 +609,19 @@ pub fn build_item(
         if bought != shortfall {
             // It could not make up the whole gap, so there is no point going
             // round again.
+            let mut alchemy_pct = 0;
+            if available[3] > 0 {
+                let generous = (available[3] + 1) * 100 / each - 1;
+                alchemy_pct = (available[3] * 100 / each).max(generous);
+                available[3] -= alchemy_pct * each / 100;
+            }
             return BuildOutcome {
                 built,
                 remaining,
                 completion_pct: pct,
                 mineral_blocked: short_of_a_mineral,
                 alchemised,
+                alchemy_pct,
                 status: status_of(auto_build, built, remaining, false),
             };
         }

@@ -237,6 +237,7 @@ fn packets_and_minefields_scan_for_the_races_that_own_them() {
         target: 0,
         warp: 2,
         minerals: [100, 0, 0],
+        size: 10,
         decay_rate: 0,
         moved: false,
         include: true,

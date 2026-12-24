@@ -77,6 +77,9 @@ pub struct Outcome {
     pub record: BattleRecord,
     /// Ships lost, as `(player, design slot, ships)`.
     pub losses: Vec<(i16, u8, i32)>,
+    /// The designs with ships that were hit through their shields, as
+    /// `(player, design slot)`; a starbase's is [`STARBASE_SLOTS`] and up.
+    pub hurt: std::collections::BTreeSet<(i16, u8)>,
     /// The planet whose starbase was destroyed, if one was.
     pub starbase_destroyed: Option<i16>,
     /// Salvage left in space, as `(position, minerals)`.
@@ -898,7 +901,8 @@ fn fight(
     board: &mut Board,
     battle_id: u16,
     rng: &mut Rng,
-) -> BattleRecord {
+) -> (BattleRecord, std::collections::BTreeSet<(i16, u8)>) {
+    let mut hurt = std::collections::BTreeSet::new();
     let tokens_at_start: Vec<BattleToken> = board
         .tokens
         .iter()
@@ -995,6 +999,10 @@ fn fight(
 
         // Fire.
         for volley in battle::fire_round(&mut board.tokens, rng) {
+            for hit in volley.hits.iter().filter(|hit| hit.reached_armour) {
+                let player = i16::from(board.tokens[hit.target].player);
+                hurt.insert((player, board.origins[hit.target].design));
+            }
             let square = board.tokens[volley.attacker].square;
             let number = |token: usize| u8::try_from(token).unwrap_or(0);
             let kills = volley.hits.iter().map(|hit| Kill {
@@ -1018,7 +1026,7 @@ fn fight(
         }
     }
 
-    BattleRecord {
+    let record = BattleRecord {
         id: battle_id,
         players: encounter.players(),
         player_mask: encounter.present | encounter.spectators,
@@ -1030,7 +1038,8 @@ fn fight(
         tokens: tokens_at_start,
         actions,
         declared_len: 0,
-    }
+    };
+    (record, hurt)
 }
 
 /// What the battle left: every loss in the order it was suffered
@@ -1163,8 +1172,9 @@ fn kill_ships(
     }
 }
 
-/// The most a packet or salvage carries, in kT: what is over goes in another.
-const FULLEST_SALVAGE: i32 = 30_000;
+/// The most salvage in one place, in tens of kilotons: what is over goes in
+/// another.
+const FULLEST_SALVAGE: u16 = 3000;
 
 /// Salvage by its owner and number.
 pub(crate) type Salvage = (i16, u16);
@@ -1194,68 +1204,125 @@ pub(crate) fn drop_salvage(
         let mut packets = state.packets.iter();
         packets.position(|p| (p.owner, p.id) == which)
     });
-    let mut index = there.unwrap_or_else(|| new_salvage(state, owner, at));
-    state.packets[index].moved = true;
-    for (kind, mut left) in minerals.into_iter().enumerate() {
-        loop {
+    let Some(mut index) = there.or_else(|| new_salvage(state, owner, at)) else {
+        return;
+    };
+    // What it has already goes back in with the rest.
+    let packet = &mut state.packets[index];
+    for (left, has) in minerals.iter_mut().zip(&mut packet.minerals) {
+        *left += i32::from(std::mem::take(has));
+    }
+    packet.size = 0;
+    packet.moved = true;
+    while minerals != [0; 3] {
+        for (kind, left) in minerals.iter_mut().enumerate() {
             let packet = &mut state.packets[index];
-            let taken = left.min(FULLEST_SALVAGE - packet.mass()).max(0);
+            let room = i32::from(FULLEST_SALVAGE - packet.size) * 10;
+            let taken = (*left).min(room);
             packet.minerals[kind] += i16::try_from(taken).unwrap_or(0);
-            left -= taken;
-            if left == 0 {
-                break;
+            packet.size += u16::try_from((taken + 9) / 10).unwrap_or(0);
+            *left -= taken;
+            if *left > 0 {
+                let Some(next) = new_salvage(state, owner, at) else {
+                    return;
+                };
+                index = next;
             }
-            index = new_salvage(state, owner, at);
         }
     }
     let packet = &state.packets[index];
     *into = Some((packet.owner, packet.id));
 }
 
-/// An empty packet that lies still, under its owner's first free number.
-/// Packets are kept in the order of their owners and numbers (`LpthNew`).
-fn new_salvage(state: &mut GameState, owner: i16, at: Point) -> usize {
-    let mut id = 0;
-    while state.packets.iter().any(|p| (p.owner, p.id) == (owner, id)) {
-        id += 1;
-    }
-    let index = state
-        .packets
-        .partition_point(|p| (p.owner, p.id) < (owner, id));
-    let packet = crate::packet::Packet {
-        id,
+/// An empty packet that lies still.
+fn new_salvage(state: &mut GameState, owner: i16, at: Point) -> Option<usize> {
+    state.add_packet(crate::packet::Packet {
+        id: 0,
         owner,
         position: at,
         target: 0x3ff,
         warp: 0,
         minerals: [0; 3],
+        size: 0,
         decay_rate: 0,
         moved: false,
         include: true,
         turn: u16::try_from(state.turn).unwrap_or(0),
-    };
-    state.packets.insert(index, packet);
-    index
+    })
 }
 
-/// `SendBattleMessages` (`10f0:9c0e`), in outline: every player present
-/// hears of the battle — the object word is the battle id with bit 14
-/// set, the first two parameters the place (`-1` and the planet, or the
-/// coordinates), then their ships, their losses, the enemy's ships and
-/// its losses — and a spectator hears that a battle took place. The
-/// original's dozen wordings by outcome are one summary here.
+/// Where the starbases' designs start among a player's design slots.
+const STARBASE_SLOTS: u8 = crate::startup::FIRST_STARBASE_SLOT;
+
+/// Who is at a place as the fighting starts, for the reports afterwards.
+struct Forces {
+    /// Ships and starbases there (`cShipsInvolved`), those that only watch too.
+    ships: i32,
+    /// The different designs they are of (`cShdefsInvolved`).
+    designs: usize,
+    /// The starbase, by its player and design slot.
+    starbase: Option<(i16, u8)>,
+}
+
+impl Forces {
+    fn gather(state: &GameState, encounter: &Encounter) -> Self {
+        let stacks = encounter.fleets.iter().flat_map(|&index| {
+            let fleet = &state.fleets[index];
+            fleet.stacks.iter().map(|s| (fleet.owner, s))
+        });
+        let planet = encounter.planet.map(|p| &state.planets[p]);
+        let starbase = planet.filter(|p| p.starbase).and_then(|p| {
+            let slot = STARBASE_SLOTS + p.starbase_design?;
+            Some((p.owner?, slot))
+        });
+        let fights = starbase.is_some_and(|(owner, _)| encounter.present & (1 << owner) != 0);
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut ships = i32::from(fights);
+        for (owner, stack) in stacks.filter(|(_, s)| s.count > 0) {
+            ships += stack.count;
+            kinds.insert((owner, stack.design));
+        }
+        Self {
+            ships,
+            designs: kinds.len() + usize::from(fights),
+            starbase,
+        }
+    }
+}
+
+/// One design's part in a battle, as a player is told of it.
+#[derive(Clone, Copy)]
+struct Part {
+    /// The design as a message names it: its player and slot.
+    word: i16,
+    /// How many were lost, and how many are left.
+    lost: i32,
+    left: i32,
+    /// Whether any were hit through their shields.
+    hurt: bool,
+}
+
+/// `SendBattleMessages` (`10f0:9c0e`; `30:62a0` on in 2.60i): every player in
+/// the battle hears how it went, in the words for how it was matched: one ship
+/// against another, one design against another, two players, or more. The
+/// object word is the battle id with bit 14 set and the first two parameters
+/// the place (`-1` and the planet, or the coordinates).
 ///
-/// Then the wreckage: a player who fought and has something left — not
-/// beaten to the last ship — picks through it (`ITechLearnATech`, `0xef`)
-/// unless the battle was in orbit of somebody else's planet; a player
-/// whose planet it was in orbit of, not fighting, does the same (`0xf0`);
-/// and a spectator with a fleet there (`0xf1`).
+/// Then the wreckage: a player who fought and has something left picks through
+/// it (`ITechLearnATech`, `0xef`) unless the battle was in orbit of somebody
+/// else's planet; a player whose planet it was in orbit of, not fighting, does
+/// the same (`0xf1`); and an onlooker with a fleet there (`0xf0`).
+///
+/// The original takes the onlookers for a player's number and not for a bit of
+/// it (`TEST [BP+16h], DI` at `30:6cc2`), so the first player never hears of a
+/// battle he only watched, and others only of some. In a battle of more than
+/// two, even those who lost everything pick through the wreckage.
 fn send_messages(
     state: &mut GameState,
     encounter: &Encounter,
     outcome: &mut Outcome,
+    forces: &Forces,
     battle_id: u16,
-    board: &Board,
     rng: &mut Rng,
 ) {
     let place: [i16; 2] = match encounter.planet {
@@ -1263,101 +1330,240 @@ fn send_messages(
         None => [encounter.position.x, encounter.position.y],
     };
     let object = i16::from_le_bytes((battle_id | 0x4000).to_le_bytes());
-    let planet_owner = encounter
-        .planet
-        .and_then(|i| state.planets[i].owner)
-        .and_then(|o| usize::try_from(o).ok());
-    let mut learn = |state: &mut GameState, player: usize, idm: u16, rng: &mut Rng| {
-        if let Some(find) = crate::ground::learn_from_battle(
-            state,
-            player,
-            place,
-            idm,
-            outcome.tech_seen,
-            outcome.trader_seen,
-            rng,
-        ) {
-            outcome.wreckage.push((player, find));
+    let planet_owner = encounter.planet.and_then(|i| state.planets[i].owner);
+    let base_lost = outcome.starbase_destroyed.is_some();
+    let races = i16::from(encounter.players());
+    let base = forces.starbase.map(|(owner, slot)| Part {
+        word: design_word(owner, slot),
+        lost: i32::from(base_lost),
+        left: i32::from(!base_lost),
+        hurt: outcome.hurt.contains(&(owner, slot)) && !base_lost,
+    });
+    let base_owner = forces.starbase.map(|(owner, _)| owner);
+
+    // Every design that was there and lost ships, was hurt or has any left.
+    let mut parts: std::collections::BTreeMap<(i16, u8), Part> = std::collections::BTreeMap::new();
+    let mut part = |owner: i16, design: u8, change: &dyn Fn(&mut Part)| {
+        change(parts.entry((owner, design)).or_insert(Part {
+            word: design_word(owner, design),
+            lost: 0,
+            left: 0,
+            hurt: false,
+        }));
+    };
+    for &(owner, design, lost) in &outcome.losses {
+        part(owner, design, &|p| p.lost += lost);
+    }
+    for &(owner, design) in outcome.hurt.iter().filter(|(_, d)| *d < STARBASE_SLOTS) {
+        part(owner, design, &|p| p.hurt = true);
+    }
+    for fleet in encounter.fleets.iter().map(|&i| &state.fleets[i]) {
+        for stack in fleet.stacks.iter().filter(|s| s.count > 0) {
+            part(fleet.owner, stack.design, &|p| p.left += stack.count);
         }
+    }
+
+    // An Alternate Reality race goes down with its starbase.
+    let mut gone = None;
+    if let (true, Some(planet), Some(owner)) = (base_lost, encounter.planet, base_owner) {
+        if state.players[usize::from(owner as u16)].race.is_ar() {
+            let planet = &mut state.planets[planet];
+            gone = Some(planet.pop);
+            crate::bombing::uninhabit(planet, false);
+        }
+    }
+
+    let mut learn = |state: &mut GameState, player: usize, idm: u16, rng: &mut Rng| {
+        let seen = (outcome.tech_seen, outcome.trader_seen);
+        let find = crate::ground::learn_from_battle(state, player, place, idm, seen.0, seen.1, rng);
+        outcome.wreckage.extend(find.map(|find| (player, find)));
     };
     for player in 0..state.players.len().min(16) {
-        let bit = 1u16 << player;
-        if encounter.present & bit != 0 {
-            let ours: i32 = board
-                .origins
-                .iter()
-                .zip(board.tokens.iter())
-                .filter(|(_, t)| usize::from(t.player) == player)
-                .map(|(o, _)| o.ships)
-                .sum();
-            let theirs: i32 = board
-                .origins
-                .iter()
-                .zip(board.tokens.iter())
-                .filter(|(_, t)| usize::from(t.player) != player)
-                .map(|(o, _)| o.ships)
-                .sum();
-            let our_losses: i32 = outcome
-                .losses
-                .iter()
-                .filter(|(p, _, _)| usize::try_from(*p).ok() == Some(player))
-                .map(|(_, _, n)| n)
-                .sum();
-            let their_losses: i32 = outcome
-                .losses
-                .iter()
-                .filter(|(p, _, _)| usize::try_from(*p).ok() != Some(player))
-                .map(|(_, _, n)| n)
-                .sum();
-            let n = |v: i32| i16::try_from(v).unwrap_or(i16::MAX);
-            let races = i16::try_from(encounter.present.count_ones()).unwrap_or(0);
-            state.messages.push(Message {
-                player,
-                id: id::BATTLE,
-                object,
-                params: vec![
-                    place[0],
-                    place[1],
-                    races,
-                    n(our_losses),
-                    n(ours),
-                    n(their_losses),
-                    n(theirs),
-                ],
-            });
-            let starbase_stands = encounter
-                .planet
-                .is_some_and(|i| state.planets[i].starbase && planet_owner == Some(player));
-            let something_left = ours > our_losses || starbase_stands;
-            let their_ground = planet_owner.is_some_and(|o| o != player);
-            if something_left && !their_ground {
+        let me = i16::try_from(player).unwrap_or(-1);
+        if encounter.present & (1 << player) != 0 {
+            let us = |owner: i16| owner == me;
+            let tell = |state: &mut GameState, id: u16, more: &[i16]| {
+                state.messages.push(Message {
+                    player,
+                    id,
+                    object,
+                    params: [&place[..], more].concat(),
+                });
+            };
+            if let (Some(people), Some(base)) = (gone, base) {
+                let [low, high] = Message::long(people);
+                let id = match people {
+                    _ if base_owner != Some(me) => id::BATTLE_KILLED_THEIR_COLONISTS,
+                    1001.. => id::BATTLE_KILLED_OUR_COLONISTS,
+                    _ => id::BATTLE_KILLED_OUR_FEW_COLONISTS,
+                };
+                tell(state, id, &[base.word, low, high]);
+                continue;
+            }
+            // The last design on each side stands for it, and the starbase
+            // does where there is none.
+            let side = |ours: bool| {
+                let mut all = parts.iter().filter(|((owner, _), _)| us(*owner) == ours);
+                all.next_back().map(|(_, part)| *part)
+            };
+            let (our_ships, their_ships) = (side(true), side(false));
+            let mut survived = true;
+            if races == 2 && (forces.ships == 2 || forces.designs == 2) {
+                let (Some(ours), Some(theirs)) = (our_ships.or(base), their_ships.or(base)) else {
+                    continue;
+                };
+                let one_each = forces.ships == 2;
+                let dead = |p: Part| if one_each { p.lost > 0 } else { p.left == 0 };
+                survived = !dead(ours);
+                let id = match (dead(ours), dead(theirs)) {
+                    (true, _) if theirs.hurt => id::BATTLE_SHIP_LOST_DAMAGING_IT,
+                    (true, _) => id::BATTLE_SHIP_LOST,
+                    (false, false) => id::BATTLE_SHIPS_BOTH_LEFT,
+                    (false, true) if ours.hurt => id::BATTLE_SHIP_WON_DAMAGED,
+                    (false, true) => id::BATTLE_SHIP_WON,
+                };
+                if one_each {
+                    tell(state, id, &[ours.word, theirs.word]);
+                } else {
+                    let count = |p: Part| n_i16(p.lost + p.left);
+                    let more = [ours.word, count(ours), theirs.word, count(theirs)];
+                    // The same five for designs come right after.
+                    tell(state, id + id::BATTLE_DESIGNS, &more);
+                }
+            } else {
+                // Everybody's ships, and the starbase.
+                let mut all = [0; 2];
+                let mut lost = [0; 2];
+                let mut enemy = 0;
+                for ((owner, _), part) in &parts {
+                    let side = usize::from(!us(*owner));
+                    all[side] += part.lost + part.left;
+                    lost[side] += part.lost;
+                    if !us(*owner) {
+                        enemy = *owner;
+                    }
+                }
+                if let Some((owner, _)) = forces.starbase {
+                    let side = usize::from(!us(owner));
+                    all[side] += 1;
+                    lost[side] += i32::from(base_lost);
+                    if !us(owner) {
+                        enemy = owner;
+                    }
+                }
+                let [our_count, their_count] = all;
+                let [our_lost, their_lost] = lost;
+                let n = n_i16;
+                if races == 2 {
+                    let word = |part: Option<Part>, theirs: bool| {
+                        let owner = if theirs { enemy } else { me };
+                        let part = base.filter(|_| base_owner == Some(owner)).or(part);
+                        part.map_or(0, |p| p.word)
+                    };
+                    let (ours, theirs) = (word(our_ships, false), word(their_ships, true));
+                    let enemy = enemy | 0x30;
+                    let (id, more) = if their_lost == their_count {
+                        match (their_lost, our_lost, our_count) {
+                            (1, 0, _) => (id::BATTLE_WON_OVER_ONE, vec![n(our_count), theirs]),
+                            (1, _, _) => (
+                                id::BATTLE_WON_OVER_ONE_WITH_LOSSES,
+                                vec![n(our_count), theirs, n(our_lost)],
+                            ),
+                            (_, 0, 1) => (id::BATTLE_ONE_WON, vec![ours, n(their_lost)]),
+                            (_, 0, _) => (id::BATTLE_WON, vec![n(our_count)]),
+                            _ => (id::BATTLE_WON_WITH_LOSSES, vec![n(our_count), n(our_lost)]),
+                        }
+                    } else if our_lost == our_count {
+                        match (our_lost, their_lost, their_count) {
+                            (1, 0, _) => (id::BATTLE_LOST_ONE, vec![ours, n(their_count)]),
+                            (1, _, _) => (
+                                id::BATTLE_LOST_ONE_INFLICTING,
+                                vec![ours, n(their_count), n(their_lost)],
+                            ),
+                            (_, 0, 1) => (id::BATTLE_LOST_TO_ONE, vec![n(our_lost), theirs]),
+                            (_, 0, _) => (id::BATTLE_LOST, vec![n(their_count)]),
+                            _ => (
+                                id::BATTLE_LOST_INFLICTING,
+                                vec![n(their_count), n(their_lost)],
+                            ),
+                        }
+                    } else if our_count == 1 {
+                        (
+                            id::BATTLE_ONE_UNDECIDED,
+                            vec![ours, n(their_count), n(their_lost)],
+                        )
+                    } else if their_count == 1 {
+                        (
+                            id::BATTLE_UNDECIDED_WITH_ONE,
+                            vec![n(our_count), theirs, n(our_lost)],
+                        )
+                    } else {
+                        let counts = [our_count, their_count, our_lost, their_lost];
+                        (id::BATTLE_UNDECIDED, counts.map(n).to_vec())
+                    };
+                    tell(state, id, &[&[enemy], &more[..]].concat());
+                    survived = our_lost != our_count;
+                } else {
+                    let (id, more) = if our_lost == 0 && their_lost == their_count {
+                        (id::MELEE_WON, vec![our_count])
+                    } else if our_lost == 0 || (their_lost == 0 && our_lost != our_count) {
+                        (
+                            id::MELEE_UNDECIDED,
+                            vec![our_lost, our_count, their_lost, their_count],
+                        )
+                    } else if their_lost == 0 {
+                        (id::MELEE_LOST, vec![our_count, their_count])
+                    } else if their_lost == their_count {
+                        (id::MELEE_WON_WITH_LOSSES, vec![our_lost, our_count])
+                    } else if our_lost == our_count {
+                        (
+                            id::MELEE_LOST_INFLICTING,
+                            vec![our_count, their_count, their_lost],
+                        )
+                    } else {
+                        (id::BATTLE_SEE_RECORDING, Vec::new())
+                    };
+                    let races = (id != id::BATTLE_SEE_RECORDING).then_some(races);
+                    let more: Vec<i16> = races.into_iter().chain(more.into_iter().map(n)).collect();
+                    tell(state, id, &more);
+                }
+            }
+            if survived && planet_owner.is_none_or(|owner| owner == me) {
                 learn(state, player, id::WRECKAGE_BOOSTED_RESEARCH, rng);
             }
-        } else if planet_owner == Some(player) {
+        } else if planet_owner == Some(me) {
             state.messages.push(Message {
                 player,
                 id: id::BATTLE_SEEN_FROM_PLANET,
-                object,
+                object: place[1],
                 params: vec![place[1]],
             });
-            learn(state, player, id::WRECKAGE_IN_ORBIT_BOOSTED_RESEARCH, rng);
-        } else if encounter.spectators & bit != 0 {
-            // The fleet that reports it: the player's first at the spot.
-            let reporter = encounter
-                .fleets
-                .iter()
-                .filter_map(|&i| state.fleets.get(i))
-                .find(|f| usize::try_from(f.owner).ok() == Some(player))
-                .map_or(0, |f| i16::try_from(f.id).unwrap_or(0));
+            learn(state, player, id::FLEET_FOUND_WRECKAGE, rng);
+        } else if encounter.spectators & u16::try_from(player).unwrap_or(0) != 0 {
+            let mut there = encounter.fleets.iter().map(|&i| &state.fleets[i]);
+            let Some(witness) = there.find(|f| f.owner == me) else {
+                continue;
+            };
+            let (number, at) = (witness.id, witness.position);
             state.messages.push(Message {
                 player,
                 id: id::BATTLE_SEEN,
-                object,
-                params: vec![reporter, place[0], place[1]],
+                object: crate::message::fleet_object(number),
+                params: vec![number as i16, at.x, at.y],
             });
-            learn(state, player, id::FLEET_FOUND_WRECKAGE, rng);
+            learn(state, player, id::WRECKAGE_IN_ORBIT_BOOSTED_RESEARCH, rng);
         }
     }
+}
+
+/// A design as a message names it (`\z` in the texts).
+fn design_word(owner: i16, slot: u8) -> i16 {
+    owner << 5 | i16::from(slot)
+}
+
+/// A count as a message parameter word.
+fn n_i16(n: i32) -> i16 {
+    i16::try_from(n).unwrap_or(i16::MAX)
 }
 
 /// `DoBattles` (`10f0:3a26`): every place where fleets of two or more
@@ -1431,10 +1637,12 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
         if board.tokens.len() < 2 {
             continue;
         }
-        let record = fight(state, &encounter, &mut board, battle_id, rng);
+        let forces = Forces::gather(state, &encounter);
+        let (record, hurt) = fight(state, &encounter, &mut board, battle_id, rng);
         let mut outcome = Outcome {
             record,
             losses: Vec::new(),
+            hurt,
             starbase_destroyed: None,
             salvage: Vec::new(),
             tech_seen: [0; 6],
@@ -1442,7 +1650,7 @@ pub fn do_battles(state: &mut GameState, rng: &mut Rng) -> Vec<Outcome> {
             wreckage: Vec::new(),
         };
         apply(state, &encounter, &board, &mut outcome, &mut salvage, rng);
-        send_messages(state, &encounter, &mut outcome, battle_id, &board, rng);
+        send_messages(state, &encounter, &mut outcome, &forces, battle_id, rng);
         state.fleets.retain(|f| !f.is_empty());
         state.battles.push(outcome.record.clone());
         outcomes.push(outcome);

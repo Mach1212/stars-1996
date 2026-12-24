@@ -38,6 +38,10 @@ pub struct Packet {
     /// The game's decay setting for packets: `0` none, `1` a tenth a year,
     /// `2` a quarter, `3` a half.
     pub decay_rate: u8,
+    /// How big it is (`wtMax`), in tens of kilotons: each mineral rounded up
+    /// when it is made, and all of them together when it decays. It takes
+    /// back what was taken out of it up to that.
+    pub size: u16,
     /// Whether it has already moved this year.
     pub moved: bool,
     /// Whether the player's view includes it, carried through untouched.
@@ -45,6 +49,9 @@ pub struct Packet {
     /// The turn stamp the record carries.
     pub turn: u16,
 }
+
+/// How many packets and salvages one player can have in space.
+const MOST_PACKETS: u16 = 511;
 
 impl Packet {
     /// The warp it is actually flying at.
@@ -70,6 +77,16 @@ impl Packet {
     #[must_use]
     pub fn mass(&self) -> i32 {
         self.minerals.iter().map(|m| i32::from(*m)).sum()
+    }
+
+    /// Its size when it is made or added to.
+    fn size_when_made(minerals: [i16; 3]) -> u16 {
+        minerals.iter().map(|m| m.unsigned_abs().div_ceil(10)).sum()
+    }
+
+    /// Its size when it has decayed.
+    pub(crate) fn size_after_decay(&self) -> u16 {
+        u16::try_from((self.mass() + 9) / 10).unwrap_or(0)
     }
 }
 
@@ -106,9 +123,13 @@ pub fn decay_loss(amount: i16, decay_rate: u8, packet_physics: bool, part_percen
 /// `part_percent` is how much of a year the move covered: 100 for a whole one.
 #[must_use]
 pub fn decay(packet: &mut Packet, packet_physics: bool, part_percent: i32) -> bool {
+    if packet.decay_rate == 0 {
+        return false;
+    }
     for mineral in &mut packet.minerals {
         *mineral -= decay_loss(*mineral, packet.decay_rate, packet_physics, part_percent);
     }
+    packet.size = packet.size_after_decay();
     packet.mass() == 0
 }
 
@@ -116,14 +137,14 @@ pub fn decay(packet: &mut Packet, packet_physics: bool, part_percent: i32) -> bo
 ///
 /// `10b0:2052`. A driver at least as fast as the packet catches all of it;
 /// otherwise it catches the square of its own warp over the square of the
-/// packet's. An **Inner Tech** receiver is worse at it — the original halves the
+/// packet's. An **Interstellar Traveler** receiver is worse at it — the original halves the
 /// driver's squared warp before the comparison — and a planet with no driver
 /// catches nothing.
 #[must_use]
-pub fn caught_per_mille(packet_warp: i32, driver_warp: i32, receiver_inner_tech: bool) -> i32 {
+pub fn caught_per_mille(packet_warp: i32, driver_warp: i32, interstellar: bool) -> i32 {
     let packet2 = packet_warp * packet_warp;
     let mut driver2 = driver_warp * driver_warp;
-    if receiver_inner_tech {
+    if interstellar {
         driver2 /= 2;
     }
     if driver2 >= packet2 {
@@ -144,24 +165,18 @@ pub fn kept_per_mille(caught: i32) -> i32 {
     caught + (1000 - caught) / 9
 }
 
-/// The damage an uncaught packet does before defences are taken into account.
-///
-/// `10b0:21e0`: the packet's squared warp **less the driver's warp** — not
-/// its square — times the mass, over 160. `MANUAL.PDF` p. 25-2 writes the
-/// formula as `(spdPacket − spdReceiver) × wtPacket / 160` with both sides
-/// squared, but the binary loads the plain warp (`[BP-0x42]`, the value
-/// `IWarpMAFromLppl` returned plus one for a pair, at `10b0:21f4`) where
-/// the squared, Inner-Tech-halved figure sits in `[BP-0x40]` beside it.
-/// The squared figure decides only whether the packet was caught at all.
-///
-/// Nothing is done when the packet was caught in full, which is the only
-/// case in which the routine does not reach this arithmetic.
+/// The damage an uncaught packet does before defences are taken into account
+/// (`22:15bc` and `22:16cf` in 2.60i): the packet's squared warp less what the
+/// planet's driver stops of it, its own squared warp — halved for an
+/// Interstellar Traveler, as for the catch — times the mass, over 160. A packet
+/// caught in full does none.
 #[must_use]
-pub fn damage(packet_warp: i32, driver_warp: i32, receiver_inner_tech: bool, mass: i32) -> i32 {
-    if caught_per_mille(packet_warp, driver_warp, receiver_inner_tech) == 1000 {
-        return 0;
+pub fn damage(packet_warp: i32, driver_warp: i32, interstellar: bool, mass: i32) -> i32 {
+    let mut stopped = driver_warp * driver_warp;
+    if interstellar {
+        stopped /= 2;
     }
-    (packet_warp * packet_warp - driver_warp) * mass / 160
+    (packet_warp * packet_warp - stopped).max(0) * mass / 160
 }
 
 /// A packet thrown, as the turn reports it.
@@ -179,6 +194,25 @@ pub struct Flung {
     pub warp: u8,
 }
 
+impl crate::GameState {
+    /// Put a new packet in space under its owner's first free number, and in
+    /// its place: they are kept by owner and number, which is the order they
+    /// move in (`LpthNew`). Returns where that is, or nothing if the owner has
+    /// as many as there can be.
+    pub(crate) fn add_packet(&mut self, packet: Packet) -> Option<usize> {
+        let taken = |id: u16| {
+            let mut packets = self.packets.iter();
+            packets.any(|p| (p.owner, p.id) == (packet.owner, id))
+        };
+        let id = (0..MOST_PACKETS).find(|id| !taken(*id))?;
+        let index = self
+            .packets
+            .partition_point(|p| (p.owner, p.id) < (packet.owner, id));
+        self.packets.insert(index, Packet { id, ..packet });
+        Some(index)
+    }
+}
+
 /// Throw the packets a planet has just built — `FBuildObject`
 /// (`10b8:19b2`), the mineral-packet arm from `10b8:2496`.
 ///
@@ -191,7 +225,7 @@ pub struct Flung {
 /// faster — when the setting is under 5 or more than three over it; the
 /// packet decays by how far over the driver it was thrown, an Interstellar
 /// Traveller's as if one further. A packet of the planet's own, on the pad,
-/// at the same warp and target and decay and under 1,630 kT takes the load
+/// at the same warp and target and decay and under 16,300 kT takes the load
 /// (`0xd4`); otherwise a new one is made (`0xd3`), or none when the game
 /// has no room for another (`0x129`).
 pub fn fling(
@@ -211,7 +245,7 @@ pub fn fling(
     let designs = state.designs.get(owner)?;
     let driver = crate::production::mass_driver(planet, designs);
     let position = planet.position?;
-    let mut tell = |id: u16, extra: Option<i16>| {
+    let tell = |state: &mut crate::GameState, id: u16, extra: Option<i16>| {
         let mut params = vec![planet_id];
         params.extend(extra);
         state.messages.push(Message {
@@ -222,12 +256,12 @@ pub fn fling(
         });
     };
     if driver.warp == 0 {
-        tell(id::PACKET_NO_DRIVER, None);
+        tell(state, id::PACKET_NO_DRIVER, None);
         return None;
     }
     let planet = &state.planets[planet_index];
     let Some(target) = planet.fling_dest else {
-        tell(id::PACKET_NO_DESTINATION, None);
+        tell(state, id::PACKET_NO_DESTINATION, None);
         return None;
     };
 
@@ -273,43 +307,41 @@ pub fn fling(
             && p.warp == stored_warp
             && p.target == u16::try_from(target).unwrap_or(0)
             && p.decay_rate == decay_rate
-            && p.mass() < 0x65e
+            && p.size < 0x65e
     });
     let (packet_id, joined) = match joined {
         Some(index) => {
             let packet = &mut state.packets[index];
             for (have, more) in packet.minerals.iter_mut().zip(minerals) {
-                *have = have.saturating_add(more);
+                *have = have.checked_add(more).unwrap_or(0x7ff8);
             }
+            packet.size = Packet::size_when_made(packet.minerals);
             (packet.id, true)
         }
         None => {
-            if state.packets.len() >= 512 {
-                tell(id::NO_ROOM_FOR_THING, None);
-                return None;
-            }
-            let packet_id = state
-                .packets
-                .iter()
-                .map(|p| p.id)
-                .max()
-                .map_or(0, |m| m + 1);
-            state.packets.push(Packet {
-                id: packet_id,
+            let packet = Packet {
+                id: 0,
                 owner: owner_word,
                 position,
                 target: u16::try_from(target).unwrap_or(0),
                 warp: stored_warp,
                 minerals,
+                size: Packet::size_when_made(minerals),
                 decay_rate,
                 moved: false,
                 include: true,
                 turn: u16::try_from(state.turn).unwrap_or(0),
-            });
+            };
+            let Some(index) = state.add_packet(packet) else {
+                tell(state, id::NO_ROOM_FOR_THING, None);
+                return None;
+            };
+            let packet_id = state.packets[index].id;
             (packet_id, false)
         }
     };
     tell(
+        state,
         if joined {
             id::PACKET_ADDED_TO
         } else {
@@ -410,7 +442,7 @@ pub fn land(
             warp: d.warp + i32::from(d.paired),
         }
     });
-    let inner_tech = owner.is_some_and(|o| state.players[o].race.prt() == Some(Prt::It));
+    let interstellar = owner.is_some_and(|o| state.players[o].race.prt() == Some(Prt::It));
     if let (Some(thrower), Some(owner), Some(base)) =
         (thrower, owner, state.planets[index].starbase_design)
     {
@@ -423,7 +455,7 @@ pub fn land(
         }
     }
     let packet_warp = packet.speed();
-    let caught = caught_per_mille(packet_warp, driver.warp, inner_tech);
+    let caught = caught_per_mille(packet_warp, driver.warp, interstellar);
     let kept = kept_per_mille(caught);
 
     // What the surface gets, and what was not caught — the latter is what a
@@ -467,7 +499,7 @@ pub fn land(
         return Some(out);
     }
 
-    let raw = damage(packet_warp, driver.warp, inner_tech, mass);
+    let raw = damage(packet_warp, driver.warp, interstellar, mass);
 
     if thrower_pp {
         if let Some(t) = thrower {
@@ -700,11 +732,11 @@ fn packet_terraform(
 /// `MoveThings` (`10b0:18f4`). A packet covers the square of its warp in a
 /// full year and half that in the year it is launched, which is the second of
 /// the two passes the original makes. Arriving is a matter of the remaining
-/// distance fitting inside the move.
+/// distance, in whole light years, fitting inside the move.
 #[must_use]
 pub fn advance(packet: &mut Packet, target: Point, range: i32) -> bool {
     let distance = crate::movement::distance(packet.position, target);
-    if distance <= f64::from(range) {
+    if distance as i32 <= range {
         packet.position = target;
         return true;
     }
@@ -724,6 +756,7 @@ mod tests {
             target: 7,
             warp: 6, // warp 10
             minerals,
+            size: Packet::size_when_made(minerals),
             decay_rate,
             moved: false,
             include: true,
@@ -783,7 +816,7 @@ mod tests {
         );
         assert_eq!(caught_per_mille(10, 5, false), 250, "25 / 100");
         assert_eq!(caught_per_mille(10, 0, false), 0, "no driver, no catch");
-        // Inner Tech is worse at receiving: the driver counts as half.
+        // Interstellar Traveler is worse at receiving: the driver counts as half.
         assert_eq!(caught_per_mille(10, 10, true), 500);
 
         assert_eq!(kept_per_mille(1000), 1000);
@@ -796,13 +829,12 @@ mod tests {
     #[test]
     fn damage_is_the_excess_speed_times_the_mass() {
         assert_eq!(damage(10, 10, false, 1000), 0, "caught");
-        // The manual's example (p. 25-3) has a warp 10 packet of 1,000 kT
-        // against a warp 5 driver doing 469; the binary subtracts the warp
-        // rather than its square and does 593.
-        assert_eq!(damage(10, 5, false, 1000), (100 - 5) * 1000 / 160);
+        // The manual's example (p. 25-3): a warp 10 packet of 1,000 kT against
+        // a warp 5 driver does 469, which is rounded down here.
+        assert_eq!(damage(10, 5, false, 1000), 468);
         assert_eq!(damage(10, 0, false, 1600), 1000);
-        // An Inner Tech receiver's driver is halved for the catch, not here.
-        assert_eq!(damage(10, 10, true, 1000), (100 - 10) * 1000 / 160);
+        // An Interstellar Traveler's driver stops half as much.
+        assert_eq!(damage(10, 10, true, 1000), 50 * 1000 / 160);
     }
 
     /// A game with one player and one planet, id 7, for a packet to land on.

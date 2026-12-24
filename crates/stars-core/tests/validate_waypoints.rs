@@ -171,8 +171,7 @@ fn a_leg_at_a_wormhole_follows_it_or_is_left_where_it_was() {
 /// The look a player's orders get as their file is written
 /// (`FWriteDataFile`, `1070:5964`): a leg chasing a fleet that has slipped
 /// off their map ends where the fleet was last seen — at the planet it
-/// ducked behind, if that is where it is — and one chasing a fleet that is
-/// gone likewise, each with a word to the player.
+/// ducked behind, if that is where it is — with a word to the player.
 #[test]
 fn a_chase_ends_where_the_quarry_was_last_seen() {
     use stars_core::message::id;
@@ -208,7 +207,8 @@ fn a_chase_ends_where_the_quarry_was_last_seen() {
     // planet — which puts it on their map; the chase goes on.
     let mut kept = fleet(1, 2, Point::new(1000, 1000), 0, 1);
     kept.waypoints.push(chase(Point::new(2400, 1000), 2));
-    // Player 0 chasing player 1's fleet 4, which is gone.
+    // Player 0 chasing player 1's fleet 4, which there has not been all year:
+    // that is a point in space, and nothing to report.
     let mut bereft = fleet(0, 3, Point::new(1000, 1000), 0, 1);
     bereft
         .waypoints
@@ -240,10 +240,7 @@ fn a_chase_ends_where_the_quarry_was_last_seen() {
         })
         .map(|m| (m.player, m.id))
         .collect();
-    assert_eq!(
-        ids,
-        vec![(0, id::CHASED_FLEET_GONE), (1, id::CHASED_FLEET_OUTRUN)]
-    );
+    assert_eq!(ids, vec![(1, id::CHASED_FLEET_OUTRUN)]);
 
     // The same fleet ducking behind a planet the chaser cannot see into:
     // the leg is aimed at the planet.

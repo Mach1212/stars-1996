@@ -526,6 +526,7 @@ impl GameState {
                         target: packet.target_planet,
                         warp: packet.warp,
                         minerals: packet.minerals,
+                        size: packet.mass_max,
                         decay_rate: packet.decay_rate,
                         moved: packet.moved,
                         include: packet.include,

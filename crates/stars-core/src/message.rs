@@ -260,6 +260,16 @@ pub mod id {
     /// `idmHadOrdersFollowFleetWhichDidntMove` (`0x138`): the fleet this one
     /// had orders to follow stayed where it was.
     pub const FOLLOWED_FLEET_STAYED: u16 = 0x138;
+    /// `idmHasExecutedOrdersFollowFleetAwaitsFurther` (`0x137`): the fleet went
+    /// where the one it followed went, and has no other orders.
+    pub const FOLLOWED_FLEET: u16 = 0x137;
+    /// `idmColonistsHaveMadeGoodUseTimeIncreasing` (`0xfb`): colonists aboard a
+    /// fleet have multiplied (the fleet, by how many hundred).
+    pub const BRED_IN_TRANSIT: u16 = 0xfb;
+    /// `idmBreedingActivitiesHaveOverflowedLivingSpaceColon` (`0x158`): there
+    /// was no room aboard for all of them, and the rest went down to the planet
+    /// (the fleet, how many hundred, the planet).
+    pub const BRED_BEYOND_ROOM: u16 = 0x158;
     // `UpdatePlayerScores` (`10b8:6258`), put at the front of the year's
     // news (`FSendPrependedPlrMsg`).
     /// `idmForcesHaveDeclaredWinnerGameAdvisedAccept` (`0xb5`): somebody
@@ -311,14 +321,77 @@ pub mod id {
     pub const MINES_LAID: u16 = 0xc3;
     /// `idmStarbaseHasSweptMinesMineField`: a starbase of yours cleared mines.
     pub const STARBASE_SWEPT: u16 = 0xf4;
-    /// A battle was fought with the player in it: object the battle id
-    /// with bit 14 set (the Goto finds the place from the parameters, or
-    /// the Battles report), parameters the place (`-1` and the planet,
-    /// or the coordinates), then the races involved, the player's losses,
-    /// their ships, the enemy's losses and its ships. The original words
-    /// the outcome a dozen ways (`SendBattleMessages`, ids `0x8d`–`0xa8`
-    /// and `0x113`–`0x116`); this is its general case, `0xa8`.
-    pub const BATTLE: u16 = 0xa8;
+    // `SendBattleMessages` words a battle for everybody in it by how it was
+    // matched. The object is the battle id with bit 14 set (the Goto finds the
+    // place from the parameters, or the Battles report), and the first two
+    // parameters the place: `-1` and the planet, or the coordinates.
+    //
+    // One ship against another: ours and theirs, as designs.
+    /// Ours destroyed theirs and is unharmed.
+    pub const BATTLE_SHIP_WON: u16 = 0x91;
+    /// Ours was destroyed and theirs is unharmed.
+    pub const BATTLE_SHIP_LOST: u16 = 0x92;
+    /// Ours destroyed theirs and is damaged.
+    pub const BATTLE_SHIP_WON_DAMAGED: u16 = 0x93;
+    /// Ours was destroyed and theirs is damaged.
+    pub const BATTLE_SHIP_LOST_DAMAGING_IT: u16 = 0x94;
+    /// Neither was destroyed.
+    pub const BATTLE_SHIPS_BOTH_LEFT: u16 = 0x95;
+    /// From each of those five to the same for one design against another, with
+    /// how many ships there were of each after it.
+    pub const BATTLE_DESIGNS: u16 = 5;
+    // Two players: the enemy (with `0x30`), and then as told, "ship" standing
+    // for a design where a side had only one.
+    /// All of theirs destroyed (our ships).
+    pub const BATTLE_WON: u16 = 0x9b;
+    /// All of ours destroyed (their ships).
+    pub const BATTLE_LOST: u16 = 0x9c;
+    /// All of theirs destroyed (our ships, our losses).
+    pub const BATTLE_WON_WITH_LOSSES: u16 = 0x9d;
+    /// All of ours destroyed (their ships, their losses).
+    pub const BATTLE_LOST_INFLICTING: u16 = 0x9e;
+    /// Some left on both sides (our ships, theirs, our losses, theirs).
+    pub const BATTLE_UNDECIDED: u16 = 0x9f;
+    /// Their only ship destroyed (our ships, their ship).
+    pub const BATTLE_WON_OVER_ONE: u16 = 0xa0;
+    /// Our only ship destroyed (our ship, their ships).
+    pub const BATTLE_LOST_ONE: u16 = 0xa1;
+    /// Their only ship destroyed (our ships, their ship, our losses).
+    pub const BATTLE_WON_OVER_ONE_WITH_LOSSES: u16 = 0xa2;
+    /// Our only ship destroyed (our ship, their ships, their losses).
+    pub const BATTLE_LOST_ONE_INFLICTING: u16 = 0xa3;
+    /// Our only ship destroyed them all (our ship, their losses).
+    pub const BATTLE_ONE_WON: u16 = 0x113;
+    /// Their only ship destroyed us all (our losses, their ship).
+    pub const BATTLE_LOST_TO_ONE: u16 = 0x114;
+    /// Our only ship and some of theirs left (our ship, their ships, their
+    /// losses).
+    pub const BATTLE_ONE_UNDECIDED: u16 = 0x115;
+    /// Their only ship and some of ours left (our ships, their ship, our
+    /// losses).
+    pub const BATTLE_UNDECIDED_WITH_ONE: u16 = 0x116;
+    // Three players or more: how many races, and then as told.
+    /// All enemies destroyed (our ships).
+    pub const MELEE_WON: u16 = 0xa4;
+    /// All enemies destroyed (our losses, our ships).
+    pub const MELEE_WON_WITH_LOSSES: u16 = 0xa5;
+    /// All of ours destroyed (our ships, theirs).
+    pub const MELEE_LOST: u16 = 0xa6;
+    /// All of ours destroyed (our ships, theirs, their losses).
+    pub const MELEE_LOST_INFLICTING: u16 = 0xa7;
+    /// Some left on both sides (our losses, our ships, their losses, their
+    /// ships).
+    pub const MELEE_UNDECIDED: u16 = 0xa8;
+    /// Anything else: the recording tells.
+    pub const BATTLE_SEE_RECORDING: u16 = 0x7e;
+    // An Alternate Reality race's starbase, with everybody who lived on it: the
+    // starbase as a design, and how many hundred they were.
+    /// Ours.
+    pub const BATTLE_KILLED_OUR_COLONISTS: u16 = 0x8d;
+    /// Ours, up to a hundred thousand of them.
+    pub const BATTLE_KILLED_OUR_FEW_COLONISTS: u16 = 0x8e;
+    /// Theirs.
+    pub const BATTLE_KILLED_THEIR_COLONISTS: u16 = 0x144;
     /// `idmReportsBattleTookPlaceForcesInvolved` (`0xfa`): a fleet of the
     /// player's saw a battle it was not in (the fleet, the place).
     pub const BATTLE_SEEN: u16 = 0xfa;
@@ -840,6 +913,10 @@ pub trait Names {
     fn planet(&self, id: i16) -> String;
     /// A fleet of the player's, by id.
     fn fleet(&self, id: u16) -> String;
+    /// A design, by its player and slot.
+    fn design(&self, player: u16, slot: u16) -> String {
+        format!("design {slot} of player {}", player + 1)
+    }
 }
 
 /// The engine's own naming: the ids, spelt out.
@@ -852,6 +929,144 @@ impl Names for PlainNames {
 
     fn fleet(&self, id: u16) -> String {
         format!("fleet {id}")
+    }
+}
+
+/// How a battle went, for the player told of it.
+fn battle_report(
+    id: u16,
+    param: &dyn Fn(usize) -> i16,
+    design: &dyn Fn(usize) -> String,
+    people: i32,
+) -> String {
+    let one_design = (0x96..=0x9a).contains(&id);
+    let [ours, theirs] = [2, if one_design { 4 } else { 3 }].map(|at| {
+        if one_design {
+            format!("{} x{}", design(at), param(at + 1))
+        } else {
+            design(at)
+        }
+    });
+    let p = |at: usize| i32::from(param(at));
+    let enemy = (p(2) & 0xf) + 1;
+    match if one_design {
+        id - id::BATTLE_DESIGNS
+    } else {
+        id
+    } {
+        id::BATTLE_SHIP_WON => format!("Your {ours} destroyed {theirs} without a scratch."),
+        id::BATTLE_SHIP_LOST => format!("Your {ours} was lost to {theirs}, which is unharmed."),
+        id::BATTLE_SHIP_WON_DAMAGED => format!("Your {ours} destroyed {theirs} but is damaged."),
+        id::BATTLE_SHIP_LOST_DAMAGING_IT => {
+            format!("Your {ours} was lost to {theirs}, which is damaged.")
+        }
+        id::BATTLE_SHIPS_BOTH_LEFT => format!("Both your {ours} and {theirs} came out of it."),
+        id::BATTLE_WON => format!("Your {} ships destroyed all of player {enemy}'s.", p(3)),
+        id::BATTLE_LOST => format!("All your ships were lost to {} of player {enemy}'s.", p(3)),
+        id::BATTLE_WON_WITH_LOSSES => format!(
+            "Your {} ships destroyed all of player {enemy}'s; you lost {}.",
+            p(3),
+            p(4)
+        ),
+        id::BATTLE_LOST_INFLICTING => format!(
+            "All your ships were lost to {} of player {enemy}'s, who lost {}.",
+            p(3),
+            p(4)
+        ),
+        id::BATTLE_UNDECIDED => format!(
+            "Your {} ships fought {} of player {enemy}'s; you lost {}, they lost {}.",
+            p(3),
+            p(4),
+            p(5),
+            p(6)
+        ),
+        id::BATTLE_WON_OVER_ONE => format!(
+            "Your {} ships destroyed player {enemy}'s {} without loss.",
+            p(3),
+            design(4)
+        ),
+        id::BATTLE_WON_OVER_ONE_WITH_LOSSES => format!(
+            "Your {} ships destroyed player {enemy}'s {}; you lost {}.",
+            p(3),
+            design(4),
+            p(5)
+        ),
+        id::BATTLE_LOST_ONE => format!(
+            "Your {} was lost to {} ships of player {enemy}'s.",
+            design(3),
+            p(4)
+        ),
+        id::BATTLE_LOST_ONE_INFLICTING => format!(
+            "Your {} was lost to {} ships of player {enemy}'s, who lost {}.",
+            design(3),
+            p(4),
+            p(5)
+        ),
+        id::BATTLE_ONE_WON => format!(
+            "Your {} alone destroyed all {} ships of player {enemy}'s.",
+            design(3),
+            p(4)
+        ),
+        id::BATTLE_LOST_TO_ONE => format!(
+            "All {} of your ships were lost to player {enemy}'s {} alone.",
+            p(3),
+            design(4)
+        ),
+        id::BATTLE_ONE_UNDECIDED => format!(
+            "Your {} fought {} ships of player {enemy}'s, who lost {}.",
+            design(3),
+            p(4),
+            p(5)
+        ),
+        id::BATTLE_UNDECIDED_WITH_ONE => format!(
+            "Your {} ships fought player {enemy}'s {}; you lost {}.",
+            p(3),
+            design(4),
+            p(5)
+        ),
+        id::MELEE_WON => format!(
+            "Of {} races, your {} ships destroyed all the others'.",
+            p(2),
+            p(3)
+        ),
+        id::MELEE_WON_WITH_LOSSES => format!(
+            "Of {} races, yours destroyed all the others' ships and lost {} of {}.",
+            p(2),
+            p(3),
+            p(4)
+        ),
+        id::MELEE_LOST => format!(
+            "Among {} races, all {} of your ships were lost to {} others.",
+            p(2),
+            p(3),
+            p(4)
+        ),
+        id::MELEE_LOST_INFLICTING => format!(
+            "Among {} races, all {} of your ships were lost to {} others, who lost {}.",
+            p(2),
+            p(3),
+            p(4),
+            p(5)
+        ),
+        id::MELEE_UNDECIDED => format!(
+            "Among {} races, you lost {} of {} ships and they lost {} of {}.",
+            p(2),
+            p(3),
+            p(4),
+            p(5),
+            p(6)
+        ),
+        id::BATTLE_KILLED_THEIR_COLONISTS => format!(
+            "You destroyed {} and the {} colonists who lived on it.",
+            design(2),
+            people * 100
+        ),
+        id::BATTLE_KILLED_OUR_COLONISTS | id::BATTLE_KILLED_OUR_FEW_COLONISTS => format!(
+            "Your {} was destroyed, and with it the {} colonists who lived on it.",
+            design(2),
+            people * 100
+        ),
+        _ => "The recording shows how it went.".to_string(),
     }
 }
 
@@ -964,15 +1179,22 @@ impl Message {
         let object_fleet =
             || names.fleet(u16::try_from(i32::from(self.object) & 0x1ff).unwrap_or(0));
         match self.id {
-            id::BATTLE => format!(
-                "A battle took place at {} between {} races: {} of your ships fought {} of theirs; you lost {}, they lost {}.",
-                place(),
-                param(2),
-                param(4),
-                param(6),
-                param(3),
-                param(5)
-            ),
+            id::BATTLE_SHIP_WON..=id::BATTLE_SHIPS_BOTH_LEFT
+            | 0x96..=0x9a
+            | id::BATTLE_WON..=id::BATTLE_LOST_ONE_INFLICTING
+            | id::BATTLE_ONE_WON..=id::BATTLE_UNDECIDED_WITH_ONE
+            | id::MELEE_WON..=id::MELEE_UNDECIDED
+            | id::BATTLE_SEE_RECORDING
+            | id::BATTLE_KILLED_OUR_COLONISTS
+            | id::BATTLE_KILLED_OUR_FEW_COLONISTS
+            | id::BATTLE_KILLED_THEIR_COLONISTS => {
+                let design = |at: usize| {
+                    let word = param(at) as u16;
+                    names.design(word >> 5, word & 0x1f)
+                };
+                let how = battle_report(self.id, &param, &design, long(3));
+                format!("There was a battle at {}. {how}", place())
+            }
             id::BATTLE_SEEN => format!(
                 "{} reports a battle at {}; your forces were not involved.",
                 fleet(),
@@ -1810,6 +2032,21 @@ impl Message {
             id::BEAM_DOWN_SPACE => format!(
                 "{} tried to put colonists out into deep space; the order is cancelled.",
                 fleet()
+            ),
+            id::FOLLOWED_FLEET => format!(
+                "{} has gone where the fleet it followed went, and waits for orders.",
+                fleet()
+            ),
+            id::BRED_IN_TRANSIT => format!(
+                "The colonists aboard {} have multiplied: there are {} more.",
+                fleet(),
+                i32::from(param(1)) * 100
+            ),
+            id::BRED_BEYOND_ROOM => format!(
+                "The colonists aboard {} have outgrown it: {} have settled on {}.",
+                fleet(),
+                long(1) * 100,
+                planet(param(3))
             ),
             id::FOLLOWED_FLEET_STAYED => format!(
                 "{} was to follow a fleet that has not moved, and has stayed with it.",

@@ -382,7 +382,7 @@ fn fuel_range_reflects_the_engine_table() {
 
     // Below the engine's free warp nothing is burned, so range is unbounded.
     let free = fleet.fuel_range(&designs, 1, false);
-    assert_eq!(free, i32::MAX, "a free warp costs nothing");
+    assert_eq!(free, 1_000_000_000, "a free warp costs nothing");
 
     // At a warp the engine charges for, range is finite and fuel is burned.
     let fast = fleet.fuel_use(&designs, 9, 100, false);

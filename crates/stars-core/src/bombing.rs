@@ -151,11 +151,11 @@ pub fn bomb_load(designs: &[ShipDesign], stacks: &[ShipStack]) -> BombLoad {
         }
     }
 
-    // The product is turned back into a tenths-of-a-percent figure
-    // (`__ftol` of what the FPU holds) and capped at 1000.
+    // The product is turned back into a tenths-of-a-percent figure, to the
+    // nearest and no more than 1000.
     #[allow(clippy::cast_possible_truncation)]
     {
-        load.smart = (((1.0 - smart_survival) * 1000.0) as i32).clamp(0, 1000);
+        load.smart = ((1000.0 - smart_survival * 1000.0 + 0.5) as i32).min(1000);
     }
     load
 }
@@ -197,12 +197,13 @@ pub fn pct_survive(planet: &Planet, race: &Race, tech: [u8; 6]) -> (f64, f64) {
     let Some(coverage) = best_defence(tech) else {
         return (1.0, 1.0);
     };
-    let coverage = f64::from(coverage);
-    let n = defences;
-    (
-        (1.0 - coverage / 1000.0).powi(n),
-        (1.0 - coverage / 2000.0).powi(n),
-    )
+    let through = |of: f64| {
+        let share = (1.0 - f64::from(coverage) / of).powi(defences);
+        // The original keeps it as a `float`.
+        #[allow(clippy::cast_possible_truncation)]
+        f64::from(share as f32)
+    };
+    (through(1000.0), through(2000.0))
 }
 
 /// The coverage rating of the best planetary defence the player can build.
@@ -282,7 +283,8 @@ pub fn bomb_planet(
     };
     load.people = scale(load.people, survive.0);
     load.floor = scale(load.floor, survive.0);
-    load.buildings = scale(load.buildings, survive.0);
+    // Defences are half as good at saving buildings.
+    load.buildings = scale(load.buildings, 1.0 - (1.0 - survive.0) / 2.0);
     load.smart = scale(load.smart, survive.1);
 
     let mut out = BombResult::default();
@@ -364,7 +366,6 @@ pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
     }
     planet.owner = None;
     planet.pop = 0;
-    planet.delta_pop = 0;
     planet.queue.clear();
     planet.defenses = 0;
     planet.scanner = None;
@@ -382,9 +383,9 @@ pub fn uninhabit(planet: &mut Planet, claim_adjuster: bool) {
 /// starbase left there, whose battle plan attacks that player
 /// (`FAttackPlayer`: enemies, neutrals and enemies, everyone, or the
 /// named one) bombs it. Every fleet of the same player at the planet
-/// bombs together, once (`fBombed`; `fMulti` for the wording): the loads
-/// add, the defences take their share (`CalcPctSurvive`), and
-/// [`bomb_planet`] does the rest. A planet emptied is uninhabited.
+/// bombs together, once (`fBombed`; `fMulti` for the wording, whether they
+/// all have bombs or not): the loads add, the defences take their share
+/// (`CalcPctSurvive`), and [`bomb_planet`] does the rest. A planet emptied is uninhabited.
 ///
 /// **Retro Bombs** undo terraforming (`10f0:b7d1`): the count aboard,
 /// less half of what the defences stopped and at most 500, is how many
@@ -431,7 +432,7 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
             continue;
         }
         let planet = &state.planets[planet_index];
-        if planet.pop <= 0 || planet.starbase {
+        if planet.starbase {
             continue;
         }
         // `FAttackPlayer`.
@@ -458,37 +459,28 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
         if !at_war {
             continue;
         }
-        // Everything of this player's at the planet bombs together.
+        // Everything of this player's at the planet goes together, and counts
+        // whether it has bombs or not.
         let designs = state.designs.get(player).cloned().unwrap_or_default();
-        let together: Vec<usize> = (0..fleet_count)
-            .filter(|&i| {
-                let f = &state.fleets[i];
-                f.owner == owner
-                    && f.orbiting == orbiting
-                    && !bombed.contains(&(owner, f.id))
-                    && bomb_load(&designs, &f.stacks).any()
-            })
-            .collect();
-        if together.is_empty() {
+        let together = || {
+            let mine = state.fleets.iter().filter(|f| f.owner == owner);
+            mine.filter(|f| f.orbiting == orbiting && !f.is_empty())
+        };
+        let fleet_ids: Vec<u16> = together().map(|f| f.id).collect();
+        bombed.extend(fleet_ids.iter().map(|id| (owner, *id)));
+        let stacks: Vec<ShipStack> = together().flat_map(|f| f.stacks.clone()).collect();
+        let load = bomb_load(&designs, &stacks);
+        if !load.any() {
             continue;
         }
-        let stacks: Vec<ShipStack> = together
-            .iter()
-            .flat_map(|&i| state.fleets[i].stacks.iter().copied())
-            .collect();
-        let fleet_ids: Vec<u16> = together.iter().map(|&i| state.fleets[i].id).collect();
-        for id in &fleet_ids {
-            bombed.insert((owner, *id));
-        }
-        let load = bomb_load(&designs, &stacks);
         let their_race = state.players[target].race.clone();
         let their_tech = state.players[target].research.levels;
         let survive = pct_survive(&state.planets[planet_index], &their_race, their_tech);
         let result = bomb_planet(&mut state.planets[planet_index], load, survive, rng);
         let multi = fleet_ids.len() > 1;
         let n = |v: i32| i16::try_from(v).unwrap_or(i16::MAX);
-        let first = i16::try_from(fleet_ids[0]).unwrap_or(0);
-        let fleet_word = i16::from_le_bytes((fleet_ids[0] | 0x8000).to_le_bytes());
+        let first = i16::try_from(fleet_id).unwrap_or(0);
+        let fleet_word = crate::message::fleet_object(fleet_id);
         let tell = |state: &mut crate::GameState, to_bomber: u16, to_owner: u16, rest: &[i16]| {
             let mut params = vec![first, planet_id];
             params.extend_from_slice(rest);
@@ -607,20 +599,6 @@ pub fn do_bombing(state: &mut crate::GameState, rng: &mut Rng) -> Vec<Bombing> {
     out
 }
 
-/// Whether a fleet may bomb the planet it orbits.
-///
-/// Source: the gates at the head of `DoBombing`. The planet must be **owned by
-/// someone else and inhabited**, the bomber must be at war with them, and —
-/// the rule that is easy to miss — the planet must have **no starbase**. A
-/// starbase stops bombing outright, however small it is.
-#[must_use]
-pub fn may_bomb(planet: &Planet, bomber: i16, at_war: bool) -> bool {
-    match planet.owner {
-        None => false,
-        Some(owner) => owner != bomber && planet.pop > 0 && at_war && !planet.starbase,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,11 +653,11 @@ mod tests {
         assert_eq!(load.floor, 4 * MINIMUM_KILL_PER_BOMB);
 
         // Four Smart Bombs at 1.3% each. Summed they would be 5.2%; the
-        // product gives 1 - 0.987^4 = 5.0995%, which truncates to 50.
+        // product gives 1 - 0.987^4 = 5.0995%, which rounds to 51.
         let smart = bomb_load(&[bomber(10, 4)], &[stack(1)]);
         assert_eq!(smart.people, 0, "a smart bomb is not an ordinary one");
         assert_eq!(smart.buildings, 0);
-        assert_eq!(smart.smart, 50);
+        assert_eq!(smart.smart, 51);
         assert_eq!(smart.floor, 0);
 
         // Enough of them do saturate the load at 1000 — a thousand tenths of
@@ -754,20 +732,6 @@ mod tests {
         let out = bomb_planet(&mut planet, load, (1.0, 1.0), &mut rng);
         assert!(out.colonists >= load.floor);
         assert_eq!(out.colonists, 1_000_000 * 6 / 1000);
-    }
-
-    /// A starbase refuses bombing outright, and so does an empty planet.
-    #[test]
-    fn a_starbase_stops_bombing() {
-        let mut planet = colony(500, 0, 0, 0);
-        assert!(may_bomb(&planet, 1, true));
-        assert!(!may_bomb(&planet, 0, true), "not your own planet");
-        assert!(!may_bomb(&planet, 1, false), "not at war");
-        planet.starbase = true;
-        assert!(!may_bomb(&planet, 1, true), "a starbase stops it");
-        planet.starbase = false;
-        planet.pop = 0;
-        assert!(!may_bomb(&planet, 1, true), "nobody to kill");
     }
 
     /// A Multi Contained Munition bombs as a 20 / 5 / 3 bomb would, and an

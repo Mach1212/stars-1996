@@ -447,7 +447,12 @@ fn a_queued_ship_is_paid_for_and_joins_the_fleet() {
         owner: 0,
         position: Point { x: 0, y: 0 },
         orbiting: Some(7),
-        stacks: Vec::new(),
+        stacks: vec![stars_core::fleet::ShipStack {
+            design: 0,
+            count: 1,
+            damaged_pct: 0,
+            damage_pct: 0,
+        }],
         cargo: stars_core::fleet::Cargo::default(),
         battle_plan: 0,
         warp: None,
@@ -477,14 +482,16 @@ fn a_queued_ship_is_paid_for_and_joins_the_fleet() {
     // `LpflNew` for what it builds — with their tanks full and a fleet
     // number of their own, which is what lets the tutorial say "Goto your
     // new Santa Maria".
-    assert!(
-        state.fleets[0].stacks.is_empty(),
+    let old_fleet = state.fleets.iter().find(|f| f.id == 1);
+    assert_eq!(
+        old_fleet.expect("still there").ships(),
+        1,
         "the fleet in orbit is left alone"
     );
     let new_fleet = state
         .fleets
         .iter()
-        .find(|f| !f.stacks.is_empty())
+        .find(|f| f.id != 1)
         .expect("a new fleet");
     let ships: i32 = new_fleet.stacks.iter().map(|s| s.count).sum();
     assert_eq!(ships, built, "every ship built is in it");

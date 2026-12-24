@@ -69,10 +69,8 @@ leading far `FLEET *` occupies two slots; reading it takes that into account.
 
 ### The end of it
 
-The product is turned back into a tenths-of-a-percent figure with `__ftol`
-and capped at 1000 (`10381747`'s neighbour: `if (smart > 999) smart = 1000`).
-The value is left on the FPU stack, so the expression is not visible in the
-decompilation, but the cap fixes the units: `(1 − product) × 1000`.
+The product is turned back into a tenths-of-a-percent figure, rounded to the
+nearest, and capped at 1000 (`7:1150` in 2.60i): `1000 − product × 1000 + 0.5`.
 
 Two things that are not bombs count too:
 
@@ -82,13 +80,14 @@ Two things that are not bombs count too:
   per module — how an Alternate Reality race clears a world it means to hang a
   starbase over.
 
-`fMulti` is set when more than one fleet at the planet was walked. Neither
-of the two extras appears in this repository's fixtures.
+`fMulti` is set when more than one fleet of the player was at the planet,
+whether they all carry bombs or not. Neither of the two extras appears in this repository's fixtures.
 
 ## Applying it
 
 Whatever the defences stop, stops: each bucket is scaled by the survival
-fraction with a half added before truncating.
+fraction with a half added before truncating. Buildings are protected half as
+well: their fraction is `1 − (1 − survive) / 2` (`30:6f79` in 2.60i).
 
 **Buildings** are shared over the three installation kinds in proportion to how
 many of each the planet has, with the remainder resolved by a roll, and the

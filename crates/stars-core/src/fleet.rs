@@ -129,9 +129,7 @@ pub struct Fleet {
     ///
     /// A repeating fleet returns to its first waypoint once it reaches its
     /// last, which is how a freighter is set to shuttle back and forth
-    /// indefinitely. The turn generator does not act on it yet; it is carried
-    /// so that reading and writing a file, and replaying an order that changes
-    /// it, do not lose it.
+    /// indefinitely.
     pub repeat_orders: bool,
     /// Which way a fleet seen at a distance is heading, when that is known.
     ///
@@ -282,43 +280,49 @@ impl Fleet {
         distance: i32,
         improved_fuel_efficiency: bool,
     ) -> i32 {
+        let tenths = self.fuel_tenths(designs, warp, distance, improved_fuel_efficiency);
+        i32::try_from((tenths + 9) / 10).unwrap_or(i32::MAX)
+    }
+
+    /// The fuel of [`Fleet::fuel_use`] before it is rounded, in tenths.
+    fn fuel_tenths(
+        &self,
+        designs: &[ShipDesign],
+        warp: u8,
+        distance: i32,
+        improved_fuel_efficiency: bool,
+    ) -> i64 {
         // Pair each stack with its engine's fuel figure at this warp; a stack
         // with no usable engine is treated as very thirsty, as the original
         // does.
-        let mut stacks: Vec<(i32, &ShipStack, &ShipDesign)> = Vec::new();
-        for stack in &self.stacks {
+        let mut stacks: Vec<(i64, &ShipStack, &ShipDesign)> = Vec::new();
+        for stack in self.stacks.iter().filter(|s| s.count > 0) {
             let Some(design) = designs.get(usize::from(stack.design)) else {
                 continue;
             };
-            let efficiency = design
-                .engine()
-                .and_then(|e| e.fuel_used.get(usize::from(warp)).map(|f| i32::from(*f)))
-                .unwrap_or(99_999);
-            stacks.push((efficiency, stack, design));
+            let engine = design.engine();
+            let figure = engine.and_then(|e| e.fuel_used.get(usize::from(warp)));
+            let figure = figure.map_or(99_999, |f| {
+                let figure = i64::from(*f);
+                let saved = if improved_fuel_efficiency { 15 } else { 0 };
+                figure - figure * saved / 100
+            });
+            stacks.push((figure, stack, design));
         }
-        // Cheapest to move first.
-        stacks.sort_by_key(|(efficiency, _, _)| *efficiency);
+        // Cheapest to move first, and then in the order of the designs.
+        stacks.sort_by_key(|(figure, stack, _)| (*figure, stack.design));
 
         let mut cargo_left = self.cargo.mass();
-        let mut total: i64 = 0;
-        for (efficiency, stack, design) in stacks {
-            let mut efficiency = i64::from(efficiency);
-            if improved_fuel_efficiency {
-                efficiency -= efficiency * 15 / 100;
-            }
+        let mut total = 0;
+        for (figure, stack, design) in stacks {
             let capacity = design.cargo_capacity().unwrap_or(0) * stack.count;
-            let carried = cargo_left.min(capacity.max(0));
+            let carried = cargo_left.min(capacity);
             cargo_left -= carried;
-
             let mass =
                 i64::from(carried) + i64::from(stack.count) * i64::from(design.mass().unwrap_or(0));
-            let scaled = efficiency * i64::from(distance);
-            if mass <= 0 || scaled <= 0 {
-                continue;
-            }
-            total += mass * scaled / 2000;
+            total += mass * figure * i64::from(distance) / 2000;
         }
-        i32::try_from((total + 9) / 10).unwrap_or(i32::MAX)
+        total
     }
 
     /// How far the fleet could travel at `warp` on the fuel it has.
@@ -330,11 +334,13 @@ impl Fleet {
         improved_fuel_efficiency: bool,
     ) -> i32 {
         // The original measures use over a nominal 1000 light years and scales.
-        let per_1000 = self.fuel_use(designs, warp, 1000, improved_fuel_efficiency);
-        if per_1000 <= 0 {
-            return i32::MAX; // a ramscoop at a free warp
+        let per_1000 = self.fuel_tenths(designs, warp, 1000, improved_fuel_efficiency) / 10;
+        let per_1000 = i32::try_from(per_1000).unwrap_or(i32::MAX);
+        match per_1000 {
+            0 => 1_000_000_000, // a ramscoop at a free warp
+            1..=100_000 => self.cargo.fuel.wrapping_mul(1000) / per_1000,
+            _ => self.cargo.fuel / (per_1000 / 1000),
         }
-        i32::try_from(i64::from(self.cargo.fuel) * 1000 / i64::from(per_1000)).unwrap_or(i32::MAX)
     }
 
     /// Whether any ship in the fleet carries a weapon.
@@ -404,6 +410,48 @@ pub fn primary_design(fleet: &Fleet, designs: &[crate::design::ShipDesign]) -> O
         }
     }
     best.map(|design| Primary { design, distinct })
+}
+
+impl crate::GameState {
+    /// Put a new fleet in its place: they are kept by owner and number, which
+    /// is the order they do everything in (`LpflNew`). Returns where that is.
+    pub(crate) fn add_fleet(&mut self, fleet: Fleet) -> usize {
+        let index = self
+            .fleets
+            .partition_point(|f| (f.owner, f.id) < (fleet.owner, fleet.id));
+        self.fleets.insert(index, fleet);
+        index
+    }
+
+    /// Take a fleet out for good, so that its number is free again
+    /// (`FDeleteFleet`). Orders aimed at it are aimed at what else is there: a
+    /// fleet, its player's own before others, or the planet
+    /// (`FleetOrdersChangeTarget`).
+    pub(crate) fn delete_fleet(&mut self, index: usize) {
+        let gone = self.fleets.remove(index);
+        let here = |f: &&Fleet| f.position == gone.position;
+        let mut there = self.fleets.iter().filter(here);
+        let instead = there
+            .clone()
+            .find(|f| f.owner == gone.owner)
+            .or_else(|| there.next())
+            .map(|f| (grobj::FLEET, f.word()))
+            .or_else(|| {
+                let mut planets = self.planets.iter().chain(&self.known_planets);
+                let planet = planets.find(|p| p.position == Some(gone.position))?;
+                Some((grobj::PLANET, u16::try_from(planet.id).ok()?))
+            });
+        for fleet in &mut self.fleets {
+            for (leg, waypoint) in fleet.waypoints.iter_mut().enumerate() {
+                if waypoint.target_class == grobj::FLEET && waypoint.target == Some(gone.word()) {
+                    let place = (grobj::POSITION, u16::try_from(leg).unwrap_or(0));
+                    let (class, target) = instead.unwrap_or(place);
+                    waypoint.target_class = class;
+                    waypoint.target = Some(target);
+                }
+            }
+        }
+    }
 }
 
 /// Share two fleets' cargo and fuel out after ships have passed between them.

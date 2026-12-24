@@ -84,7 +84,10 @@ fn an_armed_fleet_attacks_what_it_meets() {
         state
             .messages
             .iter()
-            .filter(|m| m.id == stars_core::message::id::BATTLE)
+            .filter(|m| {
+                use stars_core::message::id::{BATTLE_SHIPS_BOTH_LEFT, BATTLE_SHIP_WON};
+                (BATTLE_SHIP_WON..=BATTLE_SHIPS_BOTH_LEFT).contains(&m.id)
+            })
             .count(),
         2
     );

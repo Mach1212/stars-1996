@@ -56,12 +56,10 @@ pub fn packet_word(owner: i16, id: u16) -> u16 {
 }
 
 /// How much a packet can hold: `ChgCargo` (`1050:6034`) caps a thing's
-/// minerals at `wtMax × 10`, and `wtMax` is the mass over ten rounded up
-/// (`FPacketDecay` recomputes it; see `save.rs`), so a packet can take
-/// back only up to the next ten kilotons.
+/// minerals at its size, so that it takes back what was taken out of it.
 #[must_use]
 pub fn packet_capacity(packet: &crate::packet::Packet) -> i32 {
-    (packet.mass() + 9) / 10 * 10
+    i32::from(packet.size) * 10
 }
 
 fn resolve(state: &GameState, class: Option<GrobjClass>, id: u16) -> Option<End> {
@@ -650,19 +648,18 @@ pub fn execute_tasks_pass(
 
     let mut done = Vec::new();
     let mut drops: Vec<ColonistDrop> = Vec::new();
-    // Fleets that merged away or were scrapped. They are emptied as they go and
-    // swept up at the end, because removing one mid-loop would renumber the
-    // rest.
-    let mut scrapped: Vec<usize> = Vec::new();
     let here_all_turn = |f: &crate::fleet::Fleet| !travelled.contains(&(f.owner, f.id));
 
-    for index in 0..state.fleets.len() {
+    let mut next = 0;
+    while next < state.fleets.len() {
+        let index = next;
+        next += 1;
         let fleet = &state.fleets[index];
         let Some(waypoint) = fleet.waypoints.first() else {
             continue;
         };
         let job = waypoint.task;
-        if job == task::NONE {
+        if job == task::NONE || fleet.is_empty() {
             continue;
         }
         // Three tasks do not need a planet under the fleet, so they are settled
@@ -674,7 +671,6 @@ pub fn execute_tasks_pass(
                 }
                 if merge_into_target(state, index) {
                     done.push((state.fleets[index].id, job));
-                    scrapped.push(index);
                 }
                 state.fleets[index].waypoints[0].task = task::NONE;
                 continue;
@@ -687,7 +683,6 @@ pub fn execute_tasks_pass(
                 drops.extend(landed);
                 if gone {
                     done.push((state.fleets[index].id, job));
-                    scrapped.push(index);
                 } else {
                     state.fleets[index].waypoints[0].task = task::NONE;
                 }
@@ -709,7 +704,6 @@ pub fn execute_tasks_pass(
                 if let Some(given) = auto_fleet_order(state, index) {
                     done.push((state.fleets[index].id, job));
                     if given == task::MERGE && merge_into_target(state, index) {
-                        scrapped.push(index);
                         state.fleets[index].waypoints[0].task = task::NONE;
                     }
                 }
@@ -721,11 +715,13 @@ pub fn execute_tasks_pass(
                 }
                 // Reported under the number it had while it was still theirs:
                 // a fleet that changes hands is renumbered.
-                let was = state.fleets[index].id;
-                if give_fleet(state, index) {
-                    done.push((was, job));
-                }
                 state.fleets[index].waypoints[0].task = task::NONE;
+                let was = state.fleets[index].id;
+                if let Some(theirs) = give_fleet(state, index) {
+                    done.push((was, job));
+                    // It has come in before this one, and moved it up.
+                    next += usize::from(theirs <= index);
+                }
                 continue;
             }
             task::TRANSPORT => {
@@ -767,11 +763,6 @@ pub fn execute_tasks_pass(
         }
     }
 
-    if !scrapped.is_empty() {
-        state
-            .fleets
-            .retain(|f| !f.stacks.iter().all(|s| s.count <= 0));
-    }
     (done, drops)
 }
 
@@ -865,14 +856,15 @@ fn merge_into_target(state: &mut GameState, index: usize) -> bool {
 ///   built, it takes the lowest fleet number they are not using, and it
 ///   stops where it is. Both are told (`0x14d`, `0x14e`).
 ///
-/// Returns whether the fleet changed hands.
-fn give_fleet(state: &mut GameState, index: usize) -> bool {
+/// The fleet they get is a new one; the giver's is left without ships. Returns
+/// where the new one is in the list, if there is one.
+fn give_fleet(state: &mut GameState, index: usize) -> Option<usize> {
     use crate::message::{fleet_object, id, Message};
     let fleet = &state.fleets[index];
     let owner = fleet.owner;
     let fleet_id = fleet.id;
     let Ok(from) = usize::try_from(owner) else {
-        return false;
+        return None;
     };
     let tell = |state: &mut GameState, player: usize, which: u16, params: Vec<i16>| {
         state.messages.push(Message {
@@ -890,9 +882,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
     let player_word = |p: usize| i16::try_from(p).unwrap_or(0) | 0x30;
 
     // The waypoint names a player, numbered among everyone but the giver.
-    let Some(named) = fleet.waypoints.first().and_then(|w| w.target) else {
-        return false;
-    };
+    let named = fleet.waypoints.first().and_then(|w| w.target)?;
     let mut recipient = i16::try_from(named).unwrap_or(-1);
     if recipient >= owner {
         recipient += 1;
@@ -900,19 +890,19 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
     let to = usize::try_from(recipient).unwrap_or(usize::MAX);
     if to >= state.players.len() || recipient == owner || state.players[to].dead {
         tell(state, from, id::GIFT_PLAYER_DEAD, vec![fleet_param]);
-        return false;
+        return None;
     }
     // A computer player takes nothing, nor does an enemy.
     let snubs = state.players[to].control.is_computer()
         || state.players[to].relations.get(from).copied() == Some(2);
     if snubs {
         tell(state, from, id::GIFT_SNUBBED, vec![player_word(to)]);
-        return false;
+        return None;
     }
     // People are not a gift, and the player is told so.
     if state.fleets[index].cargo.colonists > 0 {
         tell(state, from, id::GIFT_HAS_COLONISTS, vec![fleet_param]);
-        return false;
+        return None;
     }
     let refuse_for_room = |state: &mut GameState| {
         tell(
@@ -922,7 +912,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
             vec![fleet_param, player_word(to)],
         );
         tell(state, to, id::GIFT_NO_ROOM_THEIRS, vec![player_word(from)]);
-        false
+        None
     };
     // Five hundred and twelve fleets is all a player's books hold.
     if state.fleets.iter().filter(|f| f.owner == recipient).count() >= 512 {
@@ -943,9 +933,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
         if stack.count <= 0 {
             continue;
         }
-        let Some(design) = mine.get(usize::from(stack.design)) else {
-            return false;
-        };
+        let design = mine.get(usize::from(stack.design))?;
         let theirs = &state.designs[to];
         let slot = theirs.iter().position(|d| d == design).or_else(|| {
             (0..limit).find(|slot| {
@@ -1001,7 +989,8 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
         id::GIFT_RECEIVED,
         vec![player_word(from), new_word],
     );
-    let fleet = &mut state.fleets[index];
+    let mut fleet = state.fleets[index].clone();
+    state.fleets[index].stacks.clear();
     for stack in &mut fleet.stacks {
         if let Some((_, new)) = moved.iter().find(|(old, _)| *old == stack.design) {
             stack.design = *new;
@@ -1024,7 +1013,7 @@ fn give_fleet(state: &mut GameState, index: usize) -> bool {
         transport: None,
         task_data: Vec::new(),
     }];
-    true
+    Some(state.add_fleet(fleet))
 }
 
 /// Send a fleet on to the route its planet sets.
@@ -1079,13 +1068,13 @@ fn route_fleet(state: &mut GameState, index: usize) -> bool {
     true
 }
 
-/// `AutoFleetOrder` (`1080:…`, `ship2.c`): a routed fleet that has run out
-/// of route at a planet nobody owns — or its own, for an Alternate Reality
-/// race — and carries mining robots is put to work: merged into another
+/// `AutoFleetOrder` (`1080:…`, `ship2.c`): a fleet just built, or a routed one
+/// that has run out of route, at a planet nobody owns — or its own, for an
+/// Alternate Reality race — that carries mining robots is put to work: merged into another
 /// fleet of the owner's standing on the same spot that mines less than
 /// 4,000 kT a year, or set to Remote Mining on its own. Returns the task
 /// given, if any.
-fn auto_fleet_order(state: &mut GameState, index: usize) -> Option<u8> {
+pub(crate) fn auto_fleet_order(state: &mut GameState, index: usize) -> Option<u8> {
     let fleet = &state.fleets[index];
     let owner = fleet.owner;
     let owner_index = usize::try_from(owner).ok()?;
@@ -1293,6 +1282,7 @@ mod tests {
             target: 0x3ff,
             warp: 0,
             minerals: [12, 0, 3],
+            size: 3,
             decay_rate: 0,
             moved: false,
             include: true,
@@ -1319,10 +1309,8 @@ mod tests {
         assert_eq!(state.packets[0].minerals, [0, 0, 3]);
         assert_eq!(state.fleets[0].cargo.minerals[0], 12);
 
-        // Back in: only up to the shell, which is the mass over ten rounded
-        // up — three kilotons left leaves seven of room, and that is what
-        // the client asks for.
-        assert_eq!(packet_capacity(&state.packets[0]), 10);
+        // Some of it back in: its size is what it was.
+        assert_eq!(packet_capacity(&state.packets[0]), 30);
         quantities = [0i32; CARGO_KINDS];
         quantities[0] = -7;
         let record = CargoTransferRecord {
@@ -1420,7 +1408,8 @@ mod tests {
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert_eq!(done, vec![(3, task::TRANSFER)]);
-        let given = &state.fleets[0];
+        assert!(state.fleets[0].is_empty(), "the giver has it no more");
+        let given = &state.fleets[1];
         assert_eq!(given.owner, 1, "player 1 has it now");
         assert_eq!(given.id, 0, "and it takes their first free number");
         // The design came with it.
@@ -1599,8 +1588,8 @@ mod tests {
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert_eq!(done, vec![(3, task::MERGE)]);
-        assert_eq!(state.fleets.len(), 1, "the merging fleet is gone");
-        let survivor = &state.fleets[0];
+        assert!(state.fleets[0].is_empty(), "the merging fleet is gone");
+        let survivor = &state.fleets[1];
         assert_eq!(survivor.id, 7);
         assert_eq!(survivor.stacks[0].count, 2);
         assert_eq!(survivor.cargo.minerals[0], 10);
@@ -1666,7 +1655,7 @@ mod tests {
 
             let (done, _) = execute_arrival_tasks(&mut state);
             assert_eq!(done, vec![(3, task::SCRAP)]);
-            assert!(state.fleets.is_empty(), "the fleet is gone");
+            assert!(state.fleets[0].is_empty(), "the fleet is gone");
             let left: [i32; MINERALS] =
                 std::array::from_fn(|i| 3 * cost.minerals[i] * share / of + [30, 0, 0][i]);
             assert_eq!(
@@ -1693,7 +1682,7 @@ mod tests {
 
         let (done, _) = execute_arrival_tasks(&mut state);
         assert_eq!(done, vec![(3, task::SCRAP)]);
-        assert!(state.fleets.is_empty());
+        assert!(state.fleets[0].is_empty());
         assert_eq!(state.planets[0].surface_min, [0; MINERALS]);
         let left = cost
             .minerals
@@ -1803,7 +1792,7 @@ mod tests {
         state2.fleets = vec![other, mine];
         let (done, _) = execute_arrival_tasks(&mut state2);
         assert_eq!(done, vec![(3, task::ROUTE)]);
-        assert_eq!(state2.fleets.len(), 1, "merged away");
+        assert!(state2.fleets[1].is_empty(), "merged away");
         assert_eq!(state2.fleets[0].id, 5);
         assert_eq!(state2.fleets[0].stacks[0].count, 2);
     }
@@ -1862,7 +1851,10 @@ mod tests {
         // The colony ship does not outlive its colony: the fleet is
         // dismantled on landing and the player told so, the way a scrapping
         // is told.
-        assert!(state.fleets.is_empty(), "the colony fleet was dismantled");
+        assert!(
+            state.fleets[0].is_empty(),
+            "the colony fleet was dismantled"
+        );
         assert_eq!(
             state.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
             vec![crate::message::id::FLEET_DISMANTLED]

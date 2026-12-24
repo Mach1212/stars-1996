@@ -887,6 +887,7 @@ impl CombatToken {
             shield_damage: result.shield_damage,
             ships_killed: result.ships_killed,
             damage_after: self.state.damage,
+            reached_armour: result.reached_armour,
         };
         Some((hit, result.overflow))
     }
@@ -953,6 +954,8 @@ pub struct Hit {
     pub ships_killed: i32,
     /// The target's damage afterwards.
     pub damage_after: Damage,
+    /// Whether it got to the armour.
+    pub reached_armour: bool,
 }
 
 /// What one token's fire did at one initiative.
