@@ -8,6 +8,7 @@ pub mod message;
 pub mod plan;
 pub mod popup;
 pub mod scroll;
+pub mod slant;
 pub mod text;
 
 pub use desk::{Answer, Desk, Frame, Reply, Window};
