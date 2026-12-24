@@ -1216,7 +1216,8 @@ pub fn wrapped(canvas: &mut Canvas, area: Rect, text: &str, align: Align, color:
         let x = match align {
             Align::Left => area.left,
             Align::Center => area.left + (area.width() - width) / 2,
-            Align::Right => area.right - width,
+            // Windows leaves a pixel free.
+            Align::Right => area.right - width - 1,
         };
         let at = Point::new(x, area.top + i * font.height());
         marked_text(canvas, at, &line, font, color);

@@ -76,7 +76,8 @@ pub fn draw(
             canvas.text(area.left, top, &heading, bold, TEXT);
             let (left, right) = (area.left + 8, area.right - 8);
             let kt = world.text(KT);
-            let end = right - plain.width(kt) - 64;
+            // The original measures this in the bold letters, though it writes the regular ones.
+            let end = right - bold.width(kt) - 64;
             let cost = true_part_cost(&part, &Builder::player(game.player()));
             let colors = [Color::BLUE, Color::DARK_GREEN, Color::YELLOW, TEXT];
             let rows = MINERALS.iter().copied().chain(["Resources"]).zip(colors);

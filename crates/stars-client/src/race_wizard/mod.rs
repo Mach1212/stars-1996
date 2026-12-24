@@ -260,7 +260,8 @@ impl RaceWizard {
         let text = points.to_string();
         let x = numbers.left + (numbers.width() - canvas.scaled_width(&text, font, scale)) / 2;
         let y = numbers.top + (numbers.height() - POINTS_LINE) / 2;
-        canvas.text_scaled(Point::new(x, y), &text, font, scale, color);
+        // The original's larger letters stand a pixel off from where these would.
+        canvas.text_scaled(Point::new(x + 1, y - 1), &text, font, scale, color);
         let small = Font::Arial8Bold;
         canvas.text_right(numbers.left, 3, "Advantage", small, TEXT);
         canvas.text_right(numbers.left, LINE + 3, "Points Left", small, TEXT);
