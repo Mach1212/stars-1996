@@ -306,6 +306,42 @@ impl Canvas {
         self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
     }
 
+    /// A brush moved so that its first cell lies at a place, wherever on the screen that comes to be.
+    #[must_use]
+    #[allow(clippy::cast_sign_loss)]
+    pub fn anchored(&self, pattern: Pattern, at: Point) -> Pattern {
+        let right = (at.x + self.origin.x).rem_euclid(8) as u32;
+        let down = (at.y + self.origin.y).rem_euclid(8) as usize;
+        let mut rows = [0; 8];
+        for (y, row) in rows.iter_mut().enumerate() {
+            *row = pattern.rows[(y + 8 - down) % 8].rotate_right(right);
+        }
+        Pattern { rows, ..pattern }
+    }
+
+    /// The dotted rectangle a control draws around what has the keyboard: every other pixel of its
+    /// edges, counted from the control's own `corner`, and none of the four corners.
+    pub fn focus_frame_of(&mut self, area: Rect, corner: Point, ink: Color) {
+        let from = corner.x + corner.y + self.origin.x + self.origin.y;
+        let first = if from.rem_euclid(2) == 0 { 0x55 } else { 0xAA };
+        let rows = [first, !first, first, !first, first, !first, first, !first];
+        let dots = Pattern {
+            rows,
+            on: ink,
+            off: None,
+        };
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = area;
+        self.fill(Rect::new(left + 1, top, right - 1, top + 1), dots);
+        self.fill(Rect::new(left + 1, bottom - 1, right - 1, bottom), dots);
+        self.fill(Rect::new(left, top + 1, left + 1, bottom - 1), dots);
+        self.fill(Rect::new(right - 1, top + 1, right, bottom - 1), dots);
+    }
+
     /// A line a pixel wide from the middle of one pixel to the middle of another, both included.
     #[allow(clippy::cast_precision_loss)]
     pub fn line(&mut self, from: Point, to: Point, color: Color) {
@@ -346,11 +382,12 @@ impl Canvas {
     }
 
     /// Writes from `x` on, with the top of the line at `y`, and says how wide it was.
-    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, color: Color) -> i32 {
+    pub fn text(&mut self, x: i32, y: i32, text: &str, font: Font, paint: impl Into<Paint>) -> i32 {
+        let paint = paint.into();
         let mut at = x;
         for letter in text.chars() {
             let advance = font.letter_width(letter);
-            self.letter(at, y, letter, font, color);
+            self.letter(at, y, letter, font, paint);
             at += advance;
         }
         at - x
@@ -381,6 +418,34 @@ impl Canvas {
             let start = along as f32;
             along += font.letter_width(letter);
             let outline = self.fonts.outline(font, letter);
+            let turned = outline.map(|(x, y)| {
+                let x = x + start;
+                (
+                    at.x as f32 + x * cos + y * sin,
+                    at.y as f32 - x * sin + y * cos,
+                )
+            });
+            self.fill_path(&turned, color);
+        }
+    }
+
+    /// Writes like [`Self::text_turned`], with letters of any size: `em` pixels to their square.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn text_sized(
+        &mut self,
+        at: Point,
+        text: &str,
+        font: Font,
+        em: i32,
+        degrees: f32,
+        color: Color,
+    ) {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let mut along = 0;
+        for letter in text.chars() {
+            let start = along as f32;
+            let (outline, advance) = self.fonts.outline_at(font, letter, em);
+            along += advance;
             let turned = outline.map(|(x, y)| {
                 let x = x + start;
                 (
@@ -518,7 +583,7 @@ impl Canvas {
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, color: Color) {
+    fn letter(&mut self, x: i32, y: i32, letter: char, font: Font, paint: Paint) {
         let left = (x + self.origin.x) as f32 * self.scale;
         let base = ((y + self.origin.y + font.baseline()) as f32 * self.scale).round() as i32;
         let mut fonts = std::mem::take(&mut self.fonts);
@@ -531,7 +596,14 @@ impl Canvas {
             }
             for (column, share) in shares.iter().enumerate() {
                 let x = left + column as i32;
-                if *share > 0 && x >= self.clip.left && x < self.clip.right {
+                if *share == 0 || x < self.clip.left || x >= self.clip.right {
+                    continue;
+                }
+                let color = match &paint {
+                    Paint::Solid(color) => Some(*color),
+                    Paint::Pattern(pattern) => self.sample(pattern, x, y),
+                };
+                if let Some(color) = color {
                     self.blend(x, y, color, f32::from(*share) / 255.0);
                 }
             }

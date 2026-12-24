@@ -44,11 +44,10 @@ impl Scroll {
     }
 
     fn thumb(&self, area: Rect) -> Rect {
-        let (start, length) = along(area);
-        let room = (length - 3 * BAR + 1).max(0);
+        let start = along(area).0;
         let at = match self.furthest() {
             0 => 0,
-            furthest => room * self.at / furthest,
+            furthest => (room(area) * self.at + furthest / 2) / furthest,
         };
         let start = start + BAR - 1 + at;
         if is_upright(area) {
@@ -76,7 +75,8 @@ impl Scroll {
             self.held == Some(Held::Forth),
             idle,
         );
-        if !idle {
+        // A bar too short for the thumb between its arrows shows none.
+        if !idle && along(area).1 >= 3 * BAR - 2 {
             thumb(canvas, self.thumb(area));
         }
     }
@@ -91,8 +91,7 @@ impl Scroll {
         } else if input.released() {
             self.held = None;
         } else if let (Some(Held::Thumb(offset)), Event::Move) = (self.held, input.event) {
-            let (start, length) = along(area);
-            let room = (length - 3 * BAR + 1).max(1);
+            let (start, room) = (along(area).0, room(area).max(1));
             let at = position(area, input.at) - offset - start - BAR + 1;
             self.go((at * self.furthest() + room / 2) / room);
         } else if input.event == Event::Tick && self.held.is_some() && input.now >= self.again {
@@ -107,7 +106,8 @@ impl Scroll {
     fn part(&self, area: Rect, at: Point) -> Option<Held> {
         let (back, forth) = ends(area);
         let thumb = self.thumb(area);
-        let (here, start) = (position(area, at), along(thumb).0);
+        let here = position(area, at);
+        let start = position(area, Point::new(thumb.left, thumb.top));
         if !area.contains(at) {
             None
         } else if back.contains(at) {
@@ -133,6 +133,11 @@ impl Scroll {
             Some(Held::Thumb(_)) | None => {}
         }
     }
+}
+
+/// How far the thumb moves between the arrows; at each end it shares its outer line with one.
+fn room(area: Rect) -> i32 {
+    (along(area).1 - 3 * BAR + 2).max(0)
 }
 
 fn is_upright(area: Rect) -> bool {
@@ -212,5 +217,24 @@ mod tests {
         scroll.handle(&input(press, 5, thumb.top + 3, 600.0), area);
         assert!(scroll.handle(&input(Event::Move, 5, 500, 610.0), area));
         assert_eq!(scroll.at, 90);
+    }
+
+    #[test]
+    fn a_bar_away_from_the_corner_pages_both_ways() {
+        let area = Rect::at(300, 30, 17, 75);
+        let mut scroll = Scroll {
+            at: 2,
+            shown: 4,
+            total: 8,
+            ..Scroll::default()
+        };
+        let press = Event::Press(Button::Left);
+        assert_eq!(scroll.thumb(area).top, 30 + 16 + 13);
+        scroll.handle(&input(press, 305, 80, 0.0), area);
+        assert_eq!(scroll.at, 4);
+        scroll.handle(&input(Event::Release(Button::Left), 305, 80, 10.0), area);
+        assert_eq!(scroll.thumb(area).bottom, area.bottom - 16);
+        scroll.handle(&input(press, 305, 50, 20.0), area);
+        assert_eq!(scroll.at, 1);
     }
 }

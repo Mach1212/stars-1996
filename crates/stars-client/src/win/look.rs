@@ -1,6 +1,6 @@
 //! How Windows 3.11 draws its frames and controls.
 
-use crate::gfx::{Canvas, Color, Font, Point, Rect};
+use crate::gfx::{Canvas, Color, Font, Paint, Pattern, Point, Rect};
 
 pub const FACE: Color = Color::LIGHT_GRAY;
 pub const SHADOW: Color = Color::GRAY;
@@ -11,6 +11,14 @@ pub const ACTIVE: Color = Color(166, 202, 240);
 
 /// How wide a scroll bar is, and the button of a list that drops down.
 pub const BAR: i32 = 17;
+
+/// What the text of a disabled control is written through: every other pixel, counted from where
+/// the text begins ([`Canvas::anchored`]).
+pub const GRAYED: Pattern = Pattern {
+    rows: [0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55],
+    on: TEXT,
+    off: None,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct State {
@@ -58,7 +66,21 @@ fn outline(canvas: &mut Canvas, area: Rect, thick: i32) {
 
 /// A push button of a dialog.
 pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
+    push_button_on(canvas, area, label, Font::Dialog, FACE, state);
+}
+
+/// A push button with its label in a font of its window's choice. `paper` is what the window gives
+/// its controls as their background: it shows in the corners, and decides the dots of the focus.
+pub fn push_button_on(
+    canvas: &mut Canvas,
+    area: Rect,
+    label: &str,
+    font: Font,
+    paper: Color,
+    state: State,
+) {
     let thick = if state.default { 2 } else { 1 };
+    canvas.fill(area, paper);
     outline(canvas, area, thick);
     let inner = area.grow(-thick, -thick);
     if state.down {
@@ -74,16 +96,26 @@ pub fn push_button(canvas: &mut Canvas, area: Rect, label: &str, state: State) {
     } else {
         raise(canvas, inner, 2, 2);
     }
-    let font = Font::Dialog;
     let plain = without_mark(label);
     let width = font.width(&plain);
     let shift = i32::from(state.down);
-    let x = area.left + (area.width() - width) / 2 + shift;
+    // Windows puts a label one pixel left of the middle, which the dialogs' font has in its letters.
+    let nudge = i32::from(font != Font::Dialog);
+    let x = area.left + (area.width() - width) / 2 - nudge + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
-    let color = if state.disabled { SHADOW } else { TEXT };
-    marked_text(canvas, Point::new(x, y), label, font, color);
+    let paint: Paint = if state.disabled {
+        canvas.anchored(GRAYED, Point::new(x - 1 + nudge, y)).into()
+    } else {
+        TEXT.into()
+    };
+    marked_text(canvas, Point::new(x, y), label, font, paint);
     if state.focused {
-        canvas.focus_frame(Rect::at(x - 2, y - 1, width + 4, font.height() + 2));
+        let around = Rect::at(x - 2, y - 1, width + 4, font.height() + 2);
+        // The dots are the paper's color turned over, and stay off the raised edges.
+        let ink = if paper == HILITE { SHADOW } else { TEXT };
+        let face = inner.grow(-2, -2).shift(shift, shift);
+        let corner = Point::new(area.left, area.top);
+        canvas.focus_frame_of(around.intersect(face), corner, ink);
     }
 }
 
@@ -244,7 +276,14 @@ pub fn without_mark(label: &str) -> String {
 }
 
 /// Writes a label with the letter underlined that `&` marks, and says how wide it is.
-pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, color: Color) -> i32 {
+pub fn marked_text(
+    canvas: &mut Canvas,
+    at: Point,
+    label: &str,
+    font: Font,
+    paint: impl Into<Paint>,
+) -> i32 {
+    let paint = paint.into();
     let mut x = at.x;
     let mut letters = label.chars();
     while let Some(letter) = letters.next() {
@@ -256,10 +295,10 @@ pub fn marked_text(canvas: &mut Canvas, at: Point, label: &str, font: Font, colo
             },
             letter => (letter, false),
         };
-        let width = canvas.text(x, at.y, letter.encode_utf8(&mut [0; 4]), font, color);
+        let width = canvas.text(x, at.y, letter.encode_utf8(&mut [0; 4]), font, paint);
         if marked {
             let y = at.y + font.baseline() + 1;
-            canvas.fill(Rect::at(x, y, width, 1), color);
+            canvas.fill(Rect::at(x, y, width, 1), paint);
         }
         x += width;
     }

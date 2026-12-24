@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use ab_glyph_rasterizer::{point, Rasterizer};
 use ttf_parser::{Face, OutlineBuilder};
 
-use super::{widths, Path};
+use super::{widths, Path, Size};
 
 /// The fonts the original writes with, as Windows 3.11 gives them to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,6 +75,10 @@ impl Font {
         self.shape().height
     }
 
+    const fn is_arial(self) -> bool {
+        !matches!(self, Self::System | Self::Dialog | Self::Tiny | Self::Small)
+    }
+
     /// How far below the top of a line its letters stand.
     #[must_use]
     pub const fn baseline(self) -> i32 {
@@ -90,6 +94,48 @@ impl Font {
     #[must_use]
     pub fn width(self, text: &str) -> i32 {
         text.chars().map(|letter| self.letter_width(letter)).sum()
+    }
+
+    /// How wide and high a text is in letters of this font's face made any size: `em` pixels to
+    /// the square the letters are drawn in.
+    #[must_use]
+    pub fn extent_at(self, text: &str, em: i32) -> Size {
+        let Ok(face) = Face::parse(FILES[self.shape().file], 0) else {
+            return Size::default();
+        };
+        let sized = Sized::new(&face, em);
+        let width = text.chars().map(|letter| sized.advance(letter)).sum();
+        Size::new(width, sized.ascent + sized.descent)
+    }
+}
+
+/// A face at a size of its own, as Windows makes one of a font it can scale.
+struct Sized<'a> {
+    face: &'a Face<'a>,
+    /// Pixels to a unit of the face.
+    scale: f32,
+    ascent: i32,
+    descent: i32,
+}
+
+impl<'a> Sized<'a> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    fn new(face: &'a Face<'a>, em: i32) -> Self {
+        let scale = em as f32 / f32::from(face.units_per_em());
+        let pixels = |units: i16| (f32::from(units) * scale).abs() as i32;
+        Self {
+            face,
+            scale,
+            ascent: pixels(face.ascender()),
+            descent: pixels(face.descender()),
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn advance(&self, letter: char) -> i32 {
+        let glyph = self.face.glyph_index(letter);
+        let units = glyph.and_then(|glyph| self.face.glyph_hor_advance(glyph));
+        (f32::from(units.unwrap_or(0)) * self.scale).round() as i32
     }
 }
 
@@ -151,9 +197,28 @@ impl Fonts {
         let advance = f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)).max(1.0);
         let stretch = (font.letter_width(letter) as f32 / (advance * size)).clamp(0.8, 1.15);
         let margin = (font.letter_width(letter) as f32 - advance * size * stretch) / 2.0;
+        // Windows fits Arial's letters to its pixels, which leaves them half a pixel further left.
+        let margin = margin - if font.is_arial() { 0.5 } else { 0.0 };
         debug_assert!(units > 0.0);
         let ascent = shape.ascent as f32;
         Path::new(outline.outlines).map(|(x, y)| (x * size * stretch + margin, ascent - y * size))
+    }
+
+    /// A letter's outline at a size of its own, from the top left corner of its place, and how far
+    /// the next letter is. See [`Font::extent_at`].
+    #[allow(clippy::cast_precision_loss)]
+    pub fn outline_at(&self, font: Font, letter: char, em: i32) -> (Path, i32) {
+        let mut outline = Outline::default();
+        let Ok(face) = Face::parse(FILES[font.shape().file], 0) else {
+            return (Path::default(), 0);
+        };
+        let sized = Sized::new(&face, em);
+        if let Some(glyph) = face.glyph_index(letter) {
+            face.outline_glyph(glyph, &mut outline);
+        }
+        let (scale, ascent) = (sized.scale, sized.ascent as f32);
+        let path = Path::new(outline.outlines).map(|(x, y)| (x * scale, ascent - y * scale));
+        (path, sized.advance(letter))
     }
 
     /// A letter as it covers real pixels, `fraction` of one to the right of where it starts.

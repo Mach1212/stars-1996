@@ -140,7 +140,7 @@ impl View {
             player_colors: false,
             toolbar: true,
             layout: Layout::default(),
-            message: None,
+            message: crate::main_window::first_message(game),
             filtered_messages: false,
             mineral_scale: 5000,
         };
@@ -153,12 +153,7 @@ impl View {
     /// Where something is on the map.
     #[must_use]
     pub fn position(&self, game: &Game, object: Object) -> Option<Point> {
-        match object {
-            Object::Planet(id) => game.planet(id)?.position,
-            Object::Fleet(word) => Some(game.fleet(word)?.position),
-            Object::Space(at) => Some(at),
-            Object::Thing(_) => None,
-        }
+        game.position_of(object)
     }
 
     /// Takes command of one of the player's planets or fleets, and selects it on the map.

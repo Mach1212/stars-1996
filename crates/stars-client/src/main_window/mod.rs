@@ -3,7 +3,7 @@
 mod command;
 mod layout;
 mod map;
-mod messages;
+pub mod messages;
 pub mod pane;
 mod summary;
 mod toolbar;
@@ -14,7 +14,7 @@ use self::command::CommandPane;
 use self::layout::{Panes, Part};
 use self::map::MapPane;
 use self::messages::MessagesPane;
-use self::pane::Pane;
+use self::pane::{Pane, Request};
 use self::summary::SummaryPane;
 use self::toolbar::Toolbar;
 use crate::dialogs::relations::RelationsDialog;
@@ -25,6 +25,8 @@ use crate::win::look::FACE;
 use crate::win::menu::{Item, MenuBar, Outcome};
 use crate::win::{Answer, Frame, Reply, Window};
 use crate::world::World;
+
+pub(crate) use self::messages::first as first_message;
 
 /// Where the menu bar is, and where the panes begin below it.
 const MENU_TOP: i32 = 19;
@@ -57,7 +59,7 @@ impl MainWindow {
             panes: Panes::default(),
             toolbar: Toolbar,
             command: CommandPane,
-            messages: MessagesPane,
+            messages: MessagesPane::default(),
             map: MapPane,
             summary: SummaryPane,
             held: None,
@@ -75,22 +77,36 @@ impl MainWindow {
         }
     }
 
-    /// Hands something the player did to a pane.
-    fn tell(&mut self, part: Part, input: &Input, world: &mut World) -> Answer {
-        let Some(session) = &world.session else {
-            return Answer::Nothing;
-        };
-        let Some(area) = self.panes.places(&session.view).of(part) else {
-            return Answer::Nothing;
-        };
-        let input = input.relative_to(Point::new(area.left, TOP + area.top));
+    /// Hands something the player did to a pane. Nothing comes of what the pane had no use for.
+    fn tell(&mut self, part: Part, input: &Input, world: &mut World) -> Option<Answer> {
+        let session = world.session.as_ref()?;
+        let area = self.panes.places(&session.view).of(part)?;
+        let relative = input.relative_to(Point::new(area.left, TOP + area.top));
         let size = Size::new(area.width(), area.height());
-        let answer = self.pane(part).handle(&input, size, world);
+        let answer = self.pane(part).handle(&relative, size, world);
+        let answer = match (answer, self.pane(part).request()) {
+            (Answer::Nothing, None) => return None,
+            (Answer::Nothing, Some(request)) => self.grant(request, input, world),
+            (answer, _) => answer,
+        };
         if matches!(answer, Answer::Open(_)) {
             self.asked = Some(part);
             self.held = None;
         }
-        answer
+        Some(answer)
+    }
+
+    /// Does what a pane asked for.
+    fn grant(&mut self, request: Request, input: &Input, world: &mut World) -> Answer {
+        match request {
+            Request::Taken => Answer::Nothing,
+            Request::Command(command) => self.choose(command, world),
+            Request::Key(key) => {
+                let event = Event::Key(key);
+                self.everyone(&Input { event, ..*input }, world)
+            }
+            Request::Recording(_) | Request::Part(..) => Answer::Nothing,
+        }
     }
 
     fn mouse(&mut self, input: &Input, world: &mut World) -> Answer {
@@ -105,20 +121,31 @@ impl MainWindow {
         match input.event {
             Event::Press(button) | Event::Double(button) if self.held.is_none() => {
                 self.held = part.map(|part| (part, button));
+                for other in Part::ALL.into_iter().filter(|other| Some(*other) != part) {
+                    self.pane(other).lose_keyboard();
+                }
             }
             Event::Release(button) if self.held.is_some_and(|(_, held)| held == button) => {
                 self.held = None;
             }
             _ => {}
         }
-        part.map_or(Answer::Nothing, |part| self.tell(part, input, world))
+        let answer = part.and_then(|part| self.tell(part, input, world));
+        answer.unwrap_or(Answer::Nothing)
     }
 
-    /// Hands a key or the time to one pane after the other, until one answers.
+    /// Hands a key or the time to one pane after the other, until one has a use for it. What is
+    /// written goes to the pane the player writes in alone.
     fn everyone(&mut self, input: &Input, world: &mut World) -> Answer {
+        let written = matches!(input.event, Event::Key(_) | Event::Text(_));
+        let writer = Part::ALL
+            .into_iter()
+            .find(|part| self.pane(*part).has_keyboard());
+        if let Some(part) = writer.filter(|_| written) {
+            return self.tell(part, input, world).unwrap_or(Answer::Nothing);
+        }
         for part in Part::ALL {
-            let answer = self.tell(part, input, world);
-            if !matches!(answer, Answer::Nothing) {
+            if let Some(answer) = self.tell(part, input, world) {
                 return answer;
             }
         }

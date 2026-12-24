@@ -1,5 +1,7 @@
 //! What is selected on the map, in short.
 
+mod things;
+
 use super::pane::Pane;
 use crate::gfx::{Canvas, Size};
 use crate::input::Input;

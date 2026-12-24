@@ -36,11 +36,12 @@ fn main() -> Result<(), Failure> {
         |extension: &str| std::fs::read(Path::new(folder).join(format!("{base}.{extension}")));
     let (universe, turn) = (read("XY")?, read(&format!("M{player}"))?);
     let history = read(&format!("H{player}")).ok();
+    let orders = read(&format!("X{player}")).ok();
     let game = Game::open(&TurnFiles {
         universe: &universe,
         turn: &turn,
         history: history.as_deref(),
-        orders: None,
+        orders: orders.as_deref(),
     })?;
     world.start(format!("{base}.M{player}").to_lowercase(), game);
     let mut player = Player {
