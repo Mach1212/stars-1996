@@ -1,8 +1,5 @@
 # The Production dialog
 
-Status: **inventory, costs and queue rules recovered and reimplemented**; what
-is not reproduced is named at the end.
-
 `ChangeProduction` (`10d0:0000`) opens it and `ProductionDlg` (`10d0:1204`)
 runs it, with `ProdCommandHandler` (`10d0:1994`) doing the work. The player
 reaches it from the **Change** button in the planet pane's Production tile, or
@@ -212,14 +209,12 @@ It returns two years — when the **first** of them is finished and when the
 | `0` | nothing to do: **skipped** |
 | `-1` | auto alchemy standing by: **as needed** |
 
-`PszProductionETA` (`1048:310c`) turns the pair into words, and this uses the
-game's own: `Never`, `Unknown`, `Skipped`, `As Needed`, `1 year`, `4 years`,
+`PszProductionETA` (`1048:310c`) turns the pair into words: `Never`, `Unknown`, `Skipped`, `As Needed`, `1 year`, `4 years`,
 `2 - 9 years`, `3 - ??? years`. An **auto-build** item that never completes
 reads `Unknown` rather than `Never`, because it has no schedule to miss.
 
-Two rules inside the simulation are the ones that matter, and both are
-`Produce`'s as well as the estimate's — so the turn generator and the estimate
-now agree, which they did not before:
+Two rules inside the simulation are the ones that matter, and both are `Produce`'s as
+well as the estimate's:
 
 * **The queue stops** at the first ordinary item it cannot finish
   (`if (mdStatus > 4)`). Everything behind it waits a year. An **auto-build**
@@ -229,8 +224,7 @@ now agree, which they did not before:
   lends a hand to whatever follows it — see below; as the last item it runs
   flat out, its count overwritten with 1020.
 
-A third, which the estimate depends on and which was wrong here: an auto-build
-item's `up to N` is a **target, not a countdown**. It is clamped to the year's
+A third, which the estimate depends on: an auto-build item's `up to N` is a **target, not a countdown**. It is clamped to the year's
 cap before building and the stored figure is left alone, so it means the same
 thing next year.
 
@@ -338,8 +332,7 @@ template holds nothing but the auto-build items.
 So only the **default** ever reaches the host, through `PLAYER.zpq1` and the
 `rtLogPlayerZpq1` order; the other three follow the installation rather than
 the game. `stars_formats::ProductionTemplate` reads and writes the text form,
-and the desktop shell keeps a `stars.ini` beside the save, rewriting only the
-`ZipOrders` keys it owns.
+and the client keeps them in its settings, which the browser stores.
 
 ### The blue diamond
 
@@ -411,7 +404,7 @@ The first template reaches the host when the orders are written
 (`FWriteLogFile`): an `rtLogPlayerZpq1` order goes out whenever it is not what
 the player's record in the game holds. A computer player's is left alone.
 
-## What is reproduced
+## In the client
 
 In `crates/stars-client/src/dialogs/`: `production.rs` is the dialog, compared
 with 2.60i picture by picture and order by order — its size and every control's
@@ -442,7 +435,7 @@ In `crates/stars-core/src/production.rs`:
 * `build_item`'s [`BuildStatus`], which is `mdProdStat` and is what decides
   whether the queue carries on.
 
-## What is not reproduced
+## What differs
 
 * At forty entries the original takes what was to be added out of the
   inventory all the same; here it stays there.

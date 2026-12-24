@@ -1,8 +1,5 @@
 # The Selection Summary pane
 
-Status: **layout, text and colours recovered**; the planet, fleet and
-space-object summaries are reimplemented.
-
 The third pane down the left of the frame, and the one that answers *"what is
 that?"*. Whatever is selected in the scanner — a planet, a fleet, a minefield, a
 packet, a wormhole, the Mystery Trader, or nothing at all — this pane summarises
@@ -319,7 +316,7 @@ the mine layer that lays its kind. The mark of a planet's starbase tells of its
 design, and the right button on a fleet's picture or count of its designs.
 Over the arrow of the title bar the pointer is the hand.
 
-## What this project does
+## In the client
 
 `crates/stars-client/src/main_window/summary/`: `mod.rs` is the pane with its
 title bar, arrow and menus, `planet.rs`, `fleet.rs` and `thing.rs` draw the
@@ -349,8 +346,7 @@ and the rule about **how much is shown** — the gauges and the order rows are
 for a fleet the player commands, and somebody else's gets its ship count, its
 mass and, only when it was scanned, its speed.
 
-All four **space objects** are reproduced, now that the scanner's right-click
-menu can select one (`scanner.md`): the minefield's four rows and its `Field:
+All four **space objects** are reproduced: the minefield's four rows and its `Field:
 %d of %d` for one's own, the packet's warp, destination and load, the
 wormhole's location, far end and stability, and the Mystery Trader's notice and
 speed — each with its plinth, its picture index and its owner's emblem square
@@ -369,10 +365,9 @@ Three of them are worth a note:
   with it, and the test is `1 << idPlayer & grbitPlr` — the same bit that stops
   them trading twice, which this engine keeps as
   `MysteryTrader::detected_by`. The speed line stays either way. What the
-  notice asks for is in `../formulas/wanderers.md`; the wording here is this
-  project's own, as the game's message text always is.
+  notice asks for is in `../formulas/wanderers.md`.
 
-The **pictures** are drawn from the player's own copy of the game: the ship,
+The **pictures** are the original's, read from a copy of it: the ship,
 the race emblems, the space objects and the unknown planet. The detonate box,
 the arrow with its menu, the scale's menu and the notes are reproduced as
 well. How old a planet's report is comes from the turn the planet was last
