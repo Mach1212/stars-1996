@@ -75,8 +75,10 @@ pub struct Report {
     pub(crate) stale_selection: Option<u16>,
     /// Type 41 retains the ID in a slot after its hauler moves away.
     pub(crate) vacated: Vec<(usize, usize, u16)>,
-    /// Individual mineral transfers in pickup order.
-    pub(crate) salvage: Vec<stars_formats::CargoTransfer>,
+    /// Transfers whose order or direction cannot be recovered from net cargo.
+    pub(crate) transfers: Vec<stars_formats::CargoTransfer>,
+    /// Cyber submits the starbase return leg before the pickup search.
+    pub(crate) return_legs: Vec<(u16, Waypoint)>,
     /// Fleet orders submitted before a later pass can change them.
     pub fleet_passes: Vec<Vec<crate::fleet::Fleet>>,
     /// Fleets sent to settle, by fleet id, and where.
@@ -91,6 +93,8 @@ pub struct Report {
     pub(crate) new_bases: Vec<(i16, Vec<QueueItem>)>,
     /// The queue submitted before the blocked-item ETA is recalculated.
     pub(crate) blocked: Vec<(i16, Vec<QueueItem>)>,
+    /// Stations before Cyber's separate packet pass.
+    pub(crate) before_packets: Vec<crate::Planet>,
     /// Designs made this turn, as `(slot, hull)`.
     pub designed: Vec<(u8, i16)>,
     /// Fleets given the Scrap task, by fleet id.
@@ -1955,7 +1959,7 @@ pub(crate) fn target_freighter(
                 if amount > 0 {
                     state.packets[p].minerals[k] -= i16::try_from(amount).unwrap_or(0);
                     state.fleets[index].cargo.minerals[k] += amount;
-                    report.salvage.push(stars_formats::CargoTransfer {
+                    report.transfers.push(stars_formats::CargoTransfer {
                         id1: fleet.word(),
                         id2: packet,
                         grobj1: grobj::FLEET,

@@ -197,7 +197,8 @@ pub fn build(
         h.turn,
         ai.map_or(h.salt, |m| m.salt),
     );
-    header.flag_done = true;
+    header.flag_done = ai.is_some();
+    header.generation = h.generation;
     StarsFile::build(&header, &body, Vec::new())
 }
 
@@ -218,6 +219,7 @@ mod tests {
         let old = read("Game.h1");
         let human = write(&xy, &turn, Some(&old), None).unwrap();
         let file = StarsFile::decode(&human).unwrap();
+        assert!(!file.header.flag_done);
         assert_eq!(
             stars_formats::history::history_header(&file)
                 .unwrap()
@@ -249,5 +251,21 @@ mod tests {
             [1023, 3]
         );
         assert_eq!(memory(&file), ai.bytes);
+        assert!(file.header.flag_done);
+    }
+
+    #[test]
+    fn the_history_belongs_to_the_generation_of_the_opened_turn() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/incoming/turn1");
+        if !dir.exists() {
+            return;
+        }
+        let read = |name| std::fs::read(dir.join(name)).unwrap();
+        let xy = Universe::decode(&read("Game.xy")).unwrap();
+        let mut turn = StarsFile::decode(&read("Game.m1")).unwrap();
+        turn.segments.last_mut().unwrap().header.generation = 5;
+        let bytes = build(&xy, &turn, None, None).unwrap();
+        assert_eq!(StarsFile::decode(&bytes).unwrap().header.generation, 5);
     }
 }

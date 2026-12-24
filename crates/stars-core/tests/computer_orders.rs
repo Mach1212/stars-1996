@@ -75,6 +75,36 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
 }
 
 #[test]
+fn cyber_returns_the_people_when_it_cannot_find_a_destination() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 11) else {
+        return;
+    };
+    let take = log.records[6].as_cargo_transfer().unwrap();
+    let give = log.records[7].as_cargo_transfer().unwrap();
+    assert_eq!((take.id1, take.id2, take.quantities), (5145, 39, vec![250]));
+    assert_eq!((give.id1, give.id2, give.quantities), (39, 5145, vec![250]));
+}
+
+#[test]
+fn cyber_aims_at_the_surveyed_planet_before_filling_the_queue() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2450", 13) else {
+        return;
+    };
+    let route = log.records[56].as_planet_routing().unwrap();
+    assert_eq!((route.planet_id, route.fling_target), (68, 85));
+    assert_eq!(
+        &log.records[57].data[..10],
+        &[68, 0, 5, 60, 2, 0, 5, 56, 2, 0]
+    );
+}
+
+#[test]
 fn a_hauler_logs_each_salvaged_mineral_before_departing() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;

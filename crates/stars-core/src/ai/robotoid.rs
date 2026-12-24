@@ -1295,8 +1295,10 @@ pub(crate) fn find_buddy_and_join_up(
 ) -> bool {
     let from = state.fleets[index].position;
     let mut best: Option<(i64, usize)> = None;
-    for (i, other) in state.fleets.iter().enumerate() {
-        if i == index || other.owner != me || other.is_empty() {
+    // 18:5ed4 ends the scan at this fleet, so two ships cannot
+    // choose one another as their rendezvous.
+    for (i, other) in state.fleets[..index].iter().enumerate() {
+        if other.owner != me || other.is_empty() {
             continue;
         }
         if !other

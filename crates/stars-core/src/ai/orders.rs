@@ -25,6 +25,17 @@ impl FactoryFrame {
     fn header_bits(&self) -> u8 {
         self.player_pointer.to_le_bytes()[1] >> 5
     }
+
+    // The next Cyber base design reuses a different word. With a resource
+    // deficit 21:1ed7 exits with the return address at 9:4c19 still there;
+    // costing the factory queue instead leaves a pointer into the stack.
+    fn cyber_base_bits(&self) -> u8 {
+        if self.reached_capacity_check {
+            0b101
+        } else {
+            0b010
+        }
+    }
 }
 
 impl OrderRun {
@@ -219,15 +230,19 @@ impl PlayerFiles<'_> {
                 }
                 let previous = run.factory_frame.take();
                 // 9:48ed is reached only if the queue leaves resources.
-                let inherited = previous
-                    .as_ref()
-                    .filter(|f| {
-                        f.reached_capacity_check
-                            && kind == super::AiPersonality::Macinti
-                            && log.records.is_empty()
-                            && report.designed.iter().all(|&(slot, _)| slot >= 16)
-                    })
-                    .map_or(0, FactoryFrame::header_bits);
+                let inherited = if kind == super::AiPersonality::Cyber {
+                    previous.as_ref().map_or(0, FactoryFrame::cyber_base_bits)
+                } else {
+                    previous
+                        .as_ref()
+                        .filter(|f| {
+                            f.reached_capacity_check
+                                && kind == super::AiPersonality::Macinti
+                                && log.records.is_empty()
+                                && report.designed.iter().all(|&(slot, _)| slot >= 16)
+                        })
+                        .map_or(0, FactoryFrame::header_bits)
+                };
                 if kind == super::AiPersonality::Cyber && !report.planet_order.is_empty() {
                     run.factory_frame = Some(FactoryFrame {
                         player_pointer: 0x5a64 + u16::from(number) * 0xc0,
@@ -237,7 +252,7 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 // The direct retirement at 17:39c6 uses the scratch word
                 // where 14:0143 decompressed the last base design name.
-                let retirement = if kind == super::AiPersonality::TurinDrone {
+                let mut retirement = if kind == super::AiPersonality::TurinDrone {
                     stars_formats::design_records(self.turn)?
                         .iter()
                         .rev()
@@ -247,6 +262,7 @@ impl PlayerFiles<'_> {
                 } else {
                     inherited
                 };
+                let mut creation = previous.as_ref().map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
                     if before.designs[player]
@@ -267,17 +283,29 @@ impl PlayerFiles<'_> {
                     // The creation call has one extra frame (18:01d0).
                     // Automitron reuses 9:4c10, not the deletion's word.
                     let header_high = if kind == super::AiPersonality::Automitron && slot < 16 {
-                        previous.as_ref().map_or(0, FactoryFrame::header_bits)
+                        creation
                     } else {
                         inherited
                     };
-                    log.records.push(LogRecord::ship_design(&ShipDesignChange {
+                    let change = LogRecord::ship_design(&ShipDesignChange {
                         mode: 1,
                         player: number,
                         design_index: slot,
                         header_high,
                         design: Some(record),
-                    })?);
+                    })?;
+                    if slot >= 16 && kind == super::AiPersonality::Automitron {
+                        // Base fitting saves SI (10:7a97), a stack pointer,
+                        // over the deletion word used at 19:13ee. The deeper
+                        // creation frame overlaps byte 69 of the design
+                        // encoded by 14:342a, after the two-byte log prefix.
+                        const STACK_POINTER_HIGH: u8 = 0b101;
+                        retirement = STACK_POINTER_HIGH;
+                        if let Some(byte) = change.data.get(2 + 69) {
+                            creation = byte >> 5;
+                        }
+                    }
+                    log.records.push(change);
                     if slot >= 16 && kind != super::AiPersonality::Macinti {
                         early = log.records.len();
                     }
@@ -311,7 +339,13 @@ impl PlayerFiles<'_> {
                 let mut fleet_orders = Vec::new();
                 let mut previous = &before.fleets;
                 for pass in report.fleet_passes.iter().chain([&state.fleets]) {
-                    fleet_orders.extend(changes(previous, pass, number, &report.salvage));
+                    fleet_orders.extend(changes(
+                        previous,
+                        pass,
+                        number,
+                        &report.transfers,
+                        &report.return_legs,
+                    ));
                     previous = pass;
                 }
                 if kind == super::AiPersonality::Cyber {
@@ -335,6 +369,20 @@ impl PlayerFiles<'_> {
                         planet.queue = previous;
                     }
                 }
+                let mut packets = Vec::new();
+                for old in report.before_packets {
+                    if let Some(planet) = state.planets.iter_mut().find(|p| p.id == old.id) {
+                        if old.fling_dest != planet.fling_dest
+                            || old.fling_warp != planet.fling_warp
+                        {
+                            packets.push(routing(planet));
+                        }
+                        if old.queue != planet.queue {
+                            packets.push(queue(planet));
+                        }
+                        *planet = old;
+                    }
+                }
                 let mut blocked = Vec::new();
                 for (id, previous) in report.blocked {
                     if let Some(planet) = state.planets.iter_mut().find(|p| p.id == id) {
@@ -355,7 +403,7 @@ impl PlayerFiles<'_> {
                         write_queue(&mut log, queue(planet));
                     }
                 }
-                for record in blocked.into_iter().chain(final_queues) {
+                for record in blocked.into_iter().chain(packets).chain(final_queues) {
                     write_queue(&mut log, record);
                 }
             }
@@ -468,7 +516,8 @@ fn changes(
     before: &[crate::fleet::Fleet],
     after: &[crate::fleet::Fleet],
     player: u8,
-    salvage: &[stars_formats::CargoTransfer],
+    transfers: &[stars_formats::CargoTransfer],
+    return_legs: &[(u16, crate::fleet::Waypoint)],
 ) -> Vec<LogRecord> {
     let mut records = Vec::new();
     let owner = i16::from(player);
@@ -483,17 +532,26 @@ fn changes(
                 plan: fleet.battle_plan,
             }));
         }
-        if old.cargo.minerals != fleet.cargo.minerals && old.stacks == fleet.stacks {
-            records.extend(
-                salvage
-                    .iter()
-                    .filter(|s| s.id1 == fleet_id)
-                    .map(LogRecord::cargo),
-            );
+        let mut colonists = false;
+        for transfer in transfers {
+            let end = if transfer.grobj1 == crate::fleet::grobj::FLEET {
+                transfer.id1
+            } else {
+                transfer.id2
+            };
+            if fleet_id != end {
+                continue;
+            }
+            if transfer.items_mask == 8 {
+                colonists = true;
+            } else if old.cargo.minerals == fleet.cargo.minerals || old.stacks != fleet.stacks {
+                continue;
+            }
+            records.push(LogRecord::cargo(transfer));
         }
         if let Some(planet) = old.orbiting {
             let delta = fleet.cargo.colonists - old.cargo.colonists;
-            if delta != 0 && fleet.stacks == old.stacks {
+            if !colonists && delta != 0 && fleet.stacks == old.stacks {
                 records.push(LogRecord::cargo(&stars_formats::orders::CargoTransfer {
                     id1: fleet_id,
                     id2: planet,
@@ -506,7 +564,13 @@ fn changes(
             }
         }
         for (waypoint_index, wp) in (0u16..).zip(&fleet.waypoints) {
-            let prior = old.waypoints.get(usize::from(waypoint_index));
+            let mut prior = old.waypoints.get(usize::from(waypoint_index));
+            if waypoint_index == 1 {
+                if let Some((_, leg)) = return_legs.iter().find(|(id, _)| *id == fleet_id) {
+                    records.push(waypoint(fleet_id, 1, leg, prior.is_none()));
+                    prior = Some(leg);
+                }
+            }
             if prior == Some(wp) {
                 continue;
             }
