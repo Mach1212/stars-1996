@@ -1,6 +1,6 @@
 //! The tutor's window (`TutorDlg`) and the Panic! dialog behind its third button.
 
-use super::{game, Tutorial};
+use super::Tutorial;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::{Event, Input};
@@ -110,39 +110,6 @@ impl TutorWindow {
             }
         });
     }
-
-    fn panic_done(&mut self, chosen: u16, world: &mut World) -> Answer {
-        let Some(session) = &world.session else {
-            return Answer::Nothing;
-        };
-        let turn = u16::try_from(session.game.state.turn).unwrap_or(0);
-        let Some(run) = &world.tutorial.run else {
-            return Answer::Nothing;
-        };
-        let Some(year) = run.years.iter().find(|y| y.turn == turn).cloned() else {
-            return Answer::Nothing;
-        };
-        if let Err(why) = game::restart(world, &year) {
-            return MessageBox::answer(why, Buttons::Ok);
-        }
-        if chosen == COMPLETE_TURN {
-            if let Some(session) = &mut world.session {
-                for record in year.orders {
-                    session.game.give(record);
-                }
-            }
-            super::complete_for_player(world, i16::try_from(turn).unwrap_or(0));
-        }
-        let Some(run) = &mut world.tutorial.run else {
-            return Answer::Nothing;
-        };
-        run.auto = chosen == COMPLETE_TURN;
-        run.waiting = false;
-        run.idt = super::pages::first_page_of(i16::try_from(turn).unwrap_or(0)).unwrap_or(run.idt);
-        run.seen = false;
-        super::skip_done_pages(world);
-        Answer::Nothing
-    }
 }
 
 /// A dialog of the pack, or an empty one when the pack has none.
@@ -208,7 +175,7 @@ impl Window for TutorWindow {
     }
 
     /// What is typed into it goes to the game, as its dialog passes the keys on to the frame.
-    fn passes_keys(&self) -> bool {
+    fn passes_keys(&self, _input: &Input) -> bool {
         true
     }
 
@@ -227,7 +194,11 @@ impl Window for TutorWindow {
             return Answer::Close(Reply::Cancel);
         }
         if input.event == Event::Tick {
-            return super::tick(world);
+            return match super::tick(world) {
+                // The tutorial is over, and what says so takes the window's place.
+                Answer::Open(message) if !world.tutorial.is_running() => Answer::Replace(message),
+                answer => answer,
+            };
         }
         let Some(Act { id, .. }) = self.form.handle(input) else {
             return Answer::Nothing;
@@ -256,7 +227,12 @@ impl Window for TutorWindow {
 
     fn reply(&mut self, reply: Reply, world: &mut World) -> Answer {
         match reply {
-            Reply::Number(chosen) => self.panic_done(u16::try_from(chosen).unwrap_or(0), world),
+            Reply::Number(chosen) => {
+                match super::redo_turn(world, chosen == i32::from(COMPLETE_TURN)) {
+                    Ok(()) => Answer::Nothing,
+                    Err(why) => MessageBox::answer(why, Buttons::Ok),
+                }
+            }
             _ => Answer::Nothing,
         }
     }

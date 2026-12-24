@@ -231,6 +231,10 @@ impl Game {
     }
 
     fn carry_out(&mut self, order: &LogRecord) -> bool {
+        // The turn stays under its password. Only the host changes that, for the next one.
+        if order.record_type == LogRecordType::ChangePassword {
+            return true;
+        }
         let mut single = OrderLog::new(0, [0; 11]);
         single.records.push(order.clone());
         let mut left_open = TurnOrders::default();
@@ -250,7 +254,8 @@ impl Game {
         let anew = same_kind
             && match order.record_type {
                 Relations => true,
-                PlanetProdQueue => start(last, 2) == start(&order, 2),
+                // A record of the planet alone clears its queue, and is written after the one before.
+                PlanetProdQueue => order.data.len() > 2 && start(last, 2) == start(&order, 2),
                 FleetOrderUpdate => start(last, 4) == start(&order, 4),
                 _ => false,
             };
@@ -260,6 +265,24 @@ impl Game {
         self.log.push(order);
     }
 
+    /// Saves the orders: the `.x` file with them. Each time, the original adds what the player's new
+    /// planets build to the orders, as long as the host has something else.
+    ///
+    /// # Errors
+    /// When there are more than a file takes.
+    pub fn save_orders(&mut self, submitted: bool) -> Result<Vec<u8>> {
+        // The original leaves the computer's players what they build.
+        let human = self.player().control == stars_core::ai::Control::Human;
+        let wanted = self.default_queue.as_ref().filter(|_| human);
+        if let Some(queue) = wanted.filter(|queue| **queue != self.player().default_queue) {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+            self.log.push(record);
+        }
+        let file = self.orders_file(submitted)?;
+        (self.changed, self.submitted) = (false, submitted);
+        Ok(file)
+    }
+
     /// The `.x` file with the orders so far.
     ///
     /// # Errors
@@ -267,14 +290,6 @@ impl Game {
     pub fn orders_file(&self, submitted: bool) -> Result<Vec<u8>> {
         let mut log = OrderLog::new(0, [0; 11]);
         log.records.clone_from(&self.log);
-        // The original leaves the computer's players what they build.
-        let human = self.player().control == stars_core::ai::Control::Human;
-        let wanted = self.default_queue.as_ref().filter(|_| human);
-        let wanted = wanted.filter(|queue| **queue != self.player().default_queue);
-        if let Some(queue) = wanted {
-            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
-            log.records.push(record);
-        }
         let letters = self.letters.iter().map(LogRecord::player_message);
         log.records.extend(letters);
         let player = u8::try_from(self.me).unwrap_or(0);
@@ -369,7 +384,7 @@ fn name_players(state: &mut GameState, count: usize, files: &[&StarsFile]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stars_formats::{Relations, ResearchOrder};
+    use stars_formats::{PasswordChange, Relations, ResearchOrder};
 
     fn folder() -> Option<std::path::PathBuf> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incoming/turn1");
@@ -435,6 +450,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_queue_is_kept_beside_the_one_before_it() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let planet = game.own_planets().next().unwrap().id.to_le_bytes();
+        let factories = |count: u8| [&planet[..], &[count, 0x1c, 2, 0]].concat();
+        let (one, two, none) = (factories(1), factories(2), planet.to_vec());
+        for data in [&one, &two, &none] {
+            let order = LogRecord::raw(LogRecordType::PlanetProdQueue, data.clone());
+            assert!(game.give(order));
+        }
+        let log: Vec<_> = game.log.iter().map(|record| &record.data).collect();
+        assert_eq!(log, [&two, &none]);
+    }
+
+    #[test]
     fn orders_are_carried_out_and_found_again() {
         let Some(folder) = folder() else { return };
         let mut game = open(&folder, None);
@@ -461,5 +491,41 @@ mod tests {
         assert_eq!(again.player().relations[1], 2);
         assert_eq!(again.log, game.log);
         assert!(again.submitted && !again.changed);
+    }
+
+    #[test]
+    fn every_save_says_anew_what_new_planets_build() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let queue = DefaultQueue {
+            no_research: true,
+            ..DefaultQueue::default()
+        };
+        game.default_queue = Some(queue.clone());
+        game.save_orders(false).unwrap();
+        let orders = game.save_orders(false).unwrap();
+        let kinds: Vec<_> = game.log.iter().map(|record| record.record_type).collect();
+        assert_eq!(kinds, [LogRecordType::PlayerZpq1; 2]);
+
+        let mut again = open(&folder, Some(&orders));
+        assert_eq!(again.player().default_queue, queue);
+        again.default_queue = Some(queue);
+        again.save_orders(false).unwrap();
+        assert_eq!(again.log, game.log, "the host has it now");
+    }
+
+    #[test]
+    fn a_new_password_waits_for_the_host() {
+        let Some(folder) = folder() else { return };
+        let mut game = open(&folder, None);
+        let now = game.player().password;
+        for salt in [5, 6] {
+            assert!(game.give(LogRecord::change_password(PasswordChange { salt })));
+        }
+        assert_eq!(game.player().password, now);
+        let again = open(&folder, Some(&game.orders_file(false).unwrap()));
+        let kept = again.log.iter().filter_map(LogRecord::as_password_change);
+        assert_eq!(kept.map(|change| change.salt).collect::<Vec<_>>(), [5, 6]);
+        assert_eq!(again.player().password, now);
     }
 }

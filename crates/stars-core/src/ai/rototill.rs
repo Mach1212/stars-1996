@@ -93,7 +93,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
 
     // --- The planet pass, in planet order: an own planet hostile as it
     // stands is passed over; one with a starbase and over 99,900 people
-    // that has no ship queued builds two scouts in the first year, and
+    // without a queued base upgrade builds two scouts in the first year, and
     // after that one colony ship — the first planet to, each year — while
     // none exist or fewer than the planets to settle, less one.
     let race = state.players[player].race.clone();
@@ -117,8 +117,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         if !planet.starbase || planet.pop <= QUEUE_MIN_POP {
             continue;
         }
-        // A ship — or the first starbase design — already in the queue.
-        if planet.queue.iter().any(|q| q.ship && q.item < 0x11) {
+        // 19:17bc skips entries through slot 16, including regular ships.
+        if planet.queue.iter().any(|q| q.ship && q.item > 16) {
             continue;
         }
         let mut added: Vec<(u8, i32)> = Vec::new();
@@ -188,6 +188,14 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
     }
 
     // --- The second fleet pass.
+    report.fleet_passes.push(
+        state
+            .fleets
+            .iter()
+            .filter(|f| f.owner == me)
+            .cloned()
+            .collect(),
+    );
     let positions: Vec<(i16, Point)> = state
         .planets
         .iter()

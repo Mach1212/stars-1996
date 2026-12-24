@@ -128,6 +128,10 @@ pub struct Form {
     /// What the dialog gives its controls to stand on: [`FACE`], or [`HILITE`] when it leaves
     /// that to Windows.
     pub paper: Color,
+    /// Whether the dialog stays open beside the main window. Then nothing of Windows reads its
+    /// keys before the control that has the keyboard, so Tab, Enter and Escape do nothing, and
+    /// which button looks like the one Enter presses is settled only as the window comes into use.
+    pub beside: bool,
     focus: Option<usize>,
     /// The button that goes on looking like the one Enter presses after the program moved the
     /// keyboard itself, as Windows leaves it until the keyboard moves again.
@@ -166,6 +170,7 @@ impl Form {
             size: Size::new(frame.width(), frame.height()),
             controls,
             paper: FACE,
+            beside: false,
             focus: None,
             left_default: None,
             own_default_too: false,
@@ -324,7 +329,9 @@ impl Form {
     fn focus_on(&mut self, at: usize) {
         if self.focus != Some(at) {
             self.close_combos();
-            self.settle();
+            if !self.beside {
+                self.settle();
+            }
         }
         self.focus = Some(at);
         if let Kind::Edit(edit) = &mut self.controls[at].kind {
@@ -384,6 +391,14 @@ impl Form {
     pub fn settle(&mut self) {
         self.left_default = None;
         self.own_default_too = false;
+    }
+
+    /// Another window came into use: a list that is dropped closes, and the look of the default
+    /// button is settled for when this one is in use again.
+    pub fn rest(&mut self) {
+        self.close_combos();
+        self.settle();
+        self.left_default = self.default_look();
     }
 
     /// Makes a button look like the one Enter presses wherever the keyboard is, until it moves:
@@ -672,6 +687,7 @@ impl Form {
             }
         }
         match key {
+            Key::Tab | Key::Enter | Key::Escape if self.beside => return None,
             Key::Tab => {
                 self.focus_next(input.mods.shift);
                 return None;
@@ -1565,6 +1581,19 @@ mod tests {
         form.handle(&input(Event::Key(Key::Tab), 0, 0));
         form.handle(&input(Event::Press(Button::Left), 5, 5));
         assert_eq!(first(&form), 0, "a click leaves the text where it is");
+    }
+
+    #[test]
+    fn beside_the_main_window_the_keys_of_a_dialog_do_nothing() {
+        let mut form = Form::new(&template(&[
+            (Class::Button, 0, 40, "First"),
+            (Class::Button, 1, CANCEL, "Close"),
+        ]));
+        form.beside = true;
+        for key in [Key::Tab, Key::Enter, Key::Escape] {
+            assert_eq!(form.handle(&input(Event::Key(key), 0, 0)), None);
+            assert_eq!(form.focused(), Some(40));
+        }
     }
 
     #[test]

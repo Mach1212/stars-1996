@@ -106,6 +106,7 @@ pub fn matches_target(state: &GameState, fleet: &Fleet, class: TargetClass, exac
 
 /// [`look_over_fleets`] for every player in turn.
 pub fn patrol(state: &mut GameState) -> Vec<(u16, u16)> {
+    state.patrol_marks.clear();
     let mut marked = BTreeSet::new();
     let mut ordered = Vec::new();
     for player in 0..state.players.len() {
@@ -212,7 +213,7 @@ fn setting(waypoint: &Waypoint, which: usize) -> u16 {
 /// patrol's range. One that nobody else is after goes before a nearer one that
 /// is `marked`, and is marked itself, even if it turns out to be too far away.
 fn find_target(
-    state: &GameState,
+    state: &mut GameState,
     patrol: usize,
     view: &View,
     marked: &mut BTreeSet<(i16, u16)>,
@@ -255,6 +256,11 @@ fn find_target(
     }
     let range = i64::from(patrol_range(setting(&fleet.waypoints[0], 1)));
     let (target, distance) = best?;
+    // 14:38db sets the candidate's flag before the range test. Only this
+    // player's partial record carries it, not the host or other observers.
+    state
+        .patrol_marks
+        .insert((owner, state.fleets[target].word()));
     if only_unmarked {
         marked.insert((state.fleets[target].owner, state.fleets[target].id));
     }

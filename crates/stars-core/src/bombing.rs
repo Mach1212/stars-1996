@@ -12,7 +12,7 @@ use crate::components::{slot, Bomb, BOMBS, PLANETARY};
 use crate::design::ShipDesign;
 use crate::fleet::ShipStack;
 use crate::planet::Planet;
-use crate::race::Race;
+use crate::race::{Prt, Race};
 use crate::rng::Rng;
 
 /// Index of the Retro Bomb in [`BOMBS`], which un-terraforms rather than kills.
@@ -194,9 +194,10 @@ pub fn pct_survive(planet: &Planet, race: &Race, tech: [u8; 6]) -> (f64, f64) {
     if defences <= 0 {
         return (1.0, 1.0);
     }
-    let Some(coverage) = best_defence(tech) else {
+    let Some(best) = best_defence_part(race, tech) else {
         return (1.0, 1.0);
     };
+    let coverage = best.ability;
     let through = |of: f64| {
         let share = (1.0 - f64::from(coverage) / of).powi(defences);
         // The original keeps it as a `float`.
@@ -206,32 +207,27 @@ pub fn pct_survive(planet: &Planet, race: &Race, tech: [u8; 6]) -> (f64, f64) {
     (through(1000.0), through(2000.0))
 }
 
-/// The coverage rating of the best planetary defence the player can build.
+/// The best planetary defence a race can build with these levels.
 ///
-/// Source: `FGetBestDefensePart`. The defences are the tail of the planetary
-/// table and improve monotonically, so the best buildable one is the last whose
-/// technology is met.
+/// Source: `FGetBestDefensePart`, which goes through the defences, each of
+/// which covers more than the one before, up to the first that the player cannot
+/// build. A War Monger never gets past the second.
 #[must_use]
-pub fn best_defence(tech: [u8; 6]) -> Option<i16> {
-    best_defence_part(tech).map(|p| p.ability)
-}
-
-/// The best planetary defence the player can build, whole.
-///
-/// [`best_defence`] wants only its coverage; the planet pane wants its name.
-#[must_use]
-pub fn best_defence_part(tech: [u8; 6]) -> Option<&'static crate::components::Planetary> {
-    PLANETARY
-        .iter()
-        .skip(FIRST_DEFENCE)
-        .filter(|p| p.ability > 0)
-        .filter(|p| {
-            p.tech
-                .iter()
-                .zip(tech.iter())
-                .all(|(need, have)| i32::from(*need) <= i32::from(*have))
-        })
-        .max_by_key(|p| p.ability)
+pub fn best_defence_part(
+    race: &Race,
+    tech: [u8; 6],
+) -> Option<&'static crate::components::Planetary> {
+    let allowed = match race.prt() {
+        Some(Prt::Ar) => 0,
+        Some(Prt::Wm) => 2,
+        _ => 5,
+    };
+    let defences = PLANETARY.iter().skip(FIRST_DEFENCE).take(allowed);
+    let within_reach = defences.take_while(|part| {
+        let mut levels = part.tech.iter().zip(&tech);
+        levels.all(|(need, have)| i32::from(*need) <= i32::from(*have))
+    });
+    within_reach.last()
 }
 
 /// What one bombing run did.
@@ -679,6 +675,20 @@ mod tests {
             "smart bombs get through more: {ordinary} vs {smart}"
         );
         assert!(ordinary > 0.0 && smart < 1.0);
+    }
+
+    #[test]
+    fn a_war_monger_has_no_defence_beyond_missile_batteries() {
+        use crate::race::RaceStat;
+        let best = |prt: Prt, energy: u8| {
+            let mut race = Race::humanoid();
+            race.attrs[RaceStat::MajorAdv as usize] = prt as i16;
+            best_defence_part(&race, [energy, 0, 0, 0, 0, 0]).map(|part| part.name)
+        };
+        assert_eq!(best(Prt::Joat, 0), Some("SDI"));
+        assert_eq!(best(Prt::Joat, 10), Some("Laser Battery"));
+        assert_eq!(best(Prt::Wm, 10), Some("Missile Battery"));
+        assert_eq!(best(Prt::Ar, 10), None);
     }
 
     /// Building damage is shared out in proportion, and the mines take the

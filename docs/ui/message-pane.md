@@ -137,7 +137,7 @@ across the text, corner to corner (`DiaganolTextOut`).
 | `-7` | the Battles report (mode `0xb`, `0x901`, unless it is already up) |
 | `0x4800` | Player Relations (mode 7, `0x7de`) |
 | `-6` | a `THING`, whose id is the first parameter — the scanner centres on it |
-| `0xc000` set | a component, in the part browser |
+| `0xc000` set | a component: the Technology Browser opens at it, or shows it if it is open (`technology-browser.md`) |
 | `0x4000` clear, negative | a fleet, id in the low 15 bits — and *nothing* if that fleet no longer exists |
 | `0x4000` clear, positive | a planet, id as it stands |
 | `0x4000` set | a place on the map, from the first two parameters: how a battle report finds its battle |

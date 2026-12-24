@@ -1,8 +1,7 @@
 # The Research dialog
 
 - **Status:** verified against 2.60i, pictures, numbers and orders, for
-  players of several races between 2401 and 2500; the panel of a coming part
-  comes with the Technology Browser (below)
+  players of several races between 2401 and 2500
 - **In the program:** `ResearchDlg`, `DrawResearchDlg`, `FTrackResearchDlg`;
   the template `IDD_RESEARCH` (127)
 - **Manual reference:** `MANUAL.PDF` chapter 8
@@ -47,7 +46,8 @@ radiation alone.
 The next level is green, the three after it are dark blue, and the rest is
 black. As many lines show as fit between the fields and the foot of the dialog.
 The pointer over a line becomes the arrow with the question mark; a press shows
-the part's panel, the one of the Technology Browser, while it is held.
+the note about the part, which is the panel of the Technology Browser
+(`technology-browser.md`), while it is held.
 
 ## Currently Researching
 
@@ -80,9 +80,3 @@ the part's panel, the one of the Technology Browser, while it is held.
 Below, a race with **Generalized Research** or **Bleeding Edge Technology** has
 a line for each that says so, because both change how research behaves. A press
 on the line shows, while it is held, what the trait does.
-
-## What is left
-
-* The panel over a line of the benefits. A press asks for it through
-  `open_part_note` in `main_window/command/mod.rs`, which shows nothing until the
-  Technology Browser's panel is there (`technology-browser.md`).

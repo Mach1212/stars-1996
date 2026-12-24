@@ -1244,6 +1244,17 @@ pub fn eta(
     designs: &[crate::design::ShipDesign],
     index: usize,
 ) -> Eta {
+    eta_with_orbit(planet, who, research_pct, designs, index, &[])
+}
+
+pub(crate) fn eta_with_orbit(
+    planet: &Planet,
+    who: &crate::parts::Builder<'_>,
+    research_pct: u8,
+    designs: &[crate::design::ShipDesign],
+    index: usize,
+    orbital_mines: &[i32],
+) -> Eta {
     /// The century the original gives up after.
     const PASSES: i16 = 100;
     /// The most an auto-build item is taken to want in a year (`cMax`).
@@ -1266,6 +1277,9 @@ pub fn eta(
         // The estimate mines without the chance of a kT more, and wears the
         // concentrations down as the years go by.
         crate::mining::mine_minerals_estimated(&mut pl, race);
+        for &mines in orbital_mines {
+            crate::mining::mine_from_orbit_estimated(&mut pl, race, mines);
+        }
         let hull = starbase_hull(&pl, designs);
         let Some(budget) = planet_budget_with_starbase(
             &pl,

@@ -1,6 +1,9 @@
 # Subsystem: Combat
 
-- **Status:** in progress — board, movement (schedule, phases, search, scoring, 95% against a 72% chance rate), targeting, the damage estimate and **both** firing loops implemented; the torpedo accuracy formula is transcribed but unverified, and replaying a recorded torpedo battle needs the RNG; the frame around the board — who fights, the tokens from the fleets, the round loop, the results, salvage, messages and the recording — is transcribed in `combat.rs` (*The battle around the board*, below) and its tokens verified against the sixteen-player game's recordings (*The frame against the recordings*)
+- **Status:** [89 constructed battle turns](rule-audit.md) matched the files
+  and random draws of 2.60i, including every beam and torpedo entry. The
+  recording-only checks below are separate: a recording does not supply
+  the original random stream or every opponent's full design.
 - **Ghidra routine(s):** `battle.c` region — `DxyFromSpdRound`, `DzFromBrcBrc`, `CTorpHit`, `ScoreFromGiveAndTakeAndTactic`, `FAttack`, `FDamageTok`, `DxyMoveTokTo`, and the `rgbrcStart` table
 - **Manual reference:** `MANUAL.PDF` pp. 23-2..23-10
 - **Uses RNG:** **yes** — torpedo hits are rolled individually
@@ -498,11 +501,11 @@ fixed and the test holds the figures.
   several unarmed ones, where the game records a single casualty and the replay
   computes four or seven. The cause is the limitation described under "Whose
   design is it?" — an opponent's armour is not in the file.
-- **The torpedo accuracy formula is unverified.** The firing loop is now
+- **The recordings alone cannot establish torpedo accuracy.** The firing loop is now
   implemented and the recording marks hits apart from misses, but only 8 of 100
   recorded volleys yield a clean count — 24 shots, which decides nothing. A
   corpus with more torpedo fire would settle it without needing the RNG.
-- Gattling weapons are implemented (see below) but **unverified**: the only
+- Gatling weapons are absent from this sample: the only
   battle recordings in this repository are Exodus's, and no Exodus design
   carries one.
 - Target selection now honours the primary and secondary classes (see below).

@@ -3,24 +3,10 @@
 //! Source: `IFindIdealWarp` (`1090:...`), `FMoveAiFleet` (`1090:3d0a`),
 //! `FIsAiAttack` (`1090:4a72`) and `FIsTurinDroneAiAttack` (`1090:4b9a`).
 
-use crate::components::{slot, ENGINES};
+use crate::components::slot;
 use crate::design::ShipDesign;
 
-/// The highest warp the game will consider (`IFindIdealWarp` starts here).
-pub const MAX_WARP: u8 = 10;
-
-/// Fuel use at or above this is refused outright: the search walks down from
-/// warp 10 until it finds a speed costing less than this (`1090:...` compares
-/// against `0x79`).
-pub const FUEL_LIMIT: i16 = 121;
-
-/// Engines that will run at warp 10 — the three top drives and the two
-/// ramscoops. Every other engine is held to warp 9.
-const WARP_10_ENGINES: [i16; 5] = [7, 8, 9, 14, 15];
-
-/// The two ramscoop engines, which are exempt from the fuel-economy back-off
-/// because they refuel as they fly.
-const RAMSCOOPS: [i16; 2] = [14, 15];
+pub use crate::movement::{FUEL_LIMIT, MAX_WARP};
 
 /// The warp the AI sends a fleet at.
 ///
@@ -44,63 +30,16 @@ const RAMSCOOPS: [i16; 2] = [14, 15];
 /// Scouts and colonizers skip the back-off (18:4086 and 18:08c0).
 #[must_use]
 pub fn ideal_warp(designs: &[(&ShipDesign, i32)], ignore_scoops: bool) -> u8 {
-    let mut warp = MAX_WARP;
-    for (design, count) in designs {
-        if *count <= 0 {
-            continue;
-        }
-        // The design's engine, found the way the routine does: the first slot
-        // in the engine category. A design without one is a starbase, and the
-        // whole fleet is then held at warp 0.
-        let Some(engine_id) = design
-            .slots
-            .iter()
-            .find(|s| s.category == slot::ENGINE)
-            .map(|s| s.item)
-        else {
-            return 0;
-        };
-        // 2:50a5 indexes the table, not the one-based component id.
-        let Some(engine) = ENGINES.get(usize::from(engine_id)) else {
-            continue;
-        };
-        let engine_id = i16::from(engine_id);
-
-        while warp > 0 {
-            let fuel = engine
-                .fuel_used
-                .get(usize::from(warp))
-                .copied()
-                .unwrap_or(i16::MAX);
-            if fuel >= FUEL_LIMIT {
-                warp -= 1;
-                continue;
-            }
-
-            let ramscoop = RAMSCOOPS.contains(&engine_id);
-            if fuel > 0 && !ignore_scoops && !ramscoop {
-                let free_at =
-                    |w: u8| -> bool { engine.fuel_used.get(usize::from(w)).copied() == Some(0) };
-                if warp >= 5 && free_at(warp - 1) {
-                    warp -= 1;
-                } else if warp >= 6 && free_at(warp - 2) {
-                    warp -= 2;
-                } else if warp > 6 && free_at(warp - 3) {
-                    // The decompilation reads this third test out of the ore
-                    // cost array and off its end, into the fuel table that
-                    // follows. With the two tests above stepping down one and
-                    // two to reach a free speed, three is the only reading that
-                    // fits the pattern.
-                    warp -= 3;
-                }
-            }
-            if warp == MAX_WARP && !WARP_10_ENGINES.contains(&engine_id) {
-                warp = 9;
-            }
-            break;
-        }
-    }
-    warp
+    let engines = designs
+        .iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(d, _)| {
+            d.slots
+                .iter()
+                .find(|s| s.category == slot::ENGINE)
+                .map(|s| s.item)
+        });
+    crate::movement::cruise_warp(engines, ignore_scoops)
 }
 
 // 18:5e0e truncates sqrt(mines) + 10.5, then squares it. Only the
@@ -154,9 +93,14 @@ pub(super) fn leg_warp(
             .iter()
             .any(|s| s.category == slot::SPECIAL_M && s.item < 2)
     }) || destination.is_some_and(|p| {
+        // 11:58f4 reads the slot even without a base. Loading this
+        // year's planet clears its base flag but need not replace the nibble.
+        let slot = p
+            .starbase_design
+            .or_else(|| state.players[player].former_base_slots.get(&p.id).copied());
         p.owner == Some(fleet.owner)
             && designs
-                .get(16 + usize::from(p.starbase_design.unwrap_or(0)))
+                .get(16 + usize::from(slot.unwrap_or(0)))
                 .is_some_and(|d| d.hull_id != 32)
     });
     let dx = i64::from(leg.position.x) - i64::from(fleet.position.x);

@@ -1,44 +1,61 @@
-//! The eighty pages of the tutorial: for each, the year it belongs to, the thing it asks the player to
-//! do as a chain of checks, and the paragraph to emphasize while a check is not yet met. Taken from
-//! `FTutorTaskDone` (`10f8:0fbc`) through the MIT port's table, and read against the reconstruction.
+//! The eighty pages of the tutorial: what each asks of the player, and which of its paragraphs is
+//! emphasized while something is still to be done.
+//!
+//! A page goes by its [`Rule`]s in order: the first that applies says what the tutor does, and a page
+//! with none left is done. The rules were read out of `FTutorTaskDone` of 2.60i (`31:66c6`), a
+//! `switch` over the year with an arm for each page, and hold for every state the arms tell apart.
 
+use stars_core::components::slot as category;
 pub use stars_core::fleet::grobj;
-use stars_formats::XferAction;
+use stars_core::message::id as message;
+use stars_core::production::item;
+use stars_formats::{task, XferAction};
 
-/// "Any" — the value the checks pass when a field is not to be compared.
+/// "Any": the value the checks pass when a field is not to be compared.
 ///
 /// `FCheckFleetWP` (`10f8:6df4`) tests `id & 0x7fff == 0x7fff` and compares
 /// the task and warp only when they are not `0xffff`, so one sentinel does
 /// for all three.
 pub const ANY: u16 = 0xffff;
 
-/// One thing a page asks the player to do.
-///
-/// These are the fifteen `FCheck*` verbs, with the arguments the step table
-/// passes them. Where the original passes `0xffff` for "don't care" this
-/// carries [`ANY`], and where it passes `-1` this carries `None`.
+/// Something a page asks, mostly of the `FCheck*` functions of the original.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
-    /// Any of these: how a nested `else` reads as one rung. Page 31 asks
-    /// whether the summary shows Oxygen **only while** Santa Maria #10 is
-    /// not in hand, so the paragraph that says to Goto Oxygen is emboldened
-    /// while neither is so, and not again once the ship is picked.
+    Not(&'static Check),
+    All(&'static [Check]),
     Any(&'static [Check]),
-    /// `FCheckSelection` (`10f8:6af4`): that object is selected.
-    Selection { class: u8, id: i16 },
-    /// `FCheckSummary` (`10f8:69e2`): the summary pane is showing it.
-    Summary { class: u8, id: i16 },
-    /// `FCheckMessages` (`10f8:6c48`): the messages have been read.
-    ///
-    /// `9999` means "all of them"; anything else is "you have reached this
-    /// one". `kind` is `None` for "any message"; with a kind, `filter` says
-    /// which question is being asked about it — whether that kind has been
-    /// **filtered out**, or whether the message in front is one of them.
-    Messages {
-        message: i32,
-        kind: Option<u16>,
-        filter: bool,
+    /// Asked without complaining of a wrong order: what is there may be left from before, not
+    /// yet a mistake.
+    Quietly(&'static Check),
+    /// An order that the page has moved from one place to another. While it is still where it
+    /// was the player is not told off for it.
+    Moved {
+        from: &'static Check,
+        to: &'static Check,
     },
+    /// The page remembers something: a rule said so ([`Rule::remember`]), or the player closed a
+    /// pop-up, the production dialog or the battle, or picked a line of a planet's queue. Bit 10
+    /// of `tutor.wFlags`; a new page forgets it.
+    Remembered,
+    /// Complete Turn did the year for the player: bit 9 of `tutor.wFlags`.
+    Completed,
+    /// `FCheckSelection` (`10f8:6af4`): that object is in the Command pane.
+    Selected {
+        class: u8,
+        id: i16,
+    },
+    /// `FCheckSummary` (`10f8:69e2`): the summary pane shows it, a fleet by its whole number
+    /// with its owner, or with `None` anything of the class.
+    Shown {
+        class: u8,
+        id: Option<u16>,
+    },
+    /// `FCheckMessages` (`10f8:6c48`): the messages are read as far as this one, from 0.
+    Read(usize),
+    /// The same for 9999: there is no message left to go on to.
+    AllRead,
+    /// The same with a kind and the filter: messages of the kind are filtered out.
+    Filtered(u16),
     /// `FCheckFleetWP` (`10f8:6df4`): a fleet's waypoint is where it should
     /// be, doing what it should.
     FleetWaypoint {
@@ -55,195 +72,169 @@ pub enum Check {
         /// The warp it should be flown at, or [`ANY`].
         warp: u16,
     },
-    /// `FCheckColonizeWP` (`10f8:70c0`): a colonize task set on waypoint one.
-    ColonizeWaypoint { fleet: u16, id: u16, warp: u16 },
+    /// `FCheckColonizeWP` (`10f8:70c0`): a colonize task set on waypoint one, and nothing but a
+    /// hold full of colonists aboard while the fleet is still at the home planet.
+    Colonizes {
+        fleet: u16,
+        planet: u16,
+    },
     /// `FCheckXferWP` (`10f8:7280`): a Transport task with the right cargo
     /// instructions on it.
-    ///
-    /// Only the **action** of each cargo is compared, unless the action is
-    /// `UnloadExact` or `SetAmount`, where the quantity is compared too —
-    /// the other actions carry no meaningful figure.
-    TransportWaypoint {
+    Transports {
         fleet: u16,
         order: usize,
-        id: u16,
-        warp: u16,
+        planet: u16,
         /// One action per cargo, ironium first and fuel last.
-        goal: [stars_formats::XferAction; 5],
+        goal: [XferAction; 5],
     },
-    /// Whether the player's **default** production template holds what the
-    /// page asked for.
-    ///
-    /// `FCheckTemplate` (`10f8:666e`) compares `vrgZipProd[0]` — the
-    /// `<Default>` slot, which is the player's own `PLAYER.zpq1` — against
-    /// one of the canned queues in [`TEMPLATES`]: the no-research flag, the
-    /// entry count, then every entry word, all exact. What the tutorial is
-    /// really asking is that you set the queue up and pressed **Import**
-    /// on the `<Customize>` dialog with `<Default>` chosen.
-    Template { template: usize },
-    /// Whether the Battle VCR is up (`vrgtok`, its token list).
-    BattleVcr { open: bool },
-    /// Whether a **zip order** slot has been saved with a given cargo
-    /// table.
-    ///
-    /// `FCheckZip` (`10f8:6460`) compares the slot's five actions against a
-    /// goal and its name against a string. This asks the part the UI can
-    /// answer: that the slot is filled and holds those actions.
+    /// `FCheckTemplate` (`10f8:666e`): the player's default production template is one of
+    /// [`TEMPLATES`].
+    Template(usize),
+    /// `FCheckZip` (`10f8:6460`): a zip order is kept with these actions under this name.
     Zip {
         slot: usize,
-        goal: [stars_formats::XferAction; 5],
+        goal: [XferAction; 5],
         /// The text that is its name.
         name: u16,
     },
-    /// What is selected, by the player's own hand: [`Check::Selection`] without the answer
-    /// `FCheckSelection` gives for Complete Turn, and only until the page's sticky bit is set.
-    ///
-    /// The arms that hold a page **back** while a fleet is in hand guard the selection with
-    /// `!bit9 && !bit10`: page 5 is not done while Cotton Picker #6 or the fleet after it is
-    /// selected, so that the n key is hit again as the page says.
-    InHand { class: u8, id: i16 },
-    /// Whether the Technology Browser is open (`hwndBrowser`).
-    Browser { open: bool },
-    /// Whether the production dialog is open (`lpplProdGlob`).
-    ProductionDialog { open: bool },
-    /// Whether the Research dialog is open.
-    ///
-    /// The arms read `pctResGlob`, which is `-1` while the dialog is shut
-    /// and holds its pending percentage while it is up. Page 28 wants it
-    /// opened and page 29 wants it closed again, so both senses are used.
-    ResearchDialog { open: bool },
-    /// Whether one of the four report windows is open at all (`vprptCur`).
-    ///
-    /// The arms test the pointer, not which report it points at, so any of
-    /// the four satisfies it.
-    ReportOpen,
-    /// How the open report is sorted.
-    ///
-    /// Three pages ask, and each asks for a little more: page 46 only that
-    /// the column is Value, page 59 that it is Population, page 55 that it
-    /// is Min Conc **and** reversed **and** on the weighted average. Fields
-    /// left `None` are not compared, which is how the arms differ. With no
-    /// report open the check fails.
-    ReportSort {
-        /// `icolSort`.
+    /// Whether a dialog the pages ask about is up.
+    Open(Dialog),
+    /// The open report is sorted by this column (`icolSort`), and as the page cares in which
+    /// direction and by which mineral (`fAscending`, `iSubsort`).
+    ReportSorted {
         column: i16,
-        /// `fAscending`, when the page cares.
         ascending: Option<bool>,
-        /// `iSubsort`, when the page cares.
         subsort: Option<i16>,
     },
-    /// Whether the ship designer is open at all.
-    ///
-    /// `FCheckShipBuilder` answers only while `hwndSlotDlg` is up, so the
-    /// arms test the handle directly when they want it **shut** — which
-    /// pages 43 and 29 both do, each being the closing half of the page
-    /// before it.
-    Designer { open: bool },
-    /// What is fitted in one slot of an **existing** design.
-    ///
-    /// Distinct from [`Check::DesignSlot`], which asks about the design open
-    /// in the editor. Page 63 edits design 2 in place and the arm checks
-    /// `rgshdef[2]` directly, so what it wants is the saved design changed.
-    SavedDesignSlot {
-        design: usize,
+    /// `FCheckShipBuilder` (`10f8:7964`): the designer shows this list, with this line of its
+    /// dropdown chosen if the page cares.
+    DesignerShows {
+        list: DesignerList,
+        chosen: Option<usize>,
+    },
+    /// The designer is on starbases (`fStarbaseMode`).
+    DesignerOnStarbases,
+    /// `FCheckBuilderPart` (`10f8:77d8`): a slot of the design being made holds this many of
+    /// this part.
+    Part {
+        slot: usize,
+        category: u16,
+        item: u8,
+        count: u8,
+    },
+    /// The same without a look at the part: anything in the slot, or just so many.
+    SlotCount {
+        slot: usize,
+        count: Option<u8>,
+    },
+    /// The part in a slot of the design being made, whatever its number.
+    SlotItem {
         slot: usize,
         item: u8,
     },
-    /// What is fitted in one slot of the design being edited.
-    ///
-    /// `FCheckBuilderPart` (`10f8:77d8`) compares the slot's item **and**
-    /// its kind against a wanted pair, and separately checks that at least
-    /// `count` of them are in. It only ever answers while the designer is in
-    /// edit mode, so this asks the same.
-    DesignSlot { slot: usize, item: u16, count: u8 },
-    /// How much **fuel** a fleet is carrying.
-    ///
-    /// The arms read `pfl->rgwtMin[4]` directly rather than through
-    /// `FCheckCargo`, which only ever compares the four holds. Page 56 is
-    /// done when the freighter has been filled to exactly 383mg.
-    Fuel { fleet: u16, amount: i32 },
-    /// Whether a fleet still exists at all.
-    ///
-    /// The later pages guard nearly everything with this: by year 27 a
-    /// fleet the tutorial named years ago may have been destroyed, merged
-    /// away or dismantled, and a page that assumed otherwise would wedge.
-    FleetExists { fleet: u16, exists: bool },
+    /// What is in the first slot of one of the player's kept designs.
+    KeptDesignItem {
+        design: usize,
+        item: u8,
+    },
     /// How many ship designs the player has (`rgplr[idPlayer].cShDef`).
-    ///
-    /// How the tutorial checks that a **new design** has been drawn up,
-    /// there being nothing else to point at once the designer is closed.
-    DesignCount { count: usize, cmp: Cmp },
+    Designs {
+        count: usize,
+        cmp: Cmp,
+    },
+    /// How many starbase designs the player has.
+    StarbaseDesigns(usize),
     /// How many fleets the player has.
-    ///
-    /// Read off `rgplr[idPlayer].cFleet & 0xfff` in the arms. It is how the
-    /// tutorial checks that a fleet has been **split**: page 26 wants eleven
-    /// where there were nine.
-    FleetCount { count: usize, cmp: Cmp },
+    Fleets(usize),
+    FleetExists(u16),
+    /// A fleet's fuel, in mg.
+    Fuel {
+        fleet: u16,
+        amount: i32,
+    },
     /// Whether a fleet has **Repeat Orders** ticked.
-    ///
-    /// Read off `pfl->det` bit 9 in the arms, the same bit
-    /// `ShipCommandProc` sets from the pane's checkbox. Page 22 wants it on
-    /// so the freighter shuttles back and forth without being told again.
-    RepeatOrders { fleet: u16 },
+    Repeats(u16),
+    /// How many orders a fleet has, its own place included.
+    Orders {
+        fleet: u16,
+        count: usize,
+        cmp: Cmp,
+    },
     /// How many entries a planet's production queue has.
-    ///
-    /// Read straight off the queue's own count byte in the arms, like
-    /// [`Check::FleetOrders`], and used the same way: page 18 is done when
-    /// the homeworld's queue has grown to three.
-    QueueLength { planet: i16, count: usize, cmp: Cmp },
-    /// How many orders a fleet has.
-    ///
-    /// Not a verb of its own in the original — the arms read `pfl->cord`
-    /// directly — but it is how the tutorial checks that a waypoint has been
-    /// **deleted**: page 16 is done when Armed Probe #1 no longer has six.
-    FleetOrders { fleet: u16, count: usize, cmp: Cmp },
-    /// `FCheckCargo` (`10f8:7664`): exactly this aboard and nothing else.
+    QueueLength {
+        planet: i16,
+        count: usize,
+        cmp: Cmp,
+    },
+    /// `FCheckCargo` (`10f8:7664`): these colonists aboard and nothing else.
     Cargo {
         fleet: u16,
-        /// Ironium, boranium, germanium.
-        minerals: [i32; 3],
         colonists: i32,
     },
-    /// `FCheckQueue` (`10f8:7442`): that item, that many, in that slot.
+    /// `FCheckQueue` (`10f8:7442`): that item, that many, in that place of the queue.
     Queue {
         planet: i16,
         slot: usize,
-        /// Whether the entry builds a ship.
+        /// Whether the entry builds a ship or a starbase.
         ship: bool,
         item: u16,
         count: u16,
-        /// Whether the entry is marked *contribute only leftover resources
-        /// to research*, or `None` when the page does not care.
-        no_research: Option<bool>,
+        /// Whether the planet contributes only leftover resources to research.
+        no_research: bool,
     },
     /// `FCheckResearch` (`10f8:6da4`): the field, what follows it, and the
     /// percentage.
-    Research { field: usize, next: u8, pct: u8 },
-    /// `FCheckScanner` (`10f8:685c`): the scanner's view and zoom.
-    ///
-    /// A view below six is one of the exclusive views and is compared against
-    /// the low nibble; anything larger is a mask of overlay bits and must all
-    /// be on.
-    Scanner { view: Option<u16>, zoom: Option<i8> },
-    /// `FCheckPlanetRoute` (`10f8:6f86`): a planet's route destination.
-    PlanetRoute { planet: i16, to: i16 },
-    /// `FCheckShipBuilder` (`10f8:7964`): the designer open on that design.
-    ShipBuilder {
-        starbase: Option<bool>,
-        design: Option<usize>,
+    Research {
+        field: usize,
+        next: u8,
+        pct: u8,
     },
+    /// `FCheckScanner` (`10f8:685c`): the map shows this view.
+    View(u16),
+    /// `FCheckPlanetRoute` (`10f8:6f86`): a planet's route destination.
+    PlanetRoute {
+        planet: i16,
+        to: i16,
+    },
+    /// The task tile offers the colonists' order of the active waypoint's Transport task.
+    ColonistsOffered,
+    /// The fleet's own place is that of another fleet: it was sent after one that it has reached.
+    AtAnotherFleet(u16),
 }
 
 /// How a count is compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmp {
-    /// Exactly it.
     Exactly,
-    /// Anything but it — which is how "delete one of these" is asked.
-    NotExactly,
-    /// At least it. Page 23 wants the homeworld's queue to have grown to
-    /// three or more, whatever else has been put in it.
     AtLeast,
+}
+
+/// The windows whose being open the pages ask about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    Research,
+    Production,
+    /// The one behind the production dialog's diamond (`vyZPDStatic`).
+    Templates,
+    Designer,
+    Browser,
+    Battle,
+    MergeFleets,
+    SplitFleet,
+    CargoTransfer,
+    ZipOrders,
+    Report,
+}
+
+/// What the ship designer lists (`mdBuild`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignerList {
+    Existing,
+    Hulls,
+    Enemy,
+    Components,
+    /// The parts for the design being made.
+    Editing,
 }
 
 /// The help topics the tutor's **Hint** button opens — `tutor.idh`, which
@@ -270,8 +261,6 @@ pub mod topic {
     pub const KEY_TO_THE_SCANNER: u16 = 0x36d2;
     /// *Choosing Your View of the Universe* — `FCheckScanner`'s view.
     pub const SCANNER_VIEW: u16 = 0x36b8;
-    /// *Zooming* — `FCheckScanner`'s zoom.
-    pub const ZOOMING: u16 = 0x36c6;
     /// *Fleet Waypoints Tile* — `FCheckFleetWP` for the wrong warp, and
     /// the arms for Repeat Orders.
     pub const FLEET_WAYPOINTS_TILE: u16 = 0x5ee;
@@ -284,8 +273,8 @@ pub mod topic {
     /// *Moving Fleet Waypoints* — `FCheckFleetWP` for one at the wrong
     /// place.
     pub const MOVING_WAYPOINTS: u16 = 0xbf7;
-    /// *Colonize* — `FCheckColonizeWP`.
-    pub const COLONIZE: u16 = 0x5f2;
+    /// *Route* — `FCheckPlanetRoute`.
+    pub const ROUTE: u16 = 0x5fb;
     /// *Transport* — `FCheckZip` with no zip dialog up, and page 60's
     /// transport order (`10f8:4be7`).
     pub const TRANSPORT: u16 = 0x5f0;
@@ -299,7 +288,8 @@ pub mod topic {
     /// *Ship Designer* — `FCheckShipBuilder`, and `FCheckBuilderPart` with
     /// the designer shut.
     pub const SHIP_DESIGNER: u16 = 0x42a;
-    /// *Editing an Existing Ship Design* — `FCheckBuilderPart` with the
+    /// *Editing an Existing Ship Design* — `FCheckBuilderPart` with the designer up but not editing.
+    pub const EDITING_A_DESIGN: u16 = 0xbe0;
     /// *Designing a New Ship from Scratch* — `FCheckBuilderPart` for the
     /// wrong part.
     pub const DESIGNING_A_SHIP: u16 = 0xbdf;
@@ -315,127 +305,202 @@ pub mod topic {
     /// *Fleet Composition Tile* — the arms for a split or a merge to be
     /// started (`10f8:4c8c`, `10f8:57f0`).
     pub const FLEET_COMPOSITION_TILE: u16 = 0x5ec;
+    /// *Merge Fleets Dialog* — page 60 with the dialog up.
+    pub const MERGE_DIALOG: u16 = 0x453;
     /// The designer wanted and shut (`10f8:47ed`, `10f8:5104`) — a number
     /// the help file has **no topic for**, so the original's Hint puts up
     /// WinHelp's *topic does not exist*; so does this project's.
     pub const DESIGNER_SHUT: u16 = 0x3e9;
 }
 
-/// One rung of a page's task.
-///
-/// A page is not one check but a **chain** of them: the original writes
-/// `if (FCheckSelection(...)) { idtBold = ...; done = FCheckFleetWP(...); }`,
-/// so each rung both emboldens a paragraph and gates the next. The page is
-/// done when every rung passes, and the paragraph emboldened is the first
-/// rung that does not.
+/// What the tutor does when a rule applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stage {
-    /// The paragraph to embolden while this rung is the one being waited on.
-    pub bold: usize,
-    /// What has to be true. `None` is a rung that only moves the emphasis —
-    /// the closing pages of a year, which ask for nothing.
-    pub check: Option<Check>,
-    /// Whether this rung **gates** the page, or only moves the emphasis.
-    ///
-    /// Not every check in an arm is part of the answer. Some are asked only
-    /// to decide which paragraph to embolden — page 9 asks whether you have
-    /// read the fourth message and then, whatever the answer, gates on the
-    /// summary pane instead. A rung that does not gate is skipped when
-    /// deciding whether the page is done, but still catches the emphasis on
-    /// its way past.
-    pub gates: bool,
-    /// Whether the rung, once passed, **stays** passed for the rest of the
-    /// page — the original's bit 10, which the arm sets as the check first
-    /// passes and reads instead of the check thereafter. Page 33 asks
-    /// whether the summary shows Bloop, and does not ask again once it
-    /// has.
-    pub sticky: bool,
-    /// Whether the paragraph is emboldened while the check **holds** rather
-    /// than while it fails.
-    ///
-    /// Page 4 is written the other way up from most: `if (fleet 4) ... else
-    /// if (fleet 3) bold = 29; else if (fleet 2) bold = 27; else bold = 25`
-    /// — the paragraph follows whichever fleet is in hand. A rung like that
-    /// never gates and asks for nothing; it only says where the reader is.
-    pub held: bool,
-    /// The help topic the arm sets outright while this rung is the one
-    /// waited on, where it differs from what the rung's check would set
-    /// (`tutor.idh`; [`topic`]). `None` leaves it to the check.
-    pub help: Option<u16>,
+pub enum Then {
+    /// Something is still to be done, and this paragraph says what.
+    Say(usize),
+    /// Something is still to be done; the paragraph stays the one it was.
+    Same,
+    /// The page is done.
+    Turn,
+    /// The year is done: this paragraph says so until the next is generated.
+    Rest(usize),
+    /// These rules decide, and if none of them applies the rules after this one.
+    By(&'static [Rule]),
 }
 
-impl Check {
-    /// What Complete Turn does for the player where the check would look at it: the template it
-    /// asks for, and the message kind it filters.
-    pub fn done_for_the_player(&self, templates: &mut Vec<usize>, kinds: &mut Vec<u16>) {
-        match self {
-            Check::Any(checks) => {
-                for check in *checks {
-                    check.done_for_the_player(templates, kinds);
-                }
-            }
-            Check::Template { template } => templates.push(*template),
-            Check::Messages {
-                kind: Some(kind),
-                filter: true,
-                ..
-            } => kinds.push(*kind),
-            _ => {}
+/// One of the things a page goes by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    /// What is asked, and the answer for which the rule applies. Without it the rule always does.
+    pub check: Option<(Check, bool)>,
+    pub then: Then,
+    /// The topic of the guide the arm names itself, over the one of the last thing that failed.
+    pub help: Option<u16>,
+    /// What becomes of [`Check::Remembered`] when the rule applies.
+    pub remember: Option<bool>,
+}
+
+impl Rule {
+    const fn new(check: Option<(Check, bool)>, then: Then) -> Self {
+        Self {
+            check,
+            then,
+            help: None,
+            remember: None,
         }
     }
-}
 
-impl Stage {
-    /// The same rung with the arm's own help topic.
-    #[must_use]
-    pub const fn with_help(self, topic: u16) -> Stage {
-        Stage {
+    const fn help(self, topic: u16) -> Self {
+        Self {
             help: Some(topic),
             ..self
         }
     }
 
-    /// The same rung, remembered once it passes — bit 10 on a gate: the arm sets it as the check
-    /// first passes and asks no more.
-    #[must_use]
-    pub const fn remembered(self) -> Stage {
-        Stage {
-            sticky: true,
+    const fn remember(self) -> Self {
+        Self {
+            remember: Some(true),
+            ..self
+        }
+    }
+
+    const fn forget(self) -> Self {
+        Self {
+            remember: Some(false),
             ..self
         }
     }
 }
 
+/// As long as the check fails, the paragraph is what to do next.
+const fn until(check: Check, paragraph: usize) -> Rule {
+    Rule::new(Some((check, false)), Then::Say(paragraph))
+}
+
+/// As long as the check holds, the paragraph is what to do next.
+const fn during(check: Check, paragraph: usize) -> Rule {
+    Rule::new(Some((check, true)), Then::Say(paragraph))
+}
+
+/// The paragraph is what to do next.
+const fn say(paragraph: usize) -> Rule {
+    Rule::new(None, Then::Say(paragraph))
+}
+
+/// As long as the check fails, these rules decide.
+const fn unless(check: Check, rules: &'static [Rule]) -> Rule {
+    Rule::new(Some((check, false)), Then::By(rules))
+}
+
+/// As long as the check holds, these rules decide.
+const fn when(check: Check, rules: &'static [Rule]) -> Rule {
+    Rule::new(Some((check, true)), Then::By(rules))
+}
+
+/// The page is done if the check holds.
+const fn done_if(check: Check) -> Rule {
+    Rule::new(Some((check, true)), Then::Turn)
+}
+
+/// The year is done if the check holds.
+const fn rest_if(check: Check, paragraph: usize) -> Rule {
+    Rule::new(Some((check, true)), Then::Rest(paragraph))
+}
+
+/// The year is done.
+const fn rest(paragraph: usize) -> Rule {
+    Rule::new(None, Then::Rest(paragraph))
+}
+
+/// The page is done.
+const TURN: Rule = Rule::new(None, Then::Turn);
+
+/// Whoever answers what a page asks: the open game.
+pub trait Asked {
+    /// Whether something the page asks about the game holds. Asked `quietly`, a wrong order is
+    /// no reason to complain.
+    fn holds(&mut self, check: &Check, quietly: bool) -> bool;
+}
+
+impl Check {
+    fn ask(&self, asked: &mut dyn Asked, quietly: bool) -> bool {
+        match self {
+            Self::Not(check) => !check.ask(asked, quietly),
+            Self::All(checks) => checks.iter().all(|check| check.ask(asked, quietly)),
+            Self::Any(checks) => checks.iter().any(|check| check.ask(asked, quietly)),
+            Self::Quietly(check) => check.ask(asked, true),
+            Self::Moved { from, to } => {
+                let moved = to.ask(asked, true);
+                if !moved {
+                    from.ask(asked, quietly);
+                }
+                moved
+            }
+            check => asked.holds(check, quietly),
+        }
+    }
+}
+
+/// The rule that decides for a page: the first that applies, looking into those that have others.
+fn decide(rules: &'static [Rule], asked: &mut dyn Asked) -> Option<&'static Rule> {
+    rules.iter().find_map(|rule| {
+        let applies = match &rule.check {
+            Some((check, answer)) => check.ask(asked, false) == *answer,
+            None => true,
+        };
+        match (&rule.then, applies) {
+            (_, false) => None,
+            (Then::By(rules), true) => decide(rules, asked),
+            (_, true) => Some(rule),
+        }
+    })
+}
+
 /// One page of the tutorial.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    /// The year this page belongs to, counted from the tutorial's first.
-    ///
-    /// `FTutorTaskDone` (`10f8:0fbc`) is a `switch (game.turn)`, so a page is
-    /// only ever asked about in its own year.
+    /// The year this page belongs to, counted from the tutorial's first. A page is only ever
+    /// asked about in its own.
     pub turn: i16,
     /// The first paragraph of the page.
     pub idt: usize,
-    /// A way past the page without doing any of it.
-    ///
-    /// Several arms open with `if (FCheckX(...)) done = 1; else { ...the
-    /// chain... }` — where `FCheckX` is usually the *next* page's task. A
-    /// player who has run ahead is not made to go back and do this page
-    /// step by step. It is the same idea as `AdvanceTutor`'s skipping loop,
-    /// written inside one page.
-    pub escape: Option<Check>,
-    /// The rungs, in order.
-    pub stages: &'static [Stage],
-    /// A page that ends the year: once its task is done it stays up, with
-    /// this paragraph emboldened — "Press F9 to generate the next year" —
-    /// until the turn has been generated.
-    ///
-    /// `FTutorTaskDone` sets bit 3 of `tutor.fVisible` as it reports these
-    /// pages done, and `AdvanceTutor` (`10f8:0a30`) then refuses to step
-    /// on while the bit is set; the frame clears it when the new year
-    /// arrives (`1020:1093`) and asks again. Thirty-seven pages do it — every
-    /// year's last.
-    pub wait: Option<usize>,
+    pub rules: &'static [Rule],
+}
+
+impl Step {
+    /// Goes by the page's rules. A page with none left is done.
+    pub fn decide(&self, asked: &mut dyn Asked) -> &'static Rule {
+        decide(self.rules, asked).unwrap_or(&TURN)
+    }
+
+    /// Everything the page asks, for what Complete Turn does in the player's place.
+    pub fn checks(&self) -> Vec<&'static Check> {
+        fn of(check: &'static Check, all: &mut Vec<&'static Check>) {
+            match check {
+                Check::Not(check) | Check::Quietly(check) => of(check, all),
+                Check::All(checks) | Check::Any(checks) => {
+                    checks.iter().for_each(|check| of(check, all));
+                }
+                Check::Moved { from, to } => {
+                    [from, to].into_iter().for_each(|check| of(check, all))
+                }
+                check => all.push(check),
+            }
+        }
+        fn through(rules: &'static [Rule], all: &mut Vec<&'static Check>) {
+            for rule in rules {
+                if let Some((check, _)) = &rule.check {
+                    of(check, all);
+                }
+                if let Then::By(rules) = &rule.then {
+                    through(rules, all);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        through(self.rules, &mut all);
+        all
+    }
 }
 
 /// The step whose page begins at `idt`.
@@ -444,3357 +509,1600 @@ pub fn step(idt: usize) -> Option<&'static Step> {
     STEPS.iter().find(|step| step.idt == idt)
 }
 
-/// The first paragraph of a year's first page.
-#[must_use]
-pub fn first_page_of(turn: i16) -> Option<usize> {
-    STEPS
-        .iter()
-        .find(|step| step.turn == turn)
-        .map(|step| step.idt)
-}
+/// What the page wanted looked at was, or Complete Turn stands in for the player.
+const LOOKED: Check = Check::Any(&[Check::Remembered, Check::Completed]);
 
-/// A rung that has to be satisfied for the page to be done.
-const fn ask(bold: usize, check: Check) -> Stage {
-    Stage {
-        bold,
-        check: Some(check),
-        gates: true,
-        held: false,
-        help: None,
-        sticky: false,
+/// The planet the tutorial starts on.
+const HOME: i16 = 0x0d;
+
+/// Cargo or ships are being passed on, which one dialog of the original's does for both
+/// (`mdXferDlg`).
+const TRANSFER: Check = Check::Any(&[
+    Check::Open(Dialog::CargoTransfer),
+    Check::Open(Dialog::SplitFleet),
+]);
+
+const fn fleet(id: i16) -> Check {
+    Check::Selected {
+        class: grobj::FLEET,
+        id,
     }
 }
 
-/// A rung asked only to decide where the emphasis goes.
-const fn hint(bold: usize, check: Check) -> Stage {
-    Stage {
-        bold,
-        check: Some(check),
-        gates: false,
-        held: false,
-        help: None,
-        sticky: false,
+const fn planet(id: i16) -> Check {
+    Check::Selected {
+        class: grobj::PLANET,
+        id,
     }
 }
 
-/// A rung asked only until it first passes, and remembered after — bit 10.
-const fn seen(bold: usize, check: Check) -> Stage {
-    Stage {
-        bold,
-        check: Some(check),
-        gates: false,
-        held: false,
-        help: None,
-        sticky: true,
+const fn planet_shown(id: u16) -> Check {
+    Check::Shown {
+        class: grobj::PLANET,
+        id: Some(id),
     }
 }
 
-/// A rung that holds the page back **while** its check holds: the emphasis goes to its
-/// paragraph and the page is not done until the check fails.
-const fn hold(bold: usize, check: Check) -> Stage {
-    Stage {
-        bold,
-        check: Some(check),
-        gates: true,
-        held: true,
-        help: None,
-        sticky: false,
+const fn fleet_shown(id: u16) -> Check {
+    Check::Shown {
+        class: grobj::FLEET,
+        id: Some(id),
     }
 }
 
-/// A rung that emboldens its paragraph **while** its check holds: where
-/// the reader is, not what is wanted of them.
-const fn mark(bold: usize, check: Check) -> Stage {
-    Stage {
-        bold,
-        check: Some(check),
-        gates: false,
-        held: true,
-        help: None,
-        sticky: false,
+/// A fleet's waypoint on a planet, with whatever task.
+const fn goes_to(fleet: u16, order: usize, planet: u16) -> Check {
+    tasked(fleet, order, planet, ANY)
+}
+
+/// A fleet's waypoint on a planet, with nothing to do there.
+const fn leg(fleet: u16, order: usize, planet: u16) -> Check {
+    tasked(fleet, order, planet, 0)
+}
+
+const fn tasked(fleet: u16, order: usize, planet: u16, task: u16) -> Check {
+    Check::FleetWaypoint {
+        fleet,
+        order,
+        class: grobj::PLANET,
+        id: planet,
+        task,
+        warp: ANY,
     }
 }
 
-/// The tutorial's pages, in order.
-///
-/// Recovered from `FTutorTaskDone` (`10f8:0fbc`), a `switch (game.turn)` with
-/// a chain of `if (tutor.idt == n)` inside each arm.
-///
-/// **All eighty**, years zero to thirty-six. Past the last of them
-/// `AdvanceTutor` ends the tutorial, which is what the eightieth page says
-/// it will: *"Read all your messages, then when you Generate, you're on your
-/// own!"*
-pub static STEPS: &[Step] = &[
-    // Year 0. Read the messages, then look at each of the fleets in turn and
-    // send it somewhere, then set the research going.
-    Step {
-        turn: 0,
-        idt: 0,
-        escape: None,
-        wait: None,
-        stages: &[ask(
-            5,
-            Check::Messages {
-                message: 9999,
-                kind: None,
-                filter: false,
-            },
-        )],
-    },
-    Step {
-        turn: 0,
-        idt: 8,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                11,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0,
-                },
-            ),
-            ask(
-                15,
-                Check::FleetWaypoint {
-                    fleet: 0,
-                    order: 1,
-                    class: grobj::PLANET,
-                    id: 0x0c,
-                    task: 0,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 0,
-        idt: 16,
-        escape: None,
-        wait: None,
-        stages: &[
-            // The arm's own topic while Armed Probe #2 is not in hand:
-            // `tutor.idh = 0x1771` (`10f8:1059`).
-            ask(
-                18,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 1,
-                },
-            )
-            .with_help(topic::KEYBOARD_SHORTCUTS),
-            ask(
-                21,
-                Check::FleetWaypoint {
-                    fleet: 1,
-                    order: 1,
-                    class: grobj::PLANET,
-                    id: 0x10,
-                    task: 0,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 0,
-        idt: 24,
-        escape: None,
-        wait: None,
-        stages: &[
-            // The original picks a paragraph for each fleet you might have
-            // in hand on the way — `10f8:0fbc`, the `idt == 0x18` arm:
-            // fleet 4 wanted, else 29 for fleet 3, 27 for fleet 2, and 25
-            // for anything else.
-            mark(
-                27,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 2,
-                },
-            ),
-            mark(
-                29,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            ask(
-                25,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-            ask(
-                31,
-                Check::FleetWaypoint {
-                    fleet: 4,
-                    order: 1,
-                    class: grobj::PLANET,
-                    id: 0x0f,
-                    task: 0,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 0,
-        idt: 32,
-        escape: None,
-        wait: Some(39),
-        // The n key: while the remote miner, or the fleet after it, is in hand the page waits for
-        // it to be hit again. Then the research, with the paragraph after "Choose Research" bold
-        // while the dialog is up.
-        stages: &[
-            hold(
-                32,
-                Check::InHand {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-            hold(
-                34,
-                Check::InHand {
-                    class: grobj::FLEET,
-                    id: 5,
-                },
-            ),
-            ask(
-                37,
-                Check::Any(&[RESEARCH_WEAPONS, Check::ResearchDialog { open: true }]),
-            ),
-            ask(38, RESEARCH_WEAPONS),
-        ],
-    },
-    // Year 1. The first thing the production queue is asked for.
-    Step {
-        turn: 1,
-        idt: 40,
-        escape: None,
-        wait: Some(47),
-        // The paragraph is "Press Change on the Production tile" (`0x2a`),
-        // not the page's first: the message above it is only read. Once the dialog is up, the
-        // one after it.
-        stages: &[
-            ask(
-                42,
-                Check::Any(&[TWENTY_FACTORIES, Check::ProductionDialog { open: true }]),
-            ),
-            ask(43, TWENTY_FACTORIES),
-        ],
-    },
-    // Year 2. The scouts have arrived and are given a string of waypoints
-    // each, one planet per paragraph.
-    //
-    // These pages set the pattern for the rest of the tutorial: the
-    // selection is a **hint**, not a gate — the original never makes you
-    // select the right fleet, it just tells you to while you have not — and
-    // each leg laid moves the emphasis to the paragraph naming the next
-    // planet.
-    Step {
-        turn: 2,
-        idt: 48,
-        // Fleet 1 already sent on: the next page's work is done, so this one
-        // is not asked for.
-        escape: Some(leg(1, 1, 0x15)),
-        wait: None,
-        stages: &[
-            hint(
-                0x30,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0,
-                },
-            ),
-            ask(0x32, leg(0, 1, 0x09)),
-            ask(0x33, leg(0, 2, 0x03)),
-            ask(0x34, leg(0, 3, 0x08)),
-            ask(0x35, leg(0, 4, 0x05)),
-            ask(0x36, leg(0, 5, 0x02)),
-            ask(
-                0x37,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 1,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 2,
-        idt: 56,
-        escape: Some(leg(4, 1, 0x0e)),
-        wait: None,
-        stages: &[
-            ask(0x39, leg(1, 1, 0x15)),
-            ask(0x3a, leg(1, 2, 0x13)),
-            ask(0x3b, leg(1, 3, 0x14)),
-            ask(0x3c, leg(1, 4, 0x07)),
-            hint(
-                0x3d,
-                Check::Messages {
-                    message: 2,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x3f,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 2,
-        idt: 64,
-        // The miner already sent to mine: page 10's work.
-        escape: Some(mine(5, 0x0c)),
-        wait: None,
-        stages: &[
-            ask(0x40, leg(4, 1, 0x0e)),
-            ask(0x41, leg(4, 2, 0x11)),
-            ask(0x42, leg(4, 3, 0x12)),
-            ask(0x43, leg(4, 4, 0x17)),
-            ask(0x44, leg(4, 5, 0x16)),
-            // Reading the fourth message moves the emphasis on; it is not
-            // part of the answer.
-            hint(
-                0x45,
-                Check::Messages {
-                    message: 4,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x47,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x0c,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 2,
-        idt: 72,
-        // The colony ship already sent: page 12's work.
-        escape: Some(Check::ColonizeWaypoint {
-            fleet: 2,
-            id: 0x10,
-            warp: ANY,
-        }),
-        wait: None,
-        stages: &[
-            // Three questions about one waypoint, and only the last is the
-            // answer: select the miner, lay the leg, then set the task. The
-            // first two walk the emphasis from "select it" to "now use the
-            // dropdown", which is the whole of what a tutorial does.
-            hint(
-                0x4c,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 5,
-                },
-            ),
-            hint(0x4d, leg(5, 1, 0x0c)),
-            ask(0x4f, mine(5, 0x0c)),
-        ],
-    },
-    Step {
-        turn: 2,
-        idt: 80,
-        escape: Some(Check::ColonizeWaypoint {
-            fleet: 2,
-            id: 0x10,
-            warp: ANY,
-        }),
-        wait: None,
-        stages: &[
-            hint(
-                0x50,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x0f,
-                },
-            ),
-            hint(
-                0x53,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x56,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x10,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 2,
-        idt: 88,
-        escape: None,
-        wait: Some(95),
-        stages: &[
-            hint(
-                0x59,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 2,
-                },
-            ),
-            // Load the colony ship. How much is not readable from the
-            // decompilation — `FCheckCargo`'s argument list comes out
-            // garbled — but the page itself says it: "Click and drag in the
-            // Colonists gauge filling the hold with 25kT of colonists".
-            hint(
-                0x5a,
-                Check::Cargo {
-                    fleet: 2,
-                    minerals: [0, 0, 0],
-                    colonists: 25,
-                },
-            ),
-            hint(0x5c, leg(2, 1, 0x10)),
-            ask(
-                0x5d,
-                Check::ColonizeWaypoint {
-                    fleet: 2,
-                    id: 0x10,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    // Year 3. The first message the tutorial asks you to **filter**, and the
-    // first auto-build order.
-    Step {
-        turn: 3,
-        idt: 96,
-        escape: None,
-        wait: None,
-        stages: &[
-            // "Your first message is quite common and we don't need to look
-            // at it every year. Filter it out by clicking the blue check
-            // mark in the upper left hand corner of the Messages pane."
-            ask(
-                0x61,
-                Check::Messages {
-                    message: -1,
-                    kind: Some(stars_core::message::id::BUILT_FACTORIES),
-                    filter: true,
-                },
-            ),
-            hint(
-                0x62,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                },
-            ),
-            // Thirty on auto-build: shift-Add three times, ten a go.
-            ask(
-                0x66,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_FACTORY,
-                    count: 30,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 3,
-        idt: 104,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x68,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x10,
-                },
-            ),
-            // Three factories then three mines, with "contribute only
-            // leftover resources to research" ticked — which is what the
-            // `fNoResearch` argument is.
-            ask(
-                0x6b,
-                Check::Queue {
-                    planet: 0x10,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::FACTORY,
-                    count: 3,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0x6b,
-                Check::Queue {
-                    planet: 0x10,
-                    slot: 1,
-                    ship: false,
-                    item: stars_core::production::item::MINE,
-                    count: 3,
-                    no_research: Some(true),
-                },
-            ),
-            hint(
-                0x6d,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            // Fill the freighter with colonists for the new colony.
-            ask(
-                0x6e,
-                Check::Cargo {
-                    fleet: 3,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 3,
-        idt: 112,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(0x70, at_planet(3, 1, 0x10, ANY)),
-            hint(0x71, at_planet(3, 1, 0x10, TRANSPORT_TASK)),
-            // "change the waypoint task to Transport. Then right click on
-            // the blue diamond and select QuikDrop to empty the freighter's
-            // hold at 90210."
-            ask(
-                0x72,
-                Check::TransportWaypoint {
-                    fleet: 3,
-                    order: 1,
-                    id: 0x10,
-                    warp: ANY,
-                    goal: QUIK_DROP,
-                },
-            ),
-            hint(
-                0x73,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x09,
-                },
-            ),
-            ask(
-                0x76,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 3,
-        idt: 120,
-        escape: None,
-        wait: Some(127),
-        stages: &[
-            hint(
-                0x79,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x09,
-                },
-            ),
-            // "Armed Probe #1 doesn't need to go all the way to Hiho so
-            // let's get rid of that waypoint. Click on Hiho and hit the
-            // Delete key." Done when it no longer has its six.
-            ask(
-                0x7b,
-                Check::FleetOrders {
+/// A fleet's waypoint on another fleet, with whatever task.
+const fn follows(fleet: u16, order: usize, other: u16) -> Check {
+    Check::FleetWaypoint {
+        fleet,
+        order,
+        class: grobj::FLEET,
+        id: other,
+        task: ANY,
+        warp: ANY,
+    }
+}
+
+const fn merges_with(fleet: u16, other: u16) -> Check {
+    Check::FleetWaypoint {
+        fleet,
+        order: 1,
+        class: grobj::FLEET,
+        id: other,
+        task: task::MERGE as u16,
+        warp: ANY,
+    }
+}
+
+const fn colonizes(fleet: u16, planet: u16) -> Check {
+    Check::Colonizes { fleet, planet }
+}
+
+const fn transports(fleet: u16, order: usize, planet: u16, goal: [XferAction; 5]) -> Check {
+    Check::Transports {
+        fleet,
+        order,
+        planet,
+        goal,
+    }
+}
+
+const fn colonists(fleet: u16, colonists: i32) -> Check {
+    Check::Cargo { fleet, colonists }
+}
+
+const fn orders(fleet: u16, count: usize) -> Check {
+    Check::Orders {
+        fleet,
+        count,
+        cmp: Cmp::Exactly,
+    }
+}
+
+/// A planet's queue has at least so many entries.
+const fn queued(planet: i16, count: usize) -> Check {
+    Check::QueueLength {
+        planet,
+        count,
+        cmp: Cmp::AtLeast,
+    }
+}
+
+/// The home planet has a ship of a design in its queue.
+const fn ships(slot: usize, design: u16, count: u16) -> Check {
+    Check::Queue {
+        planet: HOME,
+        slot,
+        ship: true,
+        item: design,
+        count,
+        no_research: false,
+    }
+}
+
+/// The home planet has something else in its queue.
+const fn builds(slot: usize, item: u16, count: u16) -> Check {
+    Check::Queue {
+        planet: HOME,
+        slot,
+        ship: false,
+        item,
+        count,
+        no_research: false,
+    }
+}
+
+/// A colony has something in its queue, and puts only what is left over into research.
+const fn colony_builds(planet: i16, slot: usize, item: u16, count: u16) -> Check {
+    Check::Queue {
+        planet,
+        slot,
+        ship: false,
+        item,
+        count,
+        no_research: true,
+    }
+}
+
+const fn research(field: usize, next: u8, pct: u8) -> Check {
+    Check::Research { field, next, pct }
+}
+
+const fn designs(count: usize) -> Check {
+    Check::Designs {
+        count,
+        cmp: Cmp::AtLeast,
+    }
+}
+
+const fn designer(list: DesignerList, chosen: Option<usize>) -> Check {
+    Check::DesignerShows { list, chosen }
+}
+
+/// A design is being made.
+const EDITING: Check = designer(DesignerList::Editing, None);
+
+/// So many of whatever is in a slot of the design being made.
+const fn slot(slot: usize, count: u8) -> Check {
+    Check::SlotCount {
+        slot,
+        count: Some(count),
+    }
+}
+
+/// Something is in a slot of the design being made.
+const fn slot_filled(slot: usize) -> Check {
+    Check::SlotCount { slot, count: None }
+}
+
+/// The colonizer's design has the better engine.
+const BETTER_COLONIZER: Check = Check::KeptDesignItem {
+    design: 2,
+    item: parts::DADDY_LONG_LEGS_7,
+};
+
+/// The views of the map the pages ask for, by their buttons.
+const NORMAL_VIEW: Check = Check::View(0);
+const HABITABILITY_VIEW: Check = Check::View(3);
+
+/// The zip menu's QuikDrop (`rgiaQuikDrop`): everything out, fuel as dunnage.
+const QUIK_DROP: [XferAction; 5] = [
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::UnloadAll,
+    XferAction::LoadDunnage,
+];
+
+/// The zip menu's QuikLoad (`rgiaQuikLoad`): the minerals in, the colonists left, fuel as dunnage.
+const QUIK_LOAD: [XferAction; 5] = [
+    XferAction::LoadAll,
+    XferAction::LoadAll,
+    XferAction::LoadAll,
+    XferAction::None,
+    XferAction::LoadDunnage,
+];
+
+/// The colonists out and nothing else (`rgiaUnloadAllCol`).
+const UNLOAD_COLONISTS: [XferAction; 5] = [
+    XferAction::None,
+    XferAction::None,
+    XferAction::None,
+    XferAction::UnloadAll,
+    XferAction::None,
+];
+
+/// The colonists in and nothing else (`rgiaLoadAllCol`).
+const LOAD_COLONISTS: [XferAction; 5] = [
+    XferAction::None,
+    XferAction::None,
+    XferAction::None,
+    XferAction::LoadAll,
+    XferAction::None,
+];
+
+/// The name the page gives its zip order.
+const DROP_COL: u16 = 0x203;
+
+const TRANSPORT: u16 = task::TRANSPORT as u16;
+const REMOTE_MINING: u16 = task::REMOTE_MINING as u16;
+const SCRAP: u16 = task::SCRAP as u16;
+const LAY_MINES: u16 = task::LAY_MINES as u16;
+
+/// The tutorial's pages, in order: eighty of them, eight paragraphs each, over the years 0 to 36.
+pub static STEPS: &[Step] = {
+    use Check::{
+        All, AllRead, Any, AtAnotherFleet, FleetExists, Moved, Not, Open, Quietly, Read,
+        Remembered, Repeats, Template,
+    };
+    use Dialog::{
+        Battle, Browser, Designer, MergeFleets, Production, Report, Research, SplitFleet,
+        Templates, ZipOrders,
+    };
+    &[
+        Step {
+            turn: 0,
+            idt: 0x00,
+            rules: &[until(AllRead, 0x05)],
+        },
+        Step {
+            turn: 0,
+            idt: 0x08,
+            rules: &[until(fleet(0), 0x0b), until(leg(0, 1, 0x0c), 0x0f)],
+        },
+        Step {
+            turn: 0,
+            idt: 0x10,
+            rules: &[
+                until(fleet(1), 0x12).help(topic::KEYBOARD_SHORTCUTS),
+                until(leg(1, 1, 0x10), 0x15),
+            ],
+        },
+        // On from fleet to fleet with the n key: the paragraph goes along.
+        Step {
+            turn: 0,
+            idt: 0x18,
+            rules: &[
+                unless(
+                    fleet(4),
+                    &[during(fleet(3), 0x1d), during(fleet(2), 0x1b), say(0x19)],
+                ),
+                until(leg(4, 1, 0x0f), 0x1f),
+            ],
+        },
+        Step {
+            turn: 0,
+            idt: 0x20,
+            rules: &[
+                during(All(&[fleet(4), Not(&LOOKED)]), 0x20),
+                during(All(&[fleet(5), Not(&LOOKED)]), 0x22),
+                rest_if(research(1, 6, 15), 0x27),
+                until(Open(Research), 0x25),
+                say(0x26),
+            ],
+        },
+        Step {
+            turn: 1,
+            idt: 0x28,
+            rules: &[
+                rest_if(builds(0, item::FACTORY, 20), 0x2f),
+                until(Open(Production), 0x2a),
+                say(0x2b),
+            ],
+        },
+        Step {
+            turn: 2,
+            idt: 0x30,
+            rules: &[
+                done_if(leg(1, 1, 0x15)),
+                during(All(&[Not(&fleet(0)), Not(&leg(0, 1, 0x09))]), 0x30),
+                until(leg(0, 1, 0x09), 0x32),
+                until(leg(0, 2, 0x03), 0x33),
+                until(leg(0, 3, 0x08), 0x34),
+                until(leg(0, 4, 0x05), 0x35),
+                until(leg(0, 5, 0x02), 0x36),
+                until(fleet(1), 0x37),
+            ],
+        },
+        Step {
+            turn: 2,
+            idt: 0x38,
+            rules: &[
+                done_if(leg(4, 1, 0x0e)),
+                until(leg(1, 1, 0x15), 0x39),
+                until(leg(1, 2, 0x13), 0x3a),
+                until(leg(1, 3, 0x14), 0x3b),
+                until(leg(1, 4, 0x07), 0x3c),
+                during(All(&[Not(&Read(2)), Not(&fleet(4))]), 0x3d),
+                until(fleet(4), 0x3f),
+            ],
+        },
+        Step {
+            turn: 2,
+            idt: 0x40,
+            rules: &[
+                done_if(tasked(5, 1, 0x0c, REMOTE_MINING)),
+                until(leg(4, 1, 0x0e), 0x40),
+                until(leg(4, 2, 0x11), 0x41),
+                until(leg(4, 3, 0x12), 0x42),
+                until(leg(4, 4, 0x17), 0x43),
+                until(leg(4, 5, 0x16), 0x44),
+                during(All(&[Not(&Read(4)), Not(&planet_shown(0x0c))]), 0x45),
+                until(planet_shown(0x0c), 0x47),
+            ],
+        },
+        Step {
+            turn: 2,
+            idt: 0x48,
+            rules: &[
+                done_if(colonizes(2, 0x10)),
+                unless(
+                    tasked(5, 1, 0x0c, REMOTE_MINING),
+                    &[
+                        unless(leg(5, 1, 0x0c), &[until(fleet(5), 0x4c), say(0x4d)]),
+                        say(0x4f),
+                    ],
+                ),
+                TURN.forget(),
+            ],
+        },
+        // The first planet to look at has a pop-up of its own; the second ends the page.
+        Step {
+            turn: 2,
+            idt: 0x50,
+            rules: &[
+                done_if(colonizes(2, 0x10)),
+                done_if(planet_shown(0x10)),
+                when(
+                    planet_shown(0x0f),
+                    &[during(AllRead, 0x56), until(Remembered, 0x53), say(0x54)],
+                ),
+                Rule::new(None, Then::Same),
+            ],
+        },
+        Step {
+            turn: 2,
+            idt: 0x58,
+            rules: &[
+                unless(
+                    colonists(2, 25),
+                    &[
+                        until(fleet(2), 0x59),
+                        until(TRANSFER, 0x5a).help(topic::LOCATION_TILE),
+                        say(0x5b),
+                    ],
+                ),
+                rest_if(colonizes(2, 0x10), 0x5f),
+                unless(leg(2, 1, 0x10), &[until(fleet(2), 0x59), say(0x5c)]),
+                say(0x5d),
+            ],
+        },
+        Step {
+            turn: 3,
+            idt: 0x60,
+            rules: &[
+                until(Check::Filtered(message::BUILT_FACTORIES), 0x61),
+                done_if(builds(0, item::AUTO_FACTORY, 30)),
+                until(All(&[Read(1), planet(HOME)]), 0x62),
+                until(Open(Production), 0x65),
+                say(0x66),
+            ],
+        },
+        Step {
+            turn: 3,
+            idt: 0x68,
+            rules: &[
+                unless(
+                    All(&[
+                        colony_builds(0x10, 0, item::FACTORY, 3),
+                        colony_builds(0x10, 1, item::MINE, 3),
+                    ]),
+                    &[
+                        until(All(&[Read(3), planet(0x10)]), 0x68),
+                        until(Open(Production), 0x6a),
+                        say(0x6b),
+                    ],
+                ),
+                unless(
+                    colonists(3, 210),
+                    &[until(fleet(3), 0x6d), until(TRANSFER, 0x6e), say(0x6f)],
+                ),
+            ],
+        },
+        Step {
+            turn: 3,
+            idt: 0x70,
+            rules: &[
+                unless(
+                    transports(3, 1, 0x10, QUIK_DROP),
+                    &[
+                        until(goes_to(3, 1, 0x10), 0x70),
+                        until(tasked(3, 1, 0x10, TRANSPORT), 0x71),
+                        say(0x72),
+                    ],
+                ),
+                done_if(Not(&Check::Orders {
                     fleet: 0,
                     count: 6,
-                    cmp: Cmp::NotExactly,
-                },
-            ),
-        ],
-    },
-    // Year 4. Tidying up: a waypoint deleted from the destroyer's path, and
-    // the first ship queued.
-    Step {
-        turn: 4,
-        idt: 128,
-        // The colony ship already queued: page 18's work.
-        escape: Some(Check::QueueLength {
-            planet: 0x0d,
-            count: 3,
-            cmp: Cmp::Exactly,
-        }),
-        wait: None,
-        stages: &[
-            hint(
-                0x80,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x0e,
-                },
-            ),
-            ask(
-                0x82,
-                Check::FleetOrders {
-                    fleet: 4,
-                    count: 6,
-                    cmp: Cmp::NotExactly,
-                },
-            ),
-            hint(
-                0x85,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x15,
-                },
-            ),
-            ask(
-                0x87,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 4,
-        idt: 136,
-        escape: None,
-        wait: Some(143),
-        stages: &[
-            ask(
-                0x88,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::Exactly,
-                },
-            ),
-            // "Double click on Santa Maria in the left hand listbox and hit
-            // OK" — a ship, not an installation, so the entry's class is a
-            // fleet and its item is a design slot.
-            ask(
-                0x8f,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 2,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 5. The second colony goes out, and the scanner is switched to a
-    // value view and back.
-    Step {
-        turn: 5,
-        idt: 144,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x90,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 2,
-                },
-            ),
-            ask(
-                0x92,
-                Check::Cargo {
-                    fleet: 2,
-                    minerals: [0, 0, 0],
-                    colonists: 25,
-                },
-            ),
-            hint(
-                0x96,
-                Check::Scanner {
-                    view: Some(3),
-                    zoom: None,
-                },
-            ),
-            ask(0x97, at_planet(2, 1, 0x0e, ANY)),
-        ],
-    },
-    Step {
-        turn: 5,
-        idt: 152,
-        escape: None,
-        wait: Some(159),
-        stages: &[
-            ask(
-                0x98,
-                Check::ColonizeWaypoint {
-                    fleet: 2,
-                    id: 0x0e,
-                    warp: ANY,
-                },
-            ),
-            // "Switch the Scanner back to normal view by clicking the
-            // leftmost toolbar button" — view 0 is that button.
-            hint(
-                0x99,
-                Check::Scanner {
-                    view: Some(0),
-                    zoom: None,
-                },
-            ),
-            hint(
-                0x9a,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            ask(0x9b, at_planet(3, 1, 0x0d, ANY)),
-            hint(
-                0x9c,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x9f,
-                Check::FleetOrders {
-                    fleet: 0,
-                    count: 5,
-                    cmp: Cmp::NotExactly,
-                },
-            ),
-        ],
-    },
-    // Year 6. The freighter is set to shuttle: load at Prune, unload at the
-    // homeworld, and repeat.
-    Step {
-        turn: 6,
-        idt: 160,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0xa0,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            hint(0xa3, at_planet(3, 1, 0x0c, ANY)),
-            hint(0xa4, at_planet(3, 1, 0x0c, TRANSPORT_TASK)),
-            // "right click on the blue diamond and select QuikLoad from the
-            // Zip menu."
-            ask(
-                0xa5,
-                Check::TransportWaypoint {
-                    fleet: 3,
-                    order: 1,
-                    id: 0x0c,
-                    warp: ANY,
-                    goal: QUIK_LOAD,
-                },
-            ),
-            ask(0xa6, at_planet(3, 2, 0x0d, ANY)),
-        ],
-    },
-    Step {
-        turn: 6,
-        idt: 168,
-        escape: None,
-        wait: Some(175),
-        stages: &[
-            // "Right click on the blue diamond and select QuikDrop from the
-            // Zip menu."
-            ask(
-                0xaa,
-                Check::TransportWaypoint {
-                    fleet: 3,
-                    order: 2,
-                    id: 0x0d,
-                    warp: ANY,
-                    goal: QUIK_DROP,
-                },
-            ),
-            ask(0xab, Check::RepeatOrders { fleet: 3 }),
-            hint(
-                0xad,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                },
-            ),
-            ask(
-                0xae,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::Exactly,
-                },
-            ),
-            ask(
-                0xaf,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 2,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 7. A third colony, and the homeworld's queue grows to three
-    // colony ships.
-    Step {
-        turn: 7,
-        idt: 176,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0xb0,
-                Check::Cargo {
-                    fleet: 6,
-                    minerals: [0, 0, 0],
-                    colonists: 25,
-                },
-            ),
-            hint(
-                0xb1,
-                Check::Scanner {
-                    view: Some(3),
-                    zoom: None,
-                },
-            ),
-            ask(
-                0xb3,
-                Check::ColonizeWaypoint {
-                    fleet: 6,
-                    id: 0x12,
-                    warp: ANY,
-                },
-            ),
-            // `tutor.idh = 0x5e3` before the queue is looked at
-            // (`10f8:2341`).
-            ask(
-                0xb5,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
                     cmp: Cmp::AtLeast,
-                },
-            )
-            .with_help(topic::PRODUCTION_TILE),
-            ask(
-                0xb5,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 2,
-                    count: 3,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0xb6,
-                Check::Scanner {
-                    view: Some(0),
-                    zoom: None,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 7,
-        idt: 184,
-        escape: None,
-        wait: None,
-        stages: &[
-            // The second message the tutorial has you filter, and its
-            // neighbour: mines rather than factories.
-            hint(
-                0xb8,
-                Check::Messages {
-                    message: 3,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0xba,
-                Check::Messages {
-                    message: -1,
-                    kind: Some(stars_core::message::id::BUILT_MINES),
-                    filter: true,
-                },
-            ),
-            hint(
-                0xbb,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x10,
-                },
-            ),
-            // "Shift-double click on 'Factories (Auto Build)' and then on
-            // 'Mines (Auto Build)' in the left hand listbox queueing 10 of
-            // each" — both with leftover-only research still ticked.
-            ask(
-                0xbd,
-                Check::Queue {
-                    planet: 0x10,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_FACTORY,
-                    count: 10,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0xbd,
-                Check::Queue {
-                    planet: 0x10,
-                    slot: 1,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_MINE,
-                    count: 10,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0xbe,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 7,
-        idt: 192,
-        escape: None,
-        wait: Some(198),
-        stages: &[
-            // "Click on the red triangle between Slime and No Vacancy. This
-            // is an enemy scout ship." Fleet ids carry their owner in the
-            // high bits, so `0x200` is player 1's fleet 0 — somebody
-            // else's, which is the point of the page.
-            //
-            // The original **gates** on this until it has been seen (bit
-            // 10); this engine's computer players do not fly yet, so there
-            // is no scout to click and the rung is a hint until they do.
-            seen(
-                0xc0,
-                Check::Summary {
-                    class: grobj::FLEET,
-                    id: 0x200,
-                },
-            ),
-            // Likewise `0x5e3` (`10f8:254d`).
-            ask(
-                0xc4,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            )
-            .with_help(topic::PRODUCTION_TILE),
-            // "Add two Armed Probes to Stove Top's queue."
-            ask(
-                0xc6,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 2,
-                    ship: true,
-                    item: 0,
-                    count: 2,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 8. The colony ships are split up so they do not all go to the
-    // same planet.
-    Step {
-        turn: 8,
-        idt: 200,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0xc8,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 7,
-                },
-            ),
-            hint(
-                0xcd,
-                Check::Cargo {
-                    fleet: 7,
-                    minerals: [0, 0, 0],
-                    colonists: 50,
-                },
-            ),
-            hint(0xcd, at_planet(7, 1, 0x08, COLONIZE_TASK)),
-            // "hit the Split button ... Move one of the Santa Marias over to
-            // Fleet #10": nine fleets become eleven.
-            ask(
-                0xce,
-                Check::FleetCount {
-                    count: 11,
-                    cmp: Cmp::Exactly,
-                },
-            ),
-            ask(
-                0xce,
-                Check::ColonizeWaypoint {
-                    fleet: 10,
-                    id: 0x08,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 8,
-        idt: 208,
-        escape: None,
-        wait: None,
-        stages: &[
-            // "Click on the waypoint at Slime and drag it to Sea Squared" —
-            // the colonize order moves with the waypoint, from planet 8 to
-            // planet 0x11.
-            ask(
-                0xd1,
-                Check::ColonizeWaypoint {
-                    fleet: 7,
-                    id: 0x11,
-                    warp: ANY,
-                },
-            ),
-            hint(
-                0xd4,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 8,
-                },
-            ),
-            ask(0xd6, at_planet(8, 1, 0x09, ANY)),
-        ],
-    },
-    Step {
-        turn: 8,
-        idt: 216,
-        // Research already set the way page 29 wants it.
-        escape: Some(Check::Research {
-            field: 1,
-            next: 6,
-            pct: 30,
-        }),
-        wait: None,
-        stages: &[
-            // The third message the tutorial teaches you to hide.
-            ask(
-                0xd8,
-                Check::Messages {
-                    message: -1,
-                    kind: Some(stars_core::message::id::HAS_UNLOADED),
-                    filter: true,
-                },
-            ),
-            hint(
-                0xd9,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0xd9,
-                Check::Summary {
-                    class: grobj::PLANET,
-                    id: 0x05,
-                },
-            ),
-            ask(0xdd, Check::ResearchDialog { open: true }),
-        ],
-    },
-    Step {
-        turn: 8,
-        idt: 224,
-        escape: None,
-        wait: Some(230),
-        stages: &[
-            ask(0xe4, Check::ResearchDialog { open: false }),
-            ask(
-                0xe6,
-                Check::Research {
-                    field: 1,
-                    next: 6,
-                    pct: 30,
-                },
-            ),
-        ],
-    },
-    // Year 9. Research is switched to a different next-field, and the
-    // miner's yearly report is silenced.
-    Step {
-        turn: 9,
-        idt: 232,
-        escape: None,
-        wait: None,
-        stages: &[
-            // "Goto the Research dialog" while it is shut — `pctResGlob ==
-            // -1` — and the next paragraph once it is up.
-            hint(0xe8, Check::ResearchDialog { open: true }),
-            // The same field as page 29 but a different **next**: 3 rather
-            // than 6, so once Weapons is done research moves on by itself
-            // instead of staying put.
-            ask(
-                0xec,
-                Check::Research {
-                    field: 1,
-                    next: 3,
-                    pct: 30,
-                },
-            ),
-            ask(
-                0xee,
-                Check::Messages {
-                    message: -1,
-                    kind: Some(stars_core::message::id::MINING_ROBOTS_LOADED),
-                    filter: true,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 9,
-        idt: 240,
-        escape: None,
-        wait: Some(247),
-        stages: &[
-            // `if (!selected fleet 9) { summary Oxygen ? 0xf1 : 0xf0 }`:
-            // the Oxygen paragraph only while neither is so.
-            hint(
-                0xf0,
-                Check::Any(&[
-                    Check::Summary {
-                        class: grobj::PLANET,
-                        id: 0x02,
-                    },
-                    Check::Selection {
-                        class: grobj::FLEET,
-                        id: 9,
-                    },
-                ]),
-            ),
-            hint(
-                0xf1,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 9,
-                },
-            ),
-            hint(
-                0xf2,
-                Check::Cargo {
-                    fleet: 9,
-                    minerals: [0, 0, 0],
-                    colonists: 25,
-                },
-            ),
-            ask(
-                0xf3,
-                Check::ColonizeWaypoint {
-                    fleet: 9,
-                    id: 0x02,
-                    warp: ANY,
-                },
-            ),
-            // Armed Probe #1's next stop is moved from planet 2 to planet 4
-            // now that a colony ship is going to 2.
-            ask(0xf5, at_planet(0, 1, 0x04, ANY)),
-        ],
-    },
-    // Year 10. Production templates: set a queue up once and stamp it on
-    // every planet after.
-    Step {
-        turn: 10,
-        idt: 248,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0xf8,
-                Check::Messages {
-                    message: -1,
-                    kind: Some(stars_core::message::id::FLEET_DISMANTLED),
-                    filter: true,
-                },
-            ),
-            hint(
-                0xf9,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0e,
-                },
-            ),
-            ask(
-                0xfb,
-                Check::Queue {
-                    planet: 0x0e,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_FACTORY,
-                    count: 3,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0xfb,
-                Check::Queue {
-                    planet: 0x0e,
-                    slot: 1,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_MINE,
-                    count: 3,
-                    no_research: Some(true),
-                },
-            ),
-            // "Right click on the blue diamond and select Customize."
-            ask(0xfe, Check::Template { template: 0 }),
-        ],
-    },
-    Step {
-        turn: 10,
-        idt: 256,
-        escape: None,
-        wait: Some(263),
-        stages: &[
-            // "Hit the Import button to copy Shaggy Dog's queue into the
-            // default template and hit OK."
-            ask(0x100, Check::Template { template: 0 }),
-            // `if (!bit10 && !sel(Stove Top)) { Bloop shown ? set bit10,
-            // 0x104 : 0x103 }`: asked until Bloop has been looked at.
-            seen(
-                0x103,
-                Check::Any(&[
-                    Check::Summary {
-                        class: grobj::PLANET,
-                        id: 0x17,
-                    },
-                    Check::Selection {
-                        class: grobj::PLANET,
-                        id: 0x0d,
-                    },
-                ]),
-            ),
-            hint(
-                0x104,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                },
-            ),
-            ask(
-                0x104,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x104,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 2,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0x106,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            // A second ship design queued behind the colony ship.
-            ask(
-                0x107,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 2,
-                    ship: true,
-                    item: 3,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 11. Fleets sent home to be scrapped, and the first waypoint
-    // aimed at another player's ship.
-    Step {
-        turn: 11,
-        idt: 264,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x108,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0,
-                },
-            ),
-            ask(0x109, at_planet(0, 1, 0x0a, ANY)),
-            hint(
-                0x10a,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 1,
-                },
-            ),
-            // Task 5 is Scrap Fleet: the scout goes home to be broken up.
-            ask(0x10c, at_planet(1, 1, 0x0d, SCRAP_TASK)),
-            ask(0x10d, at_planet(4, 1, 0x0d, ANY)),
-            // The first waypoint in the tutorial aimed at a **fleet** rather
-            // than a planet, and at somebody else's: 0x200 is player one's
-            // fleet zero, the enemy scout from page 25.
-            ask(
-                0x10f,
-                Check::FleetWaypoint {
-                    fleet: 8,
-                    order: 1,
-                    class: grobj::FLEET,
-                    id: 0x200,
-                    task: ANY,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 11,
-        idt: 272,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x110,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 2,
-                },
-            ),
-            ask(
-                0x112,
-                Check::ColonizeWaypoint {
-                    fleet: 2,
-                    id: 0x04,
-                    warp: ANY,
-                },
-            ),
-            hint(
-                0x113,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0x0b,
-                },
-            ),
-            ask(
-                0x114,
-                Check::Cargo {
-                    fleet: 0x0b,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            hint(0x115, at_planet(0x0b, 1, 0x05, TRANSPORT_TASK)),
-            // "Set the second dropdown in the Waypoint Task tile to
-            // Colonists and the third to Unload All" — one cargo only, so
-            // this is the first goal that is not all five the same.
-            ask(
-                0x116,
-                Check::TransportWaypoint {
-                    fleet: 0x0b,
-                    order: 1,
-                    id: 0x05,
-                    warp: ANY,
-                    goal: [
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::UnloadAll,
-                        stars_formats::XferAction::None,
+                })),
+                done_if(fleet(0)),
+                until(planet_shown(0x09), 0x73),
+                say(0x76),
+            ],
+        },
+        // A waypoint is deleted: the fleet has one order less.
+        Step {
+            turn: 3,
+            idt: 0x78,
+            rules: &[
+                when(orders(0, 6), &[until(planet_shown(0x09), 0x79), say(0x7b)]),
+                rest(0x7f).forget(),
+            ],
+        },
+        Step {
+            turn: 4,
+            idt: 0x80,
+            rules: &[
+                when(
+                    orders(4, 6),
+                    &[
+                        unless(
+                            fleet(4),
+                            &[
+                                until(Any(&[planet_shown(0x0e), fleet_shown(4)]), 0x80),
+                                say(0x82),
+                            ],
+                        ),
+                        until(planet_shown(0x0e), 0x83),
+                        say(0x84),
                     ],
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 11,
-        idt: 280,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0x118,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 2,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            // "add 70 mines to the top of Stove Top's production queue" —
-            // the top, so slot 0, pushing what was there down.
-            ask(
-                0x118,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::MINE,
-                    count: 70,
-                    no_research: Some(false),
-                },
-            ),
-            hint(0x119, Check::ResearchDialog { open: true }),
-            // "Leave the Field of Study at Construction but change the Next
-            // field to research to Biotechnology."
-            ask(
-                0x11a,
-                Check::Research {
-                    field: 3,
-                    next: 5,
-                    pct: 30,
-                },
-            ),
-            // "hit Goto to open the Technology Browser ... close the Tech
-            // Browser." The browser up sets bit 10 (`10f8:31c3`), so the
-            // rung stays passed once it is closed again.
-            seen(0x11c, Check::Browser { open: true }),
-            ask(
-                0x11e,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 8,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 11,
-        idt: 288,
-        escape: None,
-        wait: Some(295),
-        stages: &[
-            // "Notice that the button normally labeled Goto now says View.
-            // Press View to open the Battle VCR. Use the VCR controls to
-            // watch a playback of the battle and then hit Done."
-            ask(0x122, Check::BattleVcr { open: true }),
-            hint(
-                0x123,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 12. Salvage: a space object in the summary pane for the first
-    // time.
-    Step {
-        turn: 12,
-        idt: 296,
-        // Planet 8's queue already grown: this year's later work is done.
-        escape: Some(Check::QueueLength {
-            planet: 0x08,
-            count: 3,
-            cmp: Cmp::AtLeast,
-        }),
-        wait: None,
-        stages: &[
-            hint(
-                0x129,
-                Check::Messages {
-                    message: 1,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x12c,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 8,
-                },
-            ),
-            // "There is a yellow diamond at the same location as Armed
-            // Probe #9.  This symbol represents salvage."  `-1` is any
-            // thing at all, which is how the arm asks.
-            hint(
-                0x12f,
-                Check::Summary {
-                    class: grobj::THING,
-                    id: -1,
-                },
-            ),
-            ask(
-                0x12f,
-                Check::Summary {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 12,
-        idt: 304,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x132,
-                Check::Messages {
-                    message: 5,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x134,
-                Check::Messages {
-                    message: 6,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x136,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x12,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 12,
-        idt: 312,
-        escape: None,
-        wait: Some(319),
-        stages: &[
-            hint(
-                0x139,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x08,
-                },
-            ),
-            // Item 0x0c is a planetary installation the new colony builds,
-            // with leftover-only research ticked.
-            ask(
-                0x13c,
-                Check::QueueLength {
-                    planet: 0x08,
+                ),
+                done_if(Check::QueueLength {
+                    planet: HOME,
                     count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x13e,
-                Check::Queue {
-                    planet: 0x08,
-                    slot: 0,
-                    ship: false,
-                    item: 0x0c,
-                    count: 2,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0x13f,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x13f,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 3,
-                    count: 2,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 13. The ship designer, and the first design of the player's own.
-    Step {
-        turn: 13,
-        idt: 320,
-        // A seventh design already drawn: page 42's work.
-        escape: Some(Check::DesignCount {
-            count: 7,
-            cmp: Cmp::Exactly,
-        }),
-        wait: None,
-        stages: &[
-            hint(
-                0x140,
-                Check::Cargo {
-                    fleet: 0,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            // The same colonists-unload-all goal page 35 set by hand.
-            ask(
-                0x141,
-                Check::TransportWaypoint {
-                    fleet: 0,
-                    order: 1,
-                    id: 0x08,
-                    warp: ANY,
-                    goal: [
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::UnloadAll,
-                        stars_formats::XferAction::None,
+                    cmp: Cmp::Exactly,
+                }),
+                done_if(planet(HOME)),
+                until(planet_shown(0x15), 0x85),
+                say(0x87),
+            ],
+        },
+        Step {
+            turn: 4,
+            idt: 0x88,
+            rules: &[
+                rest_if(
+                    All(&[
+                        Check::QueueLength {
+                            planet: HOME,
+                            count: 3,
+                            cmp: Cmp::Exactly,
+                        },
+                        ships(1, 2, 1),
+                    ]),
+                    0x8f,
+                ),
+                until(Open(Production), 0x88),
+                say(0x89),
+            ],
+        },
+        Step {
+            turn: 5,
+            idt: 0x90,
+            rules: &[
+                unless(
+                    colonists(2, 25),
+                    &[until(fleet(2), 0x90), until(TRANSFER, 0x92), say(0x94)],
+                ),
+                done_if(goes_to(2, 1, 0x0e)),
+                until(HABITABILITY_VIEW, 0x96),
+                say(0x97),
+            ],
+        },
+        Step {
+            turn: 5,
+            idt: 0x98,
+            rules: &[
+                until(colonizes(2, 0x0e), 0x98),
+                unless(
+                    goes_to(3, 1, 0x0d),
+                    &[until(NORMAL_VIEW, 0x99), until(fleet(3), 0x9a), say(0x9b)],
+                ),
+                when(
+                    orders(0, 5),
+                    &[until(Any(&[AllRead, planet(0x10)]), 0x9c), say(0x9e)],
+                ),
+                rest(0x9f),
+            ],
+        },
+        Step {
+            turn: 6,
+            idt: 0xa0,
+            rules: &[
+                unless(
+                    transports(3, 1, 0x0c, QUIK_LOAD),
+                    &[
+                        unless(goes_to(3, 1, 0x0c), &[until(fleet(3), 0xa0), say(0xa3)]),
+                        until(tasked(3, 1, 0x0c, TRANSPORT), 0xa4),
+                        say(0xa5),
                     ],
-                },
-            ),
-            hint(
-                0x142,
-                Check::Messages {
-                    message: 3,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x144,
-                Check::Research {
-                    field: 5,
-                    next: 2,
-                    pct: 30,
-                },
-            ),
-            // The browser up sets bit 10 (`10f8:35f7`): looked at once is
-            // enough.
-            seen(0x145, Check::Browser { open: true }),
-            // "press F4" — the designer, checked by being open at all.
-            ask(
-                0x147,
-                Check::ShipBuilder {
-                    starbase: None,
-                    design: None,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 13,
-        idt: 328,
-        // The designer shut with a seventh design in hand: this page done.
-        escape: Some(Check::DesignCount {
-            count: 7,
-            cmp: Cmp::Exactly,
-        }),
-        wait: None,
-        stages: &[
-            hint(
-                0x148,
-                Check::ShipBuilder {
-                    starbase: None,
-                    design: None,
-                },
-            ),
-            // "select the Scout hull ... put a Long Hump 6 in the engine
-            // slot and a Rhino Scanner in the scanner slot."
-            ask(
-                0x14c,
-                Check::DesignSlot {
-                    slot: 0,
-                    item: parts::LONG_HUMP_6,
-                    count: 1,
-                },
-            ),
-            ask(
-                0x14d,
-                Check::DesignSlot {
-                    slot: 1,
-                    item: parts::RHINO_SCANNER,
-                    count: 1,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 13,
-        idt: 336,
-        escape: None,
-        wait: None,
-        stages: &[
-            // The designer must be **shut** before this page will move: it
-            // is the other half of page 42, the way page 29 was the other
-            // half of page 28.
-            ask(0x151, Check::Designer { open: false }),
-            ask(
-                0x153,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            // The new design queued: item 6, the seventh design slot. The arm looks for it second
-            // in the queue only while the queue is three long: `iprodMac == 3 && !FCheckQueue(..)`.
-            ask(
-                0x153,
-                Check::Any(&[
-                    Check::QueueLength {
-                        planet: 0x0d,
-                        count: 4,
-                        cmp: Cmp::AtLeast,
+                ),
+                until(goes_to(3, 2, 0x0d), 0xa6),
+            ],
+        },
+        // The second waypoint takes over the task of the first, which is no mistake yet.
+        Step {
+            turn: 6,
+            idt: 0xa8,
+            rules: &[
+                until(Quietly(&transports(3, 2, 0x0d, QUIK_DROP)), 0xaa),
+                until(Repeats(3), 0xab).help(topic::FLEET_WAYPOINTS_TILE),
+                rest_if(
+                    All(&[
+                        Check::QueueLength {
+                            planet: HOME,
+                            count: 3,
+                            cmp: Cmp::Exactly,
+                        },
+                        ships(1, 2, 1),
+                    ]),
+                    0xaf,
+                ),
+                until(planet(HOME), 0xad),
+                say(0xae).help(topic::PRODUCTION_DIALOG),
+            ],
+        },
+        Step {
+            turn: 7,
+            idt: 0xb0,
+            rules: &[
+                until(colonists(6, 25), 0xb0),
+                unless(
+                    colonizes(6, 0x12),
+                    &[until(HABITABILITY_VIEW, 0xb1), say(0xb3)],
+                ),
+                until(queued(HOME, 3), 0xb5).help(topic::PRODUCTION_TILE),
+                until(ships(1, 2, 3), 0xb5),
+                until(NORMAL_VIEW, 0xb6),
+            ],
+        },
+        Step {
+            turn: 7,
+            idt: 0xb8,
+            rules: &[
+                unless(
+                    Check::Filtered(message::BUILT_MINES),
+                    &[until(Read(3), 0xb8), say(0xba)],
+                ),
+                unless(
+                    All(&[
+                        colony_builds(0x10, 0, item::AUTO_FACTORY, 10),
+                        colony_builds(0x10, 1, item::AUTO_MINE, 10),
+                    ]),
+                    &[
+                        unless(planet(0x10), &[until(Read(4), 0xbb), say(0xbc)]),
+                        until(Open(Production), 0xbc),
+                        say(0xbd),
+                    ],
+                ),
+                until(AllRead, 0xbe).forget(),
+                TURN.forget(),
+            ],
+        },
+        // An enemy's ship to look at, once.
+        Step {
+            turn: 7,
+            idt: 0xc0,
+            rules: &[
+                until(Any(&[LOOKED, fleet_shown(0x200)]), 0xc0),
+                until(queued(HOME, 4), 0xc4)
+                    .help(topic::PRODUCTION_TILE)
+                    .remember(),
+                until(ships(2, 0, 2), 0xc4).remember(),
+                rest(0xc6).remember(),
+            ],
+        },
+        // Two colonizers are split into a fleet each: the player has a fleet more then.
+        Step {
+            turn: 8,
+            idt: 0xc8,
+            rules: &[
+                done_if(All(&[Check::Fleets(11), colonizes(10, 0x08)])),
+                when(
+                    Any(&[Check::Fleets(9), Open(SplitFleet)]),
+                    &[
+                        until(fleet(7), 0xc8),
+                        during(Open(SplitFleet), 0xcb),
+                        say(0xca),
+                    ],
+                ),
+                until(
+                    All(&[colonists(7, 50), tasked(7, 1, 0x08, task::COLONIZE as u16)]),
+                    0xcd,
+                ),
+                say(0xce),
+            ],
+        },
+        Step {
+            turn: 8,
+            idt: 0xd0,
+            rules: &[
+                until(
+                    Moved {
+                        from: &colonizes(7, 0x08),
+                        to: &colonizes(7, 0x11),
                     },
-                    Check::Queue {
-                        planet: 0x0d,
-                        slot: 1,
-                        ship: true,
-                        item: 6,
+                    0xd1,
+                ),
+                unless(goes_to(8, 1, 0x09), &[until(fleet(8), 0xd4), say(0xd6)]),
+                TURN.forget(),
+            ],
+        },
+        Step {
+            turn: 8,
+            idt: 0xd8,
+            rules: &[
+                until(Check::Filtered(message::HAS_UNLOADED), 0xd8).forget(),
+                done_if(research(1, 6, 30)),
+                until(AllRead, 0xd9).forget(),
+                unless(LOOKED, &[until(planet_shown(0x05), 0xd9), say(0xdb)]),
+                until(Open(Research), 0xdd),
+                TURN.forget(),
+            ],
+        },
+        // A pop-up of the research dialog is looked at before the budget is changed.
+        Step {
+            turn: 8,
+            idt: 0xe0,
+            rules: &[
+                when(Open(Research), &[until(Remembered, 0xe2), say(0xe4)]),
+                until(research(1, 6, 30), 0xe4),
+                rest(0xe6),
+            ],
+        },
+        Step {
+            turn: 9,
+            idt: 0xe8,
+            rules: &[
+                unless(
+                    research(1, 3, 30),
+                    &[until(Open(Research), 0xe8), say(0xec)],
+                ),
+                until(Check::Filtered(message::MINING_ROBOTS_LOADED), 0xee),
+            ],
+        },
+        Step {
+            turn: 9,
+            idt: 0xf0,
+            rules: &[
+                unless(
+                    colonizes(9, 0x02),
+                    &[
+                        unless(fleet(9), &[until(planet_shown(0x02), 0xf0), say(0xf1)]),
+                        until(colonists(9, 25), 0xf2),
+                        say(0xf3),
+                    ],
+                ),
+                until(Quietly(&goes_to(0, 1, 0x04)), 0xf5),
+                rest(0xf7),
+            ],
+        },
+        Step {
+            turn: 10,
+            idt: 0xf8,
+            rules: &[
+                until(Check::Filtered(message::FLEET_DISMANTLED), 0xf8).forget(),
+                unless(
+                    All(&[
+                        colony_builds(0x0e, 0, item::AUTO_FACTORY, 3),
+                        colony_builds(0x0e, 1, item::AUTO_MINE, 3),
+                    ]),
+                    &[
+                        until(planet(0x0e), 0xf9),
+                        until(Open(Production), 0xfa),
+                        say(0xfb),
+                    ],
+                ),
+                unless(
+                    Template(0),
+                    &[until(Open(Production), 0xfe), until(Open(Templates), 0xff)],
+                ),
+            ],
+        },
+        Step {
+            turn: 10,
+            idt: 0x100,
+            rules: &[
+                until(Template(0), 0x100),
+                during(All(&[Not(&Remembered), Open(Production)]), 0x101),
+                unless(
+                    All(&[queued(HOME, 3), ships(1, 2, 1)]),
+                    &[
+                        unless(
+                            Any(&[Remembered, planet(HOME)]),
+                            &[until(planet_shown(0x17), 0x103), say(0x104).remember()],
+                        ),
+                        say(0x104).help(topic::PRODUCTION_DIALOG),
+                    ],
+                ),
+                until(All(&[queued(HOME, 4), ships(2, 3, 1)]), 0x106)
+                    .help(topic::PRODUCTION_DIALOG),
+                rest(0x107),
+            ],
+        },
+        Step {
+            turn: 11,
+            idt: 0x108,
+            rules: &[
+                unless(goes_to(0, 1, 0x0a), &[until(fleet(0), 0x108), say(0x109)]),
+                unless(
+                    tasked(1, 1, 0x0d, SCRAP),
+                    &[until(fleet(1), 0x10a), say(0x10c)],
+                ),
+                until(goes_to(4, 1, 0x0d), 0x10d),
+                until(follows(8, 1, 0x200), 0x10f),
+            ],
+        },
+        Step {
+            turn: 11,
+            idt: 0x110,
+            rules: &[
+                unless(colonizes(2, 0x04), &[until(fleet(2), 0x110), say(0x112)]),
+                unless(colonists(11, 210), &[until(fleet(11), 0x113), say(0x114)]),
+                until(goes_to(11, 1, 0x05), 0x114),
+                until(tasked(11, 1, 0x05, TRANSPORT), 0x115),
+                done_if(transports(11, 1, 0x05, UNLOAD_COLONISTS)).forget(),
+                until(All(&[fleet(11), Check::ColonistsOffered]), 0x116),
+                say(0x117),
+            ],
+        },
+        // The browser is opened and closed again, and the messages read on.
+        Step {
+            turn: 11,
+            idt: 0x118,
+            rules: &[
+                until(All(&[queued(HOME, 2), builds(0, item::MINE, 70)]), 0x118),
+                unless(
+                    research(3, 5, 30),
+                    &[until(Open(Research), 0x119), say(0x11a)],
+                ),
+                done_if(fleet(8)),
+                unless(
+                    All(&[Remembered, Read(11), Not(&Open(Browser))]),
+                    &[during(Open(Browser), 0x11c).remember(), say(0x11b)],
+                ),
+                until(Read(13), 0x11d),
+                say(0x11e),
+            ],
+        },
+        Step {
+            turn: 11,
+            idt: 0x120,
+            rules: &[
+                unless(LOOKED, &[until(Open(Battle), 0x121), say(0x122)]),
+                rest_if(Not(&AllRead), 0x123),
+                rest(0x127),
+            ],
+        },
+        // Salvage lies beside the planet: anything but a planet or a fleet will do.
+        Step {
+            turn: 12,
+            idt: 0x128,
+            rules: &[
+                done_if(queued(0x08, 3)),
+                done_if(fleet_shown(3)),
+                during(
+                    Check::Shown {
+                        class: grobj::THING,
+                        id: None,
+                    },
+                    0x12f,
+                ),
+                until(All(&[Read(1), fleet(8)]), 0x129),
+                say(0x12c),
+            ],
+        },
+        Step {
+            turn: 12,
+            idt: 0x130,
+            rules: &[
+                until(Read(5), 0x132),
+                until(Read(6), 0x134),
+                until(planet(0x12), 0x136),
+            ],
+        },
+        Step {
+            turn: 12,
+            idt: 0x138,
+            rules: &[
+                rest_if(All(&[queued(HOME, 3), ships(1, 3, 2)]), 0x13f),
+                unless(
+                    All(&[queued(0x08, 3), colony_builds(0x08, 0, item::TERRAFORM, 2)]),
+                    &[until(planet(0x08), 0x139), say(0x13c)],
+                ),
+                say(0x13e),
+            ],
+        },
+        Step {
+            turn: 13,
+            idt: 0x140,
+            rules: &[
+                done_if(Check::Designs {
+                    count: 7,
+                    cmp: Cmp::Exactly,
+                }),
+                unless(
+                    transports(0, 1, 0x08, UNLOAD_COLONISTS),
+                    &[
+                        until(colonists(0, 210), 0x140).forget(),
+                        say(0x141).forget(),
+                    ],
+                ),
+                until(Read(3), 0x142),
+                until(research(5, 2, 30), 0x144),
+                unless(
+                    LOOKED,
+                    &[until(Open(Browser), 0x145), say(0x147).remember()],
+                ),
+                until(Open(Designer), 0x147),
+            ],
+        },
+        // A miner on the hull the page names, slot by slot.
+        Step {
+            turn: 13,
+            idt: 0x148,
+            rules: &[
+                done_if(All(&[
+                    Not(&Open(Designer)),
+                    Check::Designs {
+                        count: 7,
+                        cmp: Cmp::Exactly,
+                    },
+                ])),
+                unless(
+                    EDITING,
+                    &[
+                        during(designer(DesignerList::Hulls, Some(7)), 0x14a),
+                        during(designer(DesignerList::Hulls, None), 0x149),
+                        say(0x148),
+                    ],
+                ),
+                until(slot_filled(0), 0x14c).help(topic::DESIGNING_A_SHIP),
+                until(
+                    Check::Part {
+                        slot: 0,
+                        category: category::ENGINE,
+                        item: parts::LONG_HUMP_6,
                         count: 1,
-                        no_research: Some(false),
                     },
-                ]),
-            ),
-            ask(
-                0x156,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x156,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::MINE,
-                    count: 100,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 13,
-        idt: 344,
-        escape: None,
-        wait: Some(350),
-        stages: &[
-            ask(
-                0x159,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(0x15c, at_planet(8, 1, 0x0d, ANY)),
-        ],
-    },
-    // Year 14. A second production template, built from a terraforming
-    // queue.
-    Step {
-        turn: 14,
-        idt: 352,
-        escape: None,
-        wait: Some(358),
-        stages: &[
-            // Written the other way up, like page 4 (`10f8:3a0c`): with
-            // Oxygen's queue not yet done, the paragraph follows whichever
-            // planet is in hand — Oxygen, else Sea Squared, else the
-            // first.
-            mark(
-                0x162,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x11,
-                },
-            ),
-            mark(
-                0x164,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x02,
-                },
-            ),
-            ask(
-                0x160,
-                Check::QueueLength {
-                    planet: 0x02,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            // "Add 'Min Terraform Up To 2%' to Oxygen's queue" — item 4,
-            // one of the auto-build family.
-            ask(
-                0x164,
-                Check::Queue {
-                    planet: 0x02,
-                    slot: 0,
-                    ship: false,
-                    item: 4,
-                    count: 2,
-                    no_research: Some(true),
-                },
-            ),
-            // "right click on the blue diamond and select <Customize> and
-            // Import then OK both dialogs" — the **second** template slot.
-            ask(0x166, Check::Template { template: 1 }),
-        ],
-    },
-    // Year 15. The Planet Summary Report, sorted.
-    Step {
-        turn: 15,
-        idt: 360,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(0x168, at_planet(8, 1, 0x0b, ANY)),
-            ask(
-                0x169,
-                Check::Cargo {
-                    fleet: 6,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            // "Choose Planets... from the Report menu." Opening it is what
-            // the arm latches on; the sort that follows only chooses which
-            // paragraph is emboldened, so it hints rather than gates.
-            ask(0x16b, Check::ReportOpen),
-            hint(
-                0x16c,
-                Check::ReportSort {
-                    column: 4,
-                    ascending: None,
-                    subsort: None,
-                },
-            ),
-            ask(
-                0x16f,
-                Check::TransportWaypoint {
-                    fleet: 6,
-                    order: 1,
-                    id: 0x05,
-                    warp: ANY,
-                    goal: [
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::None,
-                        stars_formats::XferAction::UnloadAll,
-                        stars_formats::XferAction::None,
+                    0x14c,
+                ),
+                until(slot_filled(1), 0x14d).help(topic::DESIGNING_A_SHIP),
+                until(
+                    Check::Part {
+                        slot: 1,
+                        category: category::SCANNER,
+                        item: parts::RHINO_SCANNER,
+                        count: 1,
+                    },
+                    0x14d,
+                ),
+                unless(
+                    All(&[slot_filled(2), slot_filled(3)]),
+                    &[
+                        until(designer(DesignerList::Editing, Some(8)), 0x14e),
+                        say(0x14f).help(topic::DESIGNING_A_SHIP),
                     ],
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 15,
-        idt: 368,
-        escape: None,
-        wait: Some(374),
-        stages: &[
-            hint(0x173, Check::ResearchDialog { open: true }),
-            ask(0x174, at_planet(0x0b, 1, 0x0d, ANY)),
-        ],
-    },
-    // Year 16. A merge order, which is a waypoint aimed at one of your own
-    // fleets.
-    Step {
-        turn: 16,
-        idt: 376,
-        escape: None,
-        wait: Some(383),
-        stages: &[
-            ask(0x178, at_planet(4, 1, 0x05, ANY)),
-            hint(
-                0x179,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 7,
-                },
-            ),
-            // Task 4 is Merge with Fleet, and the target class is a fleet —
-            // your own fleet 5 this time, not an enemy's.
-            ask(
-                0x17a,
-                Check::FleetWaypoint {
-                    fleet: 7,
-                    order: 1,
-                    class: grobj::FLEET,
-                    id: 5,
-                    task: MERGE_TASK,
-                    warp: ANY,
-                },
-            ),
-            ask(
-                0x17d,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_FACTORY,
-                    count: 60,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0x17d,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: false,
-                    item: stars_core::production::item::AUTO_MINE,
-                    count: 60,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0x17f,
-                Check::Research {
-                    field: 2,
-                    next: 3,
-                    pct: 30,
-                },
-            ),
-        ],
-    },
-    // Year 17. One page, and a quiet one.
-    Step {
-        turn: 17,
-        idt: 384,
-        escape: None,
-        wait: Some(387),
-        stages: &[
-            hint(
-                0x180,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(0x181, at_planet(0, 1, 0x0d, ANY)),
-        ],
-    },
-    // Year 18. One page again.
-    Step {
-        turn: 18,
-        idt: 392,
-        escape: None,
-        wait: Some(399),
-        stages: &[
-            ask(
-                0x188,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x188,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 3,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-            hint(
-                0x189,
-                Check::Messages {
-                    message: 5,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x18b,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x10,
-                },
-            ),
-            // Closes on the research dialog being shut again.
-            ask(0x18f, Check::ResearchDialog { open: false }),
-        ],
-    },
-    // Year 19. Two freighters set shuttling, each with a load leg and an
-    // unload leg and Repeat Orders on.
-    Step {
-        turn: 19,
-        idt: 400,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0x190,
-                Check::Cargo {
-                    fleet: 0x0b,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            // "Add a waypoint at Wallaby to Unload All Colonists."
-            ask(
-                0x191,
-                Check::TransportWaypoint {
-                    fleet: 0x0b,
-                    order: 1,
-                    id: 0x05,
-                    warp: ANY,
-                    goal: UNLOAD_COLONISTS,
-                },
-            ),
-            // "Shift click back on Stove Top and change the task to Load
-            // All Available."
-            ask(
-                0x192,
-                Check::TransportWaypoint {
-                    fleet: 0x0b,
-                    order: 2,
-                    id: 0x0d,
-                    warp: ANY,
-                    goal: LOAD_COLONISTS,
-                },
-            ),
-            // "Click the Repeat Orders checkbox in the Fleet Waypoints
-            // tile."
-            ask(0x193, Check::RepeatOrders { fleet: 0x0b }),
-            hint(
-                0x196,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 1,
-                },
-            ),
-            ask(
-                0x197,
-                Check::Cargo {
-                    fleet: 1,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 19,
-        idt: 408,
-        escape: None,
-        wait: Some(414),
-        stages: &[
-            // The same three instructions as page 51, on the other
-            // freighter: unload at Oxygen, load at home, repeat.
-            ask(
-                0x198,
-                Check::TransportWaypoint {
-                    fleet: 1,
-                    order: 1,
-                    id: 0x02,
-                    warp: ANY,
-                    goal: UNLOAD_COLONISTS,
-                },
-            ),
-            ask(
-                0x199,
-                Check::TransportWaypoint {
-                    fleet: 1,
-                    order: 2,
-                    id: 0x0d,
-                    warp: ANY,
-                    goal: LOAD_COLONISTS,
-                },
-            ),
-            ask(0x19a, Check::RepeatOrders { fleet: 1 }),
-            ask(
-                0x19c,
-                Check::QueueLength {
-                    planet: 0x10,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x19c,
-                Check::Queue {
-                    planet: 0x10,
-                    slot: 2,
-                    ship: false,
-                    item: 5,
-                    count: 1,
-                    no_research: Some(true),
-                },
-            ),
-            ask(0x19d, at_planet(6, 1, 0x0d, ANY)),
-        ],
-    },
-    // Year 20. A **starbase** design, which is the designer's other face.
-    Step {
-        turn: 20,
-        idt: 416,
-        escape: None,
-        wait: Some(423),
-        stages: &[
-            ask(0x1a0, at_planet(8, 1, 0x06, ANY)),
-            ask(
-                0x1a1,
-                Check::Research {
-                    field: 3,
-                    next: 1,
-                    pct: 30,
-                },
-            ),
-            // The arm watches `fStarbaseMode` here, which is the designer's
-            // Ships / Starbases radio pair, and then a slot's contents. The
-            // page is done once the starbase design is queued, so that is
-            // what is transcribed: design 0x11 is the sixteenth slot, where
-            // starbases live.
-            hint(
-                0x1a3,
-                Check::ShipBuilder {
-                    starbase: Some(true),
-                    design: None,
-                },
-            ),
-            ask(
-                0x1a6,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x1a7,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 0x11,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 21. A zip order saved from a waypoint and named.
-    Step {
-        turn: 21,
-        idt: 424,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0x1a8,
-                Check::Cargo {
-                    fleet: 0,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            ask(
-                0x1a9,
-                Check::TransportWaypoint {
-                    fleet: 0,
-                    order: 1,
-                    id: 0x05,
-                    warp: ANY,
-                    goal: UNLOAD_COLONISTS,
-                },
-            ),
-            // "Right click on the blue diamond in the Waypoint Task tile
-            // and select Customize.  Hit Import, name the order DropCol and
-            // OK both dialogs."
-            ask(
-                0x1ac,
-                Check::Zip {
-                    slot: 0,
-                    goal: UNLOAD_COLONISTS,
-                    name: DROP_COL,
-                },
-            ),
-            ask(
-                0x1ae,
-                Check::TransportWaypoint {
-                    fleet: 0,
-                    order: 2,
-                    id: 0x0d,
-                    warp: ANY,
-                    goal: LOAD_COLONISTS,
-                },
-            ),
-            ask(0x1af, Check::RepeatOrders { fleet: 0 }),
-        ],
-    },
-    Step {
-        turn: 21,
-        idt: 432,
-        escape: None,
-        wait: Some(439),
-        stages: &[
-            ask(
-                0x1b0,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            // "Hit F3 to open the Planet Summary Report." Then: "Find the
-            // Min Conc column, right click and Reverse Sort by Mineral
-            // Concentration - Weighted Average." This one really does gate:
-            // the arm latches only on all three of column, direction and
-            // mineral, so the page is not done until the sort is right once.
-            hint(0x1b2, Check::ReportOpen),
-            ask(
-                0x1b3,
-                Check::ReportSort {
-                    column: 0x0b,
-                    ascending: Some(false),
-                    subsort: Some(3),
-                },
-            )
-            .remembered(),
-        ],
-    },
-    // Year 22. Fuel, which none of the check verbs can see.
-    Step {
-        turn: 22,
-        idt: 440,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x1b8,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            ask(
-                0x1bd,
-                Check::Fuel {
+                ),
+            ],
+        },
+        // The new design goes second, or anywhere once the queue is longer than three.
+        Step {
+            turn: 13,
+            idt: 0x150,
+            rules: &[
+                when(Open(Designer), &[until(EDITING, 0x152), say(0x151)]),
+                until(queued(HOME, 3), 0x153),
+                until(Any(&[queued(HOME, 4), ships(1, 6, 1)]), 0x153),
+                unless(
+                    All(&[queued(HOME, 4), builds(0, item::MINE, 100)]),
+                    &[until(Open(Production), 0x155).forget(), say(0x156).forget()],
+                ),
+            ],
+        },
+        // The lines of the queue are clicked on to see when they are done.
+        Step {
+            turn: 13,
+            idt: 0x158,
+            rules: &[
+                until(LOOKED, 0x158),
+                until(AllRead, 0x159),
+                until(goes_to(8, 1, 0x0d), 0x15c),
+                rest(0x15e),
+            ],
+        },
+        Step {
+            turn: 14,
+            idt: 0x160,
+            rules: &[
+                rest_if(
+                    All(&[
+                        queued(0x02, 3),
+                        colony_builds(0x02, 0, item::AUTO_MIN_TERRAFORM, 2),
+                        Template(1),
+                    ]),
+                    0x166,
+                ),
+                unless(planet(0x02), &[until(planet(0x11), 0x160), say(0x162)]),
+                say(0x164),
+            ],
+        },
+        Step {
+            turn: 15,
+            idt: 0x168,
+            rules: &[
+                until(goes_to(8, 1, 0x0b), 0x168),
+                until(colonists(6, 210), 0x169).forget(),
+                unless(
+                    LOOKED,
+                    &[
+                        until(Open(Report), 0x16b),
+                        during(
+                            Check::ReportSorted {
+                                column: 4,
+                                ascending: None,
+                                subsort: None,
+                            },
+                            0x16e,
+                        )
+                        .remember(),
+                        say(0x16c).remember(),
+                    ],
+                ),
+                until(transports(6, 1, 0x05, UNLOAD_COLONISTS), 0x16f),
+            ],
+        },
+        Step {
+            turn: 15,
+            idt: 0x170,
+            rules: &[
+                unless(
+                    LOOKED,
+                    &[until(Open(Research), 0x170), say(0x173).remember()],
+                ),
+                until(goes_to(11, 1, 0x0d), 0x174),
+                rest(0x176),
+            ],
+        },
+        Step {
+            turn: 16,
+            idt: 0x178,
+            rules: &[
+                until(goes_to(4, 1, 0x05), 0x178),
+                when(orders(7, 1), &[until(fleet(7), 0x179), say(0x17a)]),
+                during(Quietly(&goes_to(7, 1, 0x0c)), 0x17a),
+                until(merges_with(7, 5), 0x17a),
+                unless(
+                    All(&[
+                        queued(HOME, 2),
+                        builds(0, item::AUTO_FACTORY, 60),
+                        builds(1, item::AUTO_MINE, 60),
+                    ]),
+                    &[until(Open(Production), 0x17c), say(0x17d)],
+                ),
+                until(research(2, 3, 30), 0x17e),
+                rest(0x17f),
+            ],
+        },
+        Step {
+            turn: 17,
+            idt: 0x180,
+            rules: &[
+                unless(goes_to(0, 1, 0x0d), &[until(AllRead, 0x180), say(0x181)]),
+                rest(0x183),
+            ],
+        },
+        Step {
+            turn: 18,
+            idt: 0x188,
+            rules: &[
+                until(All(&[queued(HOME, 3), ships(0, 3, 1)]), 0x188),
+                until(Read(5), 0x189).forget(),
+                unless(
+                    LOOKED,
+                    &[
+                        until(planet(0x10), 0x189),
+                        until(Open(Research), 0x18b),
+                        say(0x18c),
+                    ],
+                ),
+                during(Open(Research), 0x18e),
+                rest(0x18f),
+            ],
+        },
+        // Freighters that go on by themselves: there with colonists, back for more, and again.
+        Step {
+            turn: 19,
+            idt: 0x190,
+            rules: &[
+                until(colonists(11, 210), 0x190),
+                until(transports(11, 1, 0x05, UNLOAD_COLONISTS), 0x191),
+                until(Quietly(&transports(11, 2, 0x0d, LOAD_COLONISTS)), 0x192),
+                until(Repeats(11), 0x193).help(topic::FLEET_WAYPOINTS_TILE),
+                unless(colonists(1, 210), &[until(fleet(1), 0x196), say(0x197)]),
+            ],
+        },
+        Step {
+            turn: 19,
+            idt: 0x198,
+            rules: &[
+                until(transports(1, 1, 0x02, UNLOAD_COLONISTS), 0x198),
+                until(Quietly(&transports(1, 2, 0x0d, LOAD_COLONISTS)), 0x199),
+                until(Repeats(1), 0x19a).help(topic::FLEET_WAYPOINTS_TILE),
+                until(queued(0x10, 3), 0x19c).help(topic::FLEET_WAYPOINTS_TILE),
+                until(colony_builds(0x10, 2, item::AUTO_MAX_TERRAFORM, 1), 0x19c),
+                until(goes_to(6, 1, 0x0d), 0x19d),
+                rest(0x19e),
+            ],
+        },
+        // A starbase with a stargate. Its line in the queue is the second starbase design.
+        Step {
+            turn: 20,
+            idt: 0x1a0,
+            rules: &[
+                until(goes_to(8, 1, 0x06), 0x1a0),
+                until(research(3, 1, 30), 0x1a1),
+                when(
+                    Any(&[Check::StarbaseDesigns(1), Open(Designer)]),
+                    &[
+                        until(Open(Designer), 0x1a2),
+                        during(
+                            All(&[
+                                Not(&All(&[EDITING, Check::DesignerOnStarbases])),
+                                Check::StarbaseDesigns(1),
+                            ]),
+                            0x1a3,
+                        ),
+                        until(slot_filled(0), 0x1a4),
+                        say(0x1a5),
+                    ],
+                ),
+                until(All(&[queued(HOME, 4), ships(1, 17, 1)]), 0x1a6),
+                rest(0x1a7),
+            ],
+        },
+        Step {
+            turn: 21,
+            idt: 0x1a8,
+            rules: &[
+                until(colonists(0, 210), 0x1a8),
+                until(transports(0, 1, 0x05, UNLOAD_COLONISTS), 0x1a9),
+                unless(
+                    Check::Zip {
+                        slot: 0,
+                        goal: UNLOAD_COLONISTS,
+                        name: DROP_COL,
+                    },
+                    &[until(Open(ZipOrders), 0x1ab), say(0x1ac)],
+                ),
+                until(Quietly(&transports(0, 2, 0x0d, LOAD_COLONISTS)), 0x1ae),
+                until(Repeats(0), 0x1af).help(topic::FLEET_WAYPOINTS_TILE),
+            ],
+        },
+        // The planets' report by the average of the concentrations, the best first.
+        Step {
+            turn: 21,
+            idt: 0x1b0,
+            rules: &[
+                until(AllRead, 0x1b0),
+                unless(
+                    LOOKED,
+                    &[
+                        until(Open(Report), 0x1b2),
+                        during(
+                            Check::ReportSorted {
+                                column: 11,
+                                ascending: Some(false),
+                                subsort: Some(3),
+                            },
+                            0x1b7,
+                        )
+                        .remember(),
+                        say(0x1b3),
+                    ],
+                ),
+                rest(0x1b7),
+            ],
+        },
+        Step {
+            turn: 22,
+            idt: 0x1b8,
+            rules: &[
+                done_if(Check::Fuel {
                     fleet: 3,
                     amount: 383,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 22,
-        idt: 448,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0x1c0,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x1c0,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 3,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0x1c1,
-                Check::Research {
-                    field: 1,
-                    next: 2,
-                    pct: 30,
-                },
-            ),
-            ask(
-                0x1c2,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            // An eighth design: a better engine in slot 0 and a mine layer
-            // in slot 2.
-            ask(
-                0x1c4,
-                Check::DesignSlot {
-                    slot: 0,
-                    item: parts::DADDY_LONG_LEGS_7,
-                    count: 1,
-                },
-            ),
-            ask(
-                0x1c5,
-                Check::DesignSlot {
-                    slot: 2,
-                    item: parts::MINE_DISPENSER_50,
-                    count: 1,
-                },
-            ),
-            ask(
-                0x1c7,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 5,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x1c7,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 2,
-                    ship: true,
-                    item: 7,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 22,
-        idt: 456,
-        escape: None,
-        wait: Some(461),
-        stages: &[
-            hint(
-                0x1c8,
-                Check::Summary {
-                    class: grobj::FLEET,
-                    id: 0x204,
-                },
-            ),
-            hint(
-                0x1ca,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-            // Chase another of player one's fleets: 0x204 is their fleet
-            // four.
-            ask(
-                0x1cb,
-                Check::FleetWaypoint {
-                    fleet: 4,
-                    order: 1,
-                    class: grobj::FLEET,
-                    id: 0x204,
-                    task: ANY,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    // Year 23. Mostly reading, with the report sorted by another column.
-    Step {
-        turn: 23,
-        idt: 464,
-        // The miner already loaded: the page's own work done.
-        escape: Some(Check::Cargo {
-            fleet: 6,
-            minerals: [0, 0, 0],
-            colonists: 210,
-        }),
-        wait: None,
-        // Each message read, or the fleet it is about in hand, lets the next paragraph through:
-        // `if (!msg(1) && !sel(fleet 4)) bold = 0x1d0`.
-        stages: &[
-            ask(
-                0x1d0,
-                Check::Any(&[
-                    Check::Messages {
-                        message: 1,
-                        kind: None,
-                        filter: false,
+                }),
+                until(fleet(3), 0x1b8),
+                say(0x1bd).help(topic::OTHER_FLEETS_HERE_TILE),
+            ],
+        },
+        // A mine layer.
+        Step {
+            turn: 22,
+            idt: 0x1c0,
+            rules: &[
+                until(All(&[queued(HOME, 4), ships(1, 3, 1)]), 0x1c0),
+                until(research(1, 2, 30), 0x1c1),
+                until(AllRead, 0x1c2),
+                when(
+                    Any(&[Not(&designs(8)), Open(Designer)]),
+                    &[
+                        until(Open(Designer), 0x1c2).help(topic::DESIGNER_SHUT),
+                        until(Any(&[designs(8), EDITING]), 0x1c3),
+                        until(slot_filled(0), 0x1c4).help(topic::DESIGNING_A_SHIP),
+                        until(
+                            Check::Part {
+                                slot: 0,
+                                category: category::ENGINE,
+                                item: parts::DADDY_LONG_LEGS_7,
+                                count: 1,
+                            },
+                            0x1c4,
+                        ),
+                        until(slot_filled(2), 0x1c5).help(topic::DESIGNING_A_SHIP),
+                        until(
+                            Check::Part {
+                                slot: 2,
+                                category: category::MINES,
+                                item: parts::MINE_DISPENSER_50,
+                                count: 3,
+                            },
+                            0x1c5,
+                        ),
+                        say(0x1c6).help(topic::DESIGNING_A_SHIP),
+                    ],
+                ),
+                until(All(&[queued(HOME, 5), ships(2, 7, 1)]), 0x1c7),
+            ],
+        },
+        Step {
+            turn: 22,
+            idt: 0x1c8,
+            rules: &[
+                unless(
+                    follows(4, 1, 0x204),
+                    &[
+                        unless(fleet(4), &[until(fleet_shown(0x204), 0x1c8), say(0x1ca)]),
+                        say(0x1cb),
+                    ],
+                ),
+                rest(0x1cd).forget(),
+            ],
+        },
+        Step {
+            turn: 23,
+            idt: 0x1d0,
+            rules: &[
+                done_if(colonists(6, 210)),
+                until(Any(&[Read(1), fleet(4)]), 0x1d0).forget(),
+                until(Any(&[Read(2), fleet(6)]), 0x1d4),
+                unless(
+                    LOOKED,
+                    &[
+                        during(
+                            Check::ReportSorted {
+                                column: 2,
+                                ascending: None,
+                                subsort: None,
+                            },
+                            0x1d7,
+                        )
+                        .remember(),
+                        say(0x1d5),
+                    ],
+                ),
+            ],
+        },
+        // Two fleets are merged: the second is gone then.
+        Step {
+            turn: 23,
+            idt: 0x1d8,
+            rules: &[
+                until(colonists(6, 210), 0x1d8),
+                until(goes_to(6, 1, 0x11), 0x1d8),
+                until(tasked(6, 1, 0x11, TRANSPORT), 0x1d9),
+                until(transports(6, 1, 0x11, UNLOAD_COLONISTS), 0x1da).help(topic::TRANSPORT),
+                done_if(Not(&FleetExists(2))).forget(),
+                until(Read(3), 0x1db),
+                unless(
+                    fleet(3),
+                    &[
+                        until(fleet(2), 0x1db).help(topic::OTHER_FLEETS_HERE_TILE),
+                        say(0x1dd).help(topic::OTHER_FLEETS_HERE_TILE),
+                    ],
+                ),
+                until(Open(MergeFleets), 0x1de).help(topic::FLEET_COMPOSITION_TILE),
+                say(0x1df).help(topic::MERGE_DIALOG),
+            ],
+        },
+        Step {
+            turn: 23,
+            idt: 0x1e0,
+            rules: &[
+                until(tasked(7, 0, 0x0d, LAY_MINES), 0x1e0),
+                until(All(&[queued(HOME, 3), ships(0, 6, 1)]), 0x1e1).forget(),
+                unless(
+                    All(&[Read(14), Any(&[fleet(4), fleet(8)]), LOOKED]),
+                    &[during(Open(Battle), 0x1e2).remember(), say(0x1e2)],
+                ),
+                until(AtAnotherFleet(4), 0x1e4).help(topic::FLEET_WAYPOINTS_TILE),
+                unless(
+                    Check::Orders {
+                        fleet: 8,
+                        count: 3,
+                        cmp: Cmp::AtLeast,
                     },
-                    Check::Selection {
-                        class: grobj::FLEET,
-                        id: 4,
+                    &[
+                        until(All(&[AllRead, fleet(8)]), 0x1e5),
+                        until(
+                            Moved {
+                                from: &goes_to(8, 1, 0x06),
+                                to: &goes_to(8, 1, 0x01),
+                            },
+                            0x1e6,
+                        ),
+                        say(0x1e7),
+                    ],
+                ),
+                until(goes_to(8, 2, 0x00), 0x1e7),
+                rest(0x1e7),
+            ],
+        },
+        Step {
+            turn: 24,
+            idt: 0x1e8,
+            rules: &[
+                until(goes_to(4, 1, 0x05), 0x1e8),
+                until(
+                    Moved {
+                        from: &goes_to(2, 1, 0x0c),
+                        to: &merges_with(2, 5),
                     },
-                ]),
-            ),
-            ask(
-                0x1d4,
-                Check::Any(&[
-                    Check::Messages {
-                        message: 2,
-                        kind: None,
-                        filter: false,
+                    0x1e9,
+                ),
+                until(AllRead, 0x1ea),
+                rest(0x1ec),
+            ],
+        },
+        // The colonizer's design is edited in place.
+        Step {
+            turn: 25,
+            idt: 0x1f0,
+            rules: &[
+                until(Read(3), 0x1f0),
+                done_if(All(&[BETTER_COLONIZER, Not(&Open(Designer))])),
+                until(HABITABILITY_VIEW, 0x1f1),
+                until(Open(Designer), 0x1f3).help(topic::DESIGNER_SHUT),
+                during(BETTER_COLONIZER, 0x1f7),
+                unless(
+                    EDITING,
+                    &[
+                        until(designer(DesignerList::Existing, Some(2)), 0x1f4),
+                        say(0x1f5),
+                    ],
+                ),
+                until(
+                    All(&[
+                        Check::SlotItem {
+                            slot: 0,
+                            item: parts::DADDY_LONG_LEGS_7,
+                        },
+                        Check::Part {
+                            slot: 1,
+                            category: category::SPECIAL_M,
+                            item: parts::COLONIZATION_MODULE,
+                            count: 1,
+                        },
+                    ]),
+                    0x1f6,
+                ),
+                say(0x1f7),
+            ],
+        },
+        Step {
+            turn: 25,
+            idt: 0x1f8,
+            rules: &[
+                until(All(&[queued(HOME, 3), ships(0, 2, 3)]), 0x1f8),
+                until(Read(4), 0x1f9),
+                when(
+                    All(&[
+                        Check::QueueLength {
+                            planet: 0x11,
+                            count: 3,
+                            cmp: Cmp::Exactly,
+                        },
+                        colony_builds(0x11, 2, item::AUTO_MAX_TERRAFORM, 2),
+                    ]),
+                    &[
+                        until(All(&[Read(6), research(2, 3, 30)]), 0x1fc),
+                        until(AllRead, 0x1fd),
+                        rest(0x1ff).forget(),
+                    ],
+                ),
+                until(planet(0x11), 0x1f9),
+                say(0x1fb),
+            ],
+        },
+        // Three colonizers in one fleet are split, one after the other, each to its planet.
+        Step {
+            turn: 26,
+            idt: 0x200,
+            rules: &[
+                until(Read(4), 0x200),
+                when(
+                    Check::Fleets(10),
+                    &[
+                        unless(colonizes(9, 0x00), &[until(fleet(9), 0x201), say(0x202)]),
+                        say(0x203),
+                    ],
+                ),
+                until(
+                    Moved {
+                        from: &colonizes(9, 0x00),
+                        to: &colonizes(9, 0x01),
                     },
-                    Check::Selection {
-                        class: grobj::FLEET,
-                        id: 6,
+                    0x204,
+                ),
+                until(
+                    Moved {
+                        from: &colonizes(10, 0x00),
+                        to: &colonizes(10, 0x17),
                     },
-                ]),
-            ),
-            // "Open the Planet Summary Report and sort by Population."
-            // Column 2, and the arm latches on it once, so this gates.
-            ask(
-                0x1d5,
-                Check::ReportSort {
-                    column: 2,
-                    ascending: None,
-                    subsort: None,
-                },
-            )
-            .remembered(),
-        ],
-    },
-    Step {
-        turn: 23,
-        idt: 472,
-        escape: None,
-        wait: None,
-        stages: &[
-            ask(
-                0x1d8,
-                Check::Cargo {
-                    fleet: 6,
-                    minerals: [0, 0, 0],
-                    colonists: 210,
-                },
-            ),
-            hint(0x1d9, at_planet(6, 1, 0x11, TRANSPORT_TASK)),
-            // The arm's own topics: Transport while the order is wrong
-            // (`10f8:4be7`), the Other Fleets Here tile while the fleets
-            // are being picked out (`10f8:4c73`).
-            ask(
-                0x1da,
-                Check::TransportWaypoint {
-                    fleet: 6,
-                    order: 1,
-                    id: 0x11,
-                    warp: ANY,
-                    goal: UNLOAD_COLONISTS,
-                },
-            )
-            .with_help(topic::TRANSPORT),
-            hint(
-                0x1db,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            )
-            .with_help(topic::OTHER_FLEETS_HERE_TILE),
-            ask(
-                0x1dd,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 2,
-                },
-            )
-            .with_help(topic::OTHER_FLEETS_HERE_TILE),
-        ],
-    },
-    Step {
-        turn: 23,
-        idt: 480,
-        escape: None,
-        wait: Some(487),
-        stages: &[
-            // Task 6 is Lay Mine Field, and it is on waypoint **zero** —
-            // where the fleet already is, so it lays where it sits.
-            ask(
-                0x1e0,
-                Check::FleetWaypoint {
-                    fleet: 7,
-                    order: 0,
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                    task: LAY_MINES_TASK,
-                    warp: ANY,
-                },
-            ),
-            ask(
-                0x1e1,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x1e1,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 6,
-                    count: 1,
-                    no_research: Some(false),
-                },
-            ),
-            hint(
-                0x1e5,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x1e6,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 8,
-                },
-            ),
-            ask(0x1e7, at_planet(8, 1, 0x01, ANY)),
-            ask(0x1e7, at_planet(8, 2, 0x00, ANY)),
-        ],
-    },
-    // Year 24. One page: the merge the mine layer was built for.
-    Step {
-        turn: 24,
-        idt: 488,
-        escape: None,
-        wait: Some(492),
-        stages: &[
-            ask(0x1e8, at_planet(4, 1, 0x05, ANY)),
-            ask(
-                0x1e9,
-                Check::FleetWaypoint {
-                    fleet: 2,
-                    order: 1,
-                    class: grobj::FLEET,
-                    id: 5,
-                    task: MERGE_TASK,
-                    warp: ANY,
-                },
-            ),
-            ask(
-                0x1ea,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 25. An existing design edited in place rather than a new one
-    // drawn.
-    Step {
-        turn: 25,
-        idt: 496,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x1f0,
-                Check::Messages {
-                    message: 3,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x1f1,
-                Check::Scanner {
-                    view: Some(3),
-                    zoom: None,
-                },
-            ),
-            // `0x3e9` while the designer is shut (`10f8:5104`) — a topic
-            // the help file does not have.
-            hint(
-                0x1f5,
-                Check::ShipBuilder {
-                    starbase: None,
-                    design: None,
-                },
-            )
-            .with_help(topic::DESIGNER_SHUT),
-            // "Upgrade the Santa Maria": design 2's engine slot becomes
-            // item 4. The arm reads rgshdef[2] rather than the editor, so
-            // the page is done once the change is **saved**.
-            ask(
-                0x1f7,
-                Check::SavedDesignSlot {
-                    design: 2,
-                    slot: 0,
-                    item: 4,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 25,
-        idt: 504,
-        escape: None,
-        wait: Some(511),
-        stages: &[
-            ask(
-                0x1f8,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x1f8,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 2,
-                    count: 3,
-                    no_research: Some(false),
-                },
-            ),
-            hint(
-                0x1f9,
-                Check::Messages {
-                    message: 4,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x1fb,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x11,
-                },
-            ),
-            ask(
-                0x1fb,
-                Check::QueueLength {
-                    planet: 0x11,
-                    count: 3,
-                    cmp: Cmp::Exactly,
-                },
-            ),
-            ask(
-                0x1fb,
-                Check::Queue {
-                    planet: 0x11,
-                    slot: 2,
-                    ship: false,
-                    item: 5,
-                    count: 2,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0x1fc,
-                Check::Research {
-                    field: 2,
-                    next: 3,
-                    pct: 30,
-                },
-            ),
-            ask(
-                0x1fd,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 26. Two colony ships split apart and sent to different planets.
-    Step {
-        turn: 26,
-        idt: 512,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x200,
-                Check::Messages {
-                    message: 4,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x201,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 9,
-                },
-            ),
-            // Ten fleets means the split has not happened yet; the page
-            // wants eleven and one colonize order on each half.
-            ask(
-                0x203,
-                Check::FleetCount {
-                    count: 10,
-                    cmp: Cmp::NotExactly,
-                },
-            ),
-            ask(
-                0x204,
-                Check::ColonizeWaypoint {
-                    fleet: 9,
-                    id: 0x01,
-                    warp: ANY,
-                },
-            ),
-            ask(
-                0x205,
-                Check::ColonizeWaypoint {
-                    fleet: 10,
-                    id: 0x17,
-                    warp: ANY,
-                },
-            ),
-            ask(
-                0x206,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 26,
-        idt: 520,
-        escape: None,
-        wait: Some(527),
-        stages: &[
-            ask(
-                0x209,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x209,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 1,
-                    ship: true,
-                    item: 3,
-                    count: 3,
-                    no_research: Some(false),
-                },
-            ),
-            hint(
-                0x20b,
-                Check::Summary {
-                    class: grobj::FLEET,
-                    id: 0x205,
-                },
-            ),
-            // A third enemy fleet chased: player one's fleet five.
-            ask(
-                0x20f,
-                Check::FleetWaypoint {
-                    fleet: 4,
-                    order: 1,
-                    class: grobj::FLEET,
-                    id: 0x205,
-                    task: ANY,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    // Year 27. A patrol-style intercept set on waypoint zero.
-    Step {
-        turn: 27,
-        idt: 528,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x210,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-            // Waypoint **zero** aimed at an enemy fleet: the intercept is
-            // set where your fleet already is, not at a destination.
-            // `0x5ee` once the fleet is in hand (`10f8:5689`).
-            ask(
-                0x212,
-                Check::FleetWaypoint {
-                    fleet: 4,
-                    order: 0,
-                    class: grobj::FLEET,
-                    id: 0x205,
-                    task: ANY,
-                    warp: ANY,
-                },
-            )
-            .with_help(topic::FLEET_WAYPOINTS_TILE),
-            hint(
-                0x214,
-                Check::Messages {
-                    message: 1,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x216,
-                Check::Cargo {
-                    fleet: 0x0c,
-                    minerals: [0, 0, 0],
-                    colonists: 630,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 27,
-        idt: 536,
-        escape: None,
-        wait: None,
-        stages: &[
-            // The page only starts once fleet 0xc has gone -- merged into
-            // another on the page before.
-            // `0x5ec` while the fleet to merge is in hand and no merge
-            // is under way (`10f8:57f0`).
-            ask(
-                0x219,
-                Check::FleetExists {
-                    fleet: 0x0c,
-                    exists: false,
-                },
-            )
-            .with_help(topic::FLEET_COMPOSITION_TILE),
-            hint(
-                0x21a,
-                Check::Messages {
-                    message: 8,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x21c,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x21e,
-                Check::DesignCount {
-                    count: 9,
-                    cmp: Cmp::Exactly,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 27,
-        idt: 544,
-        escape: None,
-        wait: Some(551),
-        stages: &[
-            // A ninth design, this one checked by its whole slot layout:
-            // one each in slots 0 to 3, two in slot 4, one each in 5 and 6.
-            ask(
-                0x225,
-                Check::DesignCount {
-                    count: 9,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(0x225, Check::Designer { open: false }),
-            ask(
-                0x226,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x227,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 8,
-                    count: 10,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 28. One page.
-    Step {
-        turn: 28,
-        idt: 552,
-        escape: None,
-        wait: Some(559),
-        stages: &[
-            hint(
-                0x228,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 4,
-                },
-            ),
-            ask(0x22a, at_planet(4, 1, 0x05, ANY)),
-            hint(
-                0x22b,
-                Check::Messages {
-                    message: 6,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(0x22c, at_planet(0x0c, 1, 0x0a, ANY)),
-            ask(
-                0x22d,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 29. A planet route, and the only page in the tutorial that
-    // pins a **warp factor**.
-    Step {
-        turn: 29,
-        idt: 560,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x230,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 3,
-                },
-            ),
-            // Warp 5 exactly: every other waypoint rung in the table
-            // passes ANY for the warp.
-            ask(
-                0x232,
-                Check::FleetWaypoint {
-                    fleet: 3,
-                    order: 1,
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                    task: ANY,
-                    warp: 5,
-                },
-            ),
-            hint(
-                0x234,
-                Check::Messages {
-                    message: 6,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(0x235, at_planet(0x0d, 1, 0x0a, ANY)),
-            // The only use of FCheckPlanetRoute in the whole tutorial.
-            ask(
-                0x237,
-                Check::PlanetRoute {
-                    planet: 0x0d,
-                    to: 0x0a,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 29,
-        idt: 568,
-        escape: None,
-        wait: None,
-        stages: &[
-            hint(
-                0x239,
-                Check::Messages {
-                    message: 0x11,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            ask(
-                0x23a,
-                Check::Research {
-                    field: 3,
-                    next: 0,
-                    pct: 30,
-                },
-            ),
-            ask(
-                0x23b,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x23c,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 6,
-                },
-            ),
-            // Scrap Fleet on waypoint zero: the miner is broken up where
-            // it sits rather than sent home first.
-            ask(
-                0x23e,
-                Check::FleetWaypoint {
-                    fleet: 6,
-                    order: 0,
-                    class: grobj::PLANET,
-                    id: 0x11,
-                    task: SCRAP_TASK,
-                    warp: ANY,
-                },
-            ),
-        ],
-    },
-    Step {
-        turn: 29,
-        idt: 576,
-        escape: None,
-        wait: Some(583),
-        stages: &[
-            // A tenth design, again checked from outside by its existence
-            // and the designer being shut.
-            ask(
-                0x245,
-                Check::DesignCount {
-                    count: 10,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(0x245, Check::Designer { open: false }),
-            ask(
-                0x246,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x247,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 9,
-                    count: 10,
-                    no_research: Some(false),
-                },
-            ),
-        ],
-    },
-    // Year 30. Reading, and one fleet selected.
-    Step {
-        turn: 30,
-        idt: 584,
-        escape: None,
-        wait: Some(590),
-        stages: &[
-            hint(
-                0x24a,
-                Check::Messages {
-                    message: 5,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x24c,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0x0e,
-                },
-            ),
-            ask(
-                0x24e,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 31.
-    Step {
-        turn: 31,
-        idt: 592,
-        escape: None,
-        wait: Some(598),
-        stages: &[
-            hint(
-                0x250,
-                Check::Messages {
-                    message: 6,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x250,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x05,
-                },
-            ),
-            ask(
-                0x252,
-                Check::QueueLength {
-                    planet: 0x05,
-                    count: 4,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x252,
-                Check::Queue {
-                    planet: 0x05,
-                    slot: 0,
-                    ship: false,
-                    item: stars_core::production::item::MINE,
-                    count: 100,
-                    no_research: Some(true),
-                },
-            ),
-            ask(
-                0x254,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 32.
-    Step {
-        turn: 32,
-        idt: 600,
-        escape: None,
-        wait: Some(606),
-        stages: &[
-            hint(
-                0x258,
-                Check::Messages {
-                    message: 2,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x25a,
-                Check::Messages {
-                    message: 0x12,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x25c,
-                Check::Selection {
-                    class: grobj::FLEET,
-                    id: 0x0c,
-                },
-            ),
-            ask(
-                0x25e,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 33.
-    Step {
-        turn: 33,
-        idt: 608,
-        escape: None,
-        wait: Some(612),
-        stages: &[
-            hint(
-                0x260,
-                Check::Messages {
-                    message: 10,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-            hint(
-                0x261,
-                Check::Selection {
-                    class: grobj::PLANET,
-                    id: 0x0d,
-                },
-            ),
-            ask(
-                0x261,
-                Check::QueueLength {
-                    planet: 0x0d,
-                    count: 3,
-                    cmp: Cmp::AtLeast,
-                },
-            ),
-            ask(
-                0x261,
-                Check::Queue {
-                    planet: 0x0d,
-                    slot: 0,
-                    ship: true,
-                    item: 9,
-                    count: 10,
-                    no_research: Some(false),
-                },
-            ),
-            ask(
-                0x263,
-                Check::Messages {
-                    message: 9999,
-                    kind: None,
-                    filter: false,
-                },
-            ),
-        ],
-    },
-    // Year 34.
-    Step {
-        turn: 34,
-        idt: 616,
-        escape: None,
-        wait: Some(619),
-        stages: &[ask(
-            0x26b,
-            Check::Messages {
-                message: 9999,
-                kind: None,
-                filter: false,
-            },
-        )],
-    },
-    // Year 35.
-    Step {
-        turn: 35,
-        idt: 624,
-        escape: None,
-        wait: Some(628),
-        stages: &[ask(
-            0x270,
-            Check::Messages {
-                message: 9999,
-                kind: None,
-                filter: false,
-            },
-        )],
-    },
-    // Year 36, page 80. The last one: "Read all your messages, then when
-    // you Generate, you're on your own!"
-    Step {
-        turn: 36,
-        idt: 632,
-        escape: None,
-        wait: Some(637),
-        stages: &[ask(
-            0x27c,
-            Check::Messages {
-                message: 9999,
-                kind: None,
-                filter: false,
-            },
-        )],
-    },
-];
+                    0x205,
+                ),
+                until(AllRead, 0x206),
+            ],
+        },
+        Step {
+            turn: 26,
+            idt: 0x208,
+            rules: &[
+                until(All(&[queued(HOME, 4), ships(1, 3, 3)]), 0x209),
+                unless(
+                    Moved {
+                        from: &colonizes(4, 0x05),
+                        to: &follows(4, 1, 0x205),
+                    },
+                    &[
+                        until(Any(&[fleet_shown(0x205), fleet_shown(4), fleet(4)]), 0x20b),
+                        say(0x20d),
+                    ],
+                ),
+                rest(0x20f),
+            ],
+        },
+        Step {
+            turn: 27,
+            idt: 0x210,
+            rules: &[
+                unless(
+                    Quietly(&follows(4, 0, 0x205)),
+                    &[
+                        until(fleet(4), 0x210),
+                        say(0x212).help(topic::FLEET_WAYPOINTS_TILE),
+                    ],
+                ),
+                until(Read(1), 0x214),
+                done_if(Not(&FleetExists(12))),
+                unless(
+                    colonists(12, 630),
+                    &[during(fleet(12), 0x217), until(fleet(8), 0x214), say(0x216)],
+                ),
+            ],
+        },
+        Step {
+            turn: 27,
+            idt: 0x218,
+            rules: &[
+                when(
+                    FleetExists(12),
+                    &[
+                        during(All(&[fleet(11), Not(&Open(MergeFleets))]), 0x219)
+                            .help(topic::FLEET_COMPOSITION_TILE),
+                        say(0x219),
+                    ],
+                ),
+                until(Read(8), 0x21a),
+                until(AllRead, 0x21c),
+                until(
+                    Any(&[
+                        Open(Designer),
+                        Check::Designs {
+                            count: 9,
+                            cmp: Cmp::Exactly,
+                        },
+                    ]),
+                    0x21e,
+                )
+                .help(topic::KEYBOARD_SHORTCUTS),
+            ],
+        },
+        // A destroyer: the engine, the guns and the armor, then the tank and the computer.
+        Step {
+            turn: 27,
+            idt: 0x220,
+            rules: &[
+                when(
+                    All(&[Not(&Open(Designer)), designs(9)]),
+                    &[
+                        until(All(&[queued(HOME, 3), ships(0, 8, 10)]), 0x226),
+                        rest(0x227),
+                    ],
+                ),
+                unless(EDITING, &[until(designs(9), 0x221), say(0x225)]),
+                until(
+                    All(&[slot(0, 1), slot(1, 1), slot(2, 1), slot(3, 1), slot(4, 2)]),
+                    0x222,
+                ),
+                until(All(&[slot(5, 1), slot(6, 1)]), 0x223),
+                say(0x225),
+            ],
+        },
+        Step {
+            turn: 28,
+            idt: 0x228,
+            rules: &[
+                unless(goes_to(4, 1, 0x05), &[until(fleet(4), 0x228), say(0x22a)]),
+                until(Read(6), 0x22b),
+                unless(goes_to(12, 1, 0x0a), &[until(fleet(12), 0x22b), say(0x22c)]),
+                until(AllRead, 0x22d),
+                rest(0x22f).forget(),
+            ],
+        },
+        Step {
+            turn: 29,
+            idt: 0x230,
+            rules: &[
+                unless(
+                    Quietly(&Check::FleetWaypoint {
+                        fleet: 3,
+                        order: 1,
+                        class: grobj::PLANET,
+                        id: 0x0d,
+                        task: ANY,
+                        warp: 5,
+                    }),
+                    &[until(fleet(3), 0x230), say(0x232)],
+                ),
+                until(Read(6), 0x234),
+                until(goes_to(13, 1, 0x0a), 0x235),
+                until(
+                    Check::PlanetRoute {
+                        planet: HOME,
+                        to: 0x0a,
+                    },
+                    0x237,
+                ),
+            ],
+        },
+        Step {
+            turn: 29,
+            idt: 0x238,
+            rules: &[
+                until(Read(17), 0x239),
+                until(research(3, 0, 30), 0x23a),
+                until(AllRead, 0x23b),
+                unless(
+                    Quietly(&tasked(6, 0, 0x11, SCRAP)),
+                    &[until(fleet(6), 0x23c), say(0x23e)],
+                ),
+            ],
+        },
+        // A bomber.
+        Step {
+            turn: 29,
+            idt: 0x240,
+            rules: &[
+                unless(
+                    Open(Designer),
+                    &[
+                        until(designs(10), 0x241).help(topic::KEYBOARD_SHORTCUTS),
+                        until(All(&[queued(HOME, 3), ships(0, 9, 10)]), 0x246),
+                        rest(0x247).forget(),
+                    ],
+                ),
+                unless(EDITING, &[until(designs(10), 0x242), say(0x245)]),
+                until(slot(0, 2), 0x243),
+                until(All(&[slot(1, 4), slot(2, 4), slot(3, 1)]), 0x244),
+                say(0x245),
+            ],
+        },
+        Step {
+            turn: 30,
+            idt: 0x248,
+            rules: &[
+                until(Read(5), 0x24a),
+                unless(AllRead, &[until(fleet(14), 0x24a), say(0x24c)]),
+                rest(0x24e).forget(),
+            ],
+        },
+        Step {
+            turn: 31,
+            idt: 0x250,
+            rules: &[
+                until(Read(6), 0x250),
+                until(planet(0x05), 0x250),
+                until(
+                    All(&[queued(0x05, 4), colony_builds(0x05, 0, item::MINE, 100)]),
+                    0x252,
+                ),
+                until(AllRead, 0x254),
+                rest(0x256).forget(),
+            ],
+        },
+        Step {
+            turn: 32,
+            idt: 0x258,
+            rules: &[
+                until(Read(2), 0x258),
+                until(LOOKED, 0x25a),
+                unless(Read(18), &[until(fleet(12), 0x258), say(0x25c)]),
+                until(AllRead, 0x25e),
+                rest(0x25e).forget(),
+            ],
+        },
+        Step {
+            turn: 33,
+            idt: 0x260,
+            rules: &[
+                until(Read(10), 0x260),
+                unless(
+                    All(&[queued(HOME, 3), ships(0, 9, 10)]),
+                    &[until(planet(HOME), 0x260), say(0x261)],
+                ),
+                until(AllRead, 0x263),
+                rest(0x264).forget(),
+            ],
+        },
+        Step {
+            turn: 34,
+            idt: 0x268,
+            rules: &[until(AllRead, 0x26b), rest(0x26b).forget()],
+        },
+        Step {
+            turn: 35,
+            idt: 0x270,
+            rules: &[until(AllRead, 0x270), rest(0x274).forget()],
+        },
+        Step {
+            turn: 36,
+            idt: 0x278,
+            rules: &[until(AllRead, 0x27c), rest(0x27d).forget()],
+        },
+    ]
+};
 
 /// The queues `FCheckTemplate` compares the default template with, read
 /// from its table at `10f8:663a` — two `ZIPPRODQ1` records, 26 bytes each,
@@ -3838,132 +2146,19 @@ pub fn template(index: usize) -> Option<stars_formats::DefaultQueue> {
     })
 }
 
-/// The name the page gives the zip order: "DropCol".
-const DROP_COL: u16 = 0x203;
-
-/// The parts the pages ask for, numbered as the engine's component tables number them.
+/// The parts the pages ask for, by their places in the engine's tables of components.
 pub mod parts {
-    pub const LONG_HUMP_6: u16 = 4;
-    pub const DADDY_LONG_LEGS_7: u16 = 5;
-    pub const RADIATING_HYDRO_RAM_SCOOP: u16 = 11;
-    pub const RHINO_SCANNER: u16 = 2;
-    pub const ROBO_MINER: u16 = 3;
-    pub const STARGATE_100_250: u16 = 1;
-    pub const MINE_DISPENSER_50: u16 = 2;
-    pub const COLONIZATION_MODULE: u16 = 1;
-    pub const FUEL_TANK: u16 = 6;
-    pub const BATTLE_COMPUTER: u16 = 6;
-    pub const YAKIMORA_LIGHT_PHASER: u16 = 4;
-    pub const CARBONIC_ARMOR: u16 = 3;
-    pub const BLACK_CAT_BOMB: u16 = 2;
-}
-
-/// "Unload All Colonists": nothing on the four other holds.
-const UNLOAD_COLONISTS: [stars_formats::XferAction; 5] = [
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::UnloadAll,
-    stars_formats::XferAction::None,
-];
-
-/// "Load All Available" on every hold, which is what the return leg of a
-/// shuttle run carries.
-/// "Load All Available" on the colonists alone: the table at `10f8:0fb2`,
-/// `[0, 0, 0, 0x1000, 0]`, which the three freighter-home rungs (pages 51,
-/// 52 and 54) compare with. Not a load of everything — a freighter told to
-/// load all of every hold fills with minerals before any colonists.
-const LOAD_COLONISTS: [stars_formats::XferAction; 5] = [
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::None,
-    stars_formats::XferAction::LoadAll,
-    stars_formats::XferAction::None,
-];
-
-/// The Lay Mine Field task id.
-const LAY_MINES_TASK: u16 = stars_formats::task::LAY_MINES as u16;
-
-/// The Merge with Fleet task id.
-const MERGE_TASK: u16 = stars_formats::task::MERGE as u16;
-
-/// The Scrap Fleet task id.
-const SCRAP_TASK: u16 = stars_formats::task::SCRAP as u16;
-
-/// The Colonize task id.
-const COLONIZE_TASK: u16 = stars_formats::task::COLONIZE as u16;
-
-/// The Transport task id, as a `Check`'s `task` field wants it.
-const TRANSPORT_TASK: u16 = stars_formats::task::TRANSPORT as u16;
-
-/// A waypoint on a planet with a given task, or [`ANY`] task.
-/// The zip menu's QuikDrop (`rgiaQuikDrop`): everything out, fuel as dunnage.
-const QUIK_DROP: [XferAction; 5] = [
-    XferAction::UnloadAll,
-    XferAction::UnloadAll,
-    XferAction::UnloadAll,
-    XferAction::UnloadAll,
-    XferAction::LoadDunnage,
-];
-
-/// The zip menu's QuikLoad (`rgiaQuikLoad`): the minerals in, the colonists left, fuel as dunnage.
-const QUIK_LOAD: [XferAction; 5] = [
-    XferAction::LoadAll,
-    XferAction::LoadAll,
-    XferAction::LoadAll,
-    XferAction::None,
-    XferAction::LoadDunnage,
-];
-
-/// Page 5's research: Weapons next, at fifteen percent.
-const RESEARCH_WEAPONS: Check = Check::Research {
-    field: 1,
-    next: 6,
-    pct: 15,
-};
-
-/// Page 6's queue: twenty factories first on the home planet.
-const TWENTY_FACTORIES: Check = Check::Queue {
-    planet: 0x0d,
-    slot: 0,
-    ship: false,
-    item: stars_core::production::item::FACTORY,
-    count: 20,
-    no_research: Some(false),
-};
-
-const fn at_planet(fleet: u16, order: usize, id: u16, task: u16) -> Check {
-    Check::FleetWaypoint {
-        fleet,
-        order,
-        class: grobj::PLANET,
-        id,
-        task,
-        warp: ANY,
-    }
-}
-
-/// A waypoint with the **Remote Mining** task on it.
-const fn mine(fleet: u16, id: u16) -> Check {
-    Check::FleetWaypoint {
-        fleet,
-        order: 1,
-        class: grobj::PLANET,
-        id,
-        task: stars_formats::task::REMOTE_MINING as u16,
-        warp: ANY,
-    }
-}
-
-/// A plain waypoint: fleet `fleet`'s leg `order` on planet `id`, no task and
-/// any warp. Most of the table is these.
-const fn leg(fleet: u16, order: usize, id: u16) -> Check {
-    Check::FleetWaypoint {
-        fleet,
-        order,
-        class: grobj::PLANET,
-        id,
-        task: 0,
-        warp: ANY,
-    }
+    pub const LONG_HUMP_6: u8 = 3;
+    pub const DADDY_LONG_LEGS_7: u8 = 4;
+    pub const RADIATING_HYDRO_RAM_SCOOP: u8 = 10;
+    pub const RHINO_SCANNER: u8 = 1;
+    pub const ROBO_MINER: u8 = 2;
+    pub const STARGATE_100_250: u8 = 0;
+    pub const MINE_DISPENSER_50: u8 = 1;
+    pub const COLONIZATION_MODULE: u8 = 0;
+    pub const FUEL_TANK: u8 = 5;
+    pub const BATTLE_COMPUTER: u8 = 5;
+    pub const YAKIMORA_LIGHT_PHASER: u8 = 3;
+    pub const CARBONIC_ARMOR: u8 = 2;
+    pub const BLACK_CAT_BOMB: u8 = 1;
 }

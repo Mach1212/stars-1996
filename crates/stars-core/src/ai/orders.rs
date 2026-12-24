@@ -13,7 +13,11 @@ pub struct OrderRun {
     fleet_heaps: usize,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
+    fitting_header: u8,
+    production_hab_header: u8,
+    priced_base_weapons: bool,
     design_years: [i16; 16],
+    colony_count: u32,
     armada_potency: [u8; 4],
     cyber_yearly: Vec<u16>,
 }
@@ -58,7 +62,11 @@ impl OrderRun {
             fleet_heaps: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
             memory_frame: Vec::new(),
             factory_frame: None,
+            fitting_header: 0,
+            production_hab_header: 0,
+            priced_base_weapons: false,
             design_years: [0; 16],
+            colony_count: 0,
             armada_potency: [0; 4],
             cyber_yearly: Vec::new(),
         }
@@ -325,6 +333,13 @@ impl PlayerFiles<'_> {
             };
             if world.detail != crate::planet::Detail::Minimal {
                 me.explored.insert(world.id);
+            } else {
+                me.minimal_sightings.insert(world.id);
+            }
+            if !world.starbase {
+                if let Some(base) = slot.starbase_design {
+                    me.former_base_slots.insert(world.id, base);
+                }
             }
             if world.detail >= slot.detail {
                 *slot = world;
@@ -365,6 +380,7 @@ impl PlayerFiles<'_> {
         let (mut state, sightings) = self.load(player)?;
         let mut log = OrderLog::new(0, [0; 11]);
         let mut vacated = Vec::new();
+        let mut planet_work = Vec::new();
         if let Control::Computer {
             personality: Some(kind),
             ..
@@ -394,9 +410,22 @@ impl PlayerFiles<'_> {
                         &mut run.cyber_yearly,
                         sightings.last().copied(),
                     )
+                } else if kind == super::AiPersonality::TurinDrone {
+                    super::turindrone::turn_with_colony_count(
+                        &mut state,
+                        player,
+                        rng,
+                        &profile,
+                        run.colony_count,
+                    )
                 } else {
                     super::play_one(&mut state, player, &profile, rng)
                 };
+                // 14:01c5 replaces cExist when a design is read. A
+                // missing record leaves the previous player's count.
+                if state.designs[player].get(1).is_some_and(|d| d.hull_id >= 0) {
+                    run.colony_count = state.ships_of(player, 1);
+                }
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
                 // 7:0210 searches only recorded planets. Its upper bound
@@ -487,6 +516,7 @@ impl PlayerFiles<'_> {
                     }
                 }
                 vacated = report.vacated;
+                planet_work = report.planet_work;
                 for (year, slot) in run.design_years.iter_mut().zip(&state.designs[player]) {
                     *year = slot.designed;
                 }
@@ -502,7 +532,63 @@ impl PlayerFiles<'_> {
                     })
                 });
                 const STACK_POINTER_HIGH: u8 = 0b101;
+                let previous_fitting = run.fitting_header;
+                let previous_hab = std::mem::take(&mut run.production_hab_header);
+                let priced_base_weapons = std::mem::take(&mut run.priced_base_weapons);
+                if kind == super::AiPersonality::Macinti {
+                    // Same-hull upgrade pricing calls 10:7c5a for occupied
+                    // weapon slots. The saved BP at 28:21f1 overlaps the
+                    // following Cyber ship header (21:2d85).
+                    use crate::components::slot::{BEAM, BOMB, TORPEDO};
+                    let designs = &state.designs[player];
+                    run.priced_base_weapons = state
+                        .planets
+                        .iter()
+                        .filter(|p| p.owner == Some(i16::from(number)) && p.starbase)
+                        .any(|p| {
+                            let Some(old) = p
+                                .starbase_design
+                                .and_then(|s| designs.get(16 + usize::from(s)))
+                            else {
+                                return false;
+                            };
+                            p.queue
+                                .iter()
+                                .filter(|q| q.ship && q.item >= 16)
+                                .filter_map(|q| designs.get(usize::from(q.item)))
+                                .any(|new| {
+                                    old.hull_id == new.hull_id
+                                        && old.slots.iter().zip(&new.slots).any(|(a, b)| {
+                                            a.count > 0
+                                                && b.count > 0
+                                                && (matches!(a.category, BEAM | BOMB | TORPEDO)
+                                                    || matches!(b.category, BEAM | BOMB | TORPEDO))
+                                        })
+                                })
+                        });
+                }
+                if let Some(last) = report
+                    .planet_order
+                    .last()
+                    .and_then(|id| state.planets.iter().find(|p| p.id == *id))
+                {
+                    // 18:3576 costs production on the final planet. The
+                    // habitable branch at 9:488c pushes 10,000 over the
+                    // header used by Robotoid's direct Privateer fitting.
+                    // Rototill enters this pass at 19:2125. The other
+                    // personalities place the divisor at a different depth.
+                    if kind == super::AiPersonality::Rototill
+                        && crate::hab::pct_planet_desirability(last, &me.race) >= 0
+                    {
+                        run.production_hab_header = (10_000u16 >> 13) as u8;
+                    }
+                }
                 let merged = !report.ship_transfers.is_empty();
+                if merged || kind == super::AiPersonality::Cyber {
+                    // 7:1676 uses this word during a merge. Cyber's
+                    // final production costing reaches it at 34:0df4.
+                    run.fitting_header = 0;
+                }
                 // Direct deletions at 17:39c6, 3a21 and 3a94 reuse the
                 // name buffer at 14:0143. A nested replacement (17:3aed)
                 // goes through an extra frame instead.
@@ -520,7 +606,11 @@ impl PlayerFiles<'_> {
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
-                    if old.hull_id >= 0 && !old.obsolete && current.obsolete {
+                    if old.hull_id >= 0
+                        && !old.obsolete
+                        && current.obsolete
+                        && !report.retired_before_fitting.contains(&slot)
+                    {
                         // Cyber fits ships at 21:006e, then merges, then
                         // retires old groups in the checks from 21:01a6.
                         let late = kind == super::AiPersonality::Cyber && slot != 0;
@@ -535,7 +625,19 @@ impl PlayerFiles<'_> {
                             design_index: slot,
                             // Robotoid's direct retirement at 17:05c6
                             // overlaps the BP saved by 7:1d74.
-                            header_high: if kind == super::AiPersonality::TurinDrone && slot <= 2 {
+                            header_high: if kind == super::AiPersonality::Macinti
+                                && slot == 2
+                                && state.turn < 20
+                                && run
+                                    .factory_frame
+                                    .as_ref()
+                                    .is_some_and(|f| f.reached_capacity_check)
+                            {
+                                // The direct retirement at 20:1fb3 reuses the
+                                // pointer saved by 28:21f1 during Cyber's
+                                // final production costing (21:20c8).
+                                STACK_POINTER_HIGH
+                            } else if kind == super::AiPersonality::TurinDrone && slot <= 2 {
                                 turin_direct
                             } else if kind == super::AiPersonality::Cyber
                                 && slot == 0
@@ -566,9 +668,22 @@ impl PlayerFiles<'_> {
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::Macinti && !report.ship_transfers.is_empty()
                 {
-                    // Macinti builds after merging. 10:7956 leaves the
-                    // saved frame of the fleet-table move at 34:0c98.
-                    STACK_POINTER_HIGH
+                    // 7:1e74 skips the table move for a trailing donor.
+                    // Otherwise the move saves BP over the base header;
+                    // a subsequent ship fitting replaces it with DS
+                    // (18:06bd) before the base designs are logged.
+                    let last = report.ship_transfers.last().expect("nonempty transfers");
+                    let shifted = before
+                        .fleets
+                        .iter()
+                        .rev()
+                        .take_while(|f| f.word() != last.id2)
+                        .any(|f| !report.ship_transfers.iter().any(|t| t.id2 == f.word()));
+                    if shifted && report.designed.iter().all(|&(slot, _)| slot >= 16) {
+                        STACK_POINTER_HIGH
+                    } else {
+                        0
+                    }
                 } else {
                     previous
                         .as_ref()
@@ -590,10 +705,14 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 let mut retirement = if matches!(
                     kind,
-                    super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                    super::AiPersonality::TurinDrone
+                        | super::AiPersonality::Automitron
+                        | super::AiPersonality::Robotoid
                 ) && merged
                 {
                     // The merge leaves BP here (32:5308 or 10:795f).
+                    // Robotoid's status scan uses it at 18:5dd4 even
+                    // when the retired slot is fitted again this turn.
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
                     turin_direct
@@ -611,9 +730,10 @@ impl PlayerFiles<'_> {
                     .map_or(0, FactoryFrame::header_bits);
                 for (slot, _) in report.designed {
                     let design = &state.designs[player][usize::from(slot)];
-                    if before.designs[player]
-                        .get(usize::from(slot))
-                        .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
+                    if !report.retired_before_fitting.contains(&slot)
+                        && before.designs[player]
+                            .get(usize::from(slot))
+                            .is_some_and(|d| !d.obsolete && d.hull_id >= 0)
                     {
                         log.records.push(LogRecord::ship_design(&ShipDesignChange {
                             mode: 0,
@@ -640,9 +760,24 @@ impl PlayerFiles<'_> {
                     let header_high = if kind == super::AiPersonality::Cyber && slot < 16 {
                         // 21:2f3a is deeper than base fitting. The scratch
                         // word at 0xa0e8 holds the low bits of 9:48ae's product.
-                        0
+                        if priced_base_weapons {
+                            STACK_POINTER_HIGH
+                        } else {
+                            0
+                        }
+                    } else if kind == super::AiPersonality::Robotoid
+                        && (11..=13).contains(&slot)
+                        && design.hull_id == 11
+                        && !merged
+                    {
+                        previous_hab
                     } else if kind == super::AiPersonality::Automitron && slot < 16 {
+                        // 14:357d saves the design buffer pointer at the
+                        // depth reused by Macinti's ship creation.
+                        run.fitting_header = STACK_POINTER_HIGH;
                         creation
+                    } else if kind == super::AiPersonality::Macinti && slot < 16 && !merged {
+                        previous_fitting
                     } else {
                         inherited
                     };
@@ -653,10 +788,19 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
+                    if kind == super::AiPersonality::TurinDrone && slot < 16 {
+                        // 14:351b leaves its far return offset here.
+                        // Shallower passes do not overwrite this word.
+                        run.fitting_header = 0x3520u16.to_le_bytes()[1] >> 5;
+                    } else if kind == super::AiPersonality::Macinti && slot >= 16 {
+                        run.fitting_header = 0;
+                    }
                     if slot < 16
                         && matches!(
                             kind,
-                            super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                            super::AiPersonality::TurinDrone
+                                | super::AiPersonality::Automitron
+                                | super::AiPersonality::Macinti
                         )
                     {
                         // The design copy at 18:0647 overlaps the next
@@ -685,6 +829,21 @@ impl PlayerFiles<'_> {
                         early = log.records.len();
                     }
                 }
+                // 18:5dd4 retires the old design before 17:2561 fits ships.
+                let scanned = report
+                    .retired_before_fitting
+                    .into_iter()
+                    .map(|slot| {
+                        LogRecord::ship_design(&ShipDesignChange {
+                            mode: 0,
+                            player: number,
+                            design_index: slot,
+                            header_high: if merged { STACK_POINTER_HIGH } else { 0 },
+                            design: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                log.records.splice(early..early, scanned);
                 // Cyber draws its ships before the merges; the other
                 // personalities merge immediately after research.
                 let merge_at = if kind == super::AiPersonality::Cyber {
@@ -846,11 +1005,20 @@ impl PlayerFiles<'_> {
         const NOON_MS: u32 = 12 * 60 * 60 * 1000;
         let salt =
             rng.random(2000).unsigned_abs() + u16::try_from(NOON_MS & 0x7ff).unwrap_or_default();
+        let info = self.universe.game()?;
+        let base = self.history_offset(
+            &mut run.memory_frame,
+            info.players.unsigned_abs() as usize,
+            info.planets.unsigned_abs() as usize,
+            run.fleet_heaps,
+            &planet_work,
+        );
         let bytes = self.remember(
             &state.players[player],
             number,
             &vacated,
             &mut run.memory_frame,
+            base,
         );
         let fleets = u16::try_from(
             state
@@ -870,17 +1038,107 @@ impl PlayerFiles<'_> {
         ))
     }
 
+    /// Offsets within the player's reusable miscellaneous heap. The score
+    /// arrays and fleet-pointer table can occupy the next player's unused
+    /// history rows (14:1284, 14:1476, 14:14bb). Blocks have a two-byte
+    /// size word; freeing one sets its low bit without erasing the payload.
+    fn history_offset(
+        &self,
+        heap: &mut Vec<u8>,
+        seats: usize,
+        planets: usize,
+        fleet_heaps: usize,
+        planet_work: &[[u8; 16]],
+    ) -> usize {
+        fn block(heap: &mut Vec<u8>, end: &mut usize, size: usize) -> usize {
+            let start = *end + 2;
+            *end = start + size.next_multiple_of(2);
+            heap.resize(heap.len().max(*end), 0);
+            heap[start - 2..start]
+                .copy_from_slice(&(u16::try_from(size).unwrap_or(u16::MAX) | 1).to_le_bytes());
+            start
+        }
+        let mut end = 0;
+        let mut seen = [false; 32];
+        let mut memory = None;
+        if let Some(old) = self.history {
+            for b in old.segment_blocks(old.latest_segment()) {
+                if b.type_id == 45 {
+                    if let Some(row) = stars_formats::ScoreRecord::decode(&b.data) {
+                        let seen = &mut seen[usize::from(row.player_id)];
+                        if !*seen {
+                            block(heap, &mut end, 101 * 24);
+                            *seen = true;
+                        }
+                    }
+                } else if b.type_id == 41 && memory.is_none() {
+                    memory = Some(block(heap, &mut end, 8096));
+                }
+            }
+        }
+        let blocks = self.turn.segment_blocks(self.turn.latest_segment());
+        let fleets = blocks
+            .iter()
+            .filter(|b| matches!(b.type_id, 16 | 17))
+            .count();
+        let pointers = block(heap, &mut end, 4 * fleets.max(1));
+        for i in 0..fleets {
+            if let Some((off, seg)) = fleet_pointer(fleet_heaps, i) {
+                let dest = pointers + 4 * i;
+                heap[dest..dest + 2].copy_from_slice(&off.to_le_bytes());
+                heap[dest + 2..dest + 4].copy_from_slice(&seg.to_le_bytes());
+            }
+        }
+        let scores = block(heap, &mut end, 24 * seats);
+        heap[scores..end].fill(0);
+        for b in blocks.iter().filter(|b| b.type_id == 45) {
+            if let Some(row) = stars_formats::ScoreRecord::decode(&b.data) {
+                let p = usize::from(row.player_id);
+                if p < seats {
+                    let at = scores + 24 * p;
+                    heap[at..at + 24].copy_from_slice(&b.data[..24]);
+                    if !seen[p] {
+                        block(heap, &mut end, 101 * 24);
+                        seen[p] = true;
+                    }
+                }
+            }
+        }
+        let marks = block(heap, &mut end, 16 * planets);
+        heap[marks..end].fill(0);
+        for (out, row) in heap[marks..end]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(planet_work)
+        {
+            *out = *row;
+        }
+        block(heap, &mut end, 4 * planets);
+        memory.unwrap_or_else(|| block(heap, &mut end, 8192))
+    }
+
     fn remember(
         &self,
         me: &crate::Player,
         number: u8,
         vacated: &[(usize, usize, u16)],
         frame: &mut Vec<u8>,
+        base: usize,
     ) -> Vec<u8> {
         let mut bytes = self.history.map(crate::history::memory).unwrap_or_default();
         // 17:0084 reuses the buffer. Only the loaded prefix is overwritten;
         // unused slots in a newly added base can retain older fleet words.
-        frame.resize(frame.len().max(bytes.len()), 0);
+        frame.resize(
+            frame.len().max(
+                base + bytes
+                    .len()
+                    .max(4 + 64 * 20)
+                    .max(2 + me.cyber_words.len() * 2),
+            ),
+            0,
+        );
+        let frame = &mut frame[base..];
         frame[..bytes.len()].copy_from_slice(&bytes);
         match self.control {
             Control::Human
@@ -901,7 +1159,6 @@ impl PlayerFiles<'_> {
                 }
                 let count = me.starbase_history.len().min(64);
                 let len = 4 + 20 * count;
-                frame.resize(frame.len().max(len), 0);
                 // 18:2ff7 moves all five dwords of each retained base
                 // row, including unused hauler slots, over the lost bases.
                 if let Some(old) = bytes.get(4..) {
@@ -941,7 +1198,6 @@ impl PlayerFiles<'_> {
         }
         let size = u16::try_from(bytes.len()).unwrap_or_default();
         bytes[..2].copy_from_slice(&size.to_le_bytes());
-        frame.resize(frame.len().max(bytes.len()), 0);
         frame[..bytes.len()].copy_from_slice(&bytes);
         bytes
     }
@@ -1092,7 +1348,7 @@ fn waypoint(
             warp: wp.warp,
             grobj: wp.target_class,
             valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
-            flags_high: (wp.flags >> 5) & 6,
+            flags_high: wp.flags >> 5,
             task_data,
         },
         insert,

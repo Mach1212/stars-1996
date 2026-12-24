@@ -118,6 +118,29 @@ pub fn mine_minerals_estimated(planet: &mut Planet, race: &Race) -> [i32; MINERA
     mine(planet, race, None, None)
 }
 
+/// Mining fleets included in an AR planet's estimate (5:3dab).
+pub(crate) fn orbital_mines<'a>(
+    planet: &Planet,
+    race: &Race,
+    designs: &'a [crate::design::ShipDesign],
+    fleets: &'a [crate::fleet::Fleet],
+) -> impl Iterator<Item = i32> + 'a {
+    let (id, owner, ar) = (planet.id.unsigned_abs(), planet.owner, race.is_ar());
+    fleets
+        .iter()
+        .filter(move |f| {
+            ar && Some(f.owner) == owner
+                && f.orbiting == Some(id)
+                && matches!(&f.waypoints[..], [w] if w.task == stars_formats::task::REMOTE_MINING)
+        })
+        .map(move |f| remote_mines(designs, &f.stacks))
+        .filter(|&n| n > 0)
+}
+
+pub(crate) fn mine_from_orbit_estimated(planet: &mut Planet, race: &Race, mines: i32) {
+    mine(planet, race, Some(mines), None);
+}
+
 fn mine(
     planet: &mut Planet,
     race: &Race,

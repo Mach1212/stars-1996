@@ -96,6 +96,19 @@ impl MessageBox {
         Self::new(text, buttons).open()
     }
 
+    /// Says that something cannot be done.
+    #[must_use]
+    pub fn stop(text: impl Into<String>) -> Answer {
+        Self::new(text, Buttons::Ok).with_icon(Icon::Hand).open()
+    }
+
+    /// Asks something that Yes or No answers.
+    #[must_use]
+    pub fn question(text: impl Into<String>) -> Answer {
+        let question = Self::new(text, Buttons::YesNo);
+        question.with_icon(Icon::Question).open()
+    }
+
     #[must_use]
     pub fn titled(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();

@@ -887,6 +887,7 @@ pub(super) fn turn_with_yearly(
     // or a distance check on a travelling armada (21:32e8).
     let mut scratch = 0x90;
     let mut frame = ReturnFrame::default();
+    let mut attack_return_flags = 0;
     let first_starbase = state
         .planets
         .iter()
@@ -999,7 +1000,15 @@ pub(super) fn turn_with_yearly(
                 // Destroyers: after the enemy once there are enough of them
                 // for the year's attack strength, or already under way.
                 if 2 * count(4) >= attack_str || has_leg {
-                    if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
+                    if let Some(to) = target_attack(
+                        state,
+                        player,
+                        me,
+                        index,
+                        &attack_fleets,
+                        rng,
+                        &mut attack_return_flags,
+                    ) {
                         report.attacking.push((fleet_id, to));
                     }
                 }
@@ -1091,6 +1100,9 @@ pub(super) fn turn_with_yearly(
             frame.pickup = fleet.orbiting;
             state.fleets[index].battle_plan = 4;
             if let Some(to) = cyber_freighter(state, player, me, index, yearly, skew, &mut report) {
+                // 21:2719: logging the freighter's leg leaves a stack
+                // pointer (9:5c73) over the next destroyer's return flags.
+                attack_return_flags = 0xa0;
                 report.hauling.push((fleet_id, to));
             }
             continue;
@@ -1314,6 +1326,16 @@ pub(super) fn turn_with_yearly(
         *saved = word;
     }
     fill_production_queues(state, player, AiPersonality::Cyber, &mut report);
+    if !state.fleets.is_empty() {
+        report.planet_work = marks
+            .into_iter()
+            .map(|mark| {
+                let mut row = [0; 16];
+                row[15] = mark as u8;
+                row
+            })
+            .collect();
+    }
     report
 }
 
@@ -1565,7 +1587,7 @@ fn cyber_freighter(
 
 /// `MoveToNearestPlanetOrEnemy(fleet, 450)` (`1090:7040`): a fleet in
 /// deep space heads for the nearest of the other players' planets within
-/// 450 light years of its next waypoint, else the nearest planet of any
+/// 450 light years of its current waypoint, else the nearest planet of any
 /// kind, at warp 4.
 pub(crate) fn move_to_nearest_planet_or_enemy(
     state: &mut GameState,
@@ -1575,7 +1597,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
     let fleet = state.fleets[index].clone();
     let from = fleet
         .waypoints
-        .get(1)
+        .first()
         .map_or(fleet.position, |w| w.position);
     let enemy = state
         .planets

@@ -670,7 +670,7 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
         minerals: part.ore_cost,
     };
 
-    let excess = levels_past(part, who);
+    let excess = levels_past(part, who).unwrap_or(0);
     if excess > 0 {
         let pct = if who.race.has_lrt(lrt::BLEEDING_EDGE_TECH) {
             (excess.min(19) * 5).min(80)
@@ -717,14 +717,15 @@ pub fn true_part_cost(part: &crate::parts::Part, who: &crate::parts::Builder<'_>
 /// tightest margin over the fields it asks of, or over all six when it asks for nothing.
 ///
 /// Terraforming modules never get cheaper with technology, nor do planetary scanners and
-/// defences: of the planetary items only the Genesis Device does. For those it is nothing.
-fn levels_past(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> i32 {
+/// defences: of the planetary items only the Genesis Device does. For those there is no such
+/// margin.
+fn levels_past(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> Option<i32> {
     use crate::components::slot;
 
     let discountable = part.category & slot::TERRA == 0
         && (part.category & slot::PLANETARY == 0 || part.item > LAST_DEFENCE);
     if !discountable {
-        return 0;
+        return None;
     }
     let mut excess = 100;
     for field in 0..crate::components::TECH_FIELDS {
@@ -736,18 +737,30 @@ fn levels_past(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> i3
     if excess == 100 {
         excess = who.levels.iter().map(|l| i32::from(*l)).min().unwrap_or(0);
     }
-    excess
+    Some(excess)
 }
 
 /// Whether Bleeding Edge Technology makes a part cost twice as much: the race has the trait, the
 /// part asks for some level, and the race is not past every level it asks for. The Technology
 /// Browser writes the trait's name across such a part.
+///
+/// What never gets cheaper is not doubled either: there `GetTruePartCost` compares a margin it
+/// never worked out, and in 2.60i that has always been one or more.
 #[must_use]
 pub fn costs_double(part: &crate::parts::Part, who: &crate::parts::Builder<'_>) -> bool {
     who.race.has_lrt(crate::race::lrt::BLEEDING_EDGE_TECH)
         && !who.recycling
-        && levels_past(part, who) < 1
+        && levels_past(part, who).is_some_and(|past| past < 1)
         && part.tech.iter().any(|level| *level >= 1)
+}
+
+/// What a race pays for a starbase whose prices of the tables add up to this: a fifth less with
+/// Improved Starbases or in Alternate Reality, and then half, rounded up as `GetProductionCosts`
+/// does with `(x + 1) / 2`.
+fn starbase_price(price: i32, race: &crate::race::Race) -> i32 {
+    let cheap = race.has_lrt(crate::race::lrt::ISB) || race.prt() == Some(crate::race::Prt::Ar);
+    let price = if cheap { price - price / 5 } else { price };
+    (price + 1) / 2
 }
 
 impl Cost {
@@ -862,19 +875,24 @@ impl ShipDesign {
     /// for the parts it already has — which is [`ShipDesign::upgrade_cost`].
     #[must_use]
     pub fn true_cost(&self, who: &crate::parts::Builder<'_>) -> Option<Cost> {
-        let mut cost = self.parts_cost(who)?;
+        Some(self.as_built(self.parts_cost(who)?, who.race))
+    }
+
+    /// What it costs at the prices of the tables, however much the player knows: the Technology
+    /// Browser's note about a hull tells that price.
+    #[must_use]
+    pub fn list_cost(&self, race: &crate::race::Race) -> Option<Cost> {
+        Some(self.as_built(self.cost()?, race))
+    }
+
+    /// A price for the whole design with a starbase's two adjustments.
+    fn as_built(&self, mut cost: Cost, race: &crate::race::Race) -> Cost {
         if self.is_starbase() {
-            let cheap = who.race.has_lrt(crate::race::lrt::ISB)
-                || who.race.prt() == Some(crate::race::Prt::Ar);
             for value in cost.iter_mut() {
-                if cheap {
-                    *value -= *value / 5;
-                }
-                // Round up, as `GetProductionCosts` does with `(x + 1) / 2`.
-                *value = (*value + 1) / 2;
+                *value = starbase_price(*value, race);
             }
         }
-        Some(cost)
+        cost
     }
 
     /// The hull and everything fitted to it at this player's prices.
@@ -990,14 +1008,7 @@ impl ShipDesign {
             }
         }
 
-        let cheap = whole.race.has_lrt(crate::race::lrt::ISB)
-            || whole.race.prt() == Some(crate::race::Prt::Ar);
-        for value in &mut new {
-            if cheap {
-                *value -= *value / 5;
-            }
-            *value = (*value + 1) / 2;
-        }
+        let new = new.map(|value| starbase_price(value, whole.race));
         Some(Cost {
             minerals: [new[0], new[1], new[2]],
             resources: new[3],

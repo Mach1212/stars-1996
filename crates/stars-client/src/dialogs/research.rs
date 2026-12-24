@@ -15,7 +15,7 @@ use crate::game::Game;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size};
 use crate::guide;
 use crate::input::Input;
-use crate::main_window::open_part_note;
+use crate::part;
 use crate::tutorial::{self, Dialog};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{arrow_btn, group_frame, Arrow, Repeat, HILITE, TEXT};
@@ -491,7 +491,7 @@ impl ResearchDialog {
         }
         if let (true, Some(session)) = (input.pressed(), &world.session) {
             if let Some((category, item)) = self.benefit_at(input.at) {
-                return open_part_note(world, category, item, input.screen);
+                return part::popup(world, category, item, input.screen);
             }
             if let Some(note) = self.note_at(input.at, &session.game) {
                 return Popup::text(input.screen, world.text(note), self.right);

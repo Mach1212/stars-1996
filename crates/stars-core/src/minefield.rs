@@ -113,11 +113,13 @@ impl Minefield {
 /// turns a "Mine Dispenser 40"'s stored ability of 4 into the forty mines its
 /// name promises.
 ///
-/// Two cases in the original are **not** modelled: one beam-slot item that also
-/// counts toward standard fields, and hulls 27 and 28, whose per-ship total is
-/// replaced rather than added to.
+/// The Multi Contained Munition lays like a Mine Dispenser 40. Both mine
+/// layer hulls double the output of their own slots, not the whole fleet.
 #[must_use]
 pub fn mines_laid(fleet: &Fleet, designs: &[ShipDesign], kind: u8) -> i32 {
+    use crate::bombing::MULTI_CONTAINED_MUNITION;
+    use crate::components::{slot, MINE_LAYERS};
+
     let Some((first, last)) = LAYERS_FOR_KIND.get(usize::from(kind)).copied() else {
         return 0;
     };
@@ -131,21 +133,24 @@ pub fn mines_laid(fleet: &Fleet, designs: &[ShipDesign], kind: u8) -> i32 {
         };
         let mut per_ship: i64 = 0;
         for slot in &design.slots {
-            if slot.category != crate::components::slot::MINES || slot.count == 0 {
-                continue;
-            }
             let item = usize::from(slot.item);
-            if item < first || item > last {
-                continue;
-            }
-            let ability = crate::components::MINE_LAYERS
-                .get(item)
-                .map_or(0, |p| i64::from(p.ability));
+            let ability = match slot.category {
+                slot::MINES if (first..=last).contains(&item) => {
+                    i64::from(MINE_LAYERS[item].ability)
+                }
+                slot::BEAM if kind == 0 && item == MULTI_CONTAINED_MUNITION => 4,
+                _ => continue,
+            };
             per_ship += i64::from(slot.count) * ability;
+        }
+        if MINE_LAYER_HULLS.contains(&design.hull_id) {
+            per_ship *= 2;
         }
         total += per_ship * i64::from(stack.count);
     }
-    i32::try_from(total * 10).unwrap_or(i32::MAX)
+    i32::try_from(total * 10)
+        .unwrap_or(i32::MAX)
+        .min(100_000_000)
 }
 
 /// The mines of one kind a fleet laid in a year.
@@ -667,7 +672,7 @@ const MINE_LAYER_HULLS: [i16; 2] = [27, 28];
 ///
 /// The top-up is paid once, by the first design with ships. In a
 /// **detonation** the field's owner's own ships are hit too, all but the
-/// mine-layer hulls, and a detonation that does nothing is not a hit at all.
+/// mine-layer hulls. Speed bumps skip the damage calculation entirely.
 ///
 /// Damage is dealt to `fleet`'s stacks; cargo and salvage are the caller's.
 #[must_use]

@@ -1,169 +1,150 @@
-# The Technology Browser
+# The Technology Browser and the note about a part
 
-Status: **structure, walk and panel recovered and reimplemented**; the
-component prose is written afresh rather than copied, for the reason below.
+Status: **rebuilt as 2.60i has them**, compared page by page with the original. The addresses are those
+of 2.7j unless a line says otherwise.
 
-`BrowserDlg` (`10d8:1ed8`), reached with **F2** or Help (Technology Browser),
-with `DisplayComponentInfo` (`10d8:2ac6`) painting the panel. `MANUAL.PDF`
-pp. 8-2..8-3 describes it.
+`BrowserDlg` (`10d8:1ed8`) is the window, `DisplayComponentInfo` (`10d8:2ac6`) draws the panel in it, and
+`Popup` (`10c0:0c7c`) shows the same panel as a note about a part. `MANUAL.PDF` pp. 8-2..8-3 describes the
+browser.
 
-It is **modeless** — it sets `hwndBrowser` and ticks its menu item, and stays
-open alongside whatever else is on screen — and it shows **one component at a
-time** rather than a list.
+In this project: `stars_core::browser` is the walk, `stars_client::dialogs::browser` the window,
+`stars_client::part` the panel and the note.
 
-## The controls
+## The window
 
-Dialog resource **128**, `Technology Browser`, 349 by 247 dialog units — and
-that is the whole of its size; nothing resizes it afterwards. Five controls:
+It is **modeless**: it stays open beside the main window, which can be used as before. It can also be
+used while a dialog of the main window is open, the designer for one: Windows keeps the player only from
+the window a dialog belongs to. A dialog that closes leaves the main window in use, not the browser.
 
-| id | class | x, y | w x h | caption |
-|----|-------|------|-------|---------|
-| `0x42e` | BUTTON | 7, 7 | 50x14 | `<- Prev` |
-| `0x10b` | COMBOBOX | 68, 7 | 83x12 | the category dropdown |
-| `0x42f` | BUTTON | 158, 7 | 50x14 | `Next ->` |
-| `0x10a` | BUTTON | 6, 232 | 130x11 | `Show Only Available Technology` |
-| `0x2` | BUTTON | 157, 230 | 50x14 | `Close` |
+* **F2** (command `0x088`) and **Help > Technology Browser** (`0x100`) open it, or close it when it is open.
+  The line of the menu has a check mark while it is.
+* **Goto** on a message about a part opens it at that part. When it is open already it only changes what
+  it shows: the list keeps its line, and the window stays where it is among the others.
+* It opens on the first armor, with `All` and an empty box, and in the middle of the screen or where it
+  was left since the program started.
+* Closing the game closes it.
 
-Neither Prev nor Next carries an accelerator, which is unusual for this
-program and is what the resource says.
+Dialog resource **128** has five controls, which the program places again around the panel it creates
+(class `starsbrowser`). With `line` = 14, the height of Arial 8, and `wide` = the width of `<- Prev` in
+bold Arial 8 and 14 more:
 
-Everything between the top row and the foot is a **child window** of the class
-`starsbrowser` (`DS:0x21c`) that `DisplayComponentInfo` paints. It is not in
-the template: `BrowserDlg` creates it (`10d8:21ce`), and it is sized from the
-**font** rather than from any string —
+| id | what | x | y | w | h |
+|----|------|---|---|---|---|
+| `0x42e` | `<- Prev` | 6 | 6 | `wide` | 3 `line` / 2 |
+| `0x10b` | the list | `wide` + 12 | 6 | 332 - 2 `wide` | 18 `line`, dropped |
+| `0x42f` | `Next ->` | 350 - `wide` | 6 | `wide` | 3 `line` / 2 |
+| | the panel | 6 | 33 | 344 | 262 |
+| `0x10a` | `Show Only Available Technology` | 6 | 301 | 344 - `wide` | 3 `line` / 2 |
+| `0x002` | `Close` | 350 - `wide` | 301 | `wide` | 3 `line` / 2 |
 
-```
-x      = 6
-y      = dyArial8 * 3 / 2 + 12
-width  = 0x158, and 0x28 wider again when dyArial8 > 14
-height = dyArial8 * 12 + 0x48 + 6 + a global the frame layout carries
-```
+The list has string `0x42e`, `All`, and the sixteen kinds after it, `0x42f` to `0x43e`.
 
-— so the large-font layout gets a panel forty pixels wider, and nothing about
-either dimension depends on the category names.
+### Keys
 
-The dropdown is filled from consecutive string ids **1087 to 1103**: `All`,
-then the sixteen kinds alphabetically — `Armor`, `Beam Weapons`, `Bombs`,
-`Electrical`, `Engines`, `Mechanical`, `Mine Layers`, `Mining Robots`,
-`Orbital`, `Planetary`, `Scanners`, `Shields`, `Ship Hulls`,
-`Starbase Hulls`, `Terraforming`, `Torpedoes`. The dialog indexes a parallel
-table of category flags with the same counter; that table is where the
-decompiler loses the symbol, and a byte search of the data segment did not
-find it, so the mapping here is taken from the names — which are unambiguous —
-and the order from the string ids.
+The main loop has no dialog manager for this window, so **Tab** and **Enter** do nothing, a button is
+pressed with **Space**, and the list takes the keys of a list. **Escape** closes the window while it is in
+use (`FHandleKey`, `stars.c`). The same routine closes a note with Escape and, when neither is there, an
+open report, whichever window is in use.
 
-The browser opens on the first **armour**, which is what `BrowserDlg` sets when
-it has nothing remembered (`vpartBrowser.grhst = hstArmor`).
+While a dialog is open its own loop reads the keys, and none of this happens: Escape does not close the
+browser, and the keys of the menu do nothing in it.
 
-## Walking
+The keys of the menu work over it. So do those that the game hears in any window of its own: the digits,
+`,`, `.`, `[`, `]`, Backspace, Delete, Up, Down, Home and End, unless the list has the keyboard, and `+`,
+`-` and `v` even then.
 
-Prev and Next step through the items of a category and roll over into the next
-or previous one, all the way round. What they stop at depends on the checkbox:
+For want of a dialog manager the heavy border of the default button does not follow the keyboard either.
+`<- Prev` and `Close` both have it as the window opens. When the window comes back into use the button that
+has the keyboard gets it, or else `Close`. A window that is not in use shows neither border nor focus, and
+its list closes.
 
-* **checked** — only what `FLookupPart` says the player can build *now*;
-* **unchecked** — anything the player is allowed to build eventually, which is
-  what lets the browser show a component and explain what is missing. A
-  component a **racial trait** forbids is still shown; one the **Mystery
-  Trader** has not handed over is not, because the player has no way of knowing
-  it exists.
+## The walk
 
-That last distinction is the one worth care: the loop skips a `-1` from
-`FLookupPart` only when `FShouldPartBeHidden` agrees, and that function is
-about the Trader alone.
+Prev and Next go from part to part, with `All` through all kinds and around, and otherwise within the kind
+of the part that is shown, which after Goto need not be the list's.
+
+* With the box **checked** they stop only at what the player can build now.
+* With it **empty** they stop at everything but the parts that the Mystery Trader has and has not given
+  (`FShouldPartBeHidden`): 227 of the 239 parts.
+* Next goes on with the first part of the next kind. Prev enters a kind at number **100** and counts down
+  to its last part, and every number it tries is one of the **351** a press has. So with the box checked,
+  Prev gives up where Next would have found something, and the panel says `None Available`.
+* A line of the list shows the first part of its kind, or with the box checked the first that can be
+  built, or nothing. Changing the box shows nothing new by itself.
 
 ## The panel
 
-For the component in view, all of it relative to the player looking — the
-manual's "the Technology Browser always displays cost and other information
-relative to your race type and current level of knowledge" (p. 8-3):
+344 by 262 pixels in the browser. In a note the border takes one pixel on each side off that.
 
-* its name and category, with `UnAvail` beside it when it cannot be built;
-* `Cost:` — the **true** cost, miniaturised against the player's own
-  technology, not the table price;
-* `Mass:` in kT, left out for a planetary installation, which is never carried;
-* `Tech Req:` — the fields it needs and the levels, each drawn **red** when the
-  player is short of it and ordinary when they are not (p. 8-3);
-* the figures that only make sense for its kind — a beam's range, power and
-  initiative; a scanner's range and its penetrating range; a bomb's kill
-  percentage and buildings destroyed; a hull's armour, initiative, capacities
-  and slot count; an engine's free warp; and the rating in the six tables that
-  share a `Special` shape, labelled for what it means there;
-* and whatever stands between the player and building it.
+* The name, in the middle at the top.
+* The picture at (5, 21), 64 pixels square. A hull has the picture of its ship.
+* The price, beside the picture: what one costs **this player**, and the mass if it has one. A starbase's
+  hull and what only a starbase carries show half of theirs, rounded up. See
+  [design.md](../formulas/design.md).
+* `Tech Req:` and the levels it asks for, with the field in dark red while the player is short of it, or
+  `--- None ---`.
+* Below them `Available`; or `UnAvail` in dark red, when a trait of the race rules it out; or `Cost:` and
+  the resources that the missing levels still take (`CostOfDevelopingItem`), from 100,000 on in thousands.
+* The facts, in a sunken box. When Bleeding Edge Technology doubles the price of an available part, the
+  words `Bleeding Edge` lie across the box in white.
+* At the foot a note in small print: mostly the trait of a race that the part takes. It is dark red when
+  the part is ruled out.
 
-### The notes are written, not copied
+### The facts
 
-The original carries about **a hundred and fifty** sentences for that last
-part — "This mass driver requires the primary racial trait of 'Packet
-Physics'.", "Stargates are not available if the primary race trait is
-'Hyper-Expansion'." — one per component per condition.
+| kind | what the box says |
+|------|-------------------|
+| Engines | the graph of the fuel used at each warp; a column of yellow dots where warp 10 harms it; the last warp that uses no more than 120% is blue |
+| Scanners, planetary scanners | how far away fleets are seen, and what is seen of planets |
+| Ship hulls | fuel, cargo, armor, initiative, and what the fuel transports and mine layers do |
+| Starbase hulls | whether it has a dock and how large, armor, initiative |
+| Shields, armor | the strength, and what else the part does |
+| Beam weapons | power, range, initiative, and for sappers and gatlings what they hit and sweep |
+| Torpedoes | power, range, initiative, accuracy |
+| Bombs | the share of the people and the number of buildings it takes |
+| Electrical, mechanical | a sentence |
+| Orbital | what it is for, the limits of a gate or the warp of a driver, and a warning in dark red |
+| Mine layers | mines a year, and the speed, the odds and the damage of their field |
+| Mining robots, terraforming | a sentence with the rate or the reach |
+| Defenses | the graph of how much of the planet is covered, up to a hundred of them, against plain and smart bombs |
 
-This project does not copy them, for the same reason it does not copy the
-game's message text: they are authored prose rather than data. Component
-*names* and the tables they sit in are transcribed wholesale, because those are
-data; sentences are not.
+The texts are the program's own strings, read from the player's copy at run time. A few words are not among
+the strings but in the program: `Bleeding Edge`, `Num`, `Standard`, `Smart`.
 
-Instead the notes are generated from `crate::parts::requirements`, which is
-`FLookupPart`'s gate restated as a list of named conditions —
-`Prt(Ss)`, `NotLrt(OBRM)`, `Trader(ENGINE)` and so on. The browser turns the
-ones a player fails into a sentence of our own. Two things follow: the wording
-is ours, and it **cannot drift from the rule**, because the rule is the same
-list the designer's parts list is filtered by.
+The yellow dots are the map's brush for standard minefields (`rghbrPat[0]`), which the map lays anew
+whenever it paints minefields, so that they stay on the universe as it scrolls. The column has them
+wherever the map left them when the page was painted.
 
-## The hover help is this panel
+### A hull's picture
 
-`DrawPopup`'s `grPopupComponent` arm calls **`DisplayComponentInfo`** — the
-very routine that paints the browser's middle — so the hover help and the
-browser are one panel in two windows. `Popup` (`10c0:0c7c`) sizes the pop-up
-with the same formula the browser sizes its child with:
+In the browser the pointer has a question mark over the picture of a hull. While the mouse button is held
+there, a note shows the hull with its slots empty. It gives the price of the **tables**: the copy of the
+hull it is drawn from never went through `UpdateShdefCost`.
 
-```
-width  = 0x158, and 0x28 wider again when dyArial8 > 14
-height = dyArial8 * 12 + dyArial10 + 0x4e
-```
+## The note about a part
 
-which is what identifies the global the browser's own height adds as
-`dyArial10` (`DS:0x530a`).
+The same panel shows above and to the left of the pointer while a button of the mouse is held on:
 
-It is raised from five places — the designer's slots (`FTrackSlot`), the planet
-pane's orders (`ClickInPlanetOrders`), the Selection Summary (`MineClick`), the
-reports (`ExecuteReportClick`) and the **Research dialog's benefits list**. The
-last is the one this project needed: `FTrackResearchDlg` (`10d8:1b5f`) works
-out which line was pressed as `(y - yTopFutureTech) / dyArial8`, fills
-`GlobalPD.part` from that entry's own `grhst` and `iItem` through `FLookupPart`,
-and raises the pop-up. Like every `Popup` kind it is **press-and-hold**.
+| where | what |
+|-------|------|
+| a planet's Status tile | the scanner, and the defenses if there are any |
+| a planet's Starbase tile | the mass driver |
+| the designer | the picture of a part in the list, or a part in a slot, with the right button |
+| Research | a line of the expected benefits |
+| the planets' report | the Defense column |
+| the Selection Summary | the picture of a minefield: the mine layer that lays its kind |
 
-### The research dialog's tech note
+The defenses are the best the owner can build (`FGetBestDefensePart`). A War Monger never gets beyond
+Missile Batteries.
 
-The same routine raises a `grPopupString` for the note under the allocation
-box, which is three lines tall, and picks between two sentences by a rule worth
-stating carefully:
+## What differs
 
-* without **Generalized Research**, it is always the Bleeding Edge sentence
-  (and there is no note at all without that trait either);
-* with it, the Bleeding Edge sentence appears only in the **lower half** of the
-  three lines and only when the race has Bleeding Edge as well;
-* otherwise the Generalized Research sentence.
-
-So a race with both traits carries both notes stacked, and which one comes up
-depends on which half is pressed. The wording here is this project's own, as
-the game's authored prose always is.
-
-## What is reproduced
-
-The window's own **geometry** — the template's five controls where the resource
-puts them, and the panel child sized from the font as `BrowserDlg` sizes it —
-and the **hover help**, which is that same panel raised from the Research
-dialog's benefits list, with the tech note's two sentences and their rule.
-The modeless window, the seventeen-entry dropdown and its order, the walk with
-its wrap and its two filtering modes including the Mystery Trader distinction,
-the panel's costs, mass, per-kind figures, and the technology requirements
-marked met or not against the player's own levels — plus a note for every
-condition the player fails, and the component's own picture.
-
-## What is not
-
-* Nothing of the panel: the component's **picture** is drawn too, out of the
-  game's own sheets when a copy of the original has been found —
-  `docs/formats/resources.md`.
-* The original's **prose**, as above.
-
+* Lines of the two graphs are smoothed, as those of the map are.
+* The slanted words lie up to three pixels off the original's, whose letters are turned one by one by
+  Windows.
+* The yellow dots always lie as the map lays its brush when it paints itself whole at full size, which
+  is how four games showed them as they opened. In the original they lie elsewhere after the map was
+  painted at another zoom, and after it painted only a small part of itself: that goes through a picture
+  in memory, for which it moves the brush by the map's place on the screen.
+* Escape while a note of a dialog shows closes that dialog in the original, and the note with it. Here
+  it does nothing.

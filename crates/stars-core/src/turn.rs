@@ -441,10 +441,8 @@ pub fn generate_turn_with_orders(
     report.ai_trades = ai_trades;
 
     // --- DoOrders(1) -> SatisfyOrders(3), DropColonists, SatisfyOrders(4):
-    // the tasks a fleet performs on arrival. A task is consumed when it
-    // executes, which is why every waypoint in a saved game that has already
-    // been reached reads 0. Laying mines and remote mining are tasks of the
-    // first of the two passes.
+    // the tasks a fleet performs on arrival. Laying mines and remote mining
+    // are tasks of the first of the two passes.
     for pass in [3u8, 4] {
         let drops = crate::orders::execute_tasks_pass(state, pass, rng, &mut recycled, &mut report);
         let settled = crate::orders::resolve_colonist_drops_with(state, &drops, Some(rng));
@@ -622,10 +620,15 @@ pub fn generate_turn_with_orders(
 
     crate::score::update_standings(state, &report.scores, &report.victory, &report.winners);
 
-    // A design its owner could not build counts as a gift.
+    // Only ship plans can become gifts. 22:0be0 advances by 0x8d bytes
+    // until 0x8d0, stopping before the first starbase slot.
     for (player, designs) in state.players.iter().zip(&mut state.designs) {
         let who = crate::parts::Builder::player(player).in_tutorial(state.tutorial);
-        for design in designs.iter_mut().filter(|d| d.hull_id >= 0) {
+        for design in designs
+            .iter_mut()
+            .take(usize::from(crate::startup::FIRST_STARBASE_SLOT))
+            .filter(|d| d.hull_id >= 0)
+        {
             design.gift |= !design.can_be_built(&who);
         }
     }
@@ -909,6 +912,7 @@ fn detect_things(state: &mut GameState, chases: Chases, rng: &mut Rng) -> Vec<(u
     const SALTS: i16 = 2000;
     state.generation = u8::try_from(rng.random(GENERATIONS)).unwrap_or(0);
     state.caught_in_minefields.clear();
+    state.patrol_marks.clear();
     state.minefields_found.clear();
     state.minefields_scanned.clear();
     state.wormholes_found.clear();
@@ -1251,10 +1255,8 @@ pub(crate) fn lay_mines(state: &mut GameState, index: usize, report: &mut TurnRe
 /// `flying` is where a fleet on its way was hit. One that was in a field when
 /// it went off leaves no salvage, and its owner hears of the field's center.
 ///
-/// A detonation that does nothing is not a hit (`10b0:5cf0`). A Space
-/// Demolition field owner's learning of the designs it hit (`10b0:6174`)
-/// is not modelled. The fleet, if emptied, is left for the movement pass
-/// to prune.
+/// A Space Demolition field owner learns the designs it hit. The fleet,
+/// if emptied, is left for the movement pass to prune.
 pub(crate) fn mine_hit(
     state: &mut GameState,
     index: usize,
@@ -1284,9 +1286,13 @@ pub(crate) fn mine_hit(
         travelled,
         detonation,
     );
-    if detonation && hit.damage == 0 {
+    // Speed bumps bypass the damage loop (22:357a) and its early return
+    // for an owner's immune mine layers (22:3847).
+    if detonation && field.kind != 2 && hit.damage == 0 {
         return None;
     }
+    // Every hit, moving or stationary, prevents repairs (22:3eb1).
+    state.fleets[index].marks.no_heal = true;
 
     // The dead ships' share of the cargo goes down with them.
     // It joins what lies there already, whosever that is.
@@ -1486,7 +1492,7 @@ pub(crate) fn mine_hit(
 /// takes it through `FTravelThroughMineFields` with no roll: the mines are
 /// going off whether or not the fleet was moving. A fleet is caught once a
 /// year however many fields go off under it (`det` bit 12), and a
-/// detonation that does no damage is not a hit.
+/// fleet of immune mine layers is spared.
 fn detonate_minefields(
     state: &mut GameState,
     rng: &mut Rng,
@@ -1902,10 +1908,9 @@ fn move_traders(state: &mut GameState, rng: &mut Rng) -> Vec<(u16, crate::wormho
 ///
 /// * the technology it is carrying, if the player does not already have it;
 /// * otherwise technology levels, [`crate::wormhole::tech_levels`] of them,
-///   granted outright through [`crate::research::grant_level`];
+///   paid for through [`crate::research::pay_for_level`];
 /// * otherwise, for a player who has already researched everything, a
-///   one-in-five chance of some part they are missing, and nothing at all the
-///   rest of the time.
+///   one-in-five chance of nothing; otherwise it looks for a part or ship.
 ///
 /// Each Trader trades once with each player, which is what its `grbitPlr` mask
 /// records.
@@ -2087,15 +2092,14 @@ fn trade_with_one(
         let cargo: i32 = fleet.cargo.minerals.iter().sum();
 
         if cargo < TRADE_GOODS {
-            // `fHereAllTurn`: a fleet that has been sitting here is not told
-            // again. This engine records a fleet that moved by leaving its
-            // warp set, which is the test remote mining and mine laying make.
-            if fleet.warp.is_some() {
+            // 33:084a tests fHereAllTurn. A fleet that arrived on its
+            // last leg no longer has a warp set, but still gets the notice.
+            if !fleet.marks.here_all_turn {
                 state.messages.push(Message {
                     player: owner,
                     id: id::TRADER_REFUSED,
                     object,
-                    params: vec![word as i16, 0],
+                    params: vec![word as i16],
                 });
                 done.push((fleet_id, Gift::Refused));
             }
@@ -2155,17 +2159,13 @@ fn trade_with_one(
             let mut given = 0;
             for _ in 0..count {
                 let player = &mut state.players[owner];
-                // Three years in four a field at random, otherwise — and
-                // whenever that field is already at the ceiling — the one the
-                // player is furthest behind in.
-                let mut field = usize::from(rng.random(6).unsigned_abs()).min(5);
-                if rng.random(4) >= 3 || i16::from(player.research.levels[field]) >= cap {
-                    field = (0..6)
-                        .min_by_key(|f| player.research.levels[*f])
-                        .unwrap_or(0);
-                    if i16::from(player.research.levels[field]) >= cap {
-                        break;
-                    }
+                // 33:0ef3 branches around the field draw (33:0f0d) on a 3.
+                let field = (rng.random(4) < 3)
+                    .then(|| usize::from(rng.random(6).unsigned_abs()))
+                    .filter(|&f| i16::from(player.research.levels[f]) < cap)
+                    .unwrap_or_else(|| crate::research::lowest_field(&player.research));
+                if i16::from(player.research.levels[field]) >= cap {
+                    break;
                 }
                 let race = player.race.clone();
                 crate::research::pay_for_level(&mut player.research, &race, state.slow_tech, field);
@@ -2175,19 +2175,16 @@ fn trade_with_one(
             done.push((fleet_id, Gift::Tech(given)));
             continue;
         }
-        if !has_new_part {
-            // Everything researched. One year in five the Trader finds
-            // something in the hold after all.
-            if rng.random(5) != 0 {
-                state.messages.push(Message {
-                    player: owner,
-                    id: id::TRADER_GAVE_NOTHING,
-                    object: -1,
-                    params: vec![named, 0],
-                });
-                done.push((fleet_id, Gift::Nothing));
-                continue;
-            }
+        // 33:0a6e branches to the part search on a nonzero roll.
+        if !has_new_part && rng.random(5) == 0 {
+            state.messages.push(Message {
+                player: owner,
+                id: id::TRADER_GAVE_NOTHING,
+                object: -1,
+                params: vec![named, 0],
+            });
+            done.push((fleet_id, Gift::Nothing));
+            continue;
         }
 
         // Pick a part. The Trader's own, if the player has not had it;
@@ -2325,21 +2322,17 @@ fn give_trader_ship(
     }
     let designs = &mut state.designs[owner];
     if designs.len() <= slot {
-        designs.resize_with(slot + 1, || crate::design::ShipDesign {
-            name: String::new(),
-            picture: 0,
-            stored_armor: 0,
-            obsolete: false,
-            designed: 0,
-            built: 0,
-            gift: false,
-            hull_id: -1,
-            slots: Vec::new(),
-        });
+        designs.resize_with(slot + 1, crate::design::ShipDesign::none);
     }
     if designs[slot].hull_id < 0 {
+        let regenerating = state.players[owner]
+            .race
+            .has_lrt(crate::race::lrt::REGENERATING_SHIELDS);
         designs[slot] = crate::design::ShipDesign {
             gift: true,
+            designed: 1,
+            stored_armor: u16::try_from(design.armor(regenerating).unwrap_or(0))
+                .unwrap_or(u16::MAX),
             ..design
         };
     }
@@ -2350,7 +2343,10 @@ fn give_trader_ship(
     let mut fleet = Fleet {
         name: None,
         repeat_orders: false,
-        marks: Default::default(),
+        marks: crate::fleet::Marks {
+            here_all_turn: true,
+            ..Default::default()
+        },
         heading: None,
         id,
         owner: owner_id,

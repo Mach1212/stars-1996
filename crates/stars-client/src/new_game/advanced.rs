@@ -9,13 +9,15 @@ use super::{
     EXPANSION_PLAYER, NAME_LIMIT, PLACE, RANDOM_RACE,
 };
 use crate::dialogs::file::{FileDialog, RACE_FILTERS};
+use crate::dialogs::password::{corner_below, PasswordDialog};
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size as Pixels};
 use crate::guide;
 use crate::input::{Event, Input};
-use crate::race_wizard::{PasswordDialog, RaceWizard, Subject};
+use crate::race_wizard::{RaceWizard, Subject};
 use crate::win::form::{CANCEL, HELP};
 use crate::win::look::{arrow_btn, diamond, group_frame, Arrow, Repeat, TEXT};
 use crate::win::menu::{Item, Menu};
+use crate::win::message::MessageBox;
 use crate::win::popup::PopupMenu;
 use crate::win::{Act, Answer, Form, Reply, Window};
 use crate::world::World;
@@ -331,10 +333,7 @@ impl AdvancedWizard {
             self.take_universe();
         }
         if self.step == 2 && self.setup.slots[0] == Slot::Nobody && !self.read_only {
-            return crate::win::message::MessageBox::answer(
-                world.text(NEED_A_PLAYER),
-                crate::win::message::Buttons::Ok,
-            );
+            return MessageBox::stop(world.text(NEED_A_PLAYER));
         }
         self.visited = self.visited.max(self.step - 1);
         self.settle(world);
@@ -422,16 +421,11 @@ impl AdvancedWizard {
                 command(id, the(presets::ALL[i].plural), current == Slot::Preset(i))
             })
             .collect();
-        predefined.push(command(
-            PRESET_ITEM + 6,
-            world.text(RANDOM_MENU).to_string(),
-            current == Slot::Preset(RANDOM_RACE),
-        ));
-        predefined.push(command(
-            PRESET_ITEM + 7,
-            world.text(EXPANSION_MENU).to_string(),
-            current == Slot::Preset(EXPANSION_PLAYER),
-        ));
+        // The original marks these two along with the last race above them, and never by themselves.
+        for (id, text) in [(6, RANDOM_MENU), (7, EXPANSION_MENU)] {
+            let text = world.text(text).to_string();
+            predefined.push(command(PRESET_ITEM + id, text, current == Slot::Preset(5)));
+        }
         let mut custom = vec![
             command(NEW_ITEM, world.text(NEW_RACE).to_string(), false),
             command(OPEN_ITEM, world.text(OPEN_RACE).to_string(), false),
@@ -440,18 +434,21 @@ impl AdvancedWizard {
             let id = CUSTOM_ITEM + u16::try_from(i).unwrap_or(0);
             custom.push(command(id, the(&race.plural), current == Slot::Custom(i)));
         }
+        // The original looks for the seat's race here, a place further on: computer players are never
+        // marked, but a predefined race marks one.
+        let marked = |kind: usize| current == Slot::Preset(kind + 1);
         let computer = KINDS
             .iter()
             .enumerate()
             .map(|(kind, name)| Item::Menu {
                 text: (*name).to_string(),
+                checked: marked(kind),
                 items: STRENGTHS
                     .iter()
                     .enumerate()
                     .map(|(strength, level)| {
                         let id = COMPUTER_ITEM + u16::try_from(kind + strength * 8).unwrap_or(0);
-                        let checked = current == Slot::Computer { kind, strength };
-                        command(id, (*level).to_string(), checked)
+                        command(id, (*level).to_string(), marked(kind) && strength == 0)
                     })
                     .collect(),
             })
@@ -460,10 +457,12 @@ impl AdvancedWizard {
             Item::Menu {
                 text: world.text(PREDEFINED_RACE).to_string(),
                 items: predefined,
+                checked: matches!(current, Slot::Preset(_)),
             },
             Item::Menu {
                 text: world.text(CUSTOM_RACE).to_string(),
                 items: custom,
+                checked: matches!(current, Slot::Custom(_)),
             },
         ];
         if matches!(current, Slot::Preset(_) | Slot::Custom(_)) {
@@ -473,6 +472,7 @@ impl AdvancedWizard {
         items.push(Item::Menu {
             text: world.text(COMPUTER_PLAYER).to_string(),
             items: computer,
+            checked: matches!(current, Slot::Computer { .. }),
         });
         items.push(Item::Separator);
         items.push(command(
@@ -565,20 +565,15 @@ impl AdvancedWizard {
         match self.subject(seat) {
             Ok(subject) if subject.salt != 0 => {
                 self.asked = Some(Asked::Password(seat));
-                Answer::Open(Box::new(PasswordDialog::new(
-                    world,
-                    subject.salt,
-                    self.corner,
-                )))
+                let owner = corner_below(world);
+                Answer::Open(Box::new(PasswordDialog::new(world, subject.salt, owner)))
             }
             Ok(subject) => {
                 self.asked = Some(Asked::EditRace(seat));
                 let wizard = RaceWizard::new(world, subject, false, self.corner);
                 Answer::Open(Box::new(wizard))
             }
-            Err(message) => {
-                crate::win::message::MessageBox::answer(message, crate::win::message::Buttons::Ok)
-            }
+            Err(message) => MessageBox::stop(message),
         }
     }
 

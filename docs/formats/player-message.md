@@ -1,8 +1,7 @@
 # Format: player messages (`rtPlrMsg`, block 40)
 
-- **Status:** decoded from the binary; no fixture carries one, so the codec
-  is checked by round trip and by the engine's own delivery test rather
-  than against a real file
+- **Status:** private, broadcast and reply records checked with constructed
+  `.X1` files and 2.60i. A chain of letters also carries transient list links.
 - **Ghidra routine(s):** `FFinishPlrMsgEntry` (`1030:9bd6`),
   `WritePlayerMessages` (`1030:97c0`), `ReadPlayerMessages` (`1030:9a5a`),
   `MarkPlayersThatSentMsgs` (`1030:95f6`), `FLoadLogFile`'s `rtPlrMsg` arm
@@ -15,6 +14,10 @@ A letter one player writes to another, or to everybody. The client keeps
 its outgoing letters in a list (`vlpmsgplrOut`, `MSGPLR`s), writes them into
 its `.x` file after the orders, and the host gathers every player's into its
 own list, then writes each into the turn files of those it is for.
+
+The type-9 header counts the framed operations **before** the letters. In
+2.60i a letter alone needs `cbLog = 0`; one research order and a letter need
+`cbLog = 4`. Counting the type-40 record too makes the original skip delivery.
 
 ## The record
 

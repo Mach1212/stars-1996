@@ -183,8 +183,7 @@ pub fn object_index(id: u16) -> u16 {
 /// A decoded order-log header (`RTLOGHDR`, type id 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogHeader {
-    /// `cbLog` — total byte length (framed) of all operation records that
-    /// follow this header, up to but excluding the file footer.
+    /// `cbLog` — framed operations only, excluding letters and the footer.
     pub log_byte_count: u16,
     /// `lSerialNumber` — a per-game/per-player serial (constant across a game's
     /// turns), used by the host to validate the submitted orders.
@@ -1476,10 +1475,16 @@ impl OrderLog {
         }
     }
 
-    /// The framed size of every record, which is what `cbLog` counts.
+    fn operations(&self) -> impl Iterator<Item = &LogRecord> {
+        self.records
+            .iter()
+            .filter(|r| r.record_type != LogRecordType::PlayerMessage)
+    }
+
+    /// The framed size of the operations. 2.60i reads letters after `cbLog`.
     #[must_use]
     pub fn log_byte_count(&self) -> usize {
-        self.records.iter().map(LogRecord::framed_len).sum()
+        self.operations().map(LogRecord::framed_len).sum()
     }
 
     /// Assemble this log into a complete `.xN` file.
@@ -1511,7 +1516,11 @@ impl OrderLog {
             LOG_HEADER_BLOCK,
             log_header.encode().to_vec(),
         )?];
-        for record in &self.records {
+        let letters = self
+            .records
+            .iter()
+            .filter(|r| r.record_type == LogRecordType::PlayerMessage);
+        for record in self.operations().chain(letters) {
             body.push(crate::block::Block::new(
                 record.record_type.id(),
                 record.data.clone(),

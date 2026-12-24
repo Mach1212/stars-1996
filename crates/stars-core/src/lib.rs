@@ -220,6 +220,11 @@ pub struct Player {
     /// players, whose turns are run from the host's state and who must not
     /// see what they have not scanned. Not written to any file.
     pub explored: std::collections::BTreeSet<i16>,
+    /// Planet IDs seen in the player's files without an environment survey.
+    pub(crate) minimal_sightings: std::collections::BTreeSet<i16>,
+    /// Last design nibble at a world whose current record has no base.
+    /// Read by the AI speed calculation, not evidence of a working dock.
+    pub(crate) former_base_slots: std::collections::BTreeMap<i16, u8>,
     /// The computer player's **starbase history** (`vlpbAiData`): the
     /// planets its haulers work from and which haulers each has, kept up
     /// by `ValidateStarbaseHistory` (`1090:4cf0`) — see
@@ -275,6 +280,14 @@ pub fn default_battle_plans(player: usize) -> Vec<stars_formats::BattlePlanRecor
 }
 
 impl Player {
+    /// Whether this world is represented in the player's planet records,
+    /// rather than only by a position in the universe file.
+    pub(crate) fn has_planet_record(&self, planet: &Planet) -> bool {
+        planet.owner.is_some()
+            || self.explored.contains(&planet.id)
+            || self.minimal_sightings.contains(&planet.id)
+    }
+
     /// The highest technology level the player can reach.
     #[must_use]
     pub fn tech_limit(&self) -> u8 {
@@ -321,6 +334,8 @@ impl Player {
             home: None,
             battle_plans: default_battle_plans(0),
             explored: std::collections::BTreeSet::new(),
+            minimal_sightings: std::collections::BTreeSet::new(),
+            former_base_slots: std::collections::BTreeMap::new(),
             starbase_history: Vec::new(),
             cyber_words: Vec::new(),
             mac_starbase_recycle: [0; 10],
@@ -522,6 +537,8 @@ pub struct GameState {
     /// The cloaked fleets Space Demolition races' minefields caught this year:
     /// who sees it, whose it is and its number.
     pub caught_in_minefields: std::collections::BTreeSet<(usize, i16, u16)>,
+    /// Patrol candidates marked in each observer's partial fleet records.
+    pub(crate) patrol_marks: std::collections::BTreeSet<(usize, u16)>,
 }
 
 impl GameState {
@@ -615,6 +632,7 @@ impl GameState {
             minefields_scanned: std::collections::BTreeMap::new(),
             wormholes_found: std::collections::BTreeMap::new(),
             caught_in_minefields: std::collections::BTreeSet::new(),
+            patrol_marks: std::collections::BTreeSet::new(),
         }
     }
 

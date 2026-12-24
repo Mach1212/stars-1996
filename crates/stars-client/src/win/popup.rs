@@ -5,12 +5,14 @@ use super::look::TEXT;
 use super::menu::{Item, Menu, Outcome};
 use super::text::lines;
 use crate::gfx::{Canvas, Color, Font, Point, Rect, Size, SCREEN};
-use crate::input::{Event, Input};
+use crate::input::{Event, Input, Key};
+use crate::tutorial::Deed;
 use crate::world::World;
 
 type Draw = Box<dyn FnMut(&mut Canvas, &World)>;
 
-/// A note above and to the left of the pointer, gone when the button is let go.
+/// A note above and to the left of the pointer, gone when the button is let go, or with Escape
+/// where no dialog is open.
 pub struct Popup {
     pointer: Point,
     size: Size,
@@ -77,11 +79,18 @@ impl Window for Popup {
         canvas.within(area.grow(-1, -1), |canvas| (self.draw)(canvas, world));
     }
 
-    fn handle(&mut self, input: &Input, _world: &mut World) -> Answer {
-        match input.event {
-            Event::Release(_) => Answer::Close(Reply::Ok),
-            _ => Answer::Nothing,
+    fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        let closes = match input.event {
+            Event::Release(_) => true,
+            // The game reads this key for its notes, which the loop of a dialog does not.
+            Event::Key(Key::Escape) => !world.in_dialog,
+            _ => false,
+        };
+        if !closes {
+            return Answer::Nothing;
         }
+        world.tutorial.did(Deed::PopupClosed);
+        Answer::Close(Reply::Ok)
     }
 }
 

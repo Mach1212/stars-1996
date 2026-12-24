@@ -759,6 +759,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             0
         };
     let mut claims = std::collections::BTreeSet::new();
+    let mut searched_colony = false;
     let mut marks = marks(state, player, me, &explored, AiPersonality::Macinti);
     let race = state.players[player].race.clone();
     let levels = state.players[player].research.levels;
@@ -1062,13 +1063,20 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                                 );
                                 // The AR estimate adds each stationary mining fleet
                                 // separately, truncating per fleet (5:3dab–3e80).
-                                if race.is_ar() {
-                                    for f in state.fleets.iter().filter(|f| f.owner==me &&
-                                        f.orbiting==u16::try_from(id).ok() &&
-                                        matches!(&f.waypoints[..],[w] if w.task==stars_formats::task::REMOTE_MINING)) {
-                                        let mines=crate::mining::remote_mines(&designs,&f.stacks);
-                                        let ore=crate::mining::minerals_mined(&planet,&race,Some(mines),None);
-                                        for (have,more) in left.iter_mut().zip(ore) {*have+=more;}
+                                for mines in crate::mining::orbital_mines(
+                                    &planet,
+                                    &race,
+                                    &designs,
+                                    &state.fleets,
+                                ) {
+                                    let ore = crate::mining::minerals_mined(
+                                        &planet,
+                                        &race,
+                                        Some(mines),
+                                        None,
+                                    );
+                                    for (have, more) in left.iter_mut().zip(ore) {
+                                        *have += more;
                                     }
                                 }
                                 let committed = crate::ai::production::committed(
@@ -1212,7 +1220,8 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                     let f = &mut state.fleets[index];
                     if f.waypoints[0].task != stars_formats::task::LAY_MINES {
                         f.waypoints[0].task = stars_formats::task::LAY_MINES;
-                        f.waypoints[0].task_data = vec![5, 0];
+                        // 20:13ef and 20:13f9 set duration and repeat.
+                        f.waypoints[0].task_data = vec![5, 0, 5, 0];
                         report.laying.push(fleet_id);
                     }
                     continue;
@@ -1378,6 +1387,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                 })
                 .collect();
             let from = fleet.position;
+            searched_colony = true;
             let target = nearest_colonisable((i32::from(from.x), i32::from(from.y)), &candidates);
             let diverted = super::colonise::divert(state, profile.colony_holes, index, target, rng);
             if target.is_none() && !diverted {
@@ -1460,7 +1470,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             index,
             &race,
             &mut bound,
-            &report.planet_order,
+            &mut report,
             &mut weight_word,
         ) {
             report.hauling.push((fleet_id, to));
@@ -1582,7 +1592,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
+        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1597,6 +1607,29 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         &mut report,
     );
     fill_production_queues(state, player, AiPersonality::Macinti, &mut report);
+    report.planet_work = vec![[0; 16]; planet_count];
+    for p in &state.planets {
+        let Some(row) = report.planet_work.get_mut(usize::from(p.id.unsigned_abs())) else {
+            continue;
+        };
+        if p.owner == Some(me) {
+            row[13] = 1;
+        } else if p.owner.is_some() {
+            row[9] = 1;
+            row[10] = 1
+                + u8::try_from((p.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(0)
+                + u8::from(p.starbase);
+        }
+        if claims.contains(&p.id.unsigned_abs()) {
+            row[10] |= 0x80;
+        }
+        let i = usize::from(p.id.unsigned_abs());
+        row[14] = u8::from(bound[i]);
+        // Only 20:17e4 calls the colony search that fills this byte.
+        if searched_colony {
+            row[15] = marks[i] as u8;
+        }
+    }
     report
 }
 
@@ -1661,7 +1694,7 @@ fn target_mac_freighter(
     index: usize,
     race: &crate::race::Race,
     bound: &mut [bool],
-    order: &[i16],
+    report: &mut Report,
     weight_word: &mut i32,
 ) -> Option<i16> {
     use stars_formats::{ItemAction, TransportTask, XferAction};
@@ -1672,7 +1705,8 @@ fn target_mac_freighter(
     // All three searches walk the shuffled list (20:2429, 2681, 28cc).
     // The first candidate wins a tie.
     let owned = || {
-        order
+        report
+            .planet_order
             .iter()
             .filter_map(|id| state.planets.get(usize::from(id.unsigned_abs())))
             .filter(|p| p.owner == Some(me))
@@ -1821,6 +1855,18 @@ fn target_mac_freighter(
                 .max(0);
             state.planets[p].surface_min[what] -= take;
             state.fleets[index].cargo.minerals[what] += take;
+            if take > 0 {
+                // 20:2558 logs the pickup before the unloading waypoint.
+                report.transfers.push(stars_formats::CargoTransfer {
+                    id1: fleet.word(),
+                    id2: state.planets[p].id.unsigned_abs(),
+                    grobj1: grobj::FLEET,
+                    grobj2: grobj::PLANET,
+                    items_mask: 1 << what,
+                    quantities: vec![take],
+                    quantity_bytes: Vec::new(),
+                });
+            }
         }
     }
     let at = state

@@ -1352,6 +1352,10 @@ fn run(
                 );
                 // 17:20da reuses the capacity check's return frame (18:2dfb)
                 // and its pointer into the 141-byte design table.
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    // 17:206c changes the class, not the top three bits.
+                    leg.flags |= report.hauler_score.to_le_bytes()[1] & 0xe0;
+                }
                 if let Some(slot) = last_capacity {
                     state.fleets[index].waypoints[1].task_data =
                         [0u16, 0xa400, 0x2dfb, 0x90, 0x417a + 141 * slot]
@@ -1390,7 +1394,7 @@ fn run(
                 continue;
             }
         }
-        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng) {
+        if let Some(to) = target_attack(state, player, me, index, &attack_fleets, rng, &mut 0) {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1505,6 +1509,7 @@ pub(crate) fn target_attack(
     index: usize,
     attack_fleets: &[u16],
     rng: &mut Rng,
+    return_flags: &mut u8,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
     let ships: i32 = fleet.stacks.iter().map(|s| s.count).sum();
@@ -1542,14 +1547,18 @@ pub(crate) fn target_attack(
             }
             let word = other.word();
             let already = chased_by(state, word);
-            if already > 0 && rng.random(3) == 0 {
-                continue;
+            if already > 0 {
+                // 18:1556 overwrites the overlapping return word.
+                *return_flags = 0;
+                if rng.random(3) == 0 {
+                    continue;
+                }
             }
             if already * 5 > ships && rng.random(15) == 0 {
                 continue;
             }
             let d = d2(other.position, from);
-            if best.is_none_or(|(b, _, _)| d < b) {
+            if d < best.map_or(1_000_000, |(b, _, _)| b) {
                 best = Some((d, word, other.position));
             }
         }
@@ -1564,6 +1573,9 @@ pub(crate) fn target_attack(
             let capacity = fleet.fuel_capacity(&designs);
             if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index, false)
             {
+                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                    leg.flags |= *return_flags;
+                }
                 return None;
             }
             let claimed: BTreeSet<u16> = state
@@ -1576,11 +1588,15 @@ pub(crate) fn target_attack(
             let mut nearest: Option<(i64, i16, Point)> = None;
             for planet in &state.planets {
                 let Some(p) = planet.position else { continue };
+                // 18:1682 enumerates recorded worlds, as the scouts do.
+                if !state.players[player].has_planet_record(planet) {
+                    continue;
+                }
                 if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
                     continue;
                 }
                 let d = d2(p, at);
-                if nearest.is_none_or(|(b, _, _)| d < b) {
+                if d < nearest.map_or(1_000_000, |(b, _, _)| b) {
                     nearest = Some((d, planet.id, p));
                 }
             }

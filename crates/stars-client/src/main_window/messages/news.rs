@@ -56,10 +56,13 @@ impl Game {
     /// Filters a kind of message and those that go with it, or shows them again. The original
     /// keeps this with what the player knows of the galaxy, not with the orders.
     pub(crate) fn toggle_filter(&mut self, kind: u16) {
+        self.filter(kind, !self.player().message_filter.hidden(kind));
+    }
+
+    pub(crate) fn filter(&mut self, kind: u16, hide: bool) {
         let me = self.me;
         if let Some(player) = self.state.players.get_mut(me) {
-            let hidden = player.message_filter.hidden(kind);
-            set_filtered(&mut player.message_filter, kind, !hidden);
+            set_filtered(&mut player.message_filter, kind, hide);
             self.changed = true;
         }
     }

@@ -2,6 +2,7 @@
 
 pub mod art;
 pub mod battle;
+pub mod desktop;
 pub mod dialogs;
 pub mod dump;
 pub mod files;
@@ -15,6 +16,7 @@ pub mod multiplayer;
 pub mod names;
 pub mod new_game;
 pub mod online;
+pub mod part;
 pub mod print;
 pub mod race_wizard;
 pub mod reports;
