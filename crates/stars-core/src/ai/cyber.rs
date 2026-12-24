@@ -1577,7 +1577,7 @@ fn cyber_freighter(
 
 /// `MoveToNearestPlanetOrEnemy(fleet, 450)` (`1090:7040`): a fleet in
 /// deep space heads for the nearest of the other players' planets within
-/// 450 light years of its next waypoint, else the nearest planet of any
+/// 450 light years of its current waypoint, else the nearest planet of any
 /// kind, at warp 4.
 pub(crate) fn move_to_nearest_planet_or_enemy(
     state: &mut GameState,
@@ -1587,7 +1587,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
     let fleet = state.fleets[index].clone();
     let from = fleet
         .waypoints
-        .get(1)
+        .first()
         .map_or(fleet.position, |w| w.position);
     let enemy = state
         .planets
