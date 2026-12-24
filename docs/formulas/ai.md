@@ -22,6 +22,13 @@ item, including ships already under construction (`18:3600`).
 The order and history headers each draw `Random(2000)` at `14:5478`.
 The next player continues the same random stream.
 
+New designs are priced for armor before they have full detail. Regenerating
+Shields does not halve their fitted armor in the order (`7:2dca`).
+Merging fleets writes a ship transfer for each donor. Removing the donor
+shifts the next fleet into its place, but the scan advances past it (`18:3846`).
+Macinti counts each orbiting mining fleet's output separately when budgeting
+destroyers. A batch of destroyers is one counted queue entry (`20:113d`).
+
 A current owner replaces the remembered owner even when the new sighting
 has no environment data. An empty ship slot keeps the previous design
 year. Macinti checks this year when choosing cruisers (`20:1fcd`).

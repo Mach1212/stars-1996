@@ -64,16 +64,14 @@ impl OrderRun {
 // header and a two-byte length prefix per 124-byte fleet (12:0232).
 const FLEETS_PER_HEAP: usize = (62 * 1024 - 16) / 126;
 
-/// Cyber's return leg at 21:2585 writes the task but not its ten data
-/// bytes. They overlap the previous fleet lookup's saved pointer, caller
-/// frame and DI (7:1542). Reconstruct the values, never actual Rust pointers.
-fn return_data(turn: &StarsFile, heaps: usize, index: usize) -> Option<Vec<u8>> {
-    let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
-    let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
-    let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
+fn order_heap_top(
+    turn: &StarsFile,
+    before: &GameState,
+    merges: &[stars_formats::CargoTransfer],
+) -> usize {
     // 14:1060 reserves two extra queue entries; 14:252e reserves
     // one spare waypoint. DI ends just past the selected 18-byte order.
-    let mut end = 16 + 2 + 4 + 18;
+    let mut end = 16;
     for block in turn.segment_blocks(turn.latest_segment()) {
         end += match block.type_id {
             28 => 2 + 4 + 8 + block.data.len(),
@@ -82,7 +80,35 @@ fn return_data(turn: &StarsFile, heaps: usize, index: usize) -> Option<Vec<u8>> 
             _ => 0,
         };
     }
-    let words = [fleet, selector, 0x118, 0xa354, u16::try_from(end).ok()?];
+    // 12:0519 releases space immediately only for the top allocation.
+    let mut lists = before
+        .fleets
+        .iter()
+        .rev()
+        .filter(|f| f.owner == i16::from(turn.latest_segment().header.player))
+        .peekable();
+    for transfer in merges {
+        if let Some(fleet) = lists.next_if(|f| f.word() == transfer.id2) {
+            end = end.saturating_sub(24 + 18 * fleet.waypoints.len());
+        }
+    }
+    end
+}
+
+/// A return leg writes the task but not its ten data bytes. They overlap
+/// the previous fleet lookup's saved pointer, caller frame and DI (7:1542).
+/// Reconstruct the values, never actual Rust pointers.
+fn return_data(heaps: usize, index: usize, frame: u16, top: usize) -> Option<Vec<u8>> {
+    let page = heaps.checked_sub(1 + index / FLEETS_PER_HEAP)?;
+    let selector = 0x548u16.checked_add(8 * u16::try_from(page).ok()?)?;
+    let fleet = u16::try_from(18 + (index % FLEETS_PER_HEAP) * 126).ok()?;
+    let words = [
+        fleet,
+        selector,
+        0x118,
+        frame,
+        u16::try_from(top + 2 + 4 + 18).ok()?,
+    ];
     Some(words.into_iter().flat_map(u16::to_le_bytes).collect())
 }
 
@@ -237,14 +263,60 @@ impl PlayerFiles<'_> {
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
                 let mut report = super::play_one(&mut state, player, &profile, rng);
+                let top = order_heap_top(self.turn, &before, &report.ship_transfers);
                 for (word, leg) in &mut report.return_legs {
                     if let Some(bytes) = before
                         .fleets
                         .iter()
                         .position(|f| f.word() == *word)
-                        .and_then(|i| return_data(self.turn, run.fleet_heaps, i))
+                        .and_then(|i| return_data(run.fleet_heaps, i, 0xa354, top))
                     {
                         leg.task_data = bytes;
+                    }
+                }
+                if kind == super::AiPersonality::TurinDrone {
+                    // 17:313e copies the drop order into the second waypoint
+                    // when the planet is still ahead. Growing this selection
+                    // (18:2688) moves it past the queued production lists.
+                    let mut extra = 0;
+                    let mut capacity = 2;
+                    for &(id, _) in &report.dropping {
+                        let Some(index) = before
+                            .fleets
+                            .iter()
+                            .position(|f| f.id == id && f.owner == i16::from(number))
+                        else {
+                            continue;
+                        };
+                        let position = usize::from(before.fleets[index].waypoints.len() > 1);
+                        if let Some(data) =
+                            return_data(run.fleet_heaps, index, 0xa42e, top + extra + 18 * position)
+                        {
+                            for pass in report.fleet_passes.iter_mut().chain([&mut state.fleets]) {
+                                if let Some(leg) = pass
+                                    .iter_mut()
+                                    .find(|f| f.id == id && f.owner == i16::from(number))
+                                    .and_then(|f| f.waypoints.get_mut(1))
+                                {
+                                    leg.task_data.clone_from(&data);
+                                }
+                            }
+                        }
+                        if capacity == 2 && position == 1 {
+                            let production: usize = report
+                                .production
+                                .iter()
+                                .map(|(_, items)| 2 * (6 + 4 * items.len()))
+                                .sum();
+                            let selected = before
+                                .planets
+                                .iter()
+                                .rev()
+                                .find(|p| p.owner == Some(i16::from(number)) && !p.queue.is_empty())
+                                .map_or(0, |p| 14 + 4 * p.queue.len());
+                            extra = 6 + capacity * 18 + production + selected;
+                            capacity += 1;
+                        }
                     }
                 }
                 vacated = report.vacated;
@@ -276,9 +348,19 @@ impl PlayerFiles<'_> {
                     }
                 }
                 let previous = run.factory_frame.take();
+                const STACK_POINTER_HIGH: u8 = 0b101;
                 // 9:48ed is reached only if the queue leaves resources.
                 let inherited = if kind == super::AiPersonality::Cyber {
                     previous.as_ref().map_or(0, FactoryFrame::cyber_base_bits)
+                } else if kind == super::AiPersonality::Rototill {
+                    // 14:0368 saves the design loader's BP over Rototill's
+                    // base-order header at 19:15c1.
+                    STACK_POINTER_HIGH
+                } else if kind == super::AiPersonality::Macinti && !report.ship_transfers.is_empty()
+                {
+                    // Macinti builds after merging. 10:7956 leaves the
+                    // saved frame of the fleet-table move at 34:0c98.
+                    STACK_POINTER_HIGH
                 } else {
                     previous
                         .as_ref()
@@ -299,7 +381,12 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 // The direct retirement at 17:39c6 uses the scratch word
                 // where 14:0143 decompressed the last base design name.
-                let mut retirement = if kind == super::AiPersonality::TurinDrone {
+                let mut retirement = if kind == super::AiPersonality::TurinDrone
+                    && !report.ship_transfers.is_empty()
+                {
+                    // The merge's final call at 10:795f saves BP here.
+                    STACK_POINTER_HIGH
+                } else if kind == super::AiPersonality::TurinDrone {
                     stars_formats::design_records(self.turn)?
                         .iter()
                         .rev()
@@ -325,6 +412,9 @@ impl PlayerFiles<'_> {
                         })?);
                     }
                     let mut record = save::design_record(design, slot & 15, slot >= 16, 0);
+                    // 7:2dca applies Regenerating Shields only at full detail.
+                    // The new design still has detail zero at 18:06ab.
+                    record.armor = design.armor(false).and_then(|dp| u16::try_from(dp).ok());
                     // The order precedes the host's inclusion pass (14:343d).
                     record.flags1 &= !1;
                     // The creation call has one extra frame (18:01d0).
@@ -341,12 +431,16 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
+                    if slot < 16 && kind == super::AiPersonality::TurinDrone {
+                        // The design copy at 18:0647 overlaps the next
+                        // retirement word with bytes 8 and 9 of the name.
+                        retirement = design.name.as_bytes().get(9).map_or(0, |b| b >> 5);
+                    }
                     if slot >= 16 && kind == super::AiPersonality::Automitron {
                         // Base fitting saves SI (10:7a97), a stack pointer,
                         // over the deletion word used at 19:13ee. The deeper
                         // creation frame overlaps byte 69 of the design
                         // encoded by 14:342a, after the two-byte log prefix.
-                        const STACK_POINTER_HIGH: u8 = 0b101;
                         retirement = STACK_POINTER_HIGH;
                         if let Some(byte) = change.data.get(2 + 69) {
                             creation = byte >> 5;
@@ -357,6 +451,17 @@ impl PlayerFiles<'_> {
                         early = log.records.len();
                     }
                 }
+                // Cyber draws its ships before the merges; the other
+                // personalities merge immediately after research.
+                let merge_at = if kind == super::AiPersonality::Cyber {
+                    log.records.len()
+                } else {
+                    early
+                };
+                log.records.splice(
+                    merge_at..merge_at,
+                    report.ship_transfers.iter().map(LogRecord::ships),
+                );
                 if let Some(research) = research {
                     log.records.insert(early, research);
                 }

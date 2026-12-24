@@ -556,7 +556,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let f = &mut state.fleets[index];
             if f.waypoints[0].task == stars_formats::task::NONE {
                 f.waypoints[0].task = stars_formats::task::LAY_MINES;
-                f.waypoints[0].task_data = vec![5, 0];
+                f.waypoints[0].task_data = vec![5, 0, 5, 0];
                 report.laying.push(fleet_id);
             }
             continue;
@@ -885,6 +885,7 @@ pub(crate) fn target_scout(
             for other in state
                 .fleets
                 .iter()
+                .rev()
                 .filter(|f| f.owner != me && !f.is_empty())
             {
                 let computer = usize::try_from(other.owner)
@@ -1025,9 +1026,13 @@ pub(crate) fn target_scout(
         .collect();
     let warp = ideal_warp(&stacks, true);
     let f = &mut state.fleets[index];
-    f.waypoints.truncate(1);
-    f.waypoints[0].task = stars_formats::task::NONE;
-    f.waypoints[0].task_data = Vec::new();
+    if f.position == at {
+        f.waypoints.clear();
+    } else {
+        f.waypoints.truncate(1);
+        f.waypoints[0].task = stars_formats::task::NONE;
+        f.waypoints[0].task_data = Vec::new();
+    }
     f.waypoints.push(crate::fleet::Waypoint {
         position: at,
         target: word,
