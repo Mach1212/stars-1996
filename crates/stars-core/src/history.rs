@@ -30,7 +30,14 @@ pub fn write(xy: &[u8], turn: &[u8], old: Option<&[u8]>, ai: Option<&Memory>) ->
     let universe = Universe::decode(xy)?;
     let turn = StarsFile::decode(turn)?;
     let history = old.map(StarsFile::decode).transpose()?;
+    if history.as_ref().is_some_and(|old| !belongs(old, &turn)) {
+        return Err(apart());
+    }
     build(&universe, &turn, history.as_ref(), ai)
+}
+
+fn apart() -> FormatError {
+    FormatError::Malformed("history and turn do not belong together".into())
 }
 
 /// Whether a history is of the player and game of a turn, and not of a later year.
@@ -42,7 +49,24 @@ pub fn belongs(history: &StarsFile, turn: &StarsFile) -> bool {
         && old.turn <= now.turn
 }
 
-/// Like [`write`], with the files already decoded.
+/// The years in a player's turn file, each on its own: the last one, and before it those the player
+/// sent no orders for. While the original reads the first of several it takes it for the last
+/// (`14:2db2` in 2.60i), so what is seen in it counts as seen in the last. It reads no more than
+/// the turn of the others (`14:18fe`), so the first one's generation stands for them all.
+#[must_use]
+pub fn years(turn: &StarsFile) -> Vec<StarsFile> {
+    let mut years = turn.split();
+    let first = turn.segments[0].header.generation;
+    let last = turn.latest_segment().header.turn;
+    years[0].header.turn = last;
+    for year in &mut years {
+        year.header.generation = first;
+        year.segments[0].header = year.header.clone();
+    }
+    years
+}
+
+/// Like [`write`], with the files already decoded, and with a history of any year.
 ///
 /// # Errors
 /// Returns the same errors as [`write`].
@@ -52,15 +76,18 @@ pub fn build(
     old: Option<&StarsFile>,
     ai: Option<&Memory>,
 ) -> Result<Vec<u8>> {
-    let h = &turn.latest_segment().header;
+    let years = years(turn);
+    let h = &years[years.len() - 1].header;
+    let same = |old: &StarsFile| {
+        let of = &old.header;
+        (of.file_type, of.player, of.game_id) == (FileType::History, h.player, h.game_id)
+    };
     if h.file_type != FileType::Turn
         || h.game_id != universe.game()?.id
         || h.player >= 16
-        || old.is_some_and(|old| !belongs(old, turn))
+        || old.is_some_and(|old| !same(old))
     {
-        return Err(FormatError::Malformed(
-            "history and turn do not belong together".into(),
-        ));
+        return Err(apart());
     }
     let mut worlds = BTreeMap::<u16, PlanetRecord>::new();
     let mut players = BTreeMap::<u8, PlayerRecord>::new();
@@ -68,10 +95,21 @@ pub fn build(
     let mut scores = BTreeMap::new();
     let mut filter = stars_formats::MessageFilter::new();
     let mut fleets = 0;
-    for file in old.into_iter().chain([turn]) {
+    for file in old.into_iter().chain(&years) {
         let segment = file.latest_segment();
         let blocks = file.segment_blocks(segment);
         let current = segment.header.file_type == FileType::Turn;
+        let now = segment.header.turn;
+        if current {
+            // What was the player's before is so no more unless this year says it again.
+            for world in worlds.values_mut().filter(|w| w.owner == Some(h.player)) {
+                world.owner = None;
+                world.has_starbase = false;
+            }
+            for player in players.values_mut() {
+                player.fleets = 0;
+            }
+        }
         for mut world in stars_formats::planet_records_in(blocks) {
             if current {
                 if let Some(past) = worlds.get(&world.id).filter(|p| p.detail > world.detail) {
@@ -84,13 +122,10 @@ pub fn build(
                     world.pop_guess = past.pop_guess;
                     world.defense_guess = past.defense_guess;
                 }
-                world.trailing = h.turn.to_le_bytes().to_vec();
+                world.trailing = now.to_le_bytes().to_vec();
                 world.first_year = worlds
                     .get(&world.id)
                     .is_none_or(|past| past.first_year && past.trailing == world.trailing);
-            } else if world.owner == Some(h.player) {
-                world.owner = None;
-                world.has_starbase = false;
             }
             world.block_type = 14;
             world.detail = world.detail.min(3);
@@ -134,7 +169,7 @@ pub fn build(
                 }
                 45 => {
                     if let Some(mut row) = stars_formats::ScoreRecord::decode(&block.data) {
-                        let year = row.turn().unwrap_or(h.turn);
+                        let year = row.turn().unwrap_or(now);
                         if year >= h.turn.saturating_sub(100) {
                             row.history = true;
                             row.rank = year;
@@ -155,9 +190,6 @@ pub fn build(
                 if let Some(flags) = record.fixed.get_mut(0x54..0x56) {
                     flags[0] &= 7;
                     flags[1] = 0;
-                }
-                if !current {
-                    record.fleets = 0;
                 }
                 players.insert(record.player_number, record);
             }

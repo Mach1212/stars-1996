@@ -158,6 +158,22 @@ impl StarsFile {
             .expect("decode always records at least one segment")
     }
 
+    /// The files this stream holds, each on its own.
+    #[must_use]
+    pub fn split(&self) -> Vec<Self> {
+        let alone = |segment: &Segment| {
+            let blocks = self.segment_blocks(segment).to_vec();
+            let mut segment = segment.clone();
+            (segment.start, segment.end) = (0, blocks.len());
+            Self {
+                header: segment.header.clone(),
+                blocks,
+                segments: vec![segment],
+            }
+        };
+        self.segments.iter().map(alone).collect()
+    }
+
     /// Re-encode a decoded file back to raw bytes.
     ///
     /// Inverse of [`StarsFile::decode`]: re-encrypts every non-header/footer
