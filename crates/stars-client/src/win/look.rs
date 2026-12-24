@@ -289,16 +289,23 @@ pub fn arrow_button(canvas: &mut Canvas, area: Rect, arrow: Arrow, down: bool, d
         area.left + 4 + shift,
         area.top + (area.height() - high) / 2 - 1 + shift,
     );
-    if disabled {
+    if disabled && arrow == Arrow::Drop {
+        // The arrow of a list that cannot drop down is black and white dots.
+        let dots = Pattern {
+            off: Some(HILITE),
+            ..canvas.screen_dots(TEXT)
+        };
+        draw_arrow(canvas, Point::new(x, y), arrow, dots.into());
+    } else if disabled {
         // One that cannot be used is carved in: the dark arrow stands a pixel up and left of a light one.
-        draw_arrow(canvas, Point::new(x, y), arrow, HILITE);
-        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW);
+        draw_arrow(canvas, Point::new(x, y), arrow, HILITE.into());
+        draw_arrow(canvas, Point::new(x - 1, y - 1), arrow, SHADOW.into());
     } else {
-        draw_arrow(canvas, Point::new(x, y), arrow, TEXT);
+        draw_arrow(canvas, Point::new(x, y), arrow, TEXT.into());
     }
 }
 
-fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: Color) {
+fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, paint: Paint) {
     // Widths of the arrow's rows from its point on, in a square of 7 pixels.
     let rows: &[i32] = &[1, 3, 5, 7, 3, 3, 3];
     for (i, width) in rows.iter().enumerate() {
@@ -311,10 +318,10 @@ fn draw_arrow(canvas: &mut Canvas, Point { x, y }: Point, arrow: Arrow, color: C
             Arrow::Left => Rect::at(x + 1 + i, y + 1 + from, 1, *width),
             Arrow::Right => Rect::at(x + 7 - i, y + 1 + from, 1, *width),
         };
-        canvas.fill(line, color);
+        canvas.fill(line, paint);
     }
     if arrow == Arrow::Drop {
-        canvas.fill(Rect::at(x + 1, y + 9, 7, 1), color);
+        canvas.fill(Rect::at(x + 1, y + 9, 7, 1), paint);
     }
 }
 

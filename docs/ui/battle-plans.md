@@ -1,18 +1,31 @@
 # The Battle Plans dialog
 
-Status: **built** — every control the template holds, and the behaviour behind
-each one.
+- **Status:** verified against 2.60i, pictures and orders, for players of
+  two races in 2401 and 2450 and in a game with one person in it
+- **In the program:** `BattlePlansDlg`, `NewPlanNameDlg`,
+  `FDeleteBattlePlan`; the templates `IDD_BATTLE_PLANS` (2013) and
+  `IDD_RENAME` (2019)
+- **Manual reference:** `MANUAL.PDF` p. 15-14
+- **Implemented in:** `crates/stars-client/src/dialogs/battle_plans.rs`
+  (`BattlePlansDialog`) and `dialogs/rename.rs`
+  (`RenameDialog::battle_plan`); the tile opens it through
+  `open_battle_plans` in `main_window/command/mod.rs`
 
-Commands (Battle Plans...), `IDM` `0x7dc`, **F6**. `BattlePlansDlg`,
-`IDD_BATTLE_PLANS` (2013). A player carries a short list of battle plans and a
-fleet points at one of them by index; this dialog edits one plan at a time.
+A player carries a short list of battle plans and a fleet points at one of
+them by its number; this dialog edits one plan at a time. It opens from
+Commands (Battle Plans..., command 2012), with **F6**, and with the first line
+of the **Battle Plan** list in the Fleet Composition tile.
 
 ## The template
 
-239x115 dialog units, sixteen controls:
+239x115 dialog units:
 
 | id      | control  | what it is                                    |
 |---------|----------|-----------------------------------------------|
+| `0x817` | button   | `&Delete`                                      |
+| `0x41c` | button   | `&Copy`                                        |
+| `1`     | button   | `Close`, the default button                    |
+| `0x76`  | button   | `&Help`, topic 1081                            |
 | `0x41e` | combo    | `&Plan:` — the player's plans by name          |
 | `0x41b` | button   | `&Rename...`                                   |
 | `0x41f` | combo    | `P&rimary Target:`                             |
@@ -20,22 +33,14 @@ fleet points at one of them by index; this dialog edits one plan at a time.
 | `0x421` | combo    | `&Tactic:`                                     |
 | `0x422` | combo    | `Attack &Who:`                                 |
 | `0x41d` | checkbox | `D&ump Cargo`                                  |
-| `0x817` | button   | `&Delete`                                      |
-| `0x41c` | button   | `&Copy`                                        |
-| `1`     | button   | `Close`                                        |
-| `0x76`  | button   | `&Help`                                        |
 
-The combos are filled at run time, and **the index of an item is the value that
-is stored** — `WM_INITDIALOG` sets each combo's selection straight from the
-plan's field and the `WM_COMMAND` arms write `CB_GETCURSEL` straight back. That
-is what fixes the enumerations below.
+The lists stand on the gray of the dialog, not on white. They are filled when
+it opens, and **the number of a line is the value that is stored**, which is
+what fixes the enumerations below.
 
 ## The enumerations
 
-`docs/formats/battleplan.md` had the ranges but not the meanings. The dialog
-supplies them.
-
-**Tactic** (strings `0x198`–`0x19d`), the low nibble of byte 1:
+**Tactic** (strings `0x194`–`0x199`), the low nibble of byte 1:
 
 | value | name                    |
 |------:|-------------------------|
@@ -46,7 +51,7 @@ supplies them.
 | 4     | Maximize damage ratio   |
 | 5     | Maximize damage         |
 
-**Primary / secondary target** (strings `0x190`–`0x197`), the two nibbles of
+**Primary / secondary target** (strings `0x18c`–`0x193`), the two nibbles of
 byte 2:
 
 | value | name               | value | name             |
@@ -58,59 +63,60 @@ byte 2:
 
 **Attack who** (strings `0x78`–`0x7b`), byte 3: `Nobody`, `Enemies`,
 `Neutrals & Enemies`, `Everyone`, and then every **other** player by name,
-stored as `4 + player`. The combo skips the local player, so the original
-converts between the two indexes as it reads and writes:
-`if (idPlayer + 4 <= i) i--` on the way in and `i++` on the way out. In a
-single-player game the combo holds `Everyone` alone and is disabled.
+stored as `4 + player`. The list has no line for the player, so the numbers
+after his own are one apart. In a game with one person in it (bit 2 of the
+game's flags) the list holds `Everyone` alone and is disabled.
 
-**Dump Cargo** is bit 7 of byte 1 — `BTLPLAN`'s `fDumpCargo`, the bit above
-`fDelete`. `MANUAL.PDF` p. 15-14: "Dump Cargo — Jettison cargo at the start of
-battle."
+**Dump Cargo** is bit 7 of byte 1, the bit above the one that deletes a plan.
 
-### The tactic order was wrong in this project
+## Which plan is shown
 
-`stars_core::battle::Tactic` had *Maximise damage* at 3, *net damage* at 4 and
-*damage ratio* at 5 — the last three shuffled. Values 3 and 5 therefore scored
-their targets by the wrong rule, since `target_score` transcribes
-`ScoreFromGiveAndTakeAndTactic`, which groups the six by value: `{0, 2}` score
-by damage taken, `{1, 5}` by damage given, `{3, 4}` by the ratio.
+The dialog opens on the plan of the selected fleet, and on the first when a
+planet is selected. **The first plan can be neither renamed nor deleted**: both
+buttons are disabled while it is shown. Close and Escape both close the dialog
+and keep what was changed. Opened from a fleet's tile, the fleet gets the plan
+that was shown last.
 
-Three sources agree on the corrected order: the `BattleTactic` enum in the NB09
-symbols, this dialog's combo, and `MANUAL.PDF` p. 15-14, which lists the six in
-the same sequence. So does the shape of the stock plans, which only read
-sensibly this way — *Sniper* is `Disengage if challenged` against `Unarmed
-Ships`, and *Chicken* is `Disengage` against nothing.
+## When the host is told
 
-The battle-replay differential is unchanged by the fix (22 of 31 first beam
-hits, 455 of 478 movement squares): the recorded fleets use tactics whose
-grouping did not move.
+The dialog works on a copy of the plan shown and writes it down (log record
+type 30) when the player goes to another plan, copies, deletes or closes, if it
+counts as changed. It counts as changed as soon as one of the four lists of
+targets, tactic and opponents says anything at all: it gets the keyboard or
+loses it, its list drops or closes, or another line is chosen. Going through
+the lists with Tab therefore writes the plan as it was. The same plan chosen
+again for a fleet writes nothing.
 
-## Behaviour
+## Copy, Rename and Delete
 
-* **The first plan cannot be renamed or deleted.** The original disables both
-  buttons whenever the selection is plan 0, which is the plan every fleet falls
-  back on.
-* **Copy** duplicates the plan on show and bumps its name: a trailing `" (n)"`
-  is incremented (`'9'` wraps to `'0'`), and `" (2)"` is appended when there is
-  none — neither to a name of 28 characters or more. It then drops straight
-  into the rename box, which is what the original does by falling through into
-  `IDD_RENAME`. It refuses at **fifteen** plans, though the host will accept a
-  sixteenth arriving in a log record.
-* **Delete** warns first when fleets are using the plan (string `0x035b`),
-  because deleting one moves every fleet at or past it down a slot — see
-  `docs/formats/battleplan.md`.
-* The dialog **opens on the selected fleet's plan** when a fleet is selected
-  (`sel.fl.iplan`), and on the first plan otherwise.
-* Every change is logged. The original collects them and logs when it leaves a
-  plan (`LogChangeBtlplan`); this logs per change and collapses a run of edits
-  to the same plan into the last of them, which the host applies identically.
+* **Copy** makes a plan like the one shown, last in the list, and asks for its
+  name. The name offered counts up: `(n)` at the end becomes the next digit,
+  with `(0)` after `(9)`, and any other name gets ` (2)`, unless it is longer
+  than 27 letters. Cancel keeps the plan with the name offered. A player can
+  have **fifteen** plans; Copy does nothing then, though the host takes a
+  sixteenth.
+* The dialog for a **name** takes 31 letters. It opens 70 pixels right of and
+  below the corner of this one, and leaves no trace of where it was put.
+* **Delete** asks (string `0x34a`) when a fleet uses the plan. Every fleet at or
+  past the plan moves one down, and the plan before it is shown.
 
-The **Help** button opens the Battle Plans page of the guide
-(`WINHELP(HELP_CONTEXT, 0x439)`, `10f0:16ac`; `help.md`).
+After the dialog for a name the keyboard is on the first button that can be
+used, while the button that was clicked goes on looking like the default one;
+Enter closes the dialog then. When the last deletion brings the first plan and
+disables Delete under the keyboard, no key does anything until the mouse gives
+the keyboard to another control: that is Windows', and is kept.
 
-## What is not
+## Where the client differs
 
-* The rename box is drawn **in the dialog** rather than as the separate modal
-  `IDD_RENAME` the original puts up.
-* The plan list is not shown while a plan is being renamed, since there is only
-  one window.
+* **A deletion is written once.** With one of the four lists having the
+  keyboard, Alt+D on a plan that a fleet uses writes the deletion **twice** in
+  2.60i: the question takes the keyboard from the list, the plan counts as
+  changed, and going over to the plan before writes it again with the mark of
+  a deleted one. The host then deletes the next plan too.
+* **The tile shows the plan the fleet has.** 2.60i works on a copy of the
+  selected fleet, and goes on showing the plan from before the dialog was
+  opened, until the fleet is selected anew. After a deletion that copy still has
+  the old number, which the dialog opens on the next time.
+* **The dialog can be used after the question about fleets.** 2.60i leaves it
+  with a white title and deaf to every key until it is clicked, and lets it be
+  closed below the open question.
