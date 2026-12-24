@@ -46,6 +46,30 @@ and then, because the button under the pointer may have just been disabled, it
 **moves the focus by hand at either end**: to `0xa3` (play) at the start, and to
 `1` (Done) at the end. In between it leaves the focus where it is.
 
+### The thick edge
+
+`SetFocus` moves the dots around a label and nothing else. The thick edge of the
+button Enter presses is a style of the button (`BS_DEFPUSHBUTTON`) that only
+Windows' dialog manager moves, so at either end the edge stays behind on the button
+that was pressed, and **a disabled button does not draw it**: after `>>|` Done has
+the dots and no button the edge. The edge shows again on that button once it can be
+used. What 2.60i does under Windows 3.11, as seen on its screen:
+
+* The dialog's own default button is **play** (`0xa3`, the one with style
+  `0x50010001`), not Done. Enter presses the button with the keyboard only when
+  that has the edge, and play otherwise: at the last phase, where play is
+  disabled, Enter does nothing, and at the first it plays.
+* When the player gives the keyboard to a button with the mouse or with Tab, that
+  button takes the edge from all others. But **a button that already has the edge
+  while another has the keyboard gives it up** when the keyboard comes to it: the
+  edge goes to play, or to no button while play is disabled. And a press on the
+  button that **has the keyboard** but not the edge gives it the edge beside the
+  one that has it. So after `|<<`, a click on play and a second `|<<` at the end,
+  no button has the edge, and the replays of a battle show it by turns on play
+  alone and on play and `|<<` both.
+* While another window is in use, the note below among them, no button has the edge
+  or the dots. Afterwards the button with the keyboard has both.
+
 That `-1` is worth keeping. It is a real state, not an empty one: the board
 stands with every token where it began and nothing yet done to it, which is
 what `SetVCRBoard` rebuilds from the recording's token list whenever the player
@@ -137,6 +161,8 @@ pictures, icons and texts are the original's.
   step up; a frame of a torpedo 35 ms and 10 less. At the highest speed torpedoes
   do not fly.
 * Shift moves the step buttons by ten phases, Ctrl by a hundred.
+* The keyboard and the thick edge are as told under *The thick edge*
+  (`Form::hand_keyboard` in `win/form.rs`, which has Windows' rules for the edge).
 * The `?` button is drawn, and a press on it does nothing.
 * The place of the window and the speed are kept in the settings (`VCRWin`,
   `VCRSpeed`).

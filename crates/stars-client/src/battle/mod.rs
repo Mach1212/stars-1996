@@ -205,10 +205,14 @@ impl BattleWindow {
             menu_square: None,
         };
         window.enable();
+        // As it opens, the first button that can be used has the keyboard and looks like it.
+        window.form.focus_first();
         Some(window)
     }
 
-    /// The buttons that can be used at this phase, and the one Enter presses.
+    /// The buttons that can be used at this phase. At either end the original moves the keyboard
+    /// itself, off the button that brought the phase about and is disabled now: that one keeps the
+    /// look of the button Enter presses, which a disabled button does not show.
     fn enable(&mut self) {
         let (step, last) = (self.board.step, self.board.last);
         for id in [START, BACK] {
@@ -218,9 +222,9 @@ impl BattleWindow {
             self.form.enable(id, step < last);
         }
         if step == -1 {
-            self.form.focus(PLAY);
+            self.form.hand_keyboard(PLAY);
         } else if step == last {
-            self.form.focus(OK);
+            self.form.hand_keyboard(OK);
         }
     }
 
@@ -901,6 +905,10 @@ impl Window for BattleWindow {
             self.board.focus = usize::try_from(token).ok();
         }
         Answer::Nothing
+    }
+
+    fn left(&mut self) {
+        self.form.rest();
     }
 
     fn pointer(&self, at: Point, _world: &World) -> Option<&'static str> {
