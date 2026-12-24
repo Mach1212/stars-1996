@@ -463,6 +463,17 @@ before its partner exists.
   disassembly disproved that too, by showing the function is not consulted for a
   computer player at all. The lesson both times was that the observable was not
   what it looked like.
+
+  The race wizard gives a better observable: its "Advantage Points Left" is
+  this function's result. Forty races of random wizard choices, written by our
+  wizard and opened in 2.60i's, show the same number in both, as do
+  single-change variants of the Humanoid (one, two and three immunities, growth
+  4 and 12, factories operated 23, factory cost 22, cheap research in three
+  fields, Alternate Reality, Hyper-Expansion). The one correction that came out of it: 2.60i prices an
+  Alternate Reality race's factory and mine settings like everybody's, hidden
+  as they are; the reconstructed 2.6j source replaces both terms by the 210 the
+  default settings come to, and the four AR races were off by exactly the
+  difference. The 100 for an AR race with cheap Energy research is in 2.60i.
 - **`mdStartDist`'s base.** Only the values 1 and 3 appear in the fixtures, and
   the formula divides by 3, so 1..3 is assumed (Close, Moderate, Distant). A
   fixture with 2 would confirm it and one with 0 would refute it.
