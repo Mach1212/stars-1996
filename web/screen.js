@@ -1,6 +1,11 @@
 // The canvas: shows what the client draws, and hands it the mouse and the keyboard.
 
 const TICK = 50;
+// Two presses this soon after one another, in milliseconds, and this near, in pixels, are a double click.
+const DOUBLE = 450;
+const NEAR = 6;
+// A finger held still this long holds down the right button.
+const HOLD = 500;
 
 export class Screen {
   /**
@@ -78,25 +83,52 @@ export class Screen {
 
   listen() {
     const { canvas, app } = this;
+    const modifiers = (/** @type {MouseEvent | KeyboardEvent} */ event) =>
+      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
     const move = (/** @type {PointerEvent} */ event) => {
       const area = canvas.getBoundingClientRect();
       const scale = canvas.width / area.width;
-      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
+      modifiers(event);
       app.moved((event.clientX - area.left) * scale, (event.clientY - area.top) * scale, event.timeStamp);
     };
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("mousedown", (event) => {
+    /** The last press, to tell a double click from two. */
+    let last = { time: -Infinity, x: 0, y: 0, count: 0 };
+    /** A finger that may still turn out to hold down the right button. */
+    let hold = 0;
+    let button = 0;
+    const press = (/** @type {PointerEvent} */ event, /** @type {number} */ which) => {
+      const near = Math.hypot(event.clientX - last.x, event.clientY - last.y) < NEAR;
+      const again = near && event.timeStamp - last.time < DOUBLE && which === button;
+      last = { time: event.timeStamp, x: event.clientX, y: event.clientY, count: again ? last.count + 1 : 1 };
+      button = which;
+      app.pressed(which, last.count, event.timeStamp);
+    };
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button === 1) return;
       event.preventDefault();
       canvas.focus();
-      if (event.button !== 1) app.pressed(event.button, event.detail, event.timeStamp);
-    });
-    canvas.addEventListener("pointerdown", (event) => {
       canvas.setPointerCapture(event.pointerId);
       move(event);
+      if (event.pointerType === "touch") {
+        hold = setTimeout(() => {
+          app.released(button, event.timeStamp + HOLD);
+          press(event, 2);
+        }, HOLD);
+      }
+      press(event, event.button);
     });
-    canvas.addEventListener("mouseup", (event) => {
-      if (event.button !== 1) app.released(event.button, event.timeStamp);
+    canvas.addEventListener("pointermove", (event) => {
+      if (!event.isPrimary) return;
+      if (Math.hypot(event.clientX - last.x, event.clientY - last.y) >= NEAR) clearTimeout(hold);
+      move(event);
     });
+    const release = (/** @type {PointerEvent} */ event) => {
+      if (!event.isPrimary || event.button === 1) return;
+      clearTimeout(hold);
+      app.released(event.pointerType === "touch" ? button : Math.max(0, event.button), event.timeStamp);
+    };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener(
       "wheel",
@@ -107,12 +139,10 @@ export class Screen {
       { passive: false },
     );
     canvas.addEventListener("keydown", (event) => {
-      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
+      modifiers(event);
       if (!this.isForBrowser(event) && app.key(event.key, event.timeStamp)) event.preventDefault();
     });
-    canvas.addEventListener("keyup", (event) => {
-      app.modifiers(event.shiftKey, event.ctrlKey || event.metaKey, event.altKey);
-    });
+    canvas.addEventListener("keyup", modifiers);
   }
 
   /**

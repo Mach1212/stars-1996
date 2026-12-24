@@ -2,11 +2,13 @@
 
 use stars_core::ai::{AiPersonality, Control};
 use stars_core::host::{self, GameFiles, HostError, Standing};
-use stars_core::newgame::{stock_race, Density, NewGame, NewPlayer, Size, StartDistance};
-use stars_core::race::Prt;
+use stars_core::newgame::{Density, NewGame, Size, StartDistance};
+use stars_core::opponents;
 use stars_protocol::Computer;
 
 use crate::hall::{Game, Made, Refusal, Sitter};
+
+const NOBODY: &str = "There is no such computer player.";
 
 fn broken(error: &HostError) -> Refusal {
     Refusal(match error {
@@ -38,9 +40,10 @@ pub fn create(game: &Game) -> Result<(GameFiles, Made), Refusal> {
                 (player, Some(emblem))
             }
             Sitter::Computer(computer) => {
-                let mut player = NewPlayer::computer(stock_race(Prt::Joat));
-                player.control = control(*computer);
-                (player, None)
+                let (kind, strength) = (computer.kind.unwrap_or(0), computer.strength);
+                let opponent = opponents::opponent(kind.into(), strength.into());
+                let opponent = opponent.ok_or_else(|| Refusal(NOBODY.into()))?;
+                (opponent.as_player(), None)
             }
             Sitter::Free => continue,
         };
