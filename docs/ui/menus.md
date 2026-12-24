@@ -76,7 +76,8 @@ for.
 **Several years in a row** have no item, only keys (accelerator table 116): **F12**
 generates 10, **Ctrl+F12** 100 and **Shift+F12** 1,000 (`4:31f0` in 2.60i), after *"Are
 you sure you want to force generate %d turns in a row?"*. Holding down Shift and Ctrl
-together ends the run after the year in hand. Only a single-player game can do it; in
+together ends the run after the year in hand (`4:34cf`; the Player's Guide says that one of
+them is enough, which is wrong). Only a single-player game can do it; in
 any other the keys do what `&Generate` does. Nobody plays the years in between, so the
 new turn opens with the note on how many years were read (`message-pane.md`).
 

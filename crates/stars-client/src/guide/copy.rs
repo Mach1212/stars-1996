@@ -154,8 +154,12 @@ impl Window for CopyDialog {
         self.form.draw(canvas);
     }
 
-    /// Escape closes it even from the text, unlike the Annotate dialog.
+    /// Enter and Escape press its buttons even from the text, unlike in the Annotate dialog.
     fn handle(&mut self, input: &Input, world: &mut World) -> Answer {
+        if input.event == Event::Key(Key::Enter) && self.form.focused() == Some(WORDS) {
+            self.copy(world);
+            return Answer::Close(Reply::Ok);
+        }
         match self.form.handle(input) {
             Some(Act { id: OK, .. }) => {
                 self.copy(world);
@@ -195,8 +199,11 @@ mod tests {
     use stars_formats::help::{self, Cell, Placement, Style, Table};
 
     use super::*;
+    use crate::art::Art;
     use crate::gfx::{Color, Font};
     use crate::guide::layout::Look;
+    use crate::input::Mods;
+    use stars_formats::resources::pack::Pack;
 
     struct Plain;
 
@@ -232,6 +239,22 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn enter_in_the_text_copies_it_and_closes_the_window() {
+        let mut world = World::new(Art::new(Pack::default()));
+        let mut dialog = CopyDialog::new(&world, "One\nTwo");
+        let enter = Input {
+            event: Event::Key(Key::Enter),
+            at: Point::default(),
+            screen: Point::default(),
+            mods: Mods::default(),
+            now: 0.0,
+        };
+        let answer = dialog.handle(&enter, &mut world);
+        assert!(matches!(answer, Answer::Close(Reply::Ok)));
+        assert_eq!(world.wishes, [Wish::Copy("One\r\nTwo".to_string())]);
     }
 
     #[test]

@@ -3,8 +3,9 @@
 /**
  * @param {{ wish: string, text?: string, name?: string, kind?: string, bytes?: Uint8Array }} wish
  * @param {import("./online.js").Online} online
+ * @param {(text: string) => void} paste
  */
-export function grant(wish, online) {
+export function grant(wish, online, paste) {
   switch (wish.wish) {
     case "download":
       return download(wish.name, wish.kind, wish.bytes);
@@ -20,6 +21,10 @@ export function grant(wish, online) {
       return copy(wish.text);
     case "copy_link":
       return copy(new URL(wish.text, location.origin).href);
+    case "paste":
+      return void navigator.clipboard.readText().then(paste, () => {
+        alert("Your browser does not let the game read the clipboard. Press Ctrl+V instead.");
+      });
     default:
       console.warn("The page cannot do this:", wish);
   }

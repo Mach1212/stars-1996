@@ -852,7 +852,8 @@ impl Form {
                 (!letter.is_control() && edit.write(letter)).then_some(Act { id, what })
             }
             Kind::Memo(memo) => {
-                (!letter.is_control() && memo.write(letter)).then_some(Act { id, what })
+                let writes = letter == '\n' || !letter.is_control();
+                (writes && memo.write(letter)).then_some(Act { id, what })
             }
             Kind::Combo(combo) if letter != ' ' => {
                 let changed = combo.list.jump(letter);
@@ -1598,6 +1599,19 @@ mod tests {
         form.set_text(20, "all");
         form.handle(&input(Event::Text('x'), 0, 0));
         assert_eq!(form.text(20), "x");
+    }
+
+    #[test]
+    fn a_field_of_several_lines_takes_the_line_breaks_of_what_is_pasted() {
+        let controls = [(Class::Edit, 0, 20, ""), (Class::Edit, MULTI_LINE, 21, "")];
+        for (id, text) in [(20, "onetwo"), (21, "one\ntwo")] {
+            let mut form = Form::new(&template(&controls));
+            form.focus(id);
+            for letter in "one\ntwo".chars() {
+                form.handle(&input(Event::Text(letter), 0, 0));
+            }
+            assert_eq!(form.text(id), text);
+        }
     }
 
     fn dropped_list() -> Form {

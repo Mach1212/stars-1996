@@ -163,7 +163,9 @@ impl Window for AnnotateDialog {
                 self.copy(world);
                 Answer::Nothing
             }
+            // What is pasted comes as if it was typed.
             PASTE => {
+                self.form.focus(NOTE);
                 world.wishes.push(Wish::Paste);
                 Answer::Nothing
             }

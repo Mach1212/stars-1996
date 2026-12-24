@@ -152,7 +152,8 @@ Always on Top, About Help.... All are enabled there. In the client:
   to a line, a picture ending a line; the paragraphs of a table's row run together on one
   line; an empty line after every record; and the file's copyright (`|SYSTEM` record 2) last,
   which is what WinHelp 3.1 makes of a topic. Copy puts what is selected on the clipboard, or
-  everything when nothing is; Escape closes the dialog. It can be made larger; its place and
+  everything when nothing is. The words can be changed before. Enter presses Copy and Escape
+  Cancel, from the text too. It can be made larger; its place and
   size are kept as `C_WindowPosition`, as WinHelp keeps them in `WIN.INI`.
 - **Edit > Annotate...** opens *Annotate*: a field for the note, **Save**, **Cancel**,
   **Delete**, **Copy** and **Paste**. Save and Copy are gray while the note is empty, Delete
