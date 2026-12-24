@@ -7,9 +7,9 @@ use stars_core::replay::replay;
 use stars_core::turn::TurnOrders;
 use stars_core::{GameState, Planet, Player, ShipDesign};
 use stars_formats::{
-    battle_records_in_with, order_log, ActionLayout, BattleRecord, DesignRecord, FileHeader,
-    FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage, Result,
-    StarsFile, Universe,
+    battle_records_in_with, order_log, ActionLayout, BattleRecord, DefaultQueue, DesignRecord,
+    FileHeader, FileType, FormatError, GameInfo, LogRecord, LogRecordType, OrderLog, PlayerMessage,
+    Result, StarsFile, Universe,
 };
 
 /// The files of a player's turn.
@@ -40,8 +40,14 @@ pub struct Game {
     /// The turn each planet was last seen in.
     pub seen: BTreeMap<i16, u16>,
     pub log: Vec<LogRecord>,
+    /// How many of the orders in the log came from a file. The original never puts a new order in
+    /// the place of one of those.
+    resumed: usize,
     /// What the player has written to others this year.
     pub letters: Vec<PlayerMessage>,
+    /// What the player has new planets build in all their games. The host is told with the orders
+    /// when it has something else.
+    pub default_queue: Option<DefaultQueue>,
     /// Whether there are orders that are not in a file yet.
     pub changed: bool,
     pub submitted: bool,
@@ -81,7 +87,9 @@ impl Game {
             universe,
             battles,
             log: Vec::new(),
+            resumed: 0,
             letters: Vec::new(),
+            default_queue: None,
             changed: false,
             submitted: false,
         };
@@ -192,21 +200,18 @@ impl Game {
         for record in order_log(orders).records {
             if let Some(letter) = record.as_player_message() {
                 self.letters.push(letter);
-            } else {
-                self.give(record);
+            } else if self.carry_out(&record) {
+                self.log.push(record);
             }
         }
+        self.resumed = self.log.len();
         self.changed = false;
         self.submitted = orders.latest_segment().header.flag_done;
     }
 
     /// Carries out an order as the host will, and keeps it for the host. Says whether it could be.
     pub fn give(&mut self, order: LogRecord) -> bool {
-        let mut single = OrderLog::new(0, [0; 11]);
-        single.records.push(order.clone());
-        let mut left_open = TurnOrders::default();
-        let report = replay(&mut self.state, self.me, &single, &mut left_open);
-        if report.applied() == 0 {
+        if !self.carry_out(&order) {
             return false;
         }
         self.keep(order);
@@ -214,10 +219,18 @@ impl Game {
         true
     }
 
+    fn carry_out(&mut self, order: &LogRecord) -> bool {
+        let mut single = OrderLog::new(0, [0; 11]);
+        single.records.push(order.clone());
+        let mut left_open = TurnOrders::default();
+        let report = replay(&mut self.state, self.me, &single, &mut left_open);
+        report.applied() != 0
+    }
+
     /// Adds an order to the log, in place of the one before if it says the same thing anew.
     fn keep(&mut self, order: LogRecord) {
         use LogRecordType::{FleetOrderUpdate, PlanetProdQueue, Relations};
-        let Some(last) = self.log.last() else {
+        let Some(last) = self.log.last().filter(|_| self.log.len() > self.resumed) else {
             self.log.push(order);
             return;
         };
@@ -243,6 +256,14 @@ impl Game {
     pub fn orders_file(&self, submitted: bool) -> Result<Vec<u8>> {
         let mut log = OrderLog::new(0, [0; 11]);
         log.records.clone_from(&self.log);
+        // The original leaves the computer's players what they build.
+        let human = self.player().control == stars_core::ai::Control::Human;
+        let wanted = self.default_queue.as_ref().filter(|_| human);
+        let wanted = wanted.filter(|queue| **queue != self.player().default_queue);
+        if let Some(queue) = wanted {
+            let record = LogRecord::raw(LogRecordType::PlayerZpq1, queue.encode());
+            log.records.push(record);
+        }
         let letters = self.letters.iter().map(LogRecord::player_message);
         log.records.extend(letters);
         let player = u8::try_from(self.me).unwrap_or(0);

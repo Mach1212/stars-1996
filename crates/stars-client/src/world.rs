@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use stars_formats::ProductionTemplate;
+
 use crate::art::Art;
 use crate::files::{Files, MemoryFiles};
 use crate::game::Game;
@@ -148,7 +150,11 @@ impl World {
         }
     }
 
-    pub fn start(&mut self, name: String, game: Game) {
+    pub fn start(&mut self, name: String, mut game: Game) {
+        // The first of the player's templates for queues is what new planets build, in every game.
+        let kept: Option<String> = self.settings.get(&ProductionTemplate::ini_key(0));
+        let kept = kept.and_then(|text| ProductionTemplate::decode_ini(&text));
+        game.default_queue = Some(kept.and_then(|t| t.queue).unwrap_or_default());
         let mut view = View::new(&game);
         view.recall(&self.settings);
         self.session = Some(Session {
@@ -183,5 +189,18 @@ mod tests {
         );
         settings.set("ReportPlanWin", "M0212");
         assert!(settings.window("ReportPlanWin").is_none());
+    }
+
+    #[test]
+    fn a_place_is_read_as_it_is_kept() {
+        let mut settings = Settings::default();
+        settings.set_place("RenameDlg", Point::new(70, 144));
+        assert_eq!(
+            settings.get::<String>("RenameDlg").as_deref(),
+            Some("70,144")
+        );
+        assert_eq!(settings.place("RenameDlg"), Some(Point::new(70, 144)));
+        settings.set("RenameDlg", "here");
+        assert_eq!(settings.place("RenameDlg"), None);
     }
 }

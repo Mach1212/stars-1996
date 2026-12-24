@@ -258,14 +258,11 @@ impl App {
     }
 
     pub fn cursor(&self, name: &str) -> Option<Cursor> {
-        // The hand and the arrow with a question mark have numbers in the original, not names.
-        let resource = match name {
-            "hand" => Name::Id(265),
-            "help" => Name::Id(264),
-            name => Name::Text(name.to_string()),
-        };
-        let cursor = self.world.art.pack().cursor(&resource);
-        let cursor = cursor.ok()?;
+        // The original's own pointers have numbers, the ones it shares with others names.
+        let name = name
+            .parse()
+            .map_or_else(|_| Name::Text(name.to_string()), Name::Id);
+        let cursor = self.world.art.pack().cursor(&name).ok()?;
         Some(Cursor {
             width: cursor.image.width,
             height: cursor.image.height,

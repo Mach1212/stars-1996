@@ -17,6 +17,7 @@ use self::things::Thing;
 use super::messages::fill;
 use super::messages::marks::{self, Cut};
 use super::pane::Pane;
+use crate::art::pointer::{HAND, HELP};
 use crate::gfx::{Canvas, Font, Image, Point, Rect, Size};
 use crate::hull::{design_popup, design_popup_with, Damage};
 use crate::input::{Button, Event, Input};
@@ -47,8 +48,6 @@ const ARROW_DIM: Cut = Cut {
     picture: (0, 45),
     ..ARROW
 };
-const HAND: &str = "hand";
-const HELP: &str = "help";
 
 /// What a place in the pane tells about when the mouse is pressed on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

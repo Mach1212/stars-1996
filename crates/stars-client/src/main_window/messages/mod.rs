@@ -15,6 +15,7 @@ use self::marks::Marks;
 use self::steps::{after, any_filtered, before, counts, is_filtered, toggle_filtered};
 use self::target::Target;
 use super::pane::{Pane, Request};
+use crate::art::pointer::HAND;
 use crate::game::Game;
 use crate::gfx::{Canvas, Font, Point, Rect, Size};
 use crate::input::{Button, Event, Input, Key};
@@ -35,8 +36,7 @@ const TITLE_NONE: u16 = 0x229;
 const FROM: &str = "From:  ";
 const TO: &str = "To:  ";
 const EVERYBODY: &str = "Everybody";
-/// The pointers over what can be clicked in the bar, and over a field that is written in.
-const HAND: &str = "hand";
+/// The pointer over a field that is written in, which the original leaves to Windows.
 const BEAM: &str = "text";
 /// How far the letter of a game with other people is from the right end of the bar, and how wide
 /// the part beside the glass is that takes a click on it.

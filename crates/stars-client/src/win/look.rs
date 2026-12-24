@@ -107,24 +107,23 @@ pub fn push_button_with(
         raise(canvas, inner, 2, 2);
     }
     let plain = without_mark(label);
-    let width = font.width(&plain);
+    // Windows makes the bold font of dialogs itself, which makes a text a pixel wider than its
+    // letters say, and it takes two pixels more for a label than that.
+    let width = font.width(&plain) + i32::from(font == Font::Dialog);
     let shift = i32::from(state.down);
-    // Windows takes its own bold fonts to be a pixel wider than their letters say, and puts a
-    // label a pixel left of the middle.
-    let wider = i32::from(matches!(font, Font::Dialog | Font::System));
-    let x = area.left + (area.width() - width - wider) / 2 - 1 + shift;
+    let x = area.left + (area.width() - width - 2) / 2 + shift;
     let y = area.top + (area.height() - font.height()) / 2 + shift;
-    // A disabled label is grayed by taking every other pixel out of it, counted from where it starts.
-    let paint: Paint = if state.disabled {
-        canvas.grayed(Point::new(x, y), TEXT).into()
+    let at = Point::new(x, y);
+    if state.disabled {
+        let grayed = canvas.grayed(at, TEXT);
+        marked_text(canvas, at, label, font, grayed);
     } else {
-        TEXT.into()
-    };
-    marked_text(canvas, Point::new(x, y), label, font, paint);
+        marked_text(canvas, at, label, font, TEXT);
+    }
     if state.focused {
         // The dots end where the face of the button does.
-        let bottom = (y + font.height() + 1).min(area.bottom - 4);
-        let around = Rect::new(x - 2, y - 1, x + width + wider + 2, bottom);
+        let bottom = (y + font.height() + 2).min(area.bottom - 4);
+        let around = Rect::new(x - 2, y - 1, x + width + 2, bottom);
         let corner = Point::new(area.left, area.top);
         let (on_face, on_light) = if paper == FACE {
             (TEXT, SHADOW)
@@ -142,6 +141,11 @@ pub fn push_button_with(
                 });
             }
         }
+        // Where the dots lie on the letters, those have the color of the paper.
+        let on_letters = canvas.grayed(Point::new(corner.x + 1, corner.y), paper);
+        canvas.on_edge(around, |canvas| {
+            marked_text(canvas, at, label, font, on_letters);
+        });
     }
 }
 
