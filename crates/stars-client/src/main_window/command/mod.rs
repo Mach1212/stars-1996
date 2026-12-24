@@ -484,7 +484,14 @@ impl CommandPane {
         };
         self.asked = Some(Asked::Drop(drop));
         let field = area.shift(self.corner.x, self.corner.y);
-        DropList::answer(field, full, items, (style, chosen), again)
+        DropList::answer(
+            field,
+            full,
+            items,
+            (style, chosen),
+            again,
+            drop == Drop::Plan,
+        )
     }
 
     /// Where the field of a list is in the pane, if it shows.

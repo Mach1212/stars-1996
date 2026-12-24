@@ -396,6 +396,8 @@ Seen in 2.60i:
   the arrows, Home, End, Page Up, Page Down and a letter, open or closed; an
   open one stays open, and neither Escape nor Enter closes it. A press beside
   an open list closes it and does what it would have done without the list.
+  The keys of the menu work over an open list, and so do the window's own over
+  that of the battle plans.
 * The right button does nothing in the pane but on the two diamonds. On the
   one of the Fleet Waypoints tile it opens the menu of what is at the
   waypoint — the planet or `Deep Space`, the other fleets, then minefields,
