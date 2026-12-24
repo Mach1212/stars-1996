@@ -318,10 +318,10 @@ pub fn show(ui: &mut Ui, tile: Rect, ctx: &Ctx, fleet: &Fleet) {
         let edit = Rect::at(right - amount - 4, y, amount - unit, DROP);
         // The caret of the field shows for half of every second.
         #[allow(clippy::cast_possible_truncation)]
-        let shown = (ctx.world.now / 500.0) as i64 % 2 == 0;
-        let focused = ui.focus == Some(Focus::Quantity) && shown;
+        let caret = (ctx.world.now / 500.0) as i64 % 2 == 0;
+        let focused = ui.focus == Some(Focus::Quantity);
         let quantity = &ctx.state.quantity;
-        ui.paint(|canvas| quantity.draw(canvas, edit, counted, focused));
+        ui.paint(|canvas| quantity.draw(canvas, edit, counted, (focused, caret)));
         if counted {
             ui.zone(edit, Zone::Quantity);
             let percent = matches!(

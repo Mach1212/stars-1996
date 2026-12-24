@@ -38,10 +38,10 @@ use crate::world::World;
 /// The names the arrangement of the tiles is remembered under.
 const PLANET_TILES: &str = "PlanetTiles";
 const SHIP_TILES: &str = "ShipTiles";
-/// The pointers of the original over what explains itself and over what can be set, by their
-/// numbers among its cursors.
-const HELP_ARROW: &str = "264";
-const HAND: &str = "265";
+/// The pointers of the original over what explains itself and over what can be set: its cursors
+/// 264 and 265.
+const HELP_ARROW: &str = "arrow-help";
+const HAND: &str = "hand";
 
 /// What the mouse holds from a press until it is let go.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,6 +68,8 @@ enum Held {
     },
     Scroll(List, Rect),
     Items(List, Rect),
+    /// The field of an amount, whose digits the pointer selects as it moves.
+    Amount(Rect),
 }
 
 /// What the window above the pane was opened for.
@@ -93,6 +95,8 @@ pub struct CommandPane {
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
+    /// Where the pane's corner is on the screen, as the last press told.
+    corner: Point,
 }
 
 /// The dialogs of other parts of the client that the tiles lead to.
@@ -200,6 +204,7 @@ impl CommandPane {
             held: None,
             focus: None,
             asked: None,
+            corner: Point::default(),
         }
     }
 
@@ -334,6 +339,7 @@ impl CommandPane {
 
     fn press(&mut self, input: &Input, world: &mut World) -> Answer {
         self.focus = None;
+        self.corner = Point::new(input.screen.x - input.at.x, input.screen.y - input.at.y);
         let small = is_small(world);
         let Some(tiles) = self.tiles(world) else {
             return Answer::Nothing;
@@ -371,7 +377,7 @@ impl CommandPane {
                     inside: true,
                 });
             }
-            Zone::Drop(drop) => return self.open_drop(drop, area, input, world),
+            Zone::Drop(drop) => return self.open_drop(drop, area, None, world),
             Zone::List(list) => return self.press_list(list, area, input, world),
             Zone::Gauge(gauge) => {
                 self.held = Some(Held::Gauge { gauge, area });
@@ -380,7 +386,15 @@ impl CommandPane {
             }
             Zone::Hold { other } => return self.open_hold(other, world),
             Zone::Info(info) => return self.note(info, input, world),
-            Zone::Quantity => self.focus = Some(Focus::Quantity),
+            Zone::Quantity => {
+                self.focus = Some(Focus::Quantity);
+                self.held = Some(Held::Amount(area));
+                if input.event == Event::Double(Button::Left) {
+                    self.state.quantity.select_all();
+                } else {
+                    self.state.quantity.press(input.at.x - area.left);
+                }
+            }
         }
         Answer::Nothing
     }
@@ -420,16 +434,25 @@ impl CommandPane {
         })
     }
 
-    fn open_drop(&mut self, drop: Drop, area: Rect, input: &Input, world: &World) -> Answer {
+    /// Opens the list of a field. `again` is the first item to show when it opens anew after a
+    /// key chose in it.
+    fn open_drop(&mut self, drop: Drop, area: Rect, again: Option<i32>, world: &World) -> Answer {
         let Some(ctx) = self.ctx(world) else {
             return Answer::Nothing;
         };
         let Some((items, chosen, style, full)) = self.drop_items(&ctx, drop) else {
             return Answer::Nothing;
         };
-        let corner = (input.screen.x - input.at.x, input.screen.y - input.at.y);
         self.asked = Some(Asked::Drop(drop));
-        DropList::answer(area.shift(corner.0, corner.1), full, items, style, chosen)
+        let field = area.shift(self.corner.x, self.corner.y);
+        DropList::answer(field, full, items, (style, chosen), again)
+    }
+
+    /// Where the field of a list is in the pane, if it shows.
+    fn drop_area(&self, drop: Drop, world: &World) -> Option<Rect> {
+        let mut zones = self.zones(world).into_iter();
+        let field = zones.find(|(_, zone)| *zone == Zone::Drop(drop));
+        field.map(|(area, _)| area)
     }
 
     fn note(&mut self, info: Info, input: &Input, world: &World) -> Answer {
@@ -483,6 +506,7 @@ impl CommandPane {
                 let (list, area) = (*list, *area);
                 self.pick_item(list, area, input, world);
             }
+            Some(Held::Amount(area)) => self.state.quantity.drag(input.at.x - area.left),
             None => {}
         }
     }
