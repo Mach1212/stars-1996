@@ -2089,7 +2089,12 @@ fn trade_with_one(
     use crate::wormhole::{part, tech_levels, Gift, TRADE_GOODS};
 
     let mut done = Vec::new();
-    for index in 0..state.fleets.len() {
+    // A ship gift can move the next customer down a slot. 2.60i reads
+    // the fleet count again after each visit (33:0871).
+    let mut next = 0;
+    while next < state.fleets.len() {
+        let index = next;
+        next += 1;
         let fleet = &state.fleets[index];
         if fleet.is_empty() || fleet.position != at {
             continue;
