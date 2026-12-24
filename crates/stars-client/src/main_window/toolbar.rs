@@ -2,14 +2,18 @@
 
 use stars_formats::resources::Name;
 
+use super::pane::Pane;
 use crate::art::Art;
-use crate::gfx::{Canvas, Font, Rect, SCREEN};
+use crate::gfx::{Canvas, Font, Rect, Size, SCREEN};
+use crate::input::Input;
 use crate::view::{MapMode, View};
 use crate::win::look::{arrow_button, Arrow, FACE, HILITE, SHADOW, TEXT};
+use crate::win::Answer;
+use crate::world::World;
 
 /// What is on the bar, from left to right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
+enum Tool {
     Mode(MapMode),
     AddWaypoints,
     Coverage,
@@ -112,7 +116,7 @@ impl Tool {
 }
 
 /// Where everything on the bar is.
-pub fn places() -> impl Iterator<Item = (Tool, Rect)> {
+fn places() -> impl Iterator<Item = (Tool, Rect)> {
     let mut left = 4;
     TOOLS.into_iter().map(move |tool| {
         let place = Rect::at(left, 4, tool.width(), HEIGHT);
@@ -121,7 +125,22 @@ pub fn places() -> impl Iterator<Item = (Tool, Rect)> {
     })
 }
 
-pub fn draw(canvas: &mut Canvas, art: &Art, view: &View) {
+#[derive(Default)]
+pub struct Toolbar;
+
+impl Pane for Toolbar {
+    fn draw(&mut self, canvas: &mut Canvas, _size: Size, world: &World) {
+        if let Some(session) = &world.session {
+            draw(canvas, &world.art, &session.view);
+        }
+    }
+
+    fn handle(&mut self, _input: &Input, _size: Size, _world: &mut World) -> Answer {
+        Answer::Nothing
+    }
+}
+
+fn draw(canvas: &mut Canvas, art: &Art, view: &View) {
     canvas.fill(Rect::at(0, 0, SCREEN.width, 1), TEXT);
     canvas.fill(Rect::at(0, 35, SCREEN.width, 1), TEXT);
     for (tool, place) in places() {

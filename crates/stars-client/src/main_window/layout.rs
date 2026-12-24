@@ -1,6 +1,6 @@
 //! How the main window is divided into panes, and the bars between them.
 
-use crate::gfx::{Canvas, Font, Rect, SCREEN};
+use crate::gfx::{Canvas, Font, Point, Rect, SCREEN};
 use crate::view::{Layout, View};
 use crate::win::look::{HILITE, SHADOW};
 
@@ -28,6 +28,44 @@ pub struct Places {
     pub map: Rect,
     /// The summary of what is selected on the map.
     pub summary: Rect,
+}
+
+/// The panes, by what they show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Toolbar,
+    Command,
+    Messages,
+    Map,
+    Summary,
+}
+
+impl Part {
+    pub const ALL: [Self; 5] = [
+        Self::Toolbar,
+        Self::Command,
+        Self::Messages,
+        Self::Map,
+        Self::Summary,
+    ];
+}
+
+impl Places {
+    pub fn of(&self, part: Part) -> Option<Rect> {
+        Some(match part {
+            Part::Toolbar => return self.toolbar,
+            Part::Command => self.command,
+            Part::Messages => self.messages,
+            Part::Map => self.map,
+            Part::Summary => self.summary,
+        })
+    }
+
+    pub fn at(&self, place: Point) -> Option<Part> {
+        Part::ALL
+            .into_iter()
+            .find(|part| self.of(*part).is_some_and(|area| area.contains(place)))
+    }
 }
 
 impl Default for Panes {
