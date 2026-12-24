@@ -83,8 +83,10 @@ pub struct CommandPane {
     planet: Tiles,
     fleet: Tiles,
     state: State,
-    /// What the state belongs to: what is commanded, and which waypoint is chosen.
-    shown: Option<(Command, usize)>,
+    /// What the state belongs to: what is commanded, and which waypoint is chosen. The waypoint
+    /// is forgotten when its orders change, so that the tile shows them from their start.
+    shown: Option<Command>,
+    waypoint: Option<usize>,
     held: Option<Held>,
     focus: Option<Focus>,
     asked: Option<Asked>,
@@ -187,6 +189,7 @@ impl CommandPane {
             fleet: Tiles::new(true, &kept(SHIP_TILES)),
             state: State::default(),
             shown: None,
+            waypoint: None,
             held: None,
             focus: None,
             asked: None,
@@ -230,7 +233,9 @@ impl CommandPane {
         };
         let (game, view) = (&session.game, &session.view);
         let small = view.layout == Layout::Small;
-        if self.shown.map(|shown| shown.0) != Some(view.command) {
+        if self.shown != Some(view.command) {
+            self.shown = Some(view.command);
+            self.waypoint = None;
             self.state = State::default();
             self.focus = None;
         }
@@ -239,13 +244,14 @@ impl CommandPane {
             Command::Planet(_) => None,
         };
         let waypoint = fleet.and_then(|fleet| fleet.waypoints.get(view.waypoint));
-        if self.shown != Some((view.command, view.waypoint)) {
-            self.shown = Some((view.command, view.waypoint));
+        if self.waypoint != Some(view.waypoint) {
+            self.waypoint = Some(view.waypoint);
             let orders = waypoint.map(task::transport);
             let busy = |kind: &usize| {
                 orders.is_some_and(|orders| orders.items[*kind].action != XferAction::None)
             };
             self.state.cargo = CARGO_ORDER.iter().position(busy).unwrap_or(0);
+            self.state.quantity_of = None;
             let (chosen, scroll) = (view.waypoint, &mut self.state.waypoints);
             let keep = if small { 1 } else { 2 };
             let chosen = i32::try_from(chosen).unwrap_or(0);
@@ -277,10 +283,15 @@ impl CommandPane {
             (scroll.total, scroll.shown) = (count(designs), composition::rows(small));
             scroll.go(scroll.at);
         }
-        if let (Some(waypoint), false) = (waypoint, self.focus == Some(Focus::Quantity)) {
+        if let Some(waypoint) = waypoint {
+            // The field of an amount is written anew when it comes to stand for another order.
             let kind = CARGO_ORDER[self.state.cargo.min(CARGO_ORDER.len() - 1)];
-            let quantity = task::transport(waypoint).items[kind].quantity;
-            self.state.quantity.set(i32::from(quantity));
+            let order = task::transport(waypoint).items[kind];
+            let of = (view.waypoint, kind, waypoint.task, order.action.to_raw());
+            if self.state.quantity_of != Some(of) {
+                self.state.quantity_of = Some(of);
+                self.state.quantity.set(i32::from(order.quantity));
+            }
         }
         let others = orbit::others(game, view).len();
         self.state.other = self.state.other.min(others.saturating_sub(1));
@@ -325,7 +336,9 @@ impl CommandPane {
         };
         let place = tiles.places(small)[index];
         if input.at.y < place.top + tile::BODY {
-            self.held = Some(if input.at.x >= place.right - 16 {
+            // The button begins a pixel below the top of the title.
+            let on_button = input.at.x >= place.right - 16 && input.at.y > place.top;
+            self.held = Some(if on_button {
                 Held::Close {
                     tile: index,
                     inside: true,
@@ -408,7 +421,6 @@ impl CommandPane {
             return Answer::Nothing;
         };
         let corner = (input.screen.x - input.at.x, input.screen.y - input.at.y);
-        self.focus = Some(Focus::Drop(drop));
         self.asked = Some(Asked::Drop(drop));
         DropList::answer(area.shift(corner.0, corner.1), full, items, style, chosen)
     }

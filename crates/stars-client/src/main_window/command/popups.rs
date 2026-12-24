@@ -153,10 +153,14 @@ impl Note {
         })
     }
 
-    /// Opens a note as high as what was written into it and a line more.
-    fn open_wrapped(mut self, pointer: Point) -> Answer {
+    /// Opens a note as high as what was written into it and a line more, with a title over the
+    /// middle of it less its margins.
+    fn open_wrapped(mut self, pointer: Point, title: Option<&str>) -> Answer {
         self.widest = self.widest.max(self.x);
         let size = Size::new(self.widest + MARGIN, self.y + LINE + 2);
+        if let Some(title) = title {
+            self.centered((size.width - 2 * MARGIN) / 2, 2, title, BOLD);
+        }
         self.open(pointer, size)
     }
 }
@@ -164,7 +168,7 @@ impl Note {
 fn mineral(ctx: &Ctx, planet: &Planet, kind: usize, pointer: Point) -> Answer {
     let width = PLAIN.width(ctx.text(WIDEST_MINERAL)) + 8;
     let mut note = Note::new(MARGIN);
-    note.centered(width / 2, MARGIN, MINERALS[kind], BOLD);
+    note.centered((width - 2) / 2, MARGIN, MINERALS[kind], BOLD);
     let column = PLAIN.width(ctx.text(CONCENTRATION)) + MARGIN;
     let race = &ctx.game.player().race;
     let mined = minerals_mined(planet, race, None, None)[kind];
@@ -198,14 +202,13 @@ fn industry(ctx: &Ctx, planet: &Planet, factories: bool, pointer: Point) -> Answ
         ("Mine", "Mines")
     };
     let width = WRAPPED - 8;
-    let mut note = Note::new(2);
-    note.centered(width / 2, 2, &format!("{one} Info"), BOLD);
-    note.y += LINE + 4;
+    let title = format!("{one} Info");
+    let mut note = Note::new(2 + LINE + 4);
     let race = &ctx.game.player().race;
     if race.is_ar() {
         let text = ctx.text(if factories { NO_FACTORIES } else { NO_MINES });
         note.wrap(text, PLAIN, width);
-        return note.open_wrapped(pointer);
+        return note.open_wrapped(pointer, Some(&title));
     }
     let (have, most, worked) = if factories {
         (
@@ -232,14 +235,12 @@ fn industry(ctx: &Ctx, planet: &Planet, factories: bool, pointer: Point) -> Answ
         note.wrap(&said, BOLD, width);
     }
     note.wrap(ctx.text(YOU_HAVE + 4), PLAIN, width);
-    note.open_wrapped(pointer)
+    note.open_wrapped(pointer, Some(&title))
 }
 
 fn resource(ctx: &Ctx, planet: &Planet, pointer: Point) -> Answer {
     let width = WRAPPED - 8;
-    let mut note = Note::new(2);
-    note.centered(width / 2, 2, ctx.text(RESOURCE_INFO), BOLD);
-    note.y += LINE + 4;
+    let mut note = Note::new(2 + LINE + 4);
     let (made, left) = resources(ctx.game, planet);
     let research = match made - left {
         0 => ctx.text(NONE).to_string(),
@@ -259,7 +260,7 @@ fn resource(ctx: &Ctx, planet: &Planet, pointer: Point) -> Answer {
             note.wrap(ctx.text(GENERATES + 5), PLAIN, width);
         }
     }
-    note.open_wrapped(pointer)
+    note.open_wrapped(pointer, Some(ctx.text(RESOURCE_INFO)))
 }
 
 /// The people of one of the player's own planets: how many it holds and how they will fare.
@@ -317,7 +318,7 @@ fn population(ctx: &Ctx, planet: &Planet, pointer: Point) -> Answer {
 fn hint(text: &str, pointer: Point) -> Answer {
     let mut note = Note::new(2);
     note.wrap(text, PLAIN, HINT - 8);
-    note.open_wrapped(pointer)
+    note.open_wrapped(pointer, None)
 }
 
 fn zip_orders(ctx: &Ctx, pointer: Point) -> Answer {
