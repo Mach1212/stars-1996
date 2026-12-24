@@ -59,6 +59,11 @@ Resources = (Current_production x Extra_resources) /
 and the original *adds* that to the planet's own output. The effect saturates:
 a planet already producing a lot gains very little.
 
+The extra resources are one unsigned word per world. 2.60i caps each
+fleet's credit at 65,535 (`22:5cc3`–`5cd3`), **adds with wraparound**
+(`22:5ce0`), then widens that word without a sign (`23:00a1`–`00ad`,
+`23:0155`–`0161`). Two fleets can therefore give the planet less than one.
+
 ## Edge cases & clamps
 
 - A player flagged as cheating has production resources forced to 32.
