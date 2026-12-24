@@ -1599,6 +1599,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
     state: &mut GameState,
     me: i16,
     index: usize,
+    range: i64,
 ) -> Option<i16> {
     let fleet = state.fleets[index].clone();
     let from = fleet
@@ -1611,7 +1612,7 @@ pub(crate) fn move_to_nearest_planet_or_enemy(
         .filter(|p| p.owner.is_some_and(|o| o != me))
         .filter_map(|p| p.position.map(|at| (d2(at, from), p.id)))
         .min()
-        .filter(|(d, _)| *d <= ENEMY_RANGE * ENEMY_RANGE)
+        .filter(|(d, _)| *d <= range * range)
         .map(|(_, id)| id);
     let target = match enemy {
         Some(id) => id,
@@ -1733,7 +1734,7 @@ pub(crate) fn target_potent_armada(
         .and_then(|p| i16::try_from(p).ok())
         .and_then(|id| state.planets.iter().find(|p| p.id == id).cloned())
     else {
-        return move_to_nearest_planet_or_enemy(state, me, index);
+        return move_to_nearest_planet_or_enemy(state, me, index, ENEMY_RANGE);
     };
     let mut retreat = false;
     if here.owner == Some(me) {

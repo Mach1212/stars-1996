@@ -1278,12 +1278,6 @@ fn run(
             .iter()
             .any(|s| (2..11).contains(&s.design) && s.count > 0);
         if warship {
-            let Some(home) = orbiting.and_then(|id| state.planets.iter().position(|p| p.id == id))
-            else {
-                continue;
-            };
-            let here = &state.planets[home];
-            let origin = here.id;
             if let Some(w) = fleet.waypoints.get(1) {
                 if w.target_class == grobj::FLEET && d2(w.position, fleet.position) <= 62500 {
                     continue;
@@ -1292,11 +1286,23 @@ fn run(
                     && !state.planets.iter().any(|p| {
                         Some(p.id.unsigned_abs()) == w.target
                             && (p.owner.is_none() || (p.owner == Some(me) && !p.starbase))
+                            && explored.contains(&p.id)
                     })
                 {
                     continue;
                 }
             }
+            let Some(home) = orbiting.and_then(|id| state.planets.iter().position(|p| p.id == id))
+            else {
+                if let Some(to) =
+                    super::cyber::move_to_nearest_planet_or_enemy(state, me, index, 150)
+                {
+                    report.attacking.push((fleet_id, to));
+                }
+                continue;
+            };
+            let here = &state.planets[home];
+            let origin = here.id;
             let base = here.owner == Some(me) && here.starbase;
             let weight = war_weight(&fleet);
             let bombers: i32 = fleet
