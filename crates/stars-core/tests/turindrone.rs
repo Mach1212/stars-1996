@@ -449,6 +449,42 @@ fn bombers_gather_and_then_go() {
     assert_eq!(report.attacking, vec![(armada, target)]);
 }
 
+#[test]
+fn a_potent_fleet_gets_four_bombers_in_one_queue_entry() {
+    use stars_core::fleet::ShipStack;
+    let mut state = tutorial_world();
+    state.turn = 25;
+    let home = state
+        .planets
+        .iter()
+        .find(|p| p.owner == Some(1))
+        .unwrap()
+        .id;
+    let fleet = state
+        .fleets
+        .iter_mut()
+        .find(|f| f.owner == 1 && f.id == 0)
+        .unwrap();
+    let stack = |design, count| ShipStack {
+        design,
+        count,
+        damaged_pct: 0,
+        damage_pct: 0,
+    };
+    fleet.stacks = vec![stack(4, 3), stack(13, 6)];
+    for slot in [4, 13] {
+        state.designs[1][slot] = state.designs[1][0].clone();
+    }
+    let report = turindrone::turn(&mut state, 1, &mut stars_core::rng::Rng::randomize(3));
+    let (_, queue) = report
+        .production
+        .iter()
+        .find(|(planet, _)| *planet == home)
+        .unwrap();
+    let last = queue.last().unwrap();
+    assert_eq!((last.ship, last.item, last.count), (true, 13, 4));
+}
+
 /// `FillProductionQueue`: the Berserkers' home world queues mines and
 /// factories every year, mines at the front and factories at the back —
 /// the mines-and-factories fill of `docs/formulas/ai.md`, now run from

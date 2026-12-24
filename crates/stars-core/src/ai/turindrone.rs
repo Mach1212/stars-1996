@@ -603,21 +603,34 @@ pub(super) fn turn_with_colony_count(
                 added.push((12, 3));
             }
         }
-        // A bomber when a war fleet here already holds `potency[2]` of them.
+        // 17:2a28 stops at the first potent fleet. 17:20f4 counts
+        // designs 2..5 once and 6..7 twice, regardless of hull.
         if let Some(latest) = bombers.latest {
-            let armada_here = state.fleets.iter().any(|f| {
+            let armada = state.fleets.iter().find(|f| {
                 f.owner == me
                     && f.orbiting == Some(u16::try_from(id).unwrap_or(u16::MAX))
-                    && is_attack_fleet(state, player, f)
                     && f.stacks
                         .iter()
-                        .filter(|s| s.design == 13 || s.design == 14)
-                        .map(|s| s.count)
+                        .map(|s| match s.design {
+                            2..=5 => s.count,
+                            6..=7 => 2 * s.count,
+                            _ => 0,
+                        })
                         .sum::<i32>()
-                        >= i32::from(potency[2])
+                        >= i32::from(potency[0])
             });
-            if armada_here {
-                added.push((latest, 1));
+            if armada.is_some_and(|f| {
+                f.stacks
+                    .iter()
+                    .filter(|s| s.design == 13 || s.design == 14)
+                    .map(|s| s.count)
+                    .sum::<i32>()
+                    >= i32::from(potency[2])
+            }) {
+                // 17:2db9 submits a group of four and ends this queue pass.
+                added.push((latest, 4));
+                report.queue(&mut state.planets[index], &added, &[]);
+                continue;
             }
         }
         // Then the classes paid for out of what is left: up to five of each
@@ -2548,12 +2561,10 @@ pub(crate) fn merge_all(state: &mut GameState, me: i16, mask: u16, report: &mut 
 
 /// How a personality sends its armadas: which slots its bombers are in
 /// (another armada bound for a planet claims it), when a fleet waiting
-/// at an own starbase is ready to leave, and the warp of the leg — the
-/// ideal warp when `None`.
+/// at an own starbase is ready to leave.
 pub(crate) struct ArmadaRule<'a> {
     pub bombers: &'a [u8],
     pub ready: &'a dyn Fn(&crate::fleet::Fleet) -> bool,
-    pub warp: Option<u8>,
 }
 
 /// `LpplFindBestEnum(base, FEnumCalcArmadaDest)` (`1088:3286`) over every
@@ -2651,7 +2662,7 @@ pub(crate) fn armada_dest(
 
 /// The TurinDrone's armada dispatch: bombers in slots 13 and 14, a fleet
 /// at an own starbase leaving once it holds `potency[2]` bombers and
-/// `potency[1]` battleships (slots 4, 5), at the ideal warp.
+/// `potency[1]` battleships (slots 4, 5).
 pub(crate) fn target_armada(
     state: &mut GameState,
     player: usize,
@@ -2679,7 +2690,6 @@ pub(crate) fn target_armada(
         &ArmadaRule {
             bombers: &[13, 14],
             ready: &ready,
-            warp: None,
         },
         rng,
     )
@@ -2757,24 +2767,13 @@ pub(crate) fn target_armada_as(
         .filter_map(|f| f.waypoints[1].target)
         .collect();
     let (target, at) = armada_dest(state, player, me, base.id, from, &claimed, rng)?;
-    let warp = match rule.warp {
-        Some(warp) => warp,
-        None => {
-            let designs = state.designs.get(player).cloned().unwrap_or_default();
-            let stacks: Vec<(&crate::design::ShipDesign, i32)> = fleet
-                .stacks
-                .iter()
-                .filter_map(|s| designs.get(usize::from(s.design)).map(|d| (d, s.count)))
-                .collect();
-            ideal_warp(&stacks, false)
-        }
-    };
+    // 17:3494, 19:1048 and 19:20ca submit warp four before the speed pass.
     lay_leg(
         &mut state.fleets[index],
         at,
         target,
         stars_formats::task::NONE,
-        warp,
+        4,
     );
     Some(target)
 }

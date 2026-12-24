@@ -846,8 +846,9 @@ this order:
 5. **three mine layers** with a one-in-three roll, when the fleet of them
    at the planet is under ten (under seventeen with one in eight) and a
    roll of `2 × count + 1` comes up zero;
-6. a **bomber** when a war fleet at the planet already holds
-   `potency[2]` bombers;
+6. **four bombers** and nothing further when the first potent fleet here
+   holds at least `potency[2]` bombers. Slots 2–5 count once and 6–7 twice
+   toward `potency[0]` (`17:20f4`, `17:2db9`);
 7. then, each paid for against the resources left after the queue
    (`GetResourcesAvailable − GetProdQCost`, then `GetTrueHullCost` per
    ship, stopping at the first that cannot be paid): up to five

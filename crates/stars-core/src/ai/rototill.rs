@@ -393,7 +393,6 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let rule = ArmadaRule {
                 bombers: &BOMBER_SLOTS,
                 ready: &ready,
-                warp: Some(4),
             };
             if let Some(to) = target_armada_as(state, player, me, index, &rule, rng) {
                 report.attacking.push((fleet_id, to));

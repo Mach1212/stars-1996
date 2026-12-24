@@ -10,6 +10,7 @@ use stars_formats::{FormatError, StarsFile, Universe};
 /// State shared by all computer players in one orders pass.
 pub struct OrderRun {
     rng: Rng,
+    host_length: Option<u32>,
     fleet_heaps: FleetHeaps,
     memory_frame: Vec<u8>,
     factory_frame: Option<FactoryFrame>,
@@ -62,6 +63,7 @@ impl OrderRun {
     pub fn with_host_fleets(seed: u32, fleets: usize) -> Self {
         Self {
             rng: Rng::randomize(seed),
+            host_length: None,
             fleet_heaps: FleetHeaps {
                 pages: fleets.div_ceil(FLEETS_PER_HEAP).max(1),
                 first: 0x548,
@@ -85,6 +87,29 @@ impl OrderRun {
     #[must_use]
     pub fn with_host(seed: u32, host: &GameState) -> Self {
         let mut run = Self::with_host_fleets(seed, host.fleets.len());
+        // A wandering layer can reuse the host loader's frame only on
+        // the first computer turn. Avoid serializing hosts without one.
+        if host.turn > 40
+            && host.fleets.iter().any(|f| {
+                f.stacks.iter().any(|s| s.design == 0 && s.count > 6)
+                    && usize::try_from(f.owner)
+                        .ok()
+                        .and_then(|i| host.players.get(i))
+                        .is_some_and(|p| {
+                            matches!(
+                                p.control,
+                                Control::Computer {
+                                    personality: Some(super::AiPersonality::Cyber),
+                                    ..
+                                }
+                            )
+                        })
+            })
+        {
+            run.host_length = save::host_file(host)
+                .ok()
+                .and_then(|b| u32::try_from(b.len()).ok());
+        }
         // 14:1112 allocates 16 designs of 141 bytes per seat. Seven
         // tables fit in the 17,472-byte design page. A production queue
         // (14:106f) needs a separate page before the fleet pages.
@@ -443,6 +468,9 @@ impl PlayerFiles<'_> {
                 }
                 let mut before = state.clone();
                 let mut profile = super::personality::Profile::of(kind);
+                // 18:2923 sets the budget for this pass even when 18:2a59
+                // keeps the field and no research order reaches the host.
+                state.players[player].research_pct = profile.research_pct(state.turn);
                 profile.from_files = true;
                 profile.starbases = self.starbases;
                 profile.colony_holes = &before.wormholes;
@@ -477,6 +505,31 @@ impl PlayerFiles<'_> {
                 }
                 run.armada_potency = state.ai_armada_potency;
                 cyber_payloads(&before, &mut state, &sightings, run.fleet_heaps, &report);
+                // 14:1a07 compares the file extension. 34:0520 saves
+                // DS, SI:DI (file length), BP and the return offset over
+                // the ten bytes left alone at 21:0b44. Writing a previous
+                // player's history clears them (14:493d).
+                if let Some(length) = run.host_length.take() {
+                    if kind == super::AiPersonality::Cyber {
+                        for &(id, _) in &report.scouted {
+                            if let Some(leg) = state
+                                .fleets
+                                .iter_mut()
+                                .find(|f| f.id == id && f.owner == i16::from(number))
+                                .and_then(|f| f.waypoints.get_mut(1))
+                                .filter(|w| w.task == stars_formats::task::LAY_MINES)
+                            {
+                                leg.task_data = 0x118u16
+                                    .to_le_bytes()
+                                    .into_iter()
+                                    .chain(length.to_le_bytes())
+                                    .chain(0xa5b2u16.to_le_bytes())
+                                    .chain(0x1a0cu16.to_le_bytes())
+                                    .collect();
+                            }
+                        }
+                    }
+                }
                 // 7:0210 searches only recorded planets. Its upper bound
                 // survives in the order built at 18:5fca.
                 for &(word, id, scratch) in &report.buddy_frames {

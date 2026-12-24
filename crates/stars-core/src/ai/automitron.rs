@@ -666,9 +666,11 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
             let rule = ArmadaRule {
                 bombers: &[2, 3],
                 ready: &ready,
-                warp: Some(4),
             };
             if let Some(to) = target_armada_as(state, player, me, index, &rule, rng) {
+                // The initial host load saves BP at a418 (34:0520).
+                // 19:101e changes the class but leaves its high flags.
+                state.fleets[index].waypoints[1].flags |= 0xa0;
                 report.attacking.push((fleet_id, to));
             }
             continue;
