@@ -566,9 +566,22 @@ impl PlayerFiles<'_> {
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::Macinti && !report.ship_transfers.is_empty()
                 {
-                    // Macinti builds after merging. 10:7956 leaves the
-                    // saved frame of the fleet-table move at 34:0c98.
-                    STACK_POINTER_HIGH
+                    // 7:1e74 skips the table move for a trailing donor.
+                    // Otherwise the move saves BP over the base header;
+                    // a subsequent ship fitting replaces it with DS
+                    // (18:06bd) before the base designs are logged.
+                    let last = report.ship_transfers.last().expect("nonempty transfers");
+                    let shifted = before
+                        .fleets
+                        .iter()
+                        .rev()
+                        .take_while(|f| f.word() != last.id2)
+                        .any(|f| !report.ship_transfers.iter().any(|t| t.id2 == f.word()));
+                    if shifted && report.designed.iter().all(|&(slot, _)| slot >= 16) {
+                        STACK_POINTER_HIGH
+                    } else {
+                        0
+                    }
                 } else {
                     previous
                         .as_ref()
