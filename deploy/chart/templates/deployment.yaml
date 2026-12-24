@@ -47,8 +47,10 @@ spec:
             - name: PUBLIC_URL
               value: {{ .Values.url | quote }}
             {{- if $surreal.enabled }}
+            {{- with $surreal.endpoint }}
             - name: SURREAL_ENDPOINT
-              value: {{ $surreal.endpoint | quote }}
+              value: {{ . | quote }}
+            {{- end }}
             - name: SURREAL_USER
               value: {{ $surreal.user | quote }}
             - name: SURREAL_NAMESPACE
@@ -69,8 +71,10 @@ spec:
               value: {{ .host | quote }}
             - name: SMTP_PORT
               value: {{ .port | quote }}
+            {{- with .username }}
             - name: SMTP_USERNAME
-              value: {{ .username | quote }}
+              value: {{ . | quote }}
+            {{- end }}
             - name: SMTP_FROM
               value: {{ .from | quote }}
             {{- end }}

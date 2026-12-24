@@ -13,6 +13,7 @@ mod web;
 
 use std::error::Error;
 use std::path::Path;
+use std::sync::Arc;
 
 use stars_formats::resources::pack::Pack;
 use tracing_subscriber::EnvFilter;
@@ -52,13 +53,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .clerk
         .map(|clerk| Clerk::new(clerk, config.public_url.clone()));
     let mailer = config.smtp.map(Mailer::new).transpose()?;
-    match &mailer {
-        None => tracing::info!("there are no SMTP settings, so nobody gets email"),
-        Some(mailer) => match mailer.check().await {
-            Ok(true) => tracing::info!("the mail server lets us in"),
-            Ok(false) => tracing::error!("the mail server does not answer"),
-            Err(error) => tracing::error!("the mail server: {error}"),
-        },
+    if mailer.is_none() {
+        tracing::info!("there are no SMTP settings, so nobody gets email");
     }
     let store = Store::open(config.place).await?;
     let service = Service::start(
@@ -69,6 +65,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         extensions,
     )
     .await?;
+
+    let checked = Arc::clone(&service);
+    tokio::spawn(async move {
+        let Some(mailer) = &checked.mailer else {
+            return;
+        };
+        match mailer.check().await {
+            Ok(true) => tracing::info!("the mail server lets us in"),
+            Ok(false) => tracing::error!("the mail server does not answer"),
+            Err(error) => tracing::error!("the mail server: {error}"),
+        }
+    });
 
     let app = router(Site {
         service,
