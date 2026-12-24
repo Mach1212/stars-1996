@@ -1166,7 +1166,7 @@ fn waypoint(
             warp: wp.warp,
             grobj: wp.target_class,
             valid_task: wp.flags & stars_formats::waypoint_flags::VALID_TASK != 0,
-            flags_high: (wp.flags >> 5) & 6,
+            flags_high: wp.flags >> 5,
             task_data,
         },
         insert,
