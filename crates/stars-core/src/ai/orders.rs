@@ -334,6 +334,8 @@ impl PlayerFiles<'_> {
                         next_field: me.research.next_field.raw(),
                     })
                 });
+                const STACK_POINTER_HIGH: u8 = 0b101;
+                let merged = !report.ship_transfers.is_empty();
                 for (slot, (old, current)) in
                     (0u8..).zip(before.designs[player].iter().zip(&state.designs[player]))
                 {
@@ -342,13 +344,18 @@ impl PlayerFiles<'_> {
                             mode: 0,
                             player: number,
                             design_index: slot,
-                            header_high: 0,
+                            // Robotoid's direct retirement at 17:05c6
+                            // overlaps the BP saved by 7:1d74.
+                            header_high: if merged && kind == super::AiPersonality::Robotoid {
+                                STACK_POINTER_HIGH
+                            } else {
+                                0
+                            },
                             design: None,
                         })?);
                     }
                 }
                 let previous = run.factory_frame.take();
-                const STACK_POINTER_HIGH: u8 = 0b101;
                 // 9:48ed is reached only if the queue leaves resources.
                 let inherited = if kind == super::AiPersonality::Cyber {
                     previous.as_ref().map_or(0, FactoryFrame::cyber_base_bits)
@@ -381,10 +388,12 @@ impl PlayerFiles<'_> {
                 let mut early = 0;
                 // The direct retirement at 17:39c6 uses the scratch word
                 // where 14:0143 decompressed the last base design name.
-                let mut retirement = if kind == super::AiPersonality::TurinDrone
-                    && !report.ship_transfers.is_empty()
+                let mut retirement = if matches!(
+                    kind,
+                    super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                ) && merged
                 {
-                    // The merge's final call at 10:795f saves BP here.
+                    // The merge leaves BP here (32:5308 or 10:795f).
                     STACK_POINTER_HIGH
                 } else if kind == super::AiPersonality::TurinDrone {
                     stars_formats::design_records(self.turn)?
@@ -431,10 +440,22 @@ impl PlayerFiles<'_> {
                         header_high,
                         design: Some(record),
                     })?;
-                    if slot < 16 && kind == super::AiPersonality::TurinDrone {
+                    if slot < 16
+                        && matches!(
+                            kind,
+                            super::AiPersonality::TurinDrone | super::AiPersonality::Automitron
+                        )
+                    {
                         // The design copy at 18:0647 overlaps the next
                         // retirement word with bytes 8 and 9 of the name.
-                        retirement = design.name.as_bytes().get(9).map_or(0, |b| b >> 5);
+                        // A shorter name only overwrites the hull class
+                        // through its terminating NUL.
+                        let buffer = if design.name.len() < 9 {
+                            design.hull().map_or("", |h| h.name)
+                        } else {
+                            &design.name
+                        };
+                        retirement = buffer.as_bytes().get(9).map_or(0, |b| b >> 5);
                     }
                     if slot >= 16 && kind == super::AiPersonality::Automitron {
                         // Base fitting saves SI (10:7a97), a stack pointer,

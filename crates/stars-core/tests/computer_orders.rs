@@ -78,6 +78,48 @@ fn robotoid_lays_mines_for_five_years_and_repeats_for_five() {
 }
 
 #[test]
+fn robotoid_keeps_warship_claims_out_of_the_mineral_search() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 3) else {
+        return;
+    };
+    assert_eq!(
+        &log.records[6].data[..12],
+        &[8, 4, 1, 0, 68, 4, 248, 4, 18, 0, 65, 17]
+    );
+    assert_eq!(
+        &log.records[10].data[..12],
+        &[3, 4, 1, 0, 29, 4, 246, 4, 8, 0, 64, 17]
+    );
+}
+
+#[test]
+fn robotoid_assigns_meta_morphs_and_loads_the_departing_armada() {
+    if std::env::var_os("STARS_EXE").is_none() {
+        return;
+    }
+    let Some(log) = orders("no-random-events", "2500", 4) else {
+        return;
+    };
+    assert_eq!(log.records[18].data, [124, 0, 4, 40, 4, 0]);
+    assert_eq!(
+        log.records[72].data,
+        [146, 6, 1, 0, 97, 5, 147, 6, 63, 0, 65, 17, 0, 0, 0, 0, 0, 16]
+    );
+    let load = log.records[77].as_cargo_transfer().unwrap();
+    assert_eq!(
+        (load.id1, load.id2, load.quantities),
+        (0x629, 104, vec![422])
+    );
+    assert_eq!(
+        &log.records[78].data[12..],
+        &[0, 0, 0, 164, 251, 45, 144, 0, 137, 71]
+    );
+}
+
+#[test]
 fn turindrone_merges_before_retiring_designs_and_skips_the_shifted_fleet() {
     if std::env::var_os("STARS_EXE").is_none() {
         return;

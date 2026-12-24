@@ -1527,10 +1527,8 @@ pub(crate) fn valued_planets(state: &GameState, player: usize, me: i16) -> Value
 ///    each surface stock plus four times its squared concentration
 ///    — is added too, unless (the Robotoid only) it lies within fifty
 ///    light years of a listed planet.
-/// 4. Every own transport (`FIsAiTransport`: a hull from the Small
-///    Freighter to the Super Freighter, or the Privateer, Rogue or
-///    Galleon) listed nowhere is assigned to the nearest listed planet
-///    with room.
+/// 4. Every unlisted transport is assigned to the nearest listed planet
+///    with room. 18:32ac uses the same test as dispatch, including Meta Morphs.
 /// 5. An entry with fewer than four haulers takes the last hauler of the
 ///    first entry with at least two more than it.
 ///
@@ -1640,21 +1638,14 @@ pub(crate) fn validate_starbase_history(
 
     // 4. Every transport of ours listed nowhere goes to the nearest entry
     //    with room.
-    let designs = state.designs.get(player).cloned().unwrap_or_default();
-    let is_transport = |fleet: &crate::fleet::Fleet| {
-        fleet.stacks.iter().any(|s| {
-            s.count > 0
-                && designs
-                    .get(usize::from(s.design))
-                    .is_some_and(|d| matches!(d.hull_id, 0..=3 | 11..=13))
-        })
-    };
     for fleet in state
         .fleets
         .iter()
         .filter(|f| f.owner == me && !f.is_empty())
     {
-        if !is_transport(fleet) || history.iter().any(|e| e.fleets.contains(&fleet.id)) {
+        if !super::robotoid::is_transport(state, player, fleet)
+            || history.iter().any(|e| e.fleets.contains(&fleet.id))
+        {
             continue;
         }
         let mut best: Option<(i64, usize)> = None;
@@ -2328,6 +2319,13 @@ pub(crate) fn armada_dest(
     rng: &mut Rng,
 ) -> Option<(i16, Point)> {
     let explored = &state.players[player].explored;
+    let robot = matches!(
+        state.players[player].control,
+        super::Control::Computer {
+            personality: Some(AiPersonality::Robotoid),
+            ..
+        }
+    );
     let human = |owner: i16| {
         usize::try_from(owner)
             .ok()
@@ -2340,13 +2338,17 @@ pub(crate) fn armada_dest(
             let (Some(owner), Some(at)) = (planet.owner, planet.position) else {
                 continue;
             };
-            if owner == me || planet.id == base || !explored.contains(&planet.id) {
+            if owner == me || planet.id == base || (!robot && !explored.contains(&planet.id)) {
                 continue;
             }
             if only_humans && !human(owner) {
                 continue;
             }
             let mut score: u8 = if planet.starbase { 2 } else { 1 };
+            if robot {
+                score +=
+                    u8::try_from((planet.pop_guess.unwrap_or(0) / 100_000).min(5)).unwrap_or(5);
+            }
             let dx = i64::from(at.x) - i64::from(from.x);
             let dy = i64::from(at.y) - i64::from(from.y);
             let d2 = dx * dx + dy * dy;
@@ -2359,9 +2361,11 @@ pub(crate) fn armada_dest(
                 d if d < 250_000 => 1,
                 _ => 0,
             };
-            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) && rng.random(4) != 0
-            {
-                continue;
+            if claimed.contains(&u16::try_from(planet.id).unwrap_or(u16::MAX)) {
+                if rng.random(4) != 0 {
+                    continue;
+                }
+                score |= 0x80;
             }
             if score <= 1 {
                 continue;
