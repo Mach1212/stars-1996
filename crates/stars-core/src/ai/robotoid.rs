@@ -953,6 +953,7 @@ fn run(
         .collect();
     let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
+    let mut refuel_flags = 0;
     let designs = state.designs.get(player).cloned().unwrap_or_default();
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
@@ -1021,6 +1022,9 @@ fn run(
                     first.task = stars_formats::task::LAY_MINES;
                     first.task_data = vec![5, 0, 5, 0];
                     report.laying.push(fleet_id);
+                    // 17:0f2b saves a new layer order. 9:641c leaves
+                    // BP under the refuel order at 18:453b.
+                    refuel_flags = 0xa0;
                 }
                 to_tail = false;
             }
@@ -1029,6 +1033,9 @@ fn run(
             if state.fleets[index].waypoints[0].task == stars_formats::task::LAY_MINES {
                 state.fleets[index].waypoints[0].task = stars_formats::task::NONE;
                 state.fleets[index].waypoints[0].task_data = Vec::new();
+                // Clearing the previous task at 17:0f6d writes the
+                // order length instead (9:63c9).
+                refuel_flags = 0;
             }
             // A war fleet claims the planet it is bound for, or sits at.
             let warship_aboard = (2..8u8).any(|slot| count(slot) > 0);
@@ -1413,9 +1420,15 @@ fn run(
         // The attack-fleet walk ends with the null next selector in
         // the word reused by the next armada's header (18:1541).
         report.hauler_score = 0;
-        if let Some(AttackMove::Target(to)) =
-            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
-        {
+        if let Some(AttackMove::Target(to)) = target_attack(
+            state,
+            player,
+            me,
+            index,
+            &attack_fleets,
+            rng,
+            &mut refuel_flags,
+        ) {
             report.attacking.push((fleet_id, to));
         }
     }
@@ -1608,7 +1621,7 @@ pub(crate) fn target_attack(
             let capacity = fleet.fuel_capacity(&designs);
             if fleet.cargo.fuel < capacity / 2 && move_to_nearest_starbase(state, me, index, false)
             {
-                if let Some(leg) = state.fleets[index].waypoints.get_mut(1) {
+                if let Some(leg) = state.fleets[index].waypoints.last_mut() {
                     leg.flags |= *return_flags;
                 }
                 return Some(AttackMove::Refuel);

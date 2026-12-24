@@ -1453,7 +1453,7 @@ fn drop_off_stage2(state: &GameState, me: i16, from: Point, yearly: &[u16]) -> O
 
 /// `DoCyberFreighter` (`10a8:37b0`): a colonist freighter's year.
 ///
-/// In deep space it heads for the nearest planet. At an own planet under
+/// In space it visits the nearest world only if recorded. At home under
 /// 200,100 people it unloads a thousand kT of colonists, else it loads
 /// a thousand; at an unowned planet, an Alternate Reality player's or
 /// one with a starbase it keeps what it has; at anyone else's it drops
@@ -1477,19 +1477,19 @@ fn cyber_freighter(
         .orbiting
         .and_then(|p| i16::try_from(p).ok())
         .and_then(|id| state.planets.iter().position(|p| p.id == id));
-    let nearest_planet = |state: &GameState, from: Point| -> Option<i16> {
-        state
-            .planets
-            .iter()
-            .filter_map(|p| p.position.map(|at| (d2(at, from), p.id)))
-            .min()
-            .map(|(_, id)| id)
-    };
     let target: Option<i16>;
     let mut loaded = false;
     match here {
         None => {
-            target = nearest_planet(state, fleet.position);
+            // 21:23ff searches the XY table. 21:240e then looks up
+            // that one planet, not the nearest planet on record.
+            target = state
+                .planets
+                .iter()
+                .filter_map(|p| p.position.map(|at| (d2(at, fleet.position), p)))
+                .min_by_key(|(distance, _)| *distance)
+                .filter(|(_, p)| state.players[player].has_planet_record(p))
+                .map(|(_, p)| p.id);
         }
         Some(p) => {
             let planet = state.planets[p].clone();

@@ -1199,6 +1199,7 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         .collect();
     let position_of = |id: i16| positions.iter().find(|(p, _)| *p == id).map(|(_, at)| *at);
     let mut attack_fleets: Vec<u16> = Vec::new();
+    let mut refuel_flags = 0;
     for index in 0..state.fleets.len() {
         let fleet = state.fleets[index].clone();
         if fleet.owner != me || fleet.is_empty() {
@@ -1294,6 +1295,9 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
                         // Saving the new layer order (20:1409) leaves
                         // BP at 9:5d0a under the armada word at 20:2c42.
                         armada_flags = 0xa0;
+                        // The same save puts BP under the destroyer's
+                        // refuel order via 9:641c and 18:164d.
+                        refuel_flags = 0xa0;
                     }
                     continue;
                 }
@@ -1692,9 +1696,15 @@ pub fn turn(state: &mut GameState, player: usize, rng: &mut Rng, profile: &Profi
         // 18:1434 saves BP in the same word. Its signed value is negative,
         // below every strength threshold.
         weight_word = -1;
-        if let Some(super::robotoid::AttackMove::Target(to)) =
-            target_attack(state, player, me, index, &attack_fleets, rng, &mut 0)
-        {
+        if let Some(super::robotoid::AttackMove::Target(to)) = target_attack(
+            state,
+            player,
+            me,
+            index,
+            &attack_fleets,
+            rng,
+            &mut refuel_flags,
+        ) {
             report.attacking.push((fleet_id, to));
         }
     }

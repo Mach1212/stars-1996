@@ -1507,7 +1507,9 @@ laid at warp 4 (`0x1040`).
 
 #### `DoCyberFreighter` (`10a8:37b0`)
 
-In deep space the freighter heads for the nearest planet. At an own
+In deep space the freighter picks the nearest planet on the map.
+If the player has no record of that planet, the freighter gets no leg
+(`21:23ff`, `21:240e`). At an own
 planet under 200,100 people it unloads 1,000 kT of colonists, else it
 loads 1,000 (`XferAiSupply(…, 3, ±1000)`); at an unowned planet, an
 Alternate Reality player's or one with a starbase it keeps what it has;
