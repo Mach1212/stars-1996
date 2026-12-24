@@ -770,7 +770,8 @@ mod tests {
     use crate::art::Art;
     use crate::input::Mods;
 
-    /// Writes down what it is told; closes when told Escape, and opens a modal "panic" on a double click.
+    /// Writes down what it is told; closes when told Escape, opens a modal "panic" on a double click,
+    /// and on the right button a "menu" that leaves it looking active.
     struct Note {
         name: &'static str,
         modal: bool,
@@ -821,6 +822,12 @@ mod tests {
             self.heard.borrow_mut().push(self.name);
             match input.event {
                 Event::Key(Key::Escape) => Answer::Close(Reply::Cancel),
+                Event::Press(Button::Right) => Answer::Open(Box::new(Note {
+                    name: "menu",
+                    modal: true,
+                    on_top: true,
+                    heard: Rc::clone(&self.heard),
+                })),
                 Event::Double(_) => Answer::Open(Box::new(Note {
                     name: "panic",
                     modal: true,
