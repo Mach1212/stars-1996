@@ -16,7 +16,7 @@ use self::geometry::{Frame, EDGE};
 use self::marks::Marks;
 use self::status::Told;
 use crate::gfx::{Canvas, Point, Rect, Size};
-use crate::input::{Event, Input};
+use crate::input::{Event, Input, Mods};
 use crate::main_window::pane::Pane;
 use crate::view::{Command, View, ZOOMS};
 use crate::win::look::{BAR, FACE};
@@ -50,6 +50,8 @@ pub struct MapPane {
     across: Scroll,
     down: Scroll,
     marks: Option<Marks>,
+    /// The keys that were held when the mouse was last heard of.
+    mods: Mods,
     /// The commanded fleet's chosen stop and how many it has, as the map last left them.
     stop: Option<(Command, usize, usize)>,
 }
@@ -66,6 +68,7 @@ impl Default for MapPane {
             across: Scroll::default(),
             down: Scroll::default(),
             marks: None,
+            mods: Mods::default(),
             stop: None,
         }
     }
@@ -268,6 +271,7 @@ impl Pane for MapPane {
         };
         let parts = self.settle(session, size);
         self.follow(session, Size::new(parts.map.width(), parts.map.height()));
+        self.mods = input.mods;
         if self.scroll(input, &parts, world) {
             return Answer::Nothing;
         }
@@ -284,8 +288,7 @@ impl Pane for MapPane {
     }
 
     fn pointer(&self, at: Point, _size: Size, world: &World) -> Option<&'static str> {
-        world.session.as_ref()?;
-        self.pointer_at(at)
+        self.pointer_at(at, world.session.as_ref()?)
     }
 }
 

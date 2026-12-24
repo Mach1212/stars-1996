@@ -57,6 +57,19 @@ impl Scan {
             _ => Object::Space(self.at),
         }
     }
+
+    /// The number a waypoint there has for its target: the planet's, the fleet's or the thing's,
+    /// or for a place in space the waypoint's own.
+    #[must_use]
+    pub fn target(&self, game: &Game) -> Option<u16> {
+        let fleet = self.fleet.and_then(|at| game.state.fleets.get(at));
+        match self.class {
+            PLANET => self.planet.and_then(|id| u16::try_from(id).ok()),
+            FLEET => fleet.map(Fleet::word),
+            THING => self.thing,
+            _ => self.waypoint.and_then(|at| u16::try_from(at).ok()),
+        }
+    }
 }
 
 /// The fleet the player commands, with its waypoints.

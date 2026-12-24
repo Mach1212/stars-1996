@@ -8,7 +8,7 @@ mod location;
 mod menus;
 mod minerals;
 mod orbit;
-mod orders;
+pub(super) mod orders;
 mod picture;
 mod popups;
 mod production;
@@ -18,7 +18,7 @@ mod task;
 mod text;
 mod tile;
 mod ui;
-mod waypoints;
+pub(super) mod waypoints;
 
 use stars_formats::{XferAction, CARGO_ORDER};
 

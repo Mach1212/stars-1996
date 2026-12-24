@@ -1,20 +1,31 @@
 //! What the mouse does on the map: selecting what is under it, taking command of what is the player's
-//! own, and going through everything of theirs at a place.
+//! own, going through everything of theirs at a place, and giving the commanded fleet waypoints.
 
 use stars_core::fleet::Fleet;
 use stars_core::movement::Point as Place;
+use stars_formats::task;
 
-use super::find::{self, nearest, Scan, ANYTHING, FLEET, PLANET};
+use super::find::{self, nearest, Scan, ANYTHING, FLEET, PLANET, WAYPOINT};
+use super::geometry::to_light_years;
 use super::MapPane;
 use crate::game::Game;
 use crate::gfx::{Point, Size};
 use crate::input::{Button, Input};
+use crate::main_window::command::orders;
+use crate::main_window::command::waypoints::known_empty;
 use crate::view::{Command, View};
+use crate::win::message::{Buttons, MessageBox};
 use crate::win::Answer;
 use crate::world::{Session, World};
 
-/// The pointer of the map, by its name in the original.
+/// The most stops a fleet's orders hold, with the place it is at.
+const MOST_STOPS: usize = 87;
+const TOO_MANY: u16 = 0x507;
+/// The task's own number for laying mines until other orders come.
+const WITHOUT_END: [u8; 2] = [5, 0];
+/// The pointers of the map, by their names in the original.
 const POINTER: &str = "ScannerCur";
+const ADDING: &str = "ScannerAdd";
 
 /// The next of the player's own where the commanded one is: the fleets after it, then the planet,
 /// then the first fleet again.
@@ -122,6 +133,66 @@ impl MapPane {
         self.command(session, scan, map);
     }
 
+    /// Gives the commanded fleet a stop after the chosen one: at what was found if that is within
+    /// reach of the press, and else at the place in space. It takes its orders from the stop before.
+    fn add_stop(&mut self, world: &mut World, at: Place, mut scan: Scan, map: Size) -> Answer {
+        let Some(session) = &mut world.session else {
+            return Answer::Nothing;
+        };
+        let (game, view) = (&mut session.game, &mut session.view);
+        let (Command::Fleet(word), Some(fleet)) = (view.command, find::commanded(game, view))
+        else {
+            return Answer::Nothing;
+        };
+        if fleet.waypoints.len() >= MOST_STOPS {
+            let text = world.art.string(TOO_MANY);
+            let text = text.replace("%d", &(MOST_STOPS - 1).to_string());
+            return MessageBox::answer(text, Buttons::Ok);
+        }
+        let Some(chosen) = fleet.waypoints.get(view.waypoint) else {
+            return Answer::Nothing;
+        };
+        let index = view.waypoint + 1;
+        let reach = to_light_years(view.zoom, find::REACH);
+        let (dx, dy) = (
+            i32::from(at.x) - i32::from(scan.at.x),
+            i32::from(at.y) - i32::from(scan.at.y),
+        );
+        if dx * dx + dy * dy > reach * reach {
+            scan = Scan {
+                at,
+                class: WAYPOINT,
+                all: WAYPOINT,
+                waypoint: Some(index),
+                ..Scan::NOTHING
+            };
+        }
+        let next = fleet.waypoints.get(index);
+        if scan.at == chosen.position || next.is_some_and(|next| next.position == scan.at) {
+            return Answer::Nothing;
+        }
+        let mut stop = chosen.clone();
+        stop.position = scan.at;
+        (stop.target_class, stop.target) = (scan.class, scan.target(game));
+        let mines_for_good =
+            chosen.task == task::LAY_MINES && chosen.task_data.get(..2) == Some(&WITHOUT_END[..]);
+        let mut flown = fleet.clone();
+        flown.waypoints.insert(index, stop);
+        flown.waypoints[index].warp = game.state.best_warp(&flown, index, &known_empty(game));
+        orders::set_waypoints(game, word, &flown.waypoints);
+        // A fleet that goes on cannot lay mines where it was until other orders come.
+        if mines_for_good {
+            orders::change_waypoint(game, word, index - 1, |stop| {
+                (stop.task, stop.transport) = (task::NONE, None);
+                stop.task_data.clear();
+            });
+        }
+        (scan.class, scan.waypoint) = (WAYPOINT, Some(index));
+        scan.all |= WAYPOINT;
+        self.select(session, scan, false, map);
+        Answer::Nothing
+    }
+
     pub(super) fn press(&mut self, button: Button, input: &Input, world: &mut World) -> Answer {
         let Some(parts) = self.parts() else {
             return Answer::Nothing;
@@ -134,6 +205,10 @@ impl MapPane {
         let at = self.frame.in_universe(input.at);
         let (game, view) = (&session.game, &session.view);
         let scan = nearest(game, view, at, ANYTHING);
+        let fleet = matches!(view.command, Command::Fleet(_));
+        if fleet && (input.mods.shift || view.add_waypoints) {
+            return self.add_stop(world, at, scan, map);
+        }
         let again = Some(scan.at) == view.position(game, view.selected);
         self.select(session, scan, false, map);
         if again {
@@ -142,8 +217,13 @@ impl MapPane {
         Answer::Nothing
     }
 
-    pub(super) fn pointer_at(&self, at: Point) -> Option<&'static str> {
-        let parts = self.parts().filter(|parts| parts.map.contains(at));
-        parts.map(|_| POINTER)
+    pub(super) fn pointer_at(&self, at: Point, session: &Session) -> Option<&'static str> {
+        self.parts().filter(|parts| parts.map.contains(at))?;
+        let view = &session.view;
+        let adding = match view.command {
+            Command::Fleet(_) => self.mods.shift || view.add_waypoints,
+            Command::Planet(_) => false,
+        };
+        Some(if adding { ADDING } else { POINTER })
     }
 }
