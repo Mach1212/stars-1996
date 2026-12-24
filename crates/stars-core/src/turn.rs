@@ -2863,7 +2863,13 @@ fn validate_waypoints(
                         .iter()
                         .find(|p| crate::orders::packet_word(p.owner, p.id) == word)
                         .map(|p| (p.position, true));
-                    let found = hole.or(trader).or(packet);
+                    let named = |m: &&crate::minefield::Minefield| {
+                        names_thing(Some(word), ITH_MINEFIELD, m.id)
+                            && crate::orders::split_fleet_id(word).0 == m.owner
+                    };
+                    let mines = state.minefields.iter().find(named);
+                    let field = mines.map(|m| (m.position, true));
+                    let found = hole.or(trader).or(packet).or(field);
                     let waypoint = &mut state.fleets[index].waypoints[leg];
                     match found {
                         Some((at, seen)) if seen || at == aimed_at => waypoint.position = at,
