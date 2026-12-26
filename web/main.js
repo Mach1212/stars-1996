@@ -1,6 +1,6 @@
 import start, { App } from "./stars_web.js";
 import { run } from "./extensions.js";
-import { Online } from "./online.js";
+import { GAME, Online } from "./online.js";
 import { Screen } from "./screen.js";
 import { Storage } from "./storage.js";
 import { grant } from "./wishes.js";
@@ -36,7 +36,7 @@ try {
   const link = path.match(/^\/(join|play)\/([a-z0-9]+)$/);
   if (link) {
     online.link = path;
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", GAME);
     app.follow(link[1], link[2]);
   }
   notice.textContent = "";

@@ -18,6 +18,12 @@ smtp:
   port: 587
   from: Stars! <stars@mach12.net>
 
+# The AI pool, as the chatbot of mach12.net uses it.
+chat:
+  url: http://cliproxyapi-gate.t3kube-edge.svc:8317/v1
+  model: gpt-6.2-sol
+  serviceTier: ultrafast
+
 # Traefik has a certificate for *.mach12.net.
 traefik:
   enabled: true

@@ -15,8 +15,8 @@ instead of files sent by email.
 | `crates/stars-core/` | the engine: a game's state, its turns and its computer players |
 | `crates/stars-formats/` | reads and writes the original's files |
 | `crates/stars-client/` | what a player sees: the windows, drawn like the original's at any size |
-| `crates/stars-web/`, `web/` | the client as WebAssembly, and the page it runs in |
-| `crates/stars-server/` | sends the game to browsers and hosts games between people |
+| `crates/stars-web/`, `web/` | the client as WebAssembly, the page it runs in, the homepage and the chatbot's page |
+| `crates/stars-server/` | sends the game to browsers, hosts games between people and runs the chatbot |
 | `crates/stars-protocol/` | what the client and the server say to each other |
 | `deploy/` | a Helm chart for a server of your own |
 | `docs/` | how the original works: its formulas, files and screens |

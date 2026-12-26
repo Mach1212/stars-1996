@@ -48,11 +48,16 @@ claim with the original: fill it from a pod that mounts both.
 | `SURREAL_ENDPOINT`, `SURREAL_USER`, `SURREAL_PASS`, `SURREAL_NAMESPACE`, `SURREAL_DATABASE` | a [SurrealDB](https://surrealdb.com) to keep them in instead |
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | the keys of your application at Clerk. Without them people can only play alone |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | your mail server, for invitations, new years, starts and ends. Port 465 speaks TLS from the start, any other switches to it. Without a host nobody gets email |
+| `CHAT_API_KEY` | the key of the language model behind the chatbot at `/ask`. Without it, or without Clerk, there is no chatbot |
+| `CHAT_API_URL` | a service that speaks OpenAI's Responses API, `https://api.openai.com/v1` if it is not set |
+| `CHAT_MODEL`, `CHAT_SERVICE_TIER` | the model, `gpt-6.2-sol` if it is not set, and how fast it should answer, by the service's own names. The model has to search the web, call tools and see pictures |
+| `CHAT_QUESTIONS_A_DAY` | how many questions one person may ask, 50 if it is not set. You pay for each |
 | `DISCORD_URL` | an invitation to your Discord server |
 | `EXTENSIONS_DIR` | a folder of [extensions](extensions.md) |
 | `STATS_KEY` | lets another program read `/api/stats` with `Authorization: Bearer <key>`: how many people and games there are |
 
 ## Backups
 
-Everything is in `DATA_DIR`, or in the tables `person`, `game`, `bond` and `file` of the database. The
-turns are files as the original wrote them, so a game can also be taken out and played on with `STARS.exe`.
+Everything is in `DATA_DIR`, or in the tables `person`, `game`, `bond`, `file`, `chat` and `chat_list` of the
+database. The turns are files as the original wrote them, so a game can also be taken out and played on with
+`STARS.exe`.

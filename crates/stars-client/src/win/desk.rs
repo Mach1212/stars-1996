@@ -727,6 +727,12 @@ impl Desk {
         self.windows.is_empty()
     }
 
+    /// Where the window on top is.
+    #[must_use]
+    pub fn top(&self) -> Option<Rect> {
+        self.windows.last().map(Open::area)
+    }
+
     /// Closes every window but the lowest ones.
     pub fn keep(&mut self, count: usize) {
         while self.windows.len() > count {

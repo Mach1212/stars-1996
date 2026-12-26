@@ -1,5 +1,6 @@
 //! Serves the game to browsers, and hosts games between people.
 
+mod chat;
 mod clerk;
 mod config;
 mod engine;
@@ -7,6 +8,7 @@ mod extensions;
 mod hall;
 mod letters;
 mod mail;
+mod pictures;
 mod service;
 mod store;
 mod web;
@@ -18,6 +20,7 @@ use std::sync::Arc;
 use stars_formats::resources::pack::Pack;
 use tracing_subscriber::EnvFilter;
 
+use crate::chat::Chat;
 use crate::clerk::Clerk;
 use crate::config::Config;
 use crate::extensions::Extensions;
@@ -46,6 +49,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pack = pack(&config.original)?;
     let resources = stars_core::host::Resources::from_pack(&pack)?;
     assets.add("/pack", pack.to_bytes());
+    match pictures::draw(&pack, &resources) {
+        Ok(pictures) => {
+            for (name, picture) in pictures {
+                assets.add(&format!("/pictures/{name}.png"), picture);
+            }
+        }
+        Err(error) => tracing::error!("the homepage has no pictures: {error}"),
+    }
     assets.add(
         "/config.json",
         page_config(&config, &extensions).into_bytes(),
@@ -58,7 +69,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if mailer.is_none() {
         tracing::info!("there are no SMTP settings, so nobody gets email");
     }
-    let store = Store::open(config.place).await?;
+    let store = Arc::new(Store::open(config.place).await?);
+    let chat = match config.chat {
+        Some(chat) => Some(Arc::new(Chat::new(
+            chat,
+            Arc::new(pack),
+            Arc::clone(&store),
+        )?)),
+        None => None,
+    };
     let service = Service::start(
         store,
         clerk.transpose()?,
@@ -85,6 +104,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         service,
         assets,
         stats_key: config.stats_key,
+        chat,
     });
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;
     tracing::info!(

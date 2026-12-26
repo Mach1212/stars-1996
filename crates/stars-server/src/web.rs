@@ -1,6 +1,7 @@
 //! What browsers and programs reach over HTTP.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,15 +10,20 @@ use std::time::Duration;
 use aws_lc_rs::digest;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{DefaultBodyLimit, State, WebSocketUpgrade};
+use axum::extract::{self, DefaultBodyLimit, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{sse, Html, IntoResponse, Response, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::json;
-use stars_protocol::{Answer, Ask, FromServer, Letter};
+use stars_protocol::{Answer, Ask, FromServer, Id, Letter};
 use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_stream::StreamExt;
 
+use crate::chat::Chat;
+use crate::hall::Refusal;
 use crate::service::{now, Service};
 
 /// The most one message or request may be.
@@ -28,6 +34,9 @@ const SILENCE: Duration = Duration::from_secs(90);
 /// How many asks a connection has at once, and how many it gets back each second.
 const ASKS: f64 = 40.0;
 const ASKS_A_SECOND: f64 = 5.0;
+/// How often something is written while an answer of the chatbot is awaited. Only then is it noticed
+/// that whoever asked has gone.
+const STILL_THERE: Duration = Duration::from_secs(1);
 
 /// A file that is served, compressed once at the start.
 struct Asset {
@@ -42,14 +51,19 @@ pub struct Assets(HashMap<String, Asset>);
 
 impl Assets {
     pub fn add(&mut self, path: &str, bytes: Vec<u8>) {
+        let kind = kind(path);
         let digest = digest::digest(&digest::SHA256, &bytes);
         let tag: String = digest.as_ref()[..12]
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let small = compressed(&bytes).filter(|small| small.len() < bytes.len());
+        let small = match kind {
+            // It is compressed already.
+            "image/png" => None,
+            _ => compressed(&bytes).filter(|small| small.len() < bytes.len()),
+        };
         let asset = Asset {
-            kind: kind(path),
+            kind,
             tag: format!("\"{tag}\""),
             plain: bytes.into(),
             small: small.map(Bytes::from),
@@ -121,6 +135,7 @@ pub struct Site {
     pub service: Arc<Service>,
     pub assets: Assets,
     pub stats_key: Option<String>,
+    pub chat: Option<Arc<Chat>>,
 }
 
 type Shared = State<Arc<Site>>;
@@ -130,6 +145,8 @@ pub fn router(site: Site) -> Router {
         .route("/online", get(online))
         .route("/api/ask", post(ask))
         .route("/api/stats", get(stats))
+        .route("/api/chats", get(chats).post(ask_chat))
+        .route("/api/chats/{id}", get(open_chat).delete(delete_chat))
         .route("/mail/stop/{token}", get(stop_mail_page).post(stop_mail))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(get(asset))
@@ -137,11 +154,16 @@ pub fn router(site: Site) -> Router {
         .with_state(Arc::new(site))
 }
 
-/// Files, and the page itself for the links that lead into the game.
+/// Files, and the pages: the homepage, the chatbot's, and the game for itself and for the links that
+/// lead into it.
 async fn asset(State(site): Shared, uri: Uri, headers: HeaderMap) -> Response {
-    let path = uri.path();
-    let page = path == "/" || path.starts_with("/join/") || path.starts_with("/play/");
-    let path = if page { "/index.html" } else { path };
+    let path = match uri.path() {
+        "/" => "/index.html",
+        "/ask" => "/ask.html",
+        "/play" => "/play.html",
+        path if path.starts_with("/join/") || path.starts_with("/play/") => "/play.html",
+        path => path,
+    };
     let answer = site.assets.answer(path, &headers);
     let Some(mut answer) = answer else {
         return (StatusCode::NOT_FOUND, "There is nothing here.").into_response();
@@ -160,28 +182,91 @@ async fn asset(State(site): Shared, uri: Uri, headers: HeaderMap) -> Response {
     answer
 }
 
+/// What a request carries to say whose it is.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let given = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    given.strip_prefix("Bearer ")
+}
+
 /// One ask of a program with a key.
 async fn ask(State(site): Shared, headers: HeaderMap, Json(ask): Json<Ask>) -> Response {
-    let key = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let key = key.and_then(|v| v.strip_prefix("Bearer "));
-    let Some(who) = key.and_then(|key| site.service.by_key(key)) else {
+    let Some(who) = bearer(&headers).and_then(|key| site.service.by_key(key)) else {
         return (StatusCode::UNAUTHORIZED, "This key is not known.").into_response();
     };
     match site.service.ask(&who, ask).await {
         Ok(answer) => Json(answer).into_response(),
-        Err(refusal) => (StatusCode::UNPROCESSABLE_ENTITY, refusal.0).into_response(),
+        Err(refusal) => refused(refusal),
     }
+}
+
+fn refused(refusal: Refusal) -> Response {
+    (StatusCode::UNPROCESSABLE_ENTITY, refusal.0).into_response()
+}
+
+/// The chatbot, and who wants something of it.
+async fn chatting<'a>(
+    site: &'a Site,
+    headers: &HeaderMap,
+) -> Result<(&'a Arc<Chat>, Id), Response> {
+    let chat = site.chat.as_ref();
+    let chat = chat.ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
+    let who = site.service.who(bearer(headers).unwrap_or_default()).await;
+    let who = who.map_err(|refusal| (StatusCode::UNAUTHORIZED, refusal.0).into_response())?;
+    Ok((chat, who))
+}
+
+async fn chats(State(site): Shared, headers: HeaderMap) -> Result<Response, Response> {
+    let (chat, who) = chatting(&site, &headers).await?;
+    let list = chat.list(&who).await.map_err(refused)?;
+    Ok(Json(list).into_response())
+}
+
+async fn open_chat(
+    State(site): Shared,
+    headers: HeaderMap,
+    extract::Path(id): extract::Path<Id>,
+) -> Result<Response, Response> {
+    let (chat, who) = chatting(&site, &headers).await?;
+    let conversation = chat.open(&who, &id).await.map_err(refused)?;
+    Ok(Json(conversation).into_response())
+}
+
+async fn delete_chat(
+    State(site): Shared,
+    headers: HeaderMap,
+    extract::Path(id): extract::Path<Id>,
+) -> Result<StatusCode, Response> {
+    let (chat, who) = chatting(&site, &headers).await?;
+    chat.delete(&who, &id).await.map_err(refused)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Question {
+    /// The conversation it goes on with.
+    id: Option<Id>,
+    question: String,
+}
+
+/// Asks the chatbot. What comes of it is sent as it comes.
+async fn ask_chat(
+    State(site): Shared,
+    headers: HeaderMap,
+    Json(Question { id, question }): Json<Question>,
+) -> Result<Response, Response> {
+    let (chat, who) = chatting(&site, &headers).await?;
+    let events = chat.ask(who, id, &question).await.map_err(refused)?;
+    let events = ReceiverStream::new(events).map(|event| {
+        let data = sse::Event::default().json_data(event);
+        Ok::<_, Infallible>(data.unwrap_or_default())
+    });
+    let still_there = sse::KeepAlive::new().interval(STILL_THERE);
+    Ok(Sse::new(events).keep_alive(still_there).into_response())
 }
 
 /// How many people and games there are, for whoever runs the server.
 async fn stats(State(site): Shared, headers: HeaderMap) -> Response {
-    let key = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let expected = site.stats_key.as_ref().map(|key| format!("Bearer {key}"));
-    if expected.is_none() || key != expected.as_deref() {
+    if site.stats_key.is_none() || bearer(&headers) != site.stats_key.as_deref() {
         return StatusCode::NOT_FOUND.into_response();
     }
     Json(site.service.hall().stats(now())).into_response()
@@ -197,7 +282,7 @@ async fn stop_mail_page() -> Html<&'static str> {
 
 async fn stop_mail(
     State(site): Shared,
-    axum::extract::Path(token): axum::extract::Path<String>,
+    extract::Path(token): extract::Path<String>,
 ) -> Html<&'static str> {
     let work = site.service.hall().stop_mail(&token);
     site.service.carry_out(work);
@@ -320,6 +405,8 @@ pub fn page_config(
     json!({
         "clerk": clerk,
         "discord": config.discord,
+        // Someone has to be signed in to ask it something.
+        "chat": config.clerk.is_some() && config.chat.is_some(),
         "extensions": extensions.all,
     })
     .to_string()

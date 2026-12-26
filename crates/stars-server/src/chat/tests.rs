@@ -1,0 +1,203 @@
+//! The chatbot with a stand-in for the AI service.
+
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::response::{sse, Sse};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::time::timeout;
+use tokio_stream::{Stream, StreamExt};
+
+use super::*;
+use crate::config::Place;
+
+/// The answers it has left to give, and what it was asked.
+#[derive(Default)]
+struct StandIn {
+    answers: Mutex<VecDeque<Vec<Value>>>,
+    asked: Mutex<Vec<Value>>,
+}
+
+async fn respond(
+    State(service): State<Arc<StandIn>>,
+    Json(request): Json<Value>,
+) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
+    service.asked.lock().unwrap().push(request);
+    let events = service.answers.lock().unwrap().pop_front().unwrap();
+    let events = events
+        .into_iter()
+        .map(|event| Ok(sse::Event::default().json_data(event).unwrap()));
+    // It leaves the connection open, as a slow answer does.
+    Sse::new(tokio_stream::iter(events).chain(tokio_stream::pending()))
+}
+
+/// A chatbot that gets these answers, with a folder of its own.
+async fn chatbot(answers: Vec<Vec<Value>>, questions_a_day: u32) -> (Arc<Chat>, Arc<StandIn>) {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let service = Arc::new(StandIn {
+        answers: Mutex::new(answers.into()),
+        ..StandIn::default()
+    });
+    let app = Router::new().route("/responses", post(respond));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = app.with_state(Arc::clone(&service));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let config = ChatConfig {
+        url,
+        key: "key".into(),
+        model: "model".into(),
+        tier: None,
+        questions_a_day,
+    };
+    let topic = (
+        "Minefields".to_string(),
+        "They decay each year.".to_string(),
+    );
+    let folder = std::env::temp_dir().join(format!("stars-chat-{}", random_word(12)));
+    let store = Store::open(Place::Folder(folder)).await.unwrap();
+    let chat = Chat::with(
+        config,
+        Guide::of(vec![topic]),
+        Arc::new(Pack::default()),
+        Arc::new(store),
+    );
+    (Arc::new(chat.unwrap()), service)
+}
+
+fn text(text: &str) -> Value {
+    json!({ "type": "response.output_text.delta", "delta": text })
+}
+
+fn completed(output: Value) -> Value {
+    json!({ "type": "response.completed", "response": { "output": output } })
+}
+
+async fn all(mut events: mpsc::Receiver<Event>) -> Vec<Event> {
+    let mut all = Vec::new();
+    while let Some(event) = timeout(Duration::from_secs(20), events.recv())
+        .await
+        .unwrap()
+    {
+        all.push(event);
+    }
+    all
+}
+
+#[tokio::test]
+async fn an_answer_reads_the_guide_and_is_kept() {
+    let call = json!({
+        "type": "function_call",
+        "call_id": "1",
+        "name": "read_players_guide_topic",
+        "arguments": "{\"id\":0}",
+    });
+    let cited = json!({
+        "type": "response.output_text.annotation.added",
+        "annotation": {
+            "type": "url_citation",
+            "title": "Mines",
+            "url": "https://starsfaq.com/mines?utm_source=openai&page=2",
+        },
+    });
+    let answers = vec![
+        vec![completed(json!([call.clone()]))],
+        vec![text("They "), text("decay."), cited, completed(json!([]))],
+        vec![text("Slowly."), completed(json!([]))],
+    ];
+    let (chat, service) = chatbot(answers, 9).await;
+
+    let events = chat
+        .ask("ada".into(), None, " How do minefields decay? ")
+        .await;
+    let events = all(events.unwrap()).await;
+    let Event::Started { id, title } = &events[0] else {
+        panic!("{:?}", events[0]);
+    };
+    assert_eq!(title, "How do minefields decay?");
+    assert_eq!(events.last(), Some(&Event::Ended(Outcome::Done)));
+
+    let conversation = chat.open("ada", id).await.unwrap();
+    let turn = &conversation.turns[0];
+    assert_eq!(
+        (turn.answer.as_str(), &turn.outcome),
+        ("They decay.", &Outcome::Done)
+    );
+    let sources: Vec<_> = turn.sources.iter().map(|s| s.url.as_deref()).collect();
+    assert_eq!(sources, [None, Some("https://starsfaq.com/mines?page=2")]);
+    assert_eq!(chat.list("ada").await.unwrap()[0].id, *id);
+
+    // The model was told what the guide says, and is told again what was said before.
+    let input = service.asked.lock().unwrap()[1]["input"].clone();
+    assert_eq!(input[1], call);
+    let read = &input[2]["output"];
+    assert!(read.as_str().unwrap().contains("They decay each year."));
+    let events = chat.ask("ada".into(), Some(id.clone()), "How fast?").await;
+    all(events.unwrap()).await;
+    let input = service.asked.lock().unwrap()[2]["input"].clone();
+    let said: Vec<_> = (0..3)
+        .map(|n| input[n]["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        ["How do minefields decay?", "They decay.", "How fast?"]
+    );
+
+    // It is nobody else's.
+    assert!(chat.open("eve", id).await.is_err());
+    assert!(chat.delete("eve", id).await.is_err());
+    assert!(chat
+        .ask("eve".into(), Some(id.clone()), "And?")
+        .await
+        .is_err());
+    chat.delete("ada", id).await.unwrap();
+    assert!(chat.open("ada", id).await.is_err());
+    assert!(chat.list("ada").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_nobody_listens_to_stops() {
+    let answers = vec![vec![text("At first")], vec![completed(json!([]))]];
+    let (chat, _) = chatbot(answers, 9).await;
+    let mut events = chat
+        .ask("ada".into(), None, "Tell me everything.")
+        .await
+        .unwrap();
+    let mut id = None;
+    loop {
+        match events.recv().await.unwrap() {
+            Event::Started { id: of, .. } => id = Some(of),
+            Event::Text(_) => break,
+            _ => {}
+        }
+    }
+    let id = id.unwrap();
+    let elsewhere = chat.open("ada", &id).await.unwrap();
+    assert_eq!(elsewhere.turns[0].outcome, Outcome::Elsewhere);
+
+    // The next question waits until it has ended, and leaves what came of it.
+    drop(events);
+    all(chat
+        .ask("ada".into(), Some(id.clone()), "And?")
+        .await
+        .unwrap())
+    .await;
+    let turns = chat.open("ada", &id).await.unwrap().turns;
+    assert_eq!(turns[0].outcome, Outcome::Stopped);
+    assert_eq!(turns[0].answer, "At first");
+    assert_eq!(turns[1].outcome, Outcome::Done);
+}
+
+#[tokio::test]
+async fn a_day_has_only_so_many_questions() {
+    let answers = vec![vec![completed(json!([]))]; 2];
+    let (chat, _) = chatbot(answers, 1).await;
+    all(chat.ask("ada".into(), None, "One?").await.unwrap()).await;
+    assert!(chat.ask("ada".into(), None, "Two?").await.is_err());
+    all(chat.ask("bob".into(), None, "One?").await.unwrap()).await;
+}

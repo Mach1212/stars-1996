@@ -79,6 +79,22 @@ spec:
               value: {{ .from | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.chat }}
+            {{- with .url }}
+            - name: CHAT_API_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .model }}
+            - name: CHAT_MODEL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .serviceTier }}
+            - name: CHAT_SERVICE_TIER
+              value: {{ . | quote }}
+            {{- end }}
+            - name: CHAT_QUESTIONS_A_DAY
+              value: {{ .questionsADay | quote }}
+            {{- end }}
             {{- with .Values.discordUrl }}
             - name: DISCORD_URL
               value: {{ . | quote }}

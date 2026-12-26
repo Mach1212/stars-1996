@@ -34,6 +34,8 @@ pub struct Config {
     pub discord: Option<String>,
     /// `STATS_KEY`: lets another program read how many people play.
     pub stats_key: Option<String>,
+    /// Without it there is no chatbot.
+    pub chat: Option<ChatConfig>,
 }
 
 /// Where people, games and turns are kept.
@@ -69,6 +71,20 @@ pub struct SmtpConfig {
     pub from: Mailbox,
 }
 
+/// The language model of the chatbot.
+pub struct ChatConfig {
+    /// `CHAT_API_URL`: a service that speaks OpenAI's Responses API. Without a slash at its end.
+    pub url: String,
+    /// `CHAT_API_KEY`
+    pub key: String,
+    /// `CHAT_MODEL`
+    pub model: String,
+    /// `CHAT_SERVICE_TIER`: how fast the service should answer, by its own name for it.
+    pub tier: Option<String>,
+    /// `CHAT_QUESTIONS_A_DAY`: how many questions one person may ask.
+    pub questions_a_day: u32,
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::read(|name| std::env::var(name).ok())
@@ -98,6 +114,7 @@ impl Config {
             smtp: smtp(&optional)?,
             discord: optional("DISCORD_URL"),
             stats_key: optional("STATS_KEY"),
+            chat: chat(&optional)?,
         })
     }
 }
@@ -184,6 +201,26 @@ fn smtp(
     }))
 }
 
+fn chat(
+    optional: &impl Fn(&'static str) -> Option<String>,
+) -> Result<Option<ChatConfig>, ConfigError> {
+    const A_DAY: &str = "CHAT_QUESTIONS_A_DAY";
+    let Some(key) = optional("CHAT_API_KEY") else {
+        return Ok(None);
+    };
+    let url = optional("CHAT_API_URL").unwrap_or_else(|| "https://api.openai.com/v1".into());
+    let questions_a_day = optional(A_DAY).unwrap_or_else(|| "50".into());
+    Ok(Some(ChatConfig {
+        url: url.trim_end_matches('/').to_string(),
+        key,
+        model: optional("CHAT_MODEL").unwrap_or_else(|| "gpt-6.2-sol".into()),
+        tier: optional("CHAT_SERVICE_TIER"),
+        questions_a_day: questions_a_day
+            .parse()
+            .map_err(|_| ConfigError::Invalid(A_DAY, "it is not a number".into()))?,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,7 +247,7 @@ mod tests {
                 .map(|(_, v)| v.to_string())
         };
         let config = Config::read(lookup).unwrap();
-        assert!(config.clerk.is_none() && config.smtp.is_none());
+        assert!(config.clerk.is_none() && config.smtp.is_none() && config.chat.is_none());
         assert!(matches!(config.place, Place::Folder(_)));
     }
 }

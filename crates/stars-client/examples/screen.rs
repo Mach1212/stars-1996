@@ -25,14 +25,15 @@ use std::path::Path;
 use stars_client::art::Art;
 use stars_client::battle::BattleWindow;
 use stars_client::game::{Game, TurnFiles};
-use stars_client::gfx::{Canvas, Point};
-use stars_client::input::{Button, Event, Input, Key, Mods};
+use stars_client::gfx::Point;
+use stars_client::headless::Headless;
+use stars_client::input::{Button, Event, Key, Mods};
 use stars_client::main_window::MainWindow;
 use stars_client::multiplayer::MultiplayerWindow;
 use stars_client::online::Line;
 use stars_client::title::TitleScreen;
 use stars_client::view::{Command, Object};
-use stars_client::win::{Desk, Window};
+use stars_client::win::Window;
 use stars_client::world::{Wish, World};
 use stars_formats::resources::pack::Pack;
 
@@ -72,13 +73,7 @@ fn main() -> Result<(), Failure> {
         world.start(format!("{base}.M{player}").to_lowercase(), game);
         Box::new(MainWindow::new(&world))
     };
-    let mut player = Player {
-        desk: Desk::default(),
-        world,
-        at: Point::default(),
-        canvas: Canvas::new(1024),
-    };
-    player.desk.open(window, &player.world);
+    let mut player = Player(Headless::new(world, window));
     let folder = Path::new(out).parent().unwrap_or(Path::new("."));
     for step in steps {
         player.step(step)?;
@@ -87,41 +82,37 @@ fn main() -> Result<(), Failure> {
     player.shot(out)
 }
 
-struct Player {
-    desk: Desk,
-    world: World,
-    at: Point,
-    canvas: Canvas,
-}
+struct Player(Headless);
 
 impl Player {
     fn step(&mut self, step: &str) -> Result<(), Failure> {
         let (what, how) = step.split_once(':').ok_or("a step is what:how")?;
         let left = Button::Left;
+        let client = &mut self.0;
         match what {
-            "width" => self.canvas.resize(how.parse()?),
+            "width" => client.resize(how.parse()?),
             "shot" => self.shot(how)?,
             "save" => {
                 std::fs::create_dir_all(how)?;
-                for name in self.world.files.list() {
-                    if let Some(bytes) = self.world.files.read(&name) {
+                for name in client.world.files.list() {
+                    if let Some(bytes) = client.world.files.read(&name) {
                         std::fs::write(Path::new(how).join(name), bytes)?;
                     }
                 }
             }
             "lobby" => {
                 let lobby = serde_json::from_slice(&std::fs::read(how)?)?;
-                self.world.online.lobby = Some(lobby);
-                self.world.online.line = Line::Open;
-                let window = Box::new(MultiplayerWindow::new(&self.world));
-                self.desk.open(window, &self.world);
+                client.world.online.lobby = Some(lobby);
+                client.world.online.line = Line::Open;
+                let window = Box::new(MultiplayerWindow::new(&client.world));
+                client.open(window);
             }
             "orders" => {
-                let session = self.world.session.as_ref().ok_or("no game is open")?;
+                let session = client.world.session.as_ref().ok_or("no game is open")?;
                 std::fs::write(how, session.game.orders_file(false)?)?;
             }
             "fleet" => {
-                let session = self.world.session.as_mut().ok_or("no game is open")?;
+                let session = client.world.session.as_mut().ok_or("no game is open")?;
                 let number: u16 = how.parse()?;
                 let mut fleets = session.game.own_fleets();
                 let fleet = fleets.find(|f| f.id + 1 == number).ok_or("no such fleet")?;
@@ -129,34 +120,27 @@ impl Player {
             }
             "set" => {
                 let (name, value) = how.split_once('=').ok_or("a setting is Name=value")?;
-                self.world.settings.set(name, value);
+                client.world.settings.set(name, value);
             }
             "settings" => {
-                let lines = self.world.settings.values.iter();
+                let lines = client.world.settings.values.iter();
                 let lines: Vec<String> = lines
                     .map(|(name, value)| format!("{name}={value}"))
                     .collect();
                 std::fs::write(how, lines.join("\n"))?;
             }
-            "wait" => {
-                let until = self.world.now + how.parse::<f64>()?;
-                while self.world.now < until {
-                    self.world.now += 50.0;
-                    self.tell(Event::Tick, Mods::default());
-                }
-            }
-            "text" => how.chars().for_each(|c| self.write(c)),
+            "wait" => client.wait(how.parse()?),
+            "text" => client.write(how),
             "select" => self.select(how)?,
             "pointer" => {
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
                 let at = Point::new(x.parse()?, y.parse()?);
-                let name = self.desk.pointer(at, &self.world).unwrap_or("arrow");
+                let name = client.pointer(at).unwrap_or("arrow");
                 println!("{how} {name}");
             }
             "vcr" => {
-                let window =
-                    BattleWindow::new(&self.world, how.parse()?).ok_or("no such battle")?;
-                self.desk.open(Box::new(window), &self.world);
+                let window = BattleWindow::new(&client.world, how.parse()?);
+                client.open(Box::new(window.ok_or("no such battle")?));
             }
             "key" => {
                 let split = how.rsplit_once('+').filter(|(_, name)| !name.is_empty());
@@ -166,12 +150,7 @@ impl Player {
                     ctrl: mods.contains("ctrl"),
                     alt: mods.contains("alt"),
                 };
-                let key = key(name)?;
-                let letter = match key {
-                    Key::Char(letter) if !mods.ctrl && !mods.alt => Some(letter),
-                    _ => None,
-                };
-                self.key(key, letter, mods);
+                client.key(key(name)?, mods);
             }
             _ => {
                 let (held, what) = what.rsplit_once('+').unwrap_or(("", what));
@@ -181,8 +160,7 @@ impl Player {
                     alt: held.contains("alt"),
                 };
                 let (x, y) = how.split_once(',').ok_or("a place is x,y")?;
-                self.at = Point::new(x.parse()?, y.parse()?);
-                self.tell(Event::Move, mods);
+                let at = Point::new(x.parse()?, y.parse()?);
                 let events: &[Event] = match what {
                     "move" => &[],
                     "press" => &[Event::Press(left)],
@@ -201,9 +179,7 @@ impl Player {
                     ],
                     _ => return Err(format!("there is no step {what}").into()),
                 };
-                for event in events {
-                    self.tell(*event, mods);
-                }
+                client.mouse(at, events, mods);
             }
         }
         Ok(())
@@ -227,40 +203,15 @@ impl Player {
             }
             _ => return Err(format!("nothing to select is called {what}").into()),
         };
-        if let Some(session) = &mut self.world.session {
+        if let Some(session) = &mut self.0.world.session {
             session.view.selected = object;
         }
         Ok(())
     }
 
-    fn write(&mut self, letter: char) {
-        let key = Key::Char(letter.to_ascii_lowercase());
-        self.key(key, Some(letter), Mods::default());
-    }
-
-    fn key(&mut self, key: Key, letter: Option<char>, mods: Mods) {
-        let input = self.input(Event::Key(key), mods);
-        self.desk.key(&input, letter, &mut self.world);
-    }
-
-    fn tell(&mut self, event: Event, mods: Mods) {
-        let input = self.input(event, mods);
-        self.desk.handle(&input, &mut self.world);
-    }
-
-    fn input(&self, event: Event, mods: Mods) -> Input {
-        Input {
-            event,
-            at: self.at,
-            screen: self.at,
-            mods,
-            now: self.world.now,
-        }
-    }
-
     /// Writes the files the game offered beside the picture, under their own names.
     fn keep_downloads(&mut self, folder: &Path) -> Result<(), Failure> {
-        for wish in std::mem::take(&mut self.world.wishes) {
+        for wish in std::mem::take(&mut self.0.world.wishes) {
             if let Wish::Download { name, bytes, .. } = wish {
                 std::fs::write(folder.join(name), bytes)?;
             }
@@ -269,15 +220,13 @@ impl Player {
     }
 
     fn shot(&mut self, path: &str) -> Result<(), Failure> {
-        self.desk.draw(&mut self.canvas, &self.world);
-        let size = self.canvas.size();
+        let canvas = self.0.draw();
+        let size = canvas.size();
         let (width, height) = (size.width.try_into()?, size.height.try_into()?);
         let mut encoder = png::Encoder::new(std::fs::File::create(path)?, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder
-            .write_header()?
-            .write_image_data(self.canvas.pixels())?;
+        encoder.write_header()?.write_image_data(canvas.pixels())?;
         Ok(())
     }
 }

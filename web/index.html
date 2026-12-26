@@ -4,14 +4,194 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Stars!</title>
-    <meta name="description" content="Stars!, the space strategy game of 1996, in the browser: alone or against others." />
+    <meta name="description" content="Stars!, the space strategy game of 1996 by Jeff Johnson and Jeff McBride, in the browser: alone or against others." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/style.css" />
-    <script type="module" src="/main.js"></script>
+    <link rel="stylesheet" href="/site.css" />
   </head>
   <body>
-    <canvas id="screen" tabindex="0" aria-label="Stars!"></canvas>
-    <p id="notice" role="status">Loading Stars!</p>
-    <noscript>Stars! needs JavaScript.</noscript>
+    <nav id="tabs" aria-label="Pages">
+      <a href="/" aria-current="page">Home</a>
+      <a href="/play">Play</a>
+      <a href="/ask">Chatbot</a>
+      <a href="https://github.com/Mach1212/stars-1996">Source</a>
+    </nav>
+    <main>
+      <h1>What is Stars!</h1>
+      <p class="under">The space strategy game of 1996, in your web browser</p>
+      <img class="banner" src="/pictures/logo.png" width="880" height="280" alt="Stars!" />
+      <p class="play"><a href="/play">Play Stars!</a></p>
+
+      <figure>
+        <a href="/pictures/map.png"><img src="/pictures/map.png" width="2048" height="1536" alt="The main window: a planet and its starbase at the left, the map of the galaxy at the right" /></a>
+        <figcaption>The year 2454. Red is what this empire's scanners reach.</figcaption>
+      </figure>
+      <p>
+        <b><i>Stars!</i></b> is a turn-based strategy game for Windows 3.1. You lead a race that starts with a
+        planet and a handful of ships, in a galaxy with up to fifteen others who want the same planets. It is a
+        4X game: explore, expand, exploit, exterminate.
+      </p>
+      <p>
+        This website runs a rebuild of it in the browser. There is nothing to install. You can play alone
+        against the computer, or against other people.
+      </p>
+      <nav class="contents" aria-labelledby="contents">
+        <h2 id="contents">Contents</h2>
+        <ol>
+          <li><a href="#game">How a game goes</a></li>
+          <li><a href="#here">Playing it here</a></li>
+          <li><a href="#authors">The original authors</a></li>
+          <li><a href="#rebuild">The rebuild</a></li>
+        </ol>
+      </nav>
+
+      <h2 id="game">How a game goes</h2>
+      <p>
+        A turn is a year, and the first one is 2400. Everyone gives their orders for the year, and then all of
+        them are carried out at the same time.
+      </p>
+
+      <figure>
+        <a href="/pictures/race.png"><img src="/pictures/race.png" loading="lazy" alt="The Custom Race Wizard with the ten primary racial traits" /></a>
+        <figcaption>The race wizard. Whatever makes a race better costs points.</figcaption>
+      </figure>
+      <h3>Design a race</h3>
+      <p>
+        Take one of the races that come with the game, or make your own. A race has one of ten primary traits,
+        from the Hyper-Expansion that breeds and spreads to the Alternate Reality that lives in its starbases,
+        and any of fourteen lesser ones. Every advantage costs points, and every weakness gives some back.
+      </p>
+      <h3>Settle planets</h3>
+      <p>
+        Scouts find out which planets have the gravity, temperature and radiation your people can live with.
+        Colonists follow, build factories and mines, and dig up the three minerals that everything is made of.
+      </p>
+      <h3>Build your own ships</h3>
+      <p>
+        No ship comes ready-made. You pick a hull and decide what goes into each of its slots: engines,
+        scanners, shields, armor, beams, torpedoes, bombs, mine layers. Research in six fields brings better
+        parts.
+      </p>
+      <h3>Fight, or make friends</h3>
+      <p>
+        Fleets that meet fight by the battle plans you gave them, and you watch the replay the year after.
+        There are minefields, stargates, planets bombed from orbit, and packets of minerals thrown at them
+        across the galaxy. There is also a mailbox, for those who would rather talk.
+      </p>
+      <h3>Win</h3>
+      <p>
+        Whoever makes the game decides what it takes to win: a share of all planets, a level of technology, a
+        number of capital ships, or the best score after so many years. More than one player can win.
+      </p>
+      <div class="gallery">
+        <figure>
+          <a href="/pictures/designer.png"><img src="/pictures/designer.png" loading="lazy" alt="The Ship and Starbase Designer with a starbase and what is fitted in its slots" /></a>
+          <figcaption>The designer, with a starbase.</figcaption>
+        </figure>
+        <figure>
+          <a href="/pictures/battle.png"><img src="/pictures/battle.png" loading="lazy" alt="The Battle VCR: a board of ten by ten squares with the ships of two races" /></a>
+          <figcaption>The Battle VCR. One raider has come upon a crowd of colony ships.</figcaption>
+        </figure>
+      </div>
+
+      <h2 id="here">Playing it here</h2>
+      <figure>
+        <a href="/pictures/multiplayer.png"><img src="/pictures/multiplayer.png" loading="lazy" alt="The Multiplayer window with a list of games and a list of friends" /></a>
+        <figcaption>The Multiplayer window, which the original does not have.</figcaption>
+      </figure>
+      <ul>
+        <li>
+          <b>Alone:</b> press <i>New Game</i> on the <a href="/play">title screen</a>. There are six kinds of
+          computer players, each in four strengths. <i>Begin Tutorial</i>, in the same window, teaches the game
+          step by step. Your games are kept in your browser.
+        </li>
+        <li>
+          <b>With others:</b> press <i>Multiplayer</i>. With an account you can add friends, join public games,
+          see what your friends are playing, and invite people by email or with a link. The next year begins
+          when everyone is done, or when the time for it is up, and an email can tell you so.
+        </li>
+        <li>
+          <b>When you are stuck:</b> the whole Player's Guide is in the game, under <i>Help</i>. Or
+          <a href="/ask">ask the chatbot</a>, which reads the guide and the old Stars! websites for you.
+        </li>
+      </ul>
+
+      <h2 id="authors">The original authors</h2>
+      <p>
+        Everything that is good about this game is the work of <b>Jeff Johnson</b> and <b>Jeff McBride</b>, "the
+        Jeffs". They wrote Stars! for their own use, released it as shareware, and saw it published in shops by
+        Empire Interactive. These are the people the game itself names:
+      </p>
+      <div class="wide">
+        <table>
+          <tr>
+            <th scope="row">Design and programming</th>
+            <td>Jeff Johnson, Jeff McBride</td>
+          </tr>
+          <tr>
+            <th scope="row">Additional AI</th>
+            <td>Jeffrey Krauss</td>
+          </tr>
+          <tr>
+            <th scope="row">Artwork</th>
+            <td>Michael C. Miller, Emblazon Multimedia Inc., Eric Chang, Michael Reichmann</td>
+          </tr>
+          <tr>
+            <th scope="row">Help file</th>
+            <td>Kurt Kremer, Brett Kremer</td>
+          </tr>
+          <tr>
+            <th scope="row">Technical advice</th>
+            <td>David Pugh</td>
+          </tr>
+        </table>
+      </div>
+      <p>
+        They thank many more, "and a whole host of testers". All of their names scroll by in the game, under
+        <i>Help &gt; About Stars!</i>
+      </p>
+      <p>
+        Stars! is copyright © 1995-1996 Jeff Johnson and Jeff McBride. The game, its art and its texts belong to
+        their owners. This website is the work of fans, and not theirs.
+      </p>
+
+      <h2 id="rebuild">The rebuild</h2>
+      <p>
+        The game here is not the old program in an emulator. It is written anew in Rust and runs as WebAssembly.
+        It follows release 2.60i: the same windows, the same rules, the same computer players and even the same
+        random numbers, only sharper on today's screens.
+      </p>
+      <p>
+        The code is <a href="https://github.com/Mach1212/stars-1996">on GitHub</a> under the MIT license. With a
+        copy of the original you can run
+        <a href="https://github.com/Mach1212/stars-1996/blob/main/docs/hosting.md">a server of your own</a> and
+        write <a href="https://github.com/Mach1212/stars-1996/blob/main/docs/extensions.md">extensions</a> for
+        it. The engine began as
+        <a href="https://github.com/dparnell/stars-like-rust">stars-like-rust</a>, and
+        <a href="https://github.com/recompgames/stars-decomp">stars-decomp</a> helped to compare it with the
+        original.
+      </p>
+      <footer>
+        The screenshots are of the game on this website. The empire in them is led by one of its computer
+        players, and the names in the Multiplayer window are made up. What this page says of the game's history
+        is from the <a href="https://wiki.starsautohost.org/wiki/Main_Page">Stars! wiki</a>.
+      </footer>
+    </main>
+    <aside id="side">
+      <a href="/"><img src="/pictures/emblem.png" width="360" height="360" alt="Stars!, to the homepage" /></a>
+      <h2>stars!</h2>
+      <ul>
+        <li><a href="/">What is Stars!</a></li>
+        <li><a href="/play">Play Stars!</a></li>
+        <li><a href="/ask">Ask the chatbot</a></li>
+        <li><a href="/#authors">The original authors</a></li>
+      </ul>
+      <h2>other websites</h2>
+      <ul>
+        <li><a href="https://wiki.starsautohost.org/wiki/Main_Page">Stars! wiki</a></li>
+        <li><a href="https://starsautohost.org/">Stars! AutoHost</a></li>
+        <li><a href="http://www.starsfaq.com/">Stars! FAQ</a></li>
+        <li><a href="https://en.wikipedia.org/wiki/Stars!">Wikipedia</a></li>
+      </ul>
+    </aside>
   </body>
 </html>

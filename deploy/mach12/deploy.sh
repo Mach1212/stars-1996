@@ -3,8 +3,8 @@
 #
 #   deploy/mach12/deploy.sh [tag of the image]
 #
-# Takes the secrets from 1Password and the database's address from the website's settings, so it needs
-# `op` and `kubectl` signed in. The original game has to be there already:
+# Takes the secrets from 1Password, and the database's address and the chatbot's key from the website's
+# settings, so it needs `op` and `kubectl` signed in. The original game has to be there already:
 #
 #   deploy/upload-original.sh <folder> default stars-1996-original
 set -euo pipefail
@@ -28,6 +28,7 @@ SMTP_PASSWORD=$(op read "$vault/Brevo SMTP key/credential")
 SURREAL_ENDPOINT=$(website SURREAL_ENDPOINT)
 SURREAL_PASS=$(website SURREAL_PASS)
 STATS_KEY=${stats:-$(openssl rand -hex 32)}
+CHAT_API_KEY=$(website STARS_CHAT_TOKEN)
 EOF
 
 # Server-side, because a plain apply keeps a readable copy of the values in an annotation.

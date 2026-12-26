@@ -94,6 +94,32 @@ impl Store {
         Ok(read.collect::<Result<_, _>>()?)
     }
 
+    pub async fn record<T: DeserializeOwned>(&self, table: &str, key: &str) -> Result<Option<T>> {
+        let value: Option<Value> = match self {
+            Self::Folder(folder) => {
+                let path = folder.join(table).join(format!("{}.json", file_name(key)));
+                match tokio::fs::read(path).await {
+                    Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Self::Surreal(database) => {
+                let id = RecordId::new(table, key);
+                database
+                    .run(|client| {
+                        let id = id.clone();
+                        async move {
+                            let query = client.query("SELECT VALUE data FROM $id");
+                            query.bind(("id", id)).await?.take(0)
+                        }
+                    })
+                    .await?
+            }
+        };
+        Ok(value.map(serde_json::from_value).transpose()?)
+    }
+
     pub async fn keep(&self, table: &str, key: &str, record: &impl Serialize) -> Result<()> {
         match self {
             Self::Folder(folder) => {
@@ -265,6 +291,8 @@ impl Database {
         let tables = "DEFINE TABLE IF NOT EXISTS person;
              DEFINE TABLE IF NOT EXISTS game;
              DEFINE TABLE IF NOT EXISTS bond;
+             DEFINE TABLE IF NOT EXISTS chat;
+             DEFINE TABLE IF NOT EXISTS chat_list;
              DEFINE TABLE IF NOT EXISTS file;";
         client.query(tables).await?.check()?;
         Ok(client)
@@ -341,7 +369,11 @@ mod tests {
         store.keep(table, "ada", &("ada", 2)).await.unwrap();
         let records: Vec<(String, u8)> = store.records(table).await.unwrap();
         assert_eq!(records, [("ada".to_string(), 2)]);
+        let record: Option<(String, u8)> = store.record(table, "ada").await.unwrap();
+        assert_eq!(record, Some(("ada".to_string(), 2)));
         store.forget(table, "ada").await.unwrap();
+        let record: Option<(String, u8)> = store.record(table, "ada").await.unwrap();
+        assert_eq!(record, None);
         let records: Vec<(String, u8)> = store.records(table).await.unwrap();
         assert!(records.is_empty());
 

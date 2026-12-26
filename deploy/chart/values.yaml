@@ -41,10 +41,22 @@ smtp:
   username: ""
   from: Stars! <stars@example.com>
 
+# The chatbot, which answers people with an account from a language model behind OpenAI's Responses API. Its
+# key goes into the Secret below as CHAT_API_KEY, and without one there is no chatbot.
+chat:
+  # Empty for OpenAI itself.
+  url: ""
+  # Empty for the server's own choice. It has to search the web, call tools and see pictures.
+  model: ""
+  # Such as priority, by the service's own names. Empty for its default.
+  serviceTier: ""
+  # How many questions one person may ask.
+  questionsADay: 50
+
 # An invitation to a Discord server.
 discordUrl: ""
 
-# A Secret with whatever of these is needed: CLERK_SECRET_KEY, SMTP_PASSWORD, SURREAL_PASS, and
+# A Secret with whatever of these is needed: CLERK_SECRET_KEY, SMTP_PASSWORD, SURREAL_PASS, CHAT_API_KEY, and
 # STATS_KEY, which lets another program read /api/stats. Any setting above can also be given there, by
 # the name the server knows it by: docs/hosting.md lists them.
 existingSecret: ""

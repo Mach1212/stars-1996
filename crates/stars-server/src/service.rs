@@ -34,7 +34,7 @@ const MOST_ORDERS: usize = 512 * 1024;
 
 pub struct Service {
     hall: Mutex<Hall>,
-    store: Store,
+    store: Arc<Store>,
     pub clerk: Option<Clerk>,
     pub mailer: Option<Mailer>,
     pub public_url: String,
@@ -70,7 +70,7 @@ pub fn now() -> Time {
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn unforeseen(error: &StoreError) -> Refusal {
+pub fn unforeseen(error: &StoreError) -> Refusal {
     tracing::error!("{error}");
     Refusal("The server cannot reach its files right now. Try again in a moment.".into())
 }
@@ -78,7 +78,7 @@ fn unforeseen(error: &StoreError) -> Refusal {
 impl Service {
     /// Reads everything that was kept, and starts the work that goes on in the background.
     pub async fn start(
-        store: Store,
+        store: Arc<Store>,
         clerk: Option<Clerk>,
         mailer: Option<Mailer>,
         public_url: String,
@@ -185,8 +185,8 @@ impl Service {
         }
     }
 
-    /// Someone signs in with a token of Clerk, or a program with its key.
-    pub async fn sign_in(self: &Arc<Self>, token: &str) -> Result<Id, Refusal> {
+    /// Whose token of Clerk or key for programs this is.
+    pub async fn who(&self, token: &str) -> Result<Id, Refusal> {
         if token.starts_with(KEY) {
             let who = self.by_key(token);
             return who.ok_or_else(|| Refusal("This key is not known.".into()));
@@ -194,10 +194,18 @@ impl Service {
         let Some(clerk) = &self.clerk else {
             return refuse("This server has no accounts, so there is nobody to play with on it.");
         };
-        let id = clerk.verify(token).await.map_err(|error| {
+        clerk.verify(token).await.map_err(|error| {
             tracing::info!("signing in: {error}");
             Refusal("Clerk does not know this sign-in. Sign in again.".into())
-        })?;
+        })
+    }
+
+    /// Someone signs in with a token of Clerk, or a program with its key.
+    pub async fn sign_in(self: &Arc<Self>, token: &str) -> Result<Id, Refusal> {
+        let id = self.who(token).await?;
+        let Some(clerk) = self.clerk.as_ref().filter(|_| !token.starts_with(KEY)) else {
+            return Ok(id);
+        };
         let email = match clerk.email(&id).await {
             Ok(email) => email,
             Err(error) => {
@@ -551,7 +559,7 @@ mod tests {
             .unwrap();
         let site = "https://stars.example.com".to_string();
         let service = Service::start(
-            store,
+            Arc::new(store),
             None,
             None,
             site,

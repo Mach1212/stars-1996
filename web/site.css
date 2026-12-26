@@ -1,0 +1,520 @@
+/* The pages around the game, in the manner of the old Stars! wiki: black, ruled in gray, with a column
+   of boxes at the left and tabs at the top. */
+
+:root {
+  --line: #aaa;
+  --link: #8cbcf4;
+  --quiet: #a8a8a8;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  scroll-padding-top: 1rem;
+}
+
+body {
+  display: grid;
+  grid-template: "side tabs" auto "side page" 1fr / 11.5rem minmax(0, 1fr);
+  min-height: 100dvh;
+  margin: 0;
+  color: #fff;
+  background: #000 url("/sky.svg");
+  font: 0.9375rem / 1.55 Arial, Helvetica, sans-serif;
+}
+
+a,
+button.link {
+  color: var(--link);
+  text-decoration: none;
+}
+
+a:hover,
+button.link:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid #ff0;
+  outline-offset: 1px;
+}
+
+/* The column at the left. */
+
+#side {
+  grid-area: side;
+  font-size: 0.8125rem;
+}
+
+#side > a {
+  display: block;
+}
+
+#side img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+#side h2 {
+  margin: 0.75rem 0 0;
+  padding-left: 0.5rem;
+  border: 0;
+  font-size: inherit;
+  font-weight: normal;
+}
+
+#side ul {
+  margin: 0 0.5rem 0 0;
+  padding: 0.375rem 0.5rem 0.375rem 1.75rem;
+  border: 1px solid var(--line);
+  border-left: 0;
+  background: #000;
+}
+
+ul {
+  list-style: square;
+}
+
+ul ::marker {
+  color: #6d8fa0;
+}
+
+/* The tabs, which stand on the page's upper line. */
+
+#tabs {
+  grid-area: tabs;
+  display: flex;
+  gap: 0.5rem;
+  padding: 1.25rem 0 0 1rem;
+  font-size: 0.8125rem;
+}
+
+#tabs a {
+  margin-bottom: -1px;
+  padding: 0.125rem 0.75rem;
+  border: 1px solid var(--line);
+  background: #000;
+}
+
+#tabs a[aria-current] {
+  z-index: 1;
+  border-top-color: #f7b52c;
+  border-bottom-color: #000;
+  font-weight: bold;
+}
+
+/* The page. */
+
+main {
+  grid-area: page;
+  min-width: 0;
+  padding: 1rem 1rem 1.5rem;
+  border: solid var(--line);
+  border-width: 1px 0 0 1px;
+  background: #000;
+}
+
+main > * {
+  max-width: 68rem;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: normal;
+  line-height: 1.2;
+}
+
+h1,
+main h2 {
+  border-bottom: 1px solid var(--line);
+}
+
+h1 {
+  font-size: 1.75rem;
+}
+
+main h2 {
+  clear: both;
+  margin-top: 1.75rem;
+  font-size: 1.375rem;
+}
+
+h3 {
+  margin-top: 1.25rem;
+  font-size: 1.0625rem;
+  font-weight: bold;
+}
+
+p {
+  margin: 0.625rem 0;
+}
+
+.under {
+  margin: 0 0 1rem 0.75rem;
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+
+.banner {
+  display: block;
+  width: min(100%, 34rem);
+  height: auto;
+  margin: 1rem auto;
+}
+
+.play {
+  text-align: center;
+}
+
+/* A button of Windows 3.1. */
+
+.play a,
+button:not(.link) {
+  display: inline-block;
+  padding: 0.3125rem 1rem;
+  border: 1px solid #000;
+  color: #000;
+  background: #c0c0c0;
+  box-shadow:
+    inset 2px 2px #fff,
+    inset -2px -2px #808080;
+  font: bold 0.875rem / 1.4 Arial, Helvetica, sans-serif;
+  cursor: pointer;
+}
+
+.play a {
+  padding: 0.625rem 2rem;
+  font-size: 1.125rem;
+}
+
+.play a:hover {
+  text-decoration: none;
+}
+
+.play a:active,
+button:not(.link):active:enabled {
+  box-shadow: inset 2px 2px #808080;
+}
+
+button:not(.link):disabled {
+  color: #808080;
+  cursor: default;
+}
+
+.contents {
+  width: fit-content;
+  padding: 0.5rem 1rem 0.625rem;
+  border: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.contents h2 {
+  clear: none;
+  margin: 0 0 0.25rem;
+  border: 0;
+  font-size: inherit;
+  font-weight: bold;
+  text-align: center;
+}
+
+.contents ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* A picture at the right with its words below, which leads to the whole of it. */
+
+figure {
+  float: right;
+  clear: right;
+  width: min(45%, 21rem);
+  margin: 0.375rem 0 1rem 1.25rem;
+  padding: 0.25rem;
+  color: #000;
+  background: #f9f9f9;
+  border: 1px solid #ccc;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1.25rem;
+  align-items: start;
+  margin-top: 1.25rem;
+}
+
+.gallery figure {
+  float: none;
+  width: auto;
+  margin: 0;
+}
+
+figcaption {
+  padding: 0.25rem 0.125rem 0;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: #1c1c2c;
+}
+
+footer {
+  clear: both;
+  margin-top: 2rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+
+/* The chatbot. */
+
+#chat {
+  margin: 1.25rem 0 0.75rem;
+  border: 1px solid var(--line);
+}
+
+#chat header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: #1c1c2c;
+}
+
+#chat header h2 {
+  flex: 1 1 10rem;
+  margin: 0;
+  border: 0;
+  font-size: 1rem;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+#log {
+  max-height: max(20rem, 100dvh - 24rem);
+  padding: 0.25rem 0.75rem 0.75rem;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+}
+
+#log section + section {
+  margin-top: 1rem;
+  border-top: 1px dashed #555;
+}
+
+#log ul,
+#log ol {
+  margin: 0.375rem 0;
+  padding-left: 1.75rem;
+}
+
+#log li {
+  margin: 0.25rem 0;
+}
+
+#log h4 {
+  margin: 0.875rem 0 0.25rem;
+  font-size: inherit;
+}
+
+#log img {
+  display: block;
+  width: min(100%, 32rem);
+  height: auto;
+  margin: 0.625rem 0;
+  border: 1px solid var(--line);
+}
+
+#log pre,
+#log code {
+  background: #1c1c2c;
+}
+
+#log pre,
+.wide {
+  overflow-x: auto;
+}
+
+#log pre {
+  padding: 0.5rem;
+}
+
+.asked {
+  color: #ffd95e;
+  white-space: pre-wrap;
+}
+
+.answer,
+.asked {
+  max-width: 46rem;
+}
+
+.tested {
+  width: fit-content;
+  padding: 0 0.5rem;
+  border: 1px solid #5c5;
+  color: #8f8;
+  font-size: 0.8125rem;
+}
+
+.sources,
+.aside,
+.status,
+small {
+  color: var(--quiet);
+  font-size: 0.875rem;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#question {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+#question textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 3.75rem;
+  max-height: 12rem;
+  padding: 0.375rem 0.5rem;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  color: #000;
+  background: #fff;
+  color-scheme: light;
+  field-sizing: content;
+  font: inherit;
+  resize: none;
+}
+
+#send {
+  min-width: 5rem;
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 46rem) {
+  body {
+    grid-template: "tabs" auto "page" auto "side" auto / minmax(0, 1fr);
+    font-size: 1rem;
+  }
+
+  #tabs {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    padding: 0.75rem 0.5rem 0;
+    font-size: 0.9375rem;
+  }
+
+  #tabs a {
+    padding: 0.4375rem 0.75rem;
+  }
+
+  main {
+    padding: 1rem 0.75rem;
+    border-width: 1px 0;
+  }
+
+  figure {
+    float: none;
+    width: min(100%, 26rem);
+    margin: 1rem auto;
+  }
+
+  #side {
+    padding: 0 0 1rem;
+    font-size: 0.9375rem;
+  }
+
+  #side > a {
+    display: none;
+  }
+
+  #side ul {
+    margin: 0;
+  }
+
+  #side li {
+    padding: 0.25rem 0;
+  }
+
+  .contents li {
+    padding: 0.1875rem 0;
+  }
+
+  #log {
+    max-height: none;
+  }
+
+  button:not(.link) {
+    min-height: 2.75rem;
+  }
+
+  button.link {
+    padding: 0.375rem 0;
+  }
+}
+
+@media (max-width: 30rem) {
+  #chat header h2 {
+    flex-basis: 100%;
+  }
+
+  #question {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #question textarea {
+    flex: none;
+  }
+}

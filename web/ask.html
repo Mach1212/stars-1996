@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ask about Stars!</title>
+    <meta name="description" content="A chatbot that answers questions about Stars!, the space strategy game of 1996, and says where it found the answer." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/site.css" />
+    <script type="module" src="/ask.js"></script>
+  </head>
+  <body>
+    <nav id="tabs" aria-label="Pages">
+      <a href="/">Home</a>
+      <a href="/play">Play</a>
+      <a href="/ask" aria-current="page">Chatbot</a>
+      <a href="https://github.com/Mach1212/stars-1996">Source</a>
+    </nav>
+    <main>
+      <h1>Ask about Stars!</h1>
+      <p class="under">A chatbot that knows the game</p>
+      <p>
+        Ask it about rules, races, ships or strategy. It looks the answer up before it gives one, says where
+        it comes from, and can try things out in a Stars! of its own while you watch.
+      </p>
+      <p id="websites">
+        <b>The websites it scrapes:</b> the Stars! wiki
+        (<a href="https://wiki.starsautohost.org/wiki/Main_Page">wiki.starsautohost.org</a>), Stars! AutoHost
+        (<a href="https://starsautohost.org/">starsautohost.org</a>) and the Stars! FAQ
+        (<a href="http://www.starsfaq.com/">starsfaq.com</a>) first, and then whatever other websites about
+        Stars! a web search finds. It searches them anew for each question and keeps no copy of them. Rules,
+        numbers and screens it looks up in the game's own Player's Guide, <code>STARS!.HLP</code>.
+      </p>
+      <section id="chat" aria-label="Chatbot">
+        <header>
+          <h2 id="title">Loading…</h2>
+          <button type="button" id="list" hidden>Conversations</button>
+          <button type="button" id="new" hidden>New</button>
+        </header>
+        <div id="log" tabindex="0" role="log" aria-live="off" aria-label="Conversation">
+          <noscript>The chatbot needs JavaScript.</noscript>
+        </div>
+        <p id="said" class="unseen" role="status"></p>
+        <form id="question" hidden>
+          <textarea name="text" rows="2" maxlength="4000" aria-label="Your question" placeholder="Ask a question about Stars!"></textarea>
+          <button id="send" disabled>Ask</button>
+        </form>
+      </section>
+      <p class="under">
+        Answers come from an AI and can be wrong, so check the sources. Your questions, and what it sees of its
+        test Stars!, are sent to an AI service to be answered. Your conversations are kept here for you alone,
+        until you delete them.
+      </p>
+    </main>
+    <aside id="side">
+      <a href="/"><img src="/pictures/emblem.png" width="360" height="360" alt="Stars!, to the homepage" /></a>
+      <h2>stars!</h2>
+      <ul>
+        <li><a href="/">What is Stars!</a></li>
+        <li><a href="/play">Play Stars!</a></li>
+        <li><a href="/ask">Ask the chatbot</a></li>
+        <li><a href="/#authors">The original authors</a></li>
+      </ul>
+      <h2>other websites</h2>
+      <ul>
+        <li><a href="https://wiki.starsautohost.org/wiki/Main_Page">Stars! wiki</a></li>
+        <li><a href="https://starsautohost.org/">Stars! AutoHost</a></li>
+        <li><a href="http://www.starsfaq.com/">Stars! FAQ</a></li>
+        <li><a href="https://en.wikipedia.org/wiki/Stars!">Wikipedia</a></li>
+      </ul>
+    </aside>
+  </body>
+</html>

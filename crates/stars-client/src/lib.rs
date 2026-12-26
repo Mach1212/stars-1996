@@ -9,6 +9,7 @@ pub mod files;
 pub mod game;
 pub mod gfx;
 pub mod guide;
+pub mod headless;
 pub mod hull;
 pub mod input;
 pub mod main_window;
