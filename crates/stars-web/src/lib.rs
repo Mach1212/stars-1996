@@ -186,6 +186,12 @@ impl App {
         })
     }
 
+    /// Where the field is that is written in, in pixels of the canvas: left, top, right and bottom.
+    pub fn writing(&self) -> Option<Vec<i32>> {
+        let area = self.canvas.writing()?;
+        Some(vec![area.left, area.top, area.right, area.bottom])
+    }
+
     /// How things stand with the server: `none`, `signed_out`, `connecting` or `open`.
     pub fn set_line(&mut self, line: &str) {
         self.world.online.set_line(match line {

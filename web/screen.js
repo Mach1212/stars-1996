@@ -1,9 +1,18 @@
-// The canvas: shows what the client draws, and hands it the mouse and the keyboard.
+// The canvas: shows what the client draws, and hands it the mouse, the fingers and the keyboard.
+
+import { Keyboard, Zoom } from "./touch.js";
 
 const TICK = 50;
 // Two presses this soon after one another, in milliseconds, and this near, in pixels, are a double click.
 const DOUBLE = 450;
 const NEAR = 6;
+// Fingers come down less exactly, and tremble.
+const NEAR_FINGER = 24;
+const STILL_FINGER = 10;
+// A finger presses only after this time, in milliseconds, as a second one may come to enlarge the picture.
+const WAIT = 80;
+// How many pixels wide an enlarged picture is drawn at most.
+const WIDEST = 2560;
 // A finger held still this long holds down the right button.
 const HOLD = 500;
 
@@ -32,6 +41,8 @@ export class Screen {
     this.context = canvas.getContext("2d", { alpha: false });
     /** @type {Map<string, string>} */
     this.cursors = new Map();
+    /** How many pixels wide the canvas is on the page while it is not enlarged. */
+    this.width = 0;
     this.listen();
     new ResizeObserver(([entry]) => this.resize(entry)).observe(canvas, { box: "content-box" });
     setInterval(() => app.tick(performance.now()), TICK);
@@ -47,12 +58,20 @@ export class Screen {
   /** @param {ResizeObserverEntry} entry */
   resize(entry) {
     const pixels = entry.devicePixelContentBoxSize?.[0].inlineSize;
-    const width = Math.round(pixels ?? entry.contentRect.width * devicePixelRatio);
+    this.width = Math.round(pixels ?? entry.contentRect.width * devicePixelRatio);
+    this.zoom.reset();
+    this.sharpen();
+  }
+
+  /** Draws as many pixels as the page shows of the canvas. */
+  sharpen() {
+    const width = Math.max(this.width, Math.min(WIDEST, Math.round(this.width * this.zoom.times)));
     if (width === 0 || width === this.canvas.width) return;
     this.canvas.width = width;
     this.canvas.height = Math.round((width * 3) / 4);
     this.app.resize(width);
     this.cursors.clear();
+    this.show();
   }
 
   show() {
@@ -61,6 +80,7 @@ export class Screen {
       const { top, pixels } = changed;
       this.context.putImageData(new ImageData(pixels, this.canvas.width), 0, top);
       changed.free();
+      this.keyboard.settle();
     }
     this.canvas.style.cursor = this.cursor(this.app.pointer());
   }
@@ -110,42 +130,95 @@ export class Screen {
     /** A finger that may still turn out to hold down the right button. */
     let hold = 0;
     let button = 0;
+    let pressed = false;
+    /** A finger that came down and did not press yet. @type {PointerEvent | null} */
+    let coming = null;
+    let wait = 0;
     /** Alt is down and nothing else was done since: letting it go is a key of its own then. */
     let alone = false;
     const press = (/** @type {PointerEvent} */ event, /** @type {number} */ which) => {
-      const near = Math.hypot(event.clientX - last.x, event.clientY - last.y) < NEAR;
-      const again = near && event.timeStamp - last.time < DOUBLE && which === button;
+      const near = event.pointerType === "touch" ? NEAR_FINGER : NEAR;
+      const again =
+        Math.hypot(event.clientX - last.x, event.clientY - last.y) < near &&
+        event.timeStamp - last.time < DOUBLE &&
+        which === button;
       last = { time: event.timeStamp, x: event.clientX, y: event.clientY, count: again ? last.count + 1 : 1 };
       button = which;
+      pressed = true;
       app.pressed(which, last.count, event.timeStamp);
     };
+    const release = (/** @type {number} */ which, /** @type {number} */ now) => {
+      if (pressed) app.released(which, now);
+      pressed = false;
+    };
+    /** The finger presses where it came down. */
+    const land = () => {
+      clearTimeout(wait);
+      if (!coming) return;
+      const event = coming;
+      coming = null;
+      move(event);
+      press(event, 0);
+    };
+    /** Whatever the finger was about to do, it does not. */
+    const forget = () => {
+      clearTimeout(wait);
+      clearTimeout(hold);
+      coming = null;
+      release(button, performance.now());
+    };
+    this.zoom = new Zoom(canvas, { begin: forget, end: () => this.sharpen() });
+    const field = /** @type {HTMLInputElement} */ (document.getElementById("typing"));
+    this.keyboard = new Keyboard(field, canvas, app);
     canvas.addEventListener("pointerdown", (event) => {
       if (!event.isPrimary || event.button > 2) return;
       event.preventDefault();
       alone = false;
-      canvas.focus();
       canvas.setPointerCapture(event.pointerId);
-      move(event);
       if (event.pointerType === "touch") {
+        coming = event;
+        wait = setTimeout(land, WAIT);
         hold = setTimeout(() => {
-          app.released(button, event.timeStamp + HOLD);
+          release(button, event.timeStamp + HOLD);
           press(event, 2);
         }, HOLD);
+        return;
       }
+      canvas.focus();
+      move(event);
       press(event, event.button);
     });
     canvas.addEventListener("pointermove", (event) => {
-      if (!event.isPrimary) return;
-      if (Math.hypot(event.clientX - last.x, event.clientY - last.y) >= NEAR) clearTimeout(hold);
+      if (!event.isPrimary || this.zoom.active) return;
+      if (event.pointerType === "touch") {
+        const from = coming ? { x: coming.clientX, y: coming.clientY } : last;
+        const far = Math.hypot(event.clientX - from.x, event.clientY - from.y) >= STILL_FINGER;
+        if (far) {
+          clearTimeout(hold);
+          land();
+        } else if (coming) {
+          return;
+        }
+      }
       move(event);
     });
-    const release = (/** @type {PointerEvent} */ event) => {
+    canvas.addEventListener("pointerup", (event) => {
       if (!event.isPrimary || event.button > 2) return;
+      if (event.pointerType !== "touch") {
+        release(Math.max(0, event.button), event.timeStamp);
+        return;
+      }
       clearTimeout(hold);
-      app.released(event.pointerType === "touch" ? button : Math.max(0, event.button), event.timeStamp);
-    };
-    canvas.addEventListener("pointerup", release);
-    canvas.addEventListener("pointercancel", release);
+      land();
+      if (!pressed) return;
+      release(button, event.timeStamp);
+      // The keyboard opens only while the finger's own event is handled, so the screen is drawn at once.
+      this.show();
+      this.keyboard.tapped(event.clientX, event.clientY);
+    });
+    canvas.addEventListener("pointercancel", (event) => {
+      if (event.isPrimary) forget();
+    });
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     // Some browsers paste what is selected elsewhere when the middle button is let go.
     canvas.addEventListener("auxclick", (event) => event.preventDefault());

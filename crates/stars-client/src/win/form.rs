@@ -1595,7 +1595,7 @@ impl Edit {
         canvas.text(2, y, &shown, font, color);
         if focused {
             let at = x(self.cursor);
-            canvas.fill(Rect::at(at, y, 1, font.height()), TEXT);
+            canvas.caret(Rect::at(at, y, 1, font.height()), TEXT);
         }
     }
 }
@@ -1755,6 +1755,24 @@ mod tests {
         form.set_text(20, "all");
         form.handle(&input(Event::Text('x'), 0, 0));
         assert_eq!(form.text(20), "x");
+    }
+
+    #[test]
+    fn the_canvas_knows_the_field_that_is_written_in() {
+        let controls = [(Class::Edit, 0, 20, ""), (Class::Button, 0, OK, "OK")];
+        let mut form = Form::new(&template(&controls));
+        let mut canvas = Canvas::new(1024);
+        let mut writing = |form: &Form| {
+            canvas.redraw(|canvas| form.draw(canvas));
+            canvas.writing()
+        };
+        form.focus(20);
+        let field = form.get(20).area.grow(-1, -1);
+        assert_eq!(writing(&form), Some(field));
+        // Also when nothing has changed since.
+        assert_eq!(writing(&form), Some(field));
+        form.focus(OK);
+        assert_eq!(writing(&form), None);
     }
 
     #[test]

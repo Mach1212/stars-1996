@@ -5,13 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Stars!</title>
     <meta name="description" content="Stars!, the space strategy game of 1996, in the browser: alone or against others." />
+    <meta name="theme-color" content="#000" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/main.js"></script>
   </head>
   <body>
     <canvas id="screen" tabindex="0" aria-label="Stars!"></canvas>
+    <input id="typing" tabindex="-1" aria-label="What to write" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
     <p id="notice" role="status">Loading Stars!</p>
+    <p id="fingers">
+      Turn the phone for a larger picture, or enlarge it with two fingers. A finger held still is the right mouse
+      button. <a href="/">Back to the homepage</a>
+    </p>
     <noscript>Stars! needs JavaScript.</noscript>
   </body>
 </html>

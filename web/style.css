@@ -9,6 +9,8 @@ body {
   display: grid;
   place-items: center;
   overflow: hidden;
+  /* Two fingers enlarge the picture, not the page. */
+  touch-action: none;
 }
 
 /* The largest 4:3 frame that fits. */
@@ -20,6 +22,45 @@ body {
   outline: none;
   touch-action: none;
   user-select: none;
+  transform-origin: 0 0;
+}
+
+/* Lies unseen over the field that is written in, so that a phone opens its keyboard. Smaller letters would
+   make it zoom in. */
+#typing {
+  position: fixed;
+  padding: 0;
+  border: 0;
+  font-size: 1rem;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#fingers {
+  display: none;
+  margin: 0;
+  padding: 1rem;
+  max-width: 34em;
+  font: 1rem / 1.5 Arial, Helvetica, sans-serif;
+  color: #a8a8a8;
+}
+
+#fingers a {
+  display: block;
+  padding: 0.625rem 0;
+  color: #8cbcf4;
+}
+
+/* On an upright phone the picture is at the top, where the keyboard does not cover it. */
+@media (orientation: portrait) and (pointer: coarse) {
+  body {
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+
+  #fingers {
+    display: block;
+  }
 }
 
 #notice {

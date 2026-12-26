@@ -506,7 +506,7 @@ impl Memo {
             if focused {
                 let at = self.point_of(self.cursor);
                 let caret = Rect::at(origin.x + at.x, origin.y + at.y, 1, height);
-                canvas.fill(caret, TEXT);
+                canvas.caret(caret, TEXT);
             }
         });
         if let Some(bar) = self.bar_down() {

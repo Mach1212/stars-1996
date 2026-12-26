@@ -251,6 +251,8 @@ pub struct Canvas {
     listed: Option<Marks>,
     /// Whether what is drawn belongs to a window that is not in use.
     idle: bool,
+    /// The field that is written in, in real pixels.
+    writing: Option<Rect>,
 }
 
 impl Canvas {
@@ -269,6 +271,7 @@ impl Canvas {
             shown: Marks::default(),
             listed: None,
             idle: false,
+            writing: None,
         };
         canvas.resize(width);
         canvas
@@ -287,6 +290,7 @@ impl Canvas {
     /// Draws the screen anew, but only where it changes. Says where that was, in real pixels.
     pub fn redraw(&mut self, mut draw: impl FnMut(&mut Self)) -> Option<Rect> {
         self.listed = Some(Marks::default());
+        self.writing = None;
         draw(self);
         let listed = self.listed.take().unwrap_or_default();
         let changed = self.shown.difference(&listed);
@@ -307,6 +311,21 @@ impl Canvas {
             listed.add((what, self.mix), area);
         }
         true
+    }
+
+    /// Draws where the next letter goes, within the field that is written in.
+    pub fn caret(&mut self, area: Rect, paint: impl Into<Paint>) {
+        // Only then is what is drawn within the whole field, and not within what changes of it.
+        if self.listed.is_some() {
+            self.writing = Some(self.clip);
+        }
+        self.fill(area, paint);
+    }
+
+    /// Where the field is that is written in, in real pixels, as of when the screen was drawn anew.
+    #[must_use]
+    pub fn writing(&self) -> Option<Rect> {
+        self.writing
     }
 
     /// The size in real pixels.
