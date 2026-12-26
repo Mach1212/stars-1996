@@ -1,4 +1,4 @@
-//! The chatbot with a stand-in for the AI service.
+//! The chatbot with a stand-in for the AI service and for GitHub.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -6,20 +6,49 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::response::{sse, Sse};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::time::timeout;
 use tokio_stream::{Stream, StreamExt};
 
 use super::*;
-use crate::config::Place;
+use crate::config::{IssuesConfig, Place};
 
-/// The answers it has left to give, and what it was asked.
+/// The answers it has left to give, what it was asked, and the bugs that were reported to it.
 #[derive(Default)]
 struct StandIn {
     answers: Mutex<VecDeque<Vec<Value>>>,
     asked: Mutex<Vec<Value>>,
+    reported: Mutex<Vec<Value>>,
+}
+
+async fn known() -> Json<Value> {
+    let issue = |number: u32, title: &str| {
+        json!({
+            "number": number,
+            "title": title,
+            "state": "open",
+            "html_url": format!("https://github.com/a/b/issues/{number}"),
+            "body": null,
+        })
+    };
+    let mut pull_request = issue(2, "Mend the map");
+    pull_request["pull_request"] = json!({});
+    Json(json!([issue(1, "The map is upside down"), pull_request]))
+}
+
+async fn report(State(service): State<Arc<StandIn>>, Json(issue): Json<Value>) -> Json<Value> {
+    let mut reported = service.reported.lock().unwrap();
+    reported.push(issue.clone());
+    let number = reported.len() + 2;
+    Json(json!({
+        "number": number,
+        "title": issue["title"],
+        "state": "open",
+        "html_url": format!("https://github.com/a/b/issues/{number}"),
+        "body": issue["body"],
+    }))
 }
 
 async fn respond(
@@ -42,13 +71,21 @@ async fn chatbot(answers: Vec<Vec<Value>>, questions_a_day: u32) -> (Arc<Chat>, 
         answers: Mutex::new(answers.into()),
         ..StandIn::default()
     });
-    let app = Router::new().route("/responses", post(respond));
+    let app = Router::new()
+        .route("/responses", post(respond))
+        .route("/repos/a/b/issues", get(known).post(report));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = app.with_state(Arc::clone(&service));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let config = ChatConfig {
+        issues: Some(IssuesConfig {
+            api: url.clone(),
+            repo: "a/b".into(),
+            token: "token".into(),
+            site: "https://stars.example.com".into(),
+        }),
         url,
         key: "key".into(),
         model: "model".into(),
@@ -191,6 +228,64 @@ async fn an_answer_nobody_listens_to_stops() {
     assert_eq!(turns[0].outcome, Outcome::Stopped);
     assert_eq!(turns[0].answer, "At first");
     assert_eq!(turns[1].outcome, Outcome::Done);
+}
+
+fn called(name: &str, arguments: &Value) -> Value {
+    json!({
+        "type": "function_call",
+        "call_id": name,
+        "name": name,
+        "arguments": arguments.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn a_bug_is_reported_where_everyone_sees_it() {
+    let bug = json!({ "title": "The map is empty", "report": "Seen by @ada in 2400." });
+    let answers = vec![
+        vec![completed(json!([called("list_bug_reports", &json!({}))]))],
+        vec![completed(json!([called("report_bug", &bug)]))],
+        vec![text("It is reported."), completed(json!([]))],
+    ];
+    let (chat, service) = chatbot(answers, 9).await;
+    let events = chat.ask("ada".into(), None, "The map is empty!").await;
+    let events = all(events.unwrap()).await;
+
+    let known = service.asked.lock().unwrap()[1]["input"][2]["output"].clone();
+    let known: Value = serde_json::from_str(known.as_str().unwrap()).unwrap();
+    assert_eq!(known.as_array().unwrap().len(), 1);
+    assert_eq!(known[0]["title"], "The map is upside down");
+
+    let issue = service.reported.lock().unwrap()[0].clone();
+    assert_eq!(issue["title"], "The map is empty");
+    assert_eq!(issue["labels"], json!(["bug"]));
+    let body = issue["body"].as_str().unwrap();
+    assert!(body.contains("in 2400.") && body.contains("https://stars.example.com"));
+    // It would send a message to someone at GitHub who has that name.
+    assert!(!body.contains("@ada"));
+
+    let report = Source {
+        title: "#3 The map is empty".into(),
+        url: Some("https://github.com/a/b/issues/3".into()),
+    };
+    assert!(events.contains(&Event::Report(report.clone())));
+    let told = service.asked.lock().unwrap()[2]["input"][4]["output"].clone();
+    assert!(told.as_str().unwrap().contains("issues/3"));
+    let id = &chat.list("ada").await.unwrap()[0].id;
+    let turns = chat.open("ada", id).await.unwrap().turns;
+    assert_eq!(turns[0].reports, [report]);
+}
+
+#[tokio::test]
+async fn a_day_has_only_so_many_reports() {
+    let bug = called("report_bug", &json!({ "title": "A", "report": "B" }));
+    let answers = vec![
+        vec![completed(json!(vec![bug; 7]))],
+        vec![completed(json!([]))],
+    ];
+    let (chat, service) = chatbot(answers, 9).await;
+    all(chat.ask("ada".into(), None, "Bugs!").await.unwrap()).await;
+    assert_eq!(service.reported.lock().unwrap().len(), 5);
 }
 
 #[tokio::test]

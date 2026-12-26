@@ -1,8 +1,9 @@
-//! The chatbot. It answers questions about Stars! from the Player's Guide and from Stars! websites, and
-//! tries things out in a Stars! of its own.
+//! The chatbot. It answers questions about Stars! from the Player's Guide and from Stars! websites, tries
+//! things out in a Stars! of its own, and reports the bugs that people tell it of.
 
 mod answer;
 mod guide;
+mod issues;
 mod lab;
 mod model;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use tokio::time::{timeout, Instant};
 
 use self::answer::Answer;
 use self::guide::Guide;
+use self::issues::Issues;
 use self::lab::Lab;
 use self::model::Model;
 use crate::config::ChatConfig;
@@ -44,18 +46,20 @@ const NOT_SAVED: &str = "This answer could not be saved.";
 pub enum ChatError {
     #[error("the Player's Guide: {0}")]
     Guide(#[from] FormatError),
-    #[error("the way to the AI service: {0}")]
-    Model(#[from] reqwest::Error),
+    #[error("the way to the AI service or to GitHub: {0}")]
+    Http(#[from] reqwest::Error),
 }
 
 pub struct Chat {
     model: Model,
     guide: Guide,
     lab: Lab,
+    /// Where it reports bugs, if it may.
+    issues: Option<Issues>,
     store: Arc<Store>,
     questions_a_day: u32,
-    /// How many questions people asked on a day since 1970.
-    asked: Mutex<HashMap<Id, (Time, u32)>>,
+    asked: Daily,
+    reported: Daily,
     /// The conversations an answer is coming to.
     answering: Mutex<HashSet<Id>>,
     /// That an answer has ended.
@@ -81,12 +85,15 @@ pub struct Turn {
     pub sources: Vec<Source>,
     /// Whether it was tried out in a test Stars!.
     pub tested: bool,
+    /// The bugs that were reported.
+    pub reports: Vec<Source>,
     /// Lines about the answer that are not part of it.
     pub notes: Vec<String>,
     pub outcome: Outcome,
 }
 
-/// Where an answer comes from: a page on the web, or a topic of the Player's Guide.
+/// Where an answer comes from: a page on the web, or a topic of the Player's Guide. Or where a bug was
+/// reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub title: String,
@@ -128,6 +135,7 @@ pub enum Event {
     /// More of the answer.
     Text(String),
     Source(Source),
+    Report(Source),
     /// The screen of the test Stars!, as PNG in base64.
     Screen(String),
     Note(String),
@@ -141,18 +149,20 @@ impl Chat {
     }
 
     fn with(
-        config: ChatConfig,
+        mut config: ChatConfig,
         guide: Guide,
         pack: Arc<Pack>,
         store: Arc<Store>,
     ) -> Result<Self, ChatError> {
         Ok(Self {
             questions_a_day: config.questions_a_day,
+            issues: config.issues.take().map(Issues::new).transpose()?,
             model: Model::new(config)?,
             guide,
             lab: Lab::new(pack),
             store,
-            asked: Mutex::default(),
+            asked: Daily::default(),
+            reported: Daily::default(),
             answering: Mutex::default(),
             ended: Notify::new(),
             listing: tokio::sync::Mutex::default(),
@@ -214,12 +224,15 @@ impl Chat {
                 turns: Vec::new(),
             }
         };
-        self.count(&who)?;
+        if !self.asked.count(&who, self.questions_a_day) {
+            return refuse("That was the last question for today. Ask again tomorrow.");
+        }
         conversation.turns.push(Turn {
             question: question.to_string(),
             answer: String::new(),
             sources: Vec::new(),
             tested: false,
+            reports: Vec::new(),
             notes: Vec::new(),
             // Until it has ended.
             outcome: Outcome::Interrupted,
@@ -238,19 +251,6 @@ impl Chat {
         let (events, listener) = mpsc::channel(64);
         tokio::spawn(answering.answer(who, conversation, events));
         Ok(listener)
-    }
-
-    /// Counts a question, and refuses it when it is one too many for a day.
-    fn count(&self, who: &str) -> Result<(), Refusal> {
-        let today = now() / DAY;
-        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        asked.retain(|_, (day, _)| *day == today);
-        let (_, count) = asked.entry(who.to_string()).or_insert((today, 0));
-        if *count >= self.questions_a_day {
-            return refuse("That was the last question for today. Ask again tomorrow.");
-        }
-        *count += 1;
-        Ok(())
     }
 
     fn answering(&self) -> MutexGuard<'_, HashSet<Id>> {
@@ -289,6 +289,23 @@ impl Chat {
         let others = list.into_iter().flatten().filter(|other| other.id != id);
         let list: Vec<Summary> = summary.into_iter().chain(others).collect();
         self.store.keep(LISTS, who, &list).await
+    }
+}
+
+/// How often each person did something on a day since 1970.
+#[derive(Default)]
+struct Daily(Mutex<HashMap<Id, (Time, u32)>>);
+
+impl Daily {
+    /// Counts one more, unless that is one too many for a day.
+    fn count(&self, who: &str, most: u32) -> bool {
+        let today = now() / DAY;
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        counts.retain(|_, (day, _)| *day == today);
+        let (_, count) = counts.entry(who.to_string()).or_insert((today, 0));
+        let fits = *count < most;
+        *count += u32::from(fits);
+        fits
     }
 }
 

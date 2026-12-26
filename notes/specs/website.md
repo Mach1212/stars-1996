@@ -2,6 +2,9 @@
 
 The pages around the game on the standalone Stars! website.
 
+- an old style, but with modern ergonomics
+- friendly to mobile devices
+
 ## homepage
 
 - a nice homepage that explains what it is
@@ -13,3 +16,4 @@ The pages around the game on the standalone Stars! website.
 
 - a page for the Stars! chatbot, the one on the USER's other website, mach12.net
 - it has a little summary paragraph that explicitly lists the websites the chatbot scrapes
+- when a user reports a bug, the chatbot creates an issue on the public Stars! repo

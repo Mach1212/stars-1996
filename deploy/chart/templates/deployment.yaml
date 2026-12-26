@@ -94,6 +94,10 @@ spec:
             {{- end }}
             - name: CHAT_QUESTIONS_A_DAY
               value: {{ .questionsADay | quote }}
+            {{- with .issuesRepo }}
+            - name: CHAT_ISSUES_REPO
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.discordUrl }}
             - name: DISCORD_URL

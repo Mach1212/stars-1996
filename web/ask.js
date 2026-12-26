@@ -6,8 +6,8 @@ import { draw, link, webAddress } from "./markdown.js";
 /**
  * @typedef {{ title: string, url: string | null }} Source
  * @typedef {"done" | "stopped" | "interrupted" | "elsewhere" | { failed: string }} Outcome
- * @typedef {{ question: string, answer: string, sources: Source[], tested: boolean, notes: string[],
- *   outcome: Outcome }} Turn
+ * @typedef {{ question: string, answer: string, sources: Source[], tested: boolean, reports: Source[],
+ *   notes: string[], outcome: Outcome }} Turn
  */
 
 const EXAMPLES = [
@@ -15,6 +15,7 @@ const EXAMPLES = [
   "How do minefields work?",
   "How many advantage points does a new custom race start with? Try it.",
 ];
+const FOUND_A_BUG = "I found a bug.";
 const ENDS = {
   stopped: "Stopped.",
   interrupted: "This answer was interrupted.",
@@ -75,11 +76,28 @@ function settle() {
   newButton.disabled = Boolean(coming);
 }
 
-/** Keeps the end of the conversation in view for whoever is looking at it. @param {() => void} change */
+/** How far the end of the conversation is below what is seen of it. */
+function below() {
+  const last = log.lastElementChild;
+  return last ? last.getBoundingClientRect().bottom - form.getBoundingClientRect().top : 0;
+}
+
+/** Shows the end of the conversation, or as much of the last answer as fits below its question. */
+function showEnd() {
+  const last = log.lastElementChild;
+  if (!last) return;
+  // On a phone the page scrolls, and not the conversation in it.
+  const itself = getComputedStyle(log).overflowY === "auto";
+  const top = itself ? log.getBoundingClientRect().top : 0;
+  const by = Math.min(below() + 12, last.getBoundingClientRect().top - top);
+  if (by > 0) (itself ? log : window).scrollBy(0, by);
+}
+
+/** Keeps the end in view for whoever is looking at it. @param {() => void} change */
 function follow(change) {
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const atEnd = below() < 40;
   change();
-  if (atEnd) log.scrollTop = log.scrollHeight;
+  if (atEnd) showEnd();
 }
 
 /** One question with what has come of its answer. */
@@ -93,13 +111,14 @@ class Exchange {
     this.answer = make("div", { className: "answer" });
     const size = { width: 1024, height: 768 };
     this.screen = make("img", { alt: "The screen of the test Stars!", hidden: true, ...size });
+    this.reports = make("div", {});
     this.notes = make("div", {});
     this.status = make("p", { className: "status", hidden: true });
     this.sources = make("ul", {});
     this.from = make("div", { className: "sources", hidden: true }, make("h4", {}, "Sources"));
     this.from.append(this.sources);
     this.end = make("div", {});
-    const parts = [this.badge, this.screen, this.answer, this.notes, this.status, this.from];
+    const parts = [this.badge, this.screen, this.answer, this.reports, this.notes, this.status, this.from];
     const asked = make("p", { className: "asked" }, make("b", {}, "You: "), question);
     this.element = make("section", {}, asked, ...parts, this.end);
   }
@@ -131,6 +150,11 @@ class Exchange {
     this.from.hidden = false;
   }
 
+  /** @param {Source} report */
+  tellReport({ title, url }) {
+    this.reports.append(make("p", { className: "reported" }, "Reported on GitHub: ", link(url, [title])));
+  }
+
   /** @param {string} picture */
   show(picture) {
     this.badge.hidden = false;
@@ -157,6 +181,7 @@ class Exchange {
     exchange.answer.append(...draw(turn.answer));
     exchange.badge.hidden = !turn.tested;
     turn.sources.forEach((source) => exchange.cite(source));
+    turn.reports.forEach((report) => exchange.tellReport(report));
     exchange.notes.append(...turn.notes.map(line));
     exchange.finish(turn.outcome);
     return exchange;
@@ -219,7 +244,7 @@ async function open(id) {
     if (now !== shown) return;
     conversation = id;
     show(title, ...turns.map((/** @type {Turn} */ turn) => Exchange.of(turn).element));
-    log.scrollTop = log.scrollHeight;
+    showEnd();
   } catch (error) {
     if (now === shown) log.replaceChildren(line(error.message), button("Try again", () => open(id)));
   }
@@ -260,8 +285,10 @@ async function ask(question) {
   const exchange = new Exchange(question);
   log.append(exchange.element);
   exchange.tell("Looking it up…");
-  log.scrollTop = log.scrollHeight;
   settle();
+  // The keyboard of a phone would cover the answer.
+  if (matchMedia("(pointer: coarse)").matches) typed.blur();
+  showEnd();
   /** @type {Outcome} */
   let outcome = { failed: "The connection to the server broke off. Try again." };
   try {
@@ -294,6 +321,8 @@ function hear(exchange, kind, what) {
       return exchange.add(what);
     case "source":
       return exchange.cite(what);
+    case "report":
+      return exchange.tellReport(what);
     case "screen":
       return exchange.show(what);
     case "note":
@@ -338,6 +367,12 @@ try {
   const response = await fetch("/config.json");
   if (!response.ok) throw new Error(`/config.json: ${response.status}`);
   const config = await response.json();
+  if (config.chat && config.issues) {
+    EXAMPLES.push(FOUND_A_BUG);
+    const bugs = /** @type {HTMLAnchorElement} */ (find("bugs"));
+    bugs.href = `https://github.com/${config.issues}/issues`;
+    find("reports").hidden = false;
+  }
   if (config.chat) {
     clerk = await loadClerk(config.clerk, location.pathname);
     /** @type {string | null | undefined} */

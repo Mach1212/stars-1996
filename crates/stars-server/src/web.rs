@@ -407,6 +407,10 @@ pub fn page_config(
         "discord": config.discord,
         // Someone has to be signed in to ask it something.
         "chat": config.clerk.is_some() && config.chat.is_some(),
+        "issues": config
+            .chat
+            .as_ref()
+            .and_then(|chat| Some(&chat.issues.as_ref()?.repo)),
         "extensions": extensions.all,
     })
     .to_string()

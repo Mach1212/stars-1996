@@ -83,6 +83,20 @@ pub struct ChatConfig {
     pub tier: Option<String>,
     /// `CHAT_QUESTIONS_A_DAY`: how many questions one person may ask.
     pub questions_a_day: u32,
+    /// Without it the chatbot reports no bugs.
+    pub issues: Option<IssuesConfig>,
+}
+
+/// Where the chatbot reports bugs.
+pub struct IssuesConfig {
+    /// GitHub's, except in tests. Without a slash at its end.
+    pub api: String,
+    /// `CHAT_ISSUES_REPO`, as `owner/name`.
+    pub repo: String,
+    /// `CHAT_ISSUES_TOKEN`: has to be allowed to write issues there, and nothing else.
+    pub token: String,
+    /// The `PUBLIC_URL`, to say where a report comes from.
+    pub site: String,
 }
 
 impl Config {
@@ -114,7 +128,7 @@ impl Config {
             smtp: smtp(&optional)?,
             discord: optional("DISCORD_URL"),
             stats_key: optional("STATS_KEY"),
-            chat: chat(&optional)?,
+            chat: chat(&optional, public_url.trim_end_matches('/'))?,
         })
     }
 }
@@ -203,6 +217,7 @@ fn smtp(
 
 fn chat(
     optional: &impl Fn(&'static str) -> Option<String>,
+    site: &str,
 ) -> Result<Option<ChatConfig>, ConfigError> {
     const A_DAY: &str = "CHAT_QUESTIONS_A_DAY";
     let Some(key) = optional("CHAT_API_KEY") else {
@@ -218,6 +233,32 @@ fn chat(
         questions_a_day: questions_a_day
             .parse()
             .map_err(|_| ConfigError::Invalid(A_DAY, "it is not a number".into()))?,
+        issues: issues(optional, site)?,
+    }))
+}
+
+fn issues(
+    optional: &impl Fn(&'static str) -> Option<String>,
+    site: &str,
+) -> Result<Option<IssuesConfig>, ConfigError> {
+    const REPO: &str = "CHAT_ISSUES_REPO";
+    let Some(token) = optional("CHAT_ISSUES_TOKEN") else {
+        return Ok(None);
+    };
+    let repo = optional(REPO).unwrap_or_else(|| "Mach1212/stars-1996".into());
+    let plain = |part: &str| {
+        let fits = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        !part.is_empty() && part.chars().all(fits)
+    };
+    let parts = repo.split_once('/');
+    if !parts.is_some_and(|(owner, name)| plain(owner) && plain(name)) {
+        return Err(ConfigError::Invalid(REPO, "write it as owner/name".into()));
+    }
+    Ok(Some(IssuesConfig {
+        api: "https://api.github.com".into(),
+        repo,
+        token,
+        site: site.to_string(),
     }))
 }
 

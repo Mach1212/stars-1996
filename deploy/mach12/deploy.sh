@@ -29,6 +29,7 @@ SURREAL_ENDPOINT=$(website SURREAL_ENDPOINT)
 SURREAL_PASS=$(website SURREAL_PASS)
 STATS_KEY=${stats:-$(openssl rand -hex 32)}
 CHAT_API_KEY=$(website STARS_CHAT_TOKEN)
+CHAT_ISSUES_TOKEN=$(op read "$vault/Stars issues token/credential" || echo 'The chatbot will not report bugs.' >&2)
 EOF
 
 # Server-side, because a plain apply keeps a readable copy of the values in an annotation.

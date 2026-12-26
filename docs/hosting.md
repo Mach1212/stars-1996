@@ -52,6 +52,8 @@ claim with the original: fill it from a pod that mounts both.
 | `CHAT_API_URL` | a service that speaks OpenAI's Responses API, `https://api.openai.com/v1` if it is not set |
 | `CHAT_MODEL`, `CHAT_SERVICE_TIER` | the model, `gpt-6.2-sol` if it is not set, and how fast it should answer, by the service's own names. The model has to search the web, call tools and see pictures |
 | `CHAT_QUESTIONS_A_DAY` | how many questions one person may ask, 50 if it is not set. You pay for each |
+| `CHAT_ISSUES_TOKEN` | lets the chatbot file the bugs that people tell it of as issues on GitHub. Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for that one repository with nothing but "Issues: Read and write". Without it the chatbot files none |
+| `CHAT_ISSUES_REPO` | the repository for them as `owner/name`, `Mach1212/stars-1996` if it is not set |
 | `DISCORD_URL` | an invitation to your Discord server |
 | `EXTENSIONS_DIR` | a folder of [extensions](extensions.md) |
 | `STATS_KEY` | lets another program read `/api/stats` with `Authorization: Bearer <key>`: how many people and games there are |

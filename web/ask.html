@@ -2,9 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>Ask about Stars!</title>
     <meta name="description" content="A chatbot that answers questions about Stars!, the space strategy game of 1996, and says where it found the answer." />
+    <meta name="theme-color" content="#000" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/site.css" />
     <script type="module" src="/ask.js"></script>
@@ -42,10 +43,14 @@
         </div>
         <p id="said" class="unseen" role="status"></p>
         <form id="question" hidden>
-          <textarea name="text" rows="2" maxlength="4000" aria-label="Your question" placeholder="Ask a question about Stars!"></textarea>
+          <textarea name="text" rows="1" maxlength="4000" enterkeyhint="send" aria-label="Your question" placeholder="Ask a question about Stars!"></textarea>
           <button id="send" disabled>Ask</button>
         </form>
       </section>
+      <p id="reports" hidden>
+        <b>Found a bug?</b> Tell the chatbot what you did and what happened. If the bug is new, it writes a report
+        to <a id="bugs">the list of bugs on GitHub</a>. It leaves out who you are, but everyone can read the rest.
+      </p>
       <p class="under">
         Answers come from an AI and can be wrong, so check the sources. Your questions, and what it sees of its
         test Stars!, are sent to an AI service to be answered. Your conversations are kept here for you alone,

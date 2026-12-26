@@ -52,12 +52,15 @@ chat:
   serviceTier: ""
   # How many questions one person may ask.
   questionsADay: 50
+  # Where it files the bugs that people tell it of, as owner/name on GitHub. Empty for the repository of this
+  # project. It needs a token in the Secret below as CHAT_ISSUES_TOKEN, and without one it files none.
+  issuesRepo: ""
 
 # An invitation to a Discord server.
 discordUrl: ""
 
-# A Secret with whatever of these is needed: CLERK_SECRET_KEY, SMTP_PASSWORD, SURREAL_PASS, CHAT_API_KEY, and
-# STATS_KEY, which lets another program read /api/stats. Any setting above can also be given there, by
+# A Secret with whatever of these is needed: CLERK_SECRET_KEY, SMTP_PASSWORD, SURREAL_PASS, CHAT_API_KEY,
+# CHAT_ISSUES_TOKEN, and STATS_KEY, which lets another program read /api/stats. Any setting above can also be given there, by
 # the name the server knows it by: docs/hosting.md lists them.
 existingSecret: ""
 # Change this to start the server again after the Secret changed.

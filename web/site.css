@@ -18,6 +18,9 @@
 
 html {
   scroll-padding-top: 1rem;
+  /* A phone on its side would make some of the letters larger. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -28,6 +31,12 @@ body {
   color: #fff;
   background: #000 url("/sky.svg");
   font: 0.9375rem / 1.55 Arial, Helvetica, sans-serif;
+}
+
+a,
+button {
+  /* Two quick taps are two taps. */
+  touch-action: manipulation;
 }
 
 a,
@@ -299,6 +308,8 @@ footer {
 /* The chatbot. */
 
 #chat {
+  /* The page follows an answer by itself. */
+  overflow-anchor: none;
   margin: 1.25rem 0 0.75rem;
   border: 1px solid var(--line);
 }
@@ -326,6 +337,7 @@ footer {
   max-height: max(20rem, 100dvh - 24rem);
   padding: 0.25rem 0.75rem 0.75rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
   overflow-wrap: break-word;
 }
 
@@ -381,9 +393,10 @@ footer {
   max-width: 46rem;
 }
 
-.tested {
+.tested,
+.reported {
   width: fit-content;
-  padding: 0 0.5rem;
+  padding: 0.0625rem 0.5rem;
   border: 1px solid #5c5;
   color: #8f8;
   font-size: 0.8125rem;
@@ -442,6 +455,46 @@ button.link {
   clip-path: inset(50%);
 }
 
+/* Whatever a finger presses is as high as one. A phone zooms in on a field with smaller letters. */
+@media (pointer: coarse) {
+  #tabs {
+    padding-top: 0.75rem;
+    font-size: 0.9375rem;
+  }
+
+  #tabs a,
+  button:not(.link) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+  }
+
+  #side,
+  .contents {
+    font-size: 0.9375rem;
+  }
+
+  #side li a,
+  .contents a,
+  button.link {
+    display: block;
+    padding: 0.6875rem 0;
+  }
+
+  #question textarea {
+    font-size: 1rem;
+  }
+
+  .under,
+  .tested,
+  .reported,
+  figure,
+  footer {
+    font-size: 0.875rem;
+  }
+}
+
 @media (max-width: 46rem) {
   body {
     grid-template: "tabs" auto "page" auto "side" auto / minmax(0, 1fr);
@@ -449,14 +502,12 @@ button.link {
   }
 
   #tabs {
-    flex-wrap: wrap;
     gap: 0.375rem;
     padding: 0.75rem 0.5rem 0;
-    font-size: 0.9375rem;
   }
 
   #tabs a {
-    padding: 0.4375rem 0.75rem;
+    padding: 0.125rem 0.625rem;
   }
 
   main {
@@ -472,7 +523,6 @@ button.link {
 
   #side {
     padding: 0 0 1rem;
-    font-size: 0.9375rem;
   }
 
   #side > a {
@@ -483,38 +533,28 @@ button.link {
     margin: 0;
   }
 
-  #side li {
-    padding: 0.25rem 0;
-  }
-
-  .contents li {
-    padding: 0.1875rem 0;
-  }
-
-  #log {
-    max-height: none;
-  }
-
-  button:not(.link) {
-    min-height: 2.75rem;
-  }
-
-  button.link {
-    padding: 0.375rem 0;
-  }
-}
-
-@media (max-width: 30rem) {
   #chat header h2 {
     flex-basis: 100%;
   }
+}
+
+/* Where there is no room for a conversation that scrolls in the page, the page itself scrolls, and the
+   question stays at the bottom of it. */
+@media (max-width: 46rem), (max-height: 40rem) {
+  #log {
+    max-height: none;
+    overflow: visible;
+  }
 
   #question {
-    flex-direction: column;
-    align-items: stretch;
+    position: sticky;
+    bottom: 0;
+    padding: 0.5rem 0.75rem;
+    background: #000;
   }
 
   #question textarea {
-    flex: none;
+    min-height: 2.75rem;
+    max-height: 7.5rem;
   }
 }
