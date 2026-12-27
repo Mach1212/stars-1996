@@ -54,9 +54,33 @@ claim with the original: fill it from a pod that mounts both.
 | `CHAT_QUESTIONS_A_DAY` | how many questions one person may ask, 50 if it is not set. You pay for each |
 | `CHAT_ISSUES_TOKEN` | lets the chatbot file the bugs that people tell it of as issues on GitHub. Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for that one repository with nothing but "Issues: Read and write". Without it the chatbot files none |
 | `CHAT_ISSUES_REPO` | the repository for them as `owner/name`, `Mach1212/stars-1996` if it is not set |
+| `CHAT_DOSBOX` | `namespace/name` of what a pod with the original in DOSBox is made of. The chart sets it, see below |
 | `DISCORD_URL` | an invitation to your Discord server |
 | `EXTENSIONS_DIR` | a folder of [extensions](extensions.md) |
 | `STATS_KEY` | lets another program read `/api/stats` with `Authorization: Bearer <key>`: how many people and games there are |
+
+## The original in DOSBox
+
+The chatbot tries things out in the rebuild. It can also start the original, in Windows for Workgroups 3.11 in
+DOSBox, do the same in both and say where they differ. That takes a cluster: the server starts a pod for each
+person who has something compared, and the pod ends when nobody has used it for ten minutes.
+
+You need the files that are not part of this project in one folder, beside `STARS.exe` and `STARS!.HLP`:
+
+- `WINDOWS`: an installed Windows for Workgroups 3.11, with the driver of the S3 Trio at 1024x768 and small fonts,
+  and DOSBox-X's mouse driver for its integration device
+- `STARS.INI`: the one that Stars! wrote into `WINDOWS` when you entered your serial number in DOSBox-X with
+  [`tools/reference/dosbox.conf`](../tools/reference/dosbox.conf). It only holds on a machine with these settings.
+  Without it Stars! asks for the number each time
+
+```sh
+kubectl create namespace stars-dosbox
+deploy/upload-original.sh <folder with all of them> stars-dosbox
+helm upgrade stars deploy/chart --namespace stars --reuse-values --set chat.dosbox.enabled=true
+```
+
+Keep that namespace for this alone. The server gets the right to start pods in it, and whoever may start pods in
+a namespace can read every Secret there.
 
 ## Backups
 

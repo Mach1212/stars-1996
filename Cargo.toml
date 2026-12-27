@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/stars-client", "crates/stars-core", "crates/stars-formats", "crates/stars-protocol", "crates/stars-server", "crates/stars-web"]
+members = ["crates/stars-client", "crates/stars-core", "crates/stars-dosbox", "crates/stars-formats", "crates/stars-protocol", "crates/stars-server", "crates/stars-web"]
 
 [workspace.package]
 version = "0.1.1"

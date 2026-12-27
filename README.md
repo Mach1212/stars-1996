@@ -17,6 +17,7 @@ instead of files sent by email.
 | `crates/stars-client/` | what a player sees: the windows, drawn like the original's at any size |
 | `crates/stars-web/`, `web/` | the client as WebAssembly, the page it runs in, the homepage and the chatbot's page |
 | `crates/stars-server/` | sends the game to browsers, hosts games between people and runs the chatbot |
+| `crates/stars-dosbox/` | runs the original in DOSBox, for the chatbot to compare the rebuild with |
 | `crates/stars-protocol/` | what the client and the server say to each other |
 | `deploy/` | a Helm chart for a server of your own |
 | `docs/` | how the original works: its formulas, files and screens |

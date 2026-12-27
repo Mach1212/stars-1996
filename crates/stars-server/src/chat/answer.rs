@@ -6,14 +6,15 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::issues::{IssueError, Issues};
-use super::lab::{self, Test};
+use super::lab::{Shown, Test};
 use super::model::ModelError;
+use super::tools::{self, Call, Which};
 use super::{shortened, Chat, Event, Outcome, Source, Turn};
 
 /// How much of a conversation the model is told again.
 const EARLIER_TURNS: usize = 8;
 const EARLIER_LETTERS: usize = 4000;
-const SCREENS: usize = 3;
+const SCREENS: usize = 4;
 /// How many times the model may look something up or do something for one answer.
 const ROUNDS: usize = 120;
 /// How many bugs one person may report on a day. Everyone can read what is reported.
@@ -43,6 +44,18 @@ Trying things out:
 - Test only when the person asks you to try something, or when the Player's Guide and the web cannot settle something the game can show, such as a race design's advantage points or what a screen shows after a turn. Do not test what the sources already answer.
 - Plan your actions, and stop as soon as you have what you need.
 - When you tested, say so, and say exactly what the game showed."#;
+
+/// What it is told besides when it can start the original.
+const COMPARING: &str = r#"
+
+The original in DOSBox:
+- You can also start the original itself: release 2.60i of 1996 in Windows 3.11 in DOSBox. It takes the same tools, with game: original, and has no files at first either. The Stars! described above is the rebuild.
+- The original is the source of truth. What it shows is how the game is, whatever the Player's Guide, a web page or the rebuild says.
+- Start it when the person asks to compare or doubts the rebuild, when the question is how the original really behaves and the sources leave that open or disagree, and before you file a bug of the game itself. When you tried something in the rebuild and the answer hangs on it, see whether the original does the same. Do not start it for what the sources answer clearly.
+- To compare, do the same in both. Their windows are laid out alike, so the same steps at the same places lead to the same, but look at each screen. Only the title screen differs: the original has no Multiplayer button there.
+- To compare one and the same game, make or play it in one, save it with Ctrl+S, have the other take its files with take_game_files, and open it there with Open Game.
+- Each draws its own random numbers for a new game and for a new year. What hangs on chance, such as the planets of a new game, finds or battles, may differ without a bug. Compare what does not hang on chance.
+- In the answer, say that you compared, and what each of the two showed. Where they differ and it is not chance, the original is right and the rebuild has a bug."#;
 
 /// What it is told besides when it may report bugs.
 const REPORTING: &str = r#"
@@ -105,7 +118,7 @@ pub struct Answer {
     sources: Vec<Source>,
     reports: Vec<Source>,
     notes: Vec<String>,
-    tested: bool,
+    tested: Vec<Which>,
     rounds: usize,
     tokens: [u64; 2],
 }
@@ -118,7 +131,7 @@ impl Answer {
             sources: Vec::new(),
             reports: Vec::new(),
             notes: Vec::new(),
-            tested: false,
+            tested: Vec::new(),
             rounds: 0,
             tokens: [0; 2],
         }
@@ -149,7 +162,7 @@ impl Answer {
         tracing::info!(
             outcome,
             rounds = self.rounds,
-            tested = self.tested,
+            tested = ?self.tested,
             reported = self.reports.len(),
             input,
             output,
@@ -162,11 +175,11 @@ impl Answer {
     pub async fn write(&mut self, chat: &Chat, who: &str, turns: &[Turn]) -> Result<(), Failure> {
         self.tell(Event::Status(LOOKING.into())).await;
         let mut test = chat.lab.test(who);
-        let mut request = request(turns, chat.issues.is_some());
+        let mut request = request(turns, chat.issues.is_some(), chat.lab.dosbox.is_some());
         while self.rounds < ROUNDS {
             self.rounds += 1;
             // Each action of a test depends on the screen after the one before.
-            request["parallel_tool_calls"] = json!(!self.tested);
+            request["parallel_tool_calls"] = json!(self.tested.is_empty());
             let mut events = chat.model.ask(request.clone()).await?;
             let mut response = loop {
                 let event = events.next().await?.ok_or(ModelError::Garbled)?;
@@ -305,12 +318,22 @@ impl Answer {
                 })
             }
             _ => {
-                self.tell(Event::Status("Trying it out in a test Stars!…".into()))
-                    .await;
-                match test.call(name, arguments).await {
-                    Ok((screen, words)) => {
-                        self.tested = true;
-                        self.tell(Event::Screen(screen.clone())).await;
+                let call = match Call::read(name, arguments) {
+                    Ok(call) => call,
+                    Err(why) => return json!(why),
+                };
+                self.tell(Event::Status(call.status().into())).await;
+                match test.call(call).await {
+                    Ok(Shown {
+                        which,
+                        screen,
+                        words,
+                    }) => {
+                        if !self.tested.contains(&which) {
+                            self.tested.push(which);
+                        }
+                        let png = screen.clone();
+                        self.tell(Event::Screen { game: which, png }).await;
                         json!([
                             { "type": "input_text", "text": words },
                             {
@@ -328,7 +351,7 @@ impl Answer {
 }
 
 /// The request for an answer to the last of the turns, without the model.
-fn request(turns: &[Turn], reports: bool) -> Value {
+fn request(turns: &[Turn], reports: bool, original: bool) -> Value {
     let mut tools = vec![
         json!({ "type": "web_search" }),
         json!({
@@ -362,8 +385,11 @@ fn request(turns: &[Turn], reports: bool) -> Value {
             },
         }),
     ];
-    tools.extend(lab::tools());
+    tools.extend(tools::tools(original));
     let mut instructions = INSTRUCTIONS.to_string();
+    if original {
+        instructions.push_str(COMPARING);
+    }
     if reports {
         instructions.push_str(REPORTING);
         tools.extend(report_tools());

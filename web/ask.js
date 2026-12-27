@@ -6,8 +6,9 @@ import { draw, link, webAddress } from "./markdown.js";
 /**
  * @typedef {{ title: string, url: string | null }} Source
  * @typedef {"done" | "stopped" | "interrupted" | "elsewhere" | { failed: string }} Outcome
- * @typedef {{ question: string, answer: string, sources: Source[], tested: boolean, reports: Source[],
+ * @typedef {{ question: string, answer: string, sources: Source[], tested: Game[], reports: Source[],
  *   notes: string[], outcome: Outcome }} Turn
+ * @typedef {"rebuild" | "original"} Game
  */
 
 const EXAMPLES = [
@@ -16,6 +17,9 @@ const EXAMPLES = [
   "How many advantage points does a new custom race start with? Try it.",
 ];
 const FOUND_A_BUG = "I found a bug.";
+const COMPARE = "Does the race wizard show the same as in the original? Compare them.";
+/** @type {Record<Game, string>} */
+const GAMES = { rebuild: "The rebuild", original: "The original in DOSBox" };
 const ENDS = {
   stopped: "Stopped.",
   interrupted: "This answer was interrupted.",
@@ -107,10 +111,11 @@ class Exchange {
     this.question = question;
     this.text = "";
     this.drawing = 0;
-    this.badge = make("p", { className: "tested", hidden: true }, "Tried out in a test Stars!");
+    this.badge = make("p", { className: "tested", hidden: true });
+    /** The screen of each game that was tried out. @type {Map<Game, HTMLImageElement>} */
+    this.screens = new Map();
+    this.pictures = make("div", { className: "screens" });
     this.answer = make("div", { className: "answer" });
-    const size = { width: 1024, height: 768 };
-    this.screen = make("img", { alt: "The screen of the test Stars!", hidden: true, ...size });
     this.reports = make("div", {});
     this.notes = make("div", {});
     this.status = make("p", { className: "status", hidden: true });
@@ -118,7 +123,7 @@ class Exchange {
     this.from = make("div", { className: "sources", hidden: true }, make("h4", {}, "Sources"));
     this.from.append(this.sources);
     this.end = make("div", {});
-    const parts = [this.badge, this.screen, this.answer, this.reports, this.notes, this.status, this.from];
+    const parts = [this.badge, this.pictures, this.answer, this.reports, this.notes, this.status, this.from];
     const asked = make("p", { className: "asked" }, make("b", {}, "You: "), question);
     this.element = make("section", {}, asked, ...parts, this.end);
   }
@@ -155,11 +160,25 @@ class Exchange {
     this.reports.append(make("p", { className: "reported" }, "Reported on GitHub: ", link(url, [title])));
   }
 
-  /** @param {string} picture */
-  show(picture) {
-    this.badge.hidden = false;
-    this.screen.src = `data:image/png;base64,${picture}`;
-    this.screen.hidden = false;
+  /** Says what it was tried out in. @param {Game[]} games */
+  test(games) {
+    this.badge.hidden = games.length === 0;
+    if (games.length > 1) this.badge.textContent = "Compared with the original in DOSBox";
+    else if (games[0] === "original") this.badge.textContent = "Tried out in the original in DOSBox";
+    else this.badge.textContent = "Tried out in a test Stars!";
+  }
+
+  /** @param {{ game: Game, png: string }} shown */
+  show({ game, png }) {
+    let screen = this.screens.get(game);
+    if (!screen) {
+      const alt = `The screen of the test Stars!: ${GAMES[game]}`;
+      screen = make("img", { alt, width: 1024, height: 768 });
+      this.screens.set(game, screen);
+      this.pictures.append(make("figure", {}, screen, make("figcaption", {}, GAMES[game])));
+      this.test([...this.screens.keys()]);
+    }
+    screen.src = `data:image/png;base64,${png}`;
   }
 
   /** @param {Outcome} outcome */
@@ -179,7 +198,7 @@ class Exchange {
   static of(turn) {
     const exchange = new Exchange(turn.question);
     exchange.answer.append(...draw(turn.answer));
-    exchange.badge.hidden = !turn.tested;
+    exchange.test(turn.tested);
     turn.sources.forEach((source) => exchange.cite(source));
     turn.reports.forEach((report) => exchange.tellReport(report));
     exchange.notes.append(...turn.notes.map(line));
@@ -367,6 +386,10 @@ try {
   const response = await fetch("/config.json");
   if (!response.ok) throw new Error(`/config.json: ${response.status}`);
   const config = await response.json();
+  if (config.chat && config.dosbox) {
+    EXAMPLES.push(COMPARE);
+    find("dosbox").hidden = false;
+  }
   if (config.chat && config.issues) {
     EXAMPLES.push(FOUND_A_BUG);
     const bugs = /** @type {HTMLAnchorElement} */ (find("bugs"));

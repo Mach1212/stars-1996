@@ -47,3 +47,4 @@ jobs:
       - run: helm lint --strict deploy/chart
       - run: helm template stars deploy/chart --set ingress.enabled=true,traefik.enabled=true
       - run: helm template stars deploy/chart --set storage.surreal.enabled=true,original.image=example.com/original
+      - run: helm template stars deploy/chart --set chat.dosbox.enabled=true

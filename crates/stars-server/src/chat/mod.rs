@@ -1,13 +1,16 @@
 //! The chatbot. It answers questions about Stars! from the Player's Guide and from Stars! websites, tries
-//! things out in a Stars! of its own, and reports the bugs that people tell it of.
+//! things out in a Stars! of its own, compares them with the original in DOSBox, and reports the bugs that
+//! people tell it of.
 
 mod answer;
+mod dosbox;
 mod guide;
 mod issues;
 mod lab;
 mod model;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,10 +24,12 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::{timeout, Instant};
 
 use self::answer::Answer;
+use self::dosbox::{Dosbox, DosboxError};
 use self::guide::Guide;
 use self::issues::Issues;
 use self::lab::Lab;
 use self::model::Model;
+use self::tools::Which;
 use crate::config::ChatConfig;
 use crate::hall::{random_word, refuse, Refusal};
 use crate::service::{now, unforeseen};
@@ -48,6 +53,8 @@ pub enum ChatError {
     Guide(#[from] FormatError),
     #[error("the way to the AI service or to GitHub: {0}")]
     Http(#[from] reqwest::Error),
+    #[error("the original in DOSBox: {0}")]
+    Dosbox(#[from] DosboxError),
 }
 
 pub struct Chat {
@@ -83,8 +90,8 @@ pub struct Turn {
     /// Markdown.
     pub answer: String,
     pub sources: Vec<Source>,
-    /// Whether it was tried out in a test Stars!.
-    pub tested: bool,
+    /// Which Stars! it was tried out in.
+    pub tested: Vec<Which>,
     /// The bugs that were reported.
     pub reports: Vec<Source>,
     /// Lines about the answer that are not part of it.
@@ -136,22 +143,31 @@ pub enum Event {
     Text(String),
     Source(Source),
     Report(Source),
-    /// The screen of the test Stars!, as PNG in base64.
-    Screen(String),
+    /// The screen of a test Stars!, as PNG in base64.
+    Screen {
+        game: Which,
+        png: String,
+    },
     Note(String),
     /// The last one.
     Ended(Outcome),
 }
 
 impl Chat {
-    pub fn new(config: ChatConfig, pack: Arc<Pack>, store: Arc<Store>) -> Result<Self, ChatError> {
-        Self::with(config, Guide::read(pack.help().to_vec())?, pack, store)
+    pub fn new(
+        mut config: ChatConfig,
+        pack: Arc<Pack>,
+        store: Arc<Store>,
+    ) -> Result<Self, ChatError> {
+        let dosbox = config.dosbox.take().map(Dosbox::new).transpose()?;
+        let guide = Guide::read(pack.help().to_vec())?;
+        Self::with(config, guide, Lab::new(pack, dosbox), store)
     }
 
     fn with(
         mut config: ChatConfig,
         guide: Guide,
-        pack: Arc<Pack>,
+        lab: Lab,
         store: Arc<Store>,
     ) -> Result<Self, ChatError> {
         Ok(Self {
@@ -159,7 +175,7 @@ impl Chat {
             issues: config.issues.take().map(Issues::new).transpose()?,
             model: Model::new(config)?,
             guide,
-            lab: Lab::new(pack),
+            lab,
             store,
             asked: Daily::default(),
             reported: Daily::default(),
@@ -231,7 +247,7 @@ impl Chat {
             question: question.to_string(),
             answer: String::new(),
             sources: Vec::new(),
-            tested: false,
+            tested: Vec::new(),
             reports: Vec::new(),
             notes: Vec::new(),
             // Until it has ended.

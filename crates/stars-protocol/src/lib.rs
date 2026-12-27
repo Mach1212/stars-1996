@@ -6,6 +6,7 @@
 //! by [`Ask::MakeKey`].
 
 mod bytes;
+pub mod play;
 
 use serde::{Deserialize, Serialize};
 

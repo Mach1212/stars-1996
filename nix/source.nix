@@ -9,6 +9,7 @@ lib.fileset.toSource {
     ../assets
     ../crates
     ../tools/build-web.sh
+    ../tools/reference/dosbox.conf
     ../web
   ];
 }

@@ -7,6 +7,8 @@
 # settings, so it needs `op` and `kubectl` signed in. The original game has to be there already:
 #
 #   deploy/upload-original.sh <folder> default stars-1996-original
+#   kubectl create namespace stars-1996-dosbox
+#   STARS_NODE=worker1 deploy/upload-original.sh <folder with WINDOWS and STARS.INI too> stars-1996-dosbox
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

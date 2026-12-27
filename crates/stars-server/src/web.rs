@@ -407,6 +407,7 @@ pub fn page_config(
         "discord": config.discord,
         // Someone has to be signed in to ask it something.
         "chat": config.clerk.is_some() && config.chat.is_some(),
+        "dosbox": config.chat.as_ref().is_some_and(|chat| chat.dosbox.is_some()),
         "issues": config
             .chat
             .as_ref()

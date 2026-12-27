@@ -28,32 +28,7 @@ start() {
     cp "$STARS_REFERENCE/STARS.INI" "$state/c/WINDOWS/STARS.INI"
   fi
 
-  cat >"$state/dosbox.conf" <<CONF
-[sdl]
-output=surface
-showmenu=false
-autolock=false
-mouse_emulation=integration
-clip_mouse_button=none
-clip_key_modifier=none
-middle_unlock=none
-windowposition=0,0
-[dosbox]
-memsize=64
-machine=svga_s3
-fastbioslogo=true
-quit warning=false
-[cpu]
-core=dynamic
-cputype=pentium
-cycles=max
-integration device=true
-[dos]
-hard drive data rate limit=0
-[mixer]
-nosound=true
-[sblaster]
-sbtype=none
+  cat "$(dirname "$0")/dosbox.conf" - >"$state/dosbox.conf" <<CONF
 [autoexec]
 mount c "$state/c"
 mount p "$STARS_REFERENCE"

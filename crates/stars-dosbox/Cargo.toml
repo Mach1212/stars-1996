@@ -1,0 +1,19 @@
+[package]
+name = "stars-dosbox"
+description = "Runs the original in DOSBox-X on a screen nobody sees, for a program to play it over HTTP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+png = "0.18"
+stars-protocol.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+x11rb = { version = "0.14.0", features = ["xtest"] }

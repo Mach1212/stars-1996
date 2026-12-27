@@ -1,0 +1,159 @@
+{{- with .Values.chat.dosbox }}
+{{- if .enabled }}
+{{- $name := printf "%s-dosbox" $.Release.Name }}
+{{- if eq .namespace $.Release.Namespace }}
+{{- fail "chat.dosbox.namespace has to be another one than the release's: whoever may start pods in a namespace can read every Secret in it" }}
+{{- end }}
+# What a pod with the original in DOSBox is made of. The server starts one for each person who has the
+# chatbot compare something, and it ends by itself.
+apiVersion: v1
+kind: PodTemplate
+metadata:
+  name: {{ $name }}
+  namespace: {{ .namespace }}
+template:
+  metadata:
+    labels:
+      app.kubernetes.io/name: stars-dosbox
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+  spec:
+    restartPolicy: Never
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    terminationGracePeriodSeconds: 5
+    {{- with $.Values.imagePullSecrets }}
+    imagePullSecrets:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      fsGroup: 65532
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: dosbox
+        image: {{ printf "%s:%s-dosbox" $.Values.image.repository ($.Values.image.tag | default $.Chart.AppVersion) | quote }}
+        ports:
+          - name: http
+            containerPort: 8080
+        # The server adds the key of the pod.
+        env:
+          - name: ORIGINAL_DIR
+            value: /original
+        volumeMounts:
+          - name: original
+            mountPath: /original
+            readOnly: true
+          - name: work
+            mountPath: /work
+          - name: tmp
+            mountPath: /tmp
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 1
+          failureThreshold: 60
+        resources:
+          {{- toYaml .resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+    volumes:
+      - name: original
+        persistentVolumeClaim:
+          claimName: {{ .existingClaim | quote }}
+          readOnly: true
+      - name: work
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: tmp
+        emptyDir:
+          sizeLimit: 16Mi
+    # DOSBox needs the processor it was built for.
+    nodeSelector:
+      kubernetes.io/arch: amd64
+      {{- with .nodeSelector }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+    {{- with .tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+---
+# How many there may be at once.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ $name }}
+  namespace: {{ .namespace }}
+spec:
+  hard:
+    count/jobs.batch: {{ .most | quote }}
+---
+# Only the server reaches them, and they reach nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stars-dosbox
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: stars
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+      ports:
+        - port: http
+  egress: []
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $.Release.Name }}
+  namespace: {{ $.Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .namespace }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [podtemplates]
+    resourceNames: [{{ $name }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Release.Name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

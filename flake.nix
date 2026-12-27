@@ -27,6 +27,9 @@
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           image = pkgs.callPackage ./nix/image.nix { inherit server web; };
         }
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          dosbox-image = pkgs.callPackage ./nix/dosbox.nix { };
+        }
       );
 
       devShells = forEachSystem (pkgs: {

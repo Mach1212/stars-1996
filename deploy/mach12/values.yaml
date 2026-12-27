@@ -23,6 +23,15 @@ chat:
   url: http://cliproxyapi-gate.t3kube-edge.svc:8317/v1
   model: gpt-6.2-sol
   serviceTier: ultrafast
+  # The emulators run on worker1, which only takes what tolerates its taint.
+  dosbox:
+    enabled: true
+    namespace: stars-1996-dosbox
+    nodeSelector:
+      kubernetes.io/hostname: worker1
+    tolerations:
+      - key: performance
+        operator: Exists
 
 # Traefik has a certificate for *.mach12.net.
 traefik:

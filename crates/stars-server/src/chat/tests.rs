@@ -1,10 +1,11 @@
-//! The chatbot with a stand-in for the AI service and for GitHub.
+//! The chatbot with a stand-in for the AI service, for GitHub, and for the cluster with a pod of it.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{sse, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -12,15 +13,78 @@ use serde_json::{json, Value};
 use tokio::time::timeout;
 use tokio_stream::{Stream, StreamExt};
 
+use super::lab::Test;
+use super::tools::Call;
 use super::*;
-use crate::config::{IssuesConfig, Place};
+use crate::config::{DosboxConfig, IssuesConfig, Place};
 
-/// The answers it has left to give, what it was asked, and the bugs that were reported to it.
+/// The answers it has left to give, what it was asked, the bugs that were reported to it, and what was asked
+/// of the pod with the original.
 #[derive(Default)]
 struct StandIn {
     answers: Mutex<VecDeque<Vec<Value>>>,
     asked: Mutex<Vec<Value>>,
     reported: Mutex<Vec<Value>>,
+    /// The pods that were made.
+    jobs: Mutex<Vec<Value>>,
+    played: Mutex<Vec<(String, Value)>>,
+    port: u16,
+}
+
+async fn template() -> Json<Value> {
+    let container = json!({ "name": "dosbox", "env": [{ "name": "A", "value": "B" }] });
+    Json(json!({ "template": { "spec": { "containers": [container] } } }))
+}
+
+/// As the cluster does when its quota lets there be only two.
+async fn make_job(
+    State(service): State<Arc<StandIn>>,
+    Json(job): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut jobs = service.jobs.lock().unwrap();
+    if jobs.len() == 2 {
+        let why = json!({ "message": "exceeded quota: stars-dosbox" });
+        return (StatusCode::FORBIDDEN, Json(why));
+    }
+    jobs.push(job);
+    (StatusCode::CREATED, Json(json!({})))
+}
+
+/// The pod is up the second time it is asked for.
+async fn pods(State(service): State<Arc<StandIn>>) -> Json<Value> {
+    let mut played = service.played.lock().unwrap();
+    let asked = played.iter().filter(|(what, _)| what == "pods").count();
+    played.push(("pods".into(), Value::Null));
+    let ready = if asked == 0 { "False" } else { "True" };
+    Json(json!({ "items": [{
+        "spec": { "containers": [{ "ports": [{ "containerPort": service.port }] }] },
+        "status": {
+            "podIP": "127.0.0.1",
+            "conditions": [{ "type": "Ready", "status": ready }],
+        },
+    }] }))
+}
+
+/// What the pod is asked, if with the key it was made with.
+async fn play(
+    State(service): State<Arc<StandIn>>,
+    Path(what): Path<String>,
+    headers: HeaderMap,
+    body: String,
+) -> Result<Vec<u8>, StatusCode> {
+    let jobs = service.jobs.lock().unwrap();
+    let job = jobs.last().ok_or(StatusCode::NOT_FOUND)?;
+    let settings = &job["spec"]["template"]["spec"]["containers"][0]["env"];
+    let key = format!("Bearer {}", settings[1]["value"].as_str().unwrap());
+    if headers["authorization"] != key.as_str() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let body = serde_json::from_str(&body).unwrap_or_default();
+    service.played.lock().unwrap().push((what.clone(), body));
+    Ok(match what.as_str() {
+        "files" => br#"{"GAME.XY":"AQI="}"#.to_vec(),
+        _ => b"picture".to_vec(),
+    })
 }
 
 async fn known() -> Json<Value> {
@@ -67,15 +131,23 @@ async fn respond(
 /// A chatbot that gets these answers, with a folder of its own.
 async fn chatbot(answers: Vec<Vec<Value>>, questions_a_day: u32) -> (Arc<Chat>, Arc<StandIn>) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
     let service = Arc::new(StandIn {
         answers: Mutex::new(answers.into()),
+        port: address.port(),
         ..StandIn::default()
     });
+    let batch = "/apis/batch/v1/namespaces/games";
+    let core = "/api/v1/namespaces/games";
     let app = Router::new()
         .route("/responses", post(respond))
-        .route("/repos/a/b/issues", get(known).post(report));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
+        .route("/repos/a/b/issues", get(known).post(report))
+        .route(&format!("{core}/podtemplates/original"), get(template))
+        .route(&format!("{batch}/jobs"), post(make_job))
+        .route(&format!("{core}/pods"), get(pods))
+        .route("/{what}", get(play).post(play));
+    let url = format!("http://{address}");
     let app = app.with_state(Arc::clone(&service));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
@@ -91,17 +163,28 @@ async fn chatbot(answers: Vec<Vec<Value>>, questions_a_day: u32) -> (Arc<Chat>, 
         model: "model".into(),
         tier: None,
         questions_a_day,
+        dosbox: None,
     };
     let topic = (
         "Minefields".to_string(),
         "They decay each year.".to_string(),
     );
     let folder = std::env::temp_dir().join(format!("stars-chat-{}", random_word(12)));
-    let store = Store::open(Place::Folder(folder)).await.unwrap();
+    let store = Store::open(Place::Folder(folder.clone())).await.unwrap();
+    std::fs::write(folder.join("token"), "account\n").unwrap();
+    let dosbox = Dosbox::with(
+        DosboxConfig {
+            namespace: "games".into(),
+            template: "original".into(),
+        },
+        reqwest::Client::builder(),
+        config.url.clone(),
+        folder.join("token"),
+    );
     let chat = Chat::with(
         config,
         Guide::of(vec![topic]),
-        Arc::new(Pack::default()),
+        Lab::new(Arc::new(Pack::default()), Some(dosbox.unwrap())),
         Arc::new(store),
     );
     (Arc::new(chat.unwrap()), service)
@@ -274,6 +357,57 @@ async fn a_bug_is_reported_where_everyone_sees_it() {
     let id = &chat.list("ada").await.unwrap()[0].id;
     let turns = chat.open("ada", id).await.unwrap().turns;
     assert_eq!(turns[0].reports, [report]);
+}
+
+async fn does(test: &mut Test<'_>, name: &str, arguments: Value) -> Result<String, String> {
+    let call = Call::read(name, &arguments.to_string()).unwrap();
+    test.call(call).await.map(|shown| shown.words)
+}
+
+#[tokio::test]
+async fn the_original_runs_in_a_pod_of_the_persons_own() {
+    let (chat, service) = chatbot(Vec::new(), 9).await;
+    let mut test = chat.lab.test("ada");
+    let original = |more: Value| {
+        let mut arguments = more;
+        arguments["game"] = "original".into();
+        arguments
+    };
+    let early = does(&mut test, "stars_screen", original(json!({}))).await;
+    assert!(early.unwrap_err().contains("start_test_stars"));
+
+    let start = original(json!({ "fresh": false }));
+    does(&mut test, "start_test_stars", start.clone())
+        .await
+        .unwrap();
+    // It goes on in the pod that is there.
+    does(&mut test, "start_test_stars", start).await.unwrap();
+    let click = json!({ "x": 5, "y": 6, "button": "left", "double": false });
+    does(&mut test, "stars_click", original(click))
+        .await
+        .unwrap();
+    assert_eq!(service.jobs.lock().unwrap().len(), 1);
+    let played = service.played.lock().unwrap().clone();
+    let last: Vec<&str> = played.iter().map(|(what, _)| what.as_str()).collect();
+    assert_eq!(last, ["pods", "pods", "start", "act", "act"]);
+    let at = json!({ "x": 5, "y": 6 });
+    let action = json!({ "click": { "at": at, "right": false, "double": false } });
+    assert_eq!(played[4].1, action);
+
+    // Nothing was started in the rebuild, so it has no files to give.
+    let nothing = does(&mut test, "take_game_files", original(json!({}))).await;
+    assert!(nothing.is_err());
+    // The other way round there are some.
+    let taken = does(&mut test, "take_game_files", json!({ "game": "rebuild" })).await;
+    assert!(taken.unwrap().contains("GAME.XY"));
+    // The tests of someone else are not these, and there may be no third pod.
+    drop(test);
+    for (who, fits) in [("bob", true), ("eve", false)] {
+        let mut test = chat.lab.test(who);
+        let start = original(json!({ "fresh": true }));
+        let started = does(&mut test, "start_test_stars", start).await;
+        assert_eq!(started.is_ok(), fits, "{started:?}");
+    }
 }
 
 #[tokio::test]

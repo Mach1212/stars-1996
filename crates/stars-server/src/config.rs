@@ -85,6 +85,15 @@ pub struct ChatConfig {
     pub questions_a_day: u32,
     /// Without it the chatbot reports no bugs.
     pub issues: Option<IssuesConfig>,
+    /// Without it the chatbot has only the rebuild to try things out in.
+    pub dosbox: Option<DosboxConfig>,
+}
+
+/// `CHAT_DOSBOX`, as `namespace/name`: the `PodTemplate` in the cluster this runs in that says what a pod
+/// with the original in DOSBox is made of. The chart sets it.
+pub struct DosboxConfig {
+    pub namespace: String,
+    pub template: String,
 }
 
 /// Where the chatbot reports bugs.
@@ -234,7 +243,33 @@ fn chat(
             .parse()
             .map_err(|_| ConfigError::Invalid(A_DAY, "it is not a number".into()))?,
         issues: issues(optional, site)?,
+        dosbox: dosbox(optional)?,
     }))
+}
+
+fn dosbox(
+    optional: &impl Fn(&'static str) -> Option<String>,
+) -> Result<Option<DosboxConfig>, ConfigError> {
+    const DOSBOX: &str = "CHAT_DOSBOX";
+    let Some(given) = optional(DOSBOX) else {
+        return Ok(None);
+    };
+    let plain = |part: &str| {
+        let fits = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-.".contains(c);
+        !part.is_empty() && part.chars().all(fits)
+    };
+    match given.split_once('/') {
+        Some((namespace, template)) if plain(namespace) && plain(template) => {
+            Ok(Some(DosboxConfig {
+                namespace: namespace.into(),
+                template: template.into(),
+            }))
+        }
+        _ => Err(ConfigError::Invalid(
+            DOSBOX,
+            "write it as namespace/name".into(),
+        )),
+    }
 }
 
 fn issues(
@@ -272,6 +307,19 @@ mod tests {
         assert_eq!(clerk_host(key).as_deref(), Some("stars.example.com"));
         assert_eq!(clerk_host("pk_test_ZXZpbC5jb20vcGF0aD8k"), None);
         assert_eq!(clerk_host("c3RhcnMuZXhhbXBsZS5jb20k"), None);
+    }
+
+    #[test]
+    fn the_pods_of_the_original_are_named_by_their_namespace() {
+        let read = |given: &'static str| dosbox(&move |_| Some(given.to_string()));
+        let config = read("stars-dosbox/stars").unwrap().unwrap();
+        assert_eq!(
+            (config.namespace.as_str(), config.template.as_str()),
+            ("stars-dosbox", "stars")
+        );
+        for wrong in ["stars", "a/b/c", "a/", "a/../b", "A/b"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

@@ -55,6 +55,25 @@ chat:
   # Where it files the bugs that people tell it of, as owner/name on GitHub. Empty for the repository of this
   # project. It needs a token in the Secret below as CHAT_ISSUES_TOKEN, and without one it files none.
   issuesRepo: ""
+  # Lets it start the original in DOSBox, to compare the rebuild with. docs/hosting.md says what that needs.
+  dosbox:
+    enabled: false
+    # Where its pods run. It has to be there, and be another namespace than the server's, with nothing else in
+    # it: the server may start pods there.
+    namespace: stars-dosbox
+    # A claim there with the original, Windows and STARS.INI, as deploy/upload-original.sh makes it.
+    existingClaim: stars-original
+    # How many may run at once. Each takes a third of a processor for as long as it runs.
+    most: 4
+    nodeSelector: {}
+    tolerations: []
+    resources:
+      requests:
+        cpu: 250m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 768Mi
 
 # An invitation to a Discord server.
 discordUrl: ""

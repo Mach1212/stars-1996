@@ -24,7 +24,11 @@ spec:
       annotations:
         stars/secret-version: {{ .Values.secretVersion | quote }}
     spec:
+      {{- if .Values.chat.dosbox.enabled }}
+      serviceAccountName: {{ .Release.Name }}
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -97,6 +101,10 @@ spec:
             {{- with .issuesRepo }}
             - name: CHAT_ISSUES_REPO
               value: {{ . | quote }}
+            {{- end }}
+            {{- if .dosbox.enabled }}
+            - name: CHAT_DOSBOX
+              value: {{ printf "%s/%s-dosbox" .dosbox.namespace $.Release.Name | quote }}
             {{- end }}
             {{- end }}
             {{- with .Values.discordUrl }}
