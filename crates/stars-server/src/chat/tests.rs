@@ -411,6 +411,28 @@ async fn the_original_runs_in_a_pod_of_the_persons_own() {
 }
 
 #[tokio::test]
+async fn a_pod_that_is_gone_is_replaced() {
+    let (chat, service) = chatbot(Vec::new(), 9).await;
+    let mut test = chat.lab.test("ada");
+    let start = json!({ "fresh": false, "game": "original" });
+    does(&mut test, "start_test_stars", start.clone())
+        .await
+        .unwrap();
+    // Another one has its address now, which knows another key.
+    let settings = "/spec/template/spec/containers/0/env/1/value";
+    let mut jobs = service.jobs.lock().unwrap().clone();
+    *jobs[0].pointer_mut(settings).unwrap() = "another".into();
+    *service.jobs.lock().unwrap() = jobs;
+    let look = json!({ "game": "original" });
+    let gone = does(&mut test, "stars_screen", look.clone()).await;
+    assert!(gone.unwrap_err().contains("has closed"));
+    let again = does(&mut test, "stars_screen", look).await;
+    assert!(again.unwrap_err().contains("Start it first"));
+    does(&mut test, "start_test_stars", start).await.unwrap();
+    assert_eq!(service.jobs.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_day_has_only_so_many_reports() {
     let bug = called("report_bug", &json!({ "title": "A", "report": "B" }));
     let answers = vec![

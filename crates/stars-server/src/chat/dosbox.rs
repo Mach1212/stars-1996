@@ -204,16 +204,14 @@ impl Dosbox {
         };
         let response = request.bearer_auth(&original.key).send().await?;
         original.used = Instant::now();
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response.bytes().await?.to_vec());
+        match response.status() {
+            StatusCode::OK => Ok(response.bytes().await?.to_vec()),
+            StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY => {
+                Err(DosboxError::Said(response.text().await?))
+            }
+            // Among them that another pod has its address now, which knows another key.
+            status => Err(DosboxError::Refused(status, response.text().await?)),
         }
-        let said = response.text().await?;
-        Err(if status.is_client_error() {
-            DosboxError::Said(said)
-        } else {
-            DosboxError::Refused(status, said)
-        })
     }
 
     /// A request to the cluster about something in the namespace of the pods.

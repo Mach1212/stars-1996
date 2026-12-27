@@ -68,6 +68,18 @@ struct Tests {
 
 type Bench = Arc<tokio::sync::Mutex<Tests>>;
 
+impl Tests {
+    /// Forgets the original when it does not answer any more. Gives what the model is told.
+    fn lose_original(&mut self, error: &DosboxError) -> String {
+        if let DosboxError::Said(_) = error {
+            return error.words();
+        }
+        tracing::info!("the original in DOSBox is gone: {error}");
+        self.original = None;
+        CLOSED.to_string()
+    }
+}
+
 /// The tests for one answer, which no other answer uses meanwhile.
 pub struct Test<'a> {
     lab: &'a Lab,
@@ -190,10 +202,7 @@ impl Test<'_> {
                 let dosbox = lab.dosbox.as_ref().ok_or(NO_ORIGINAL)?;
                 let original = tests.original.as_mut().ok_or(START_FIRST)?;
                 let png = dosbox.act(original, &action).await;
-                png.map_err(|error| match error {
-                    DosboxError::Said(_) => error.words(),
-                    _ => CLOSED.to_string(),
-                })
+                png.map_err(|error| tests.lose_original(&error))
             }
         }
     }
@@ -210,7 +219,7 @@ impl Test<'_> {
                 let dosbox = lab.dosbox.as_ref().ok_or(NO_ORIGINAL)?;
                 let original = tests.original.as_mut().ok_or(START_FIRST)?;
                 let files = dosbox.files(original).await;
-                files.map_err(|_| CLOSED.to_string())
+                files.map_err(|error| tests.lose_original(&error))
             }
         }
     }
