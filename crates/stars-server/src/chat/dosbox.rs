@@ -18,6 +18,8 @@ const ACCOUNT: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
 const API: &str = "https://kubernetes.default.svc";
 const CORE: &str = "api/v1";
 const BATCH: &str = "apis/batch/v1";
+/// How long connecting within the cluster may take. Nothing answers at the address of a pod that is gone.
+const CONNECT_PATIENCE: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How long a pod may take until it is up. The first one on a node has to fetch the image.
 const POD_PATIENCE: Duration = Duration::from_secs(150);
@@ -104,7 +106,7 @@ impl Dosbox {
         token: PathBuf,
     ) -> Result<Self> {
         let bounded = |client: reqwest::ClientBuilder, patience| {
-            let client = client.connect_timeout(PATIENCE).timeout(patience);
+            let client = client.connect_timeout(CONNECT_PATIENCE).timeout(patience);
             client.redirect(redirect::Policy::none()).no_proxy().build()
         };
         Ok(Self {
