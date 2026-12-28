@@ -18,9 +18,10 @@ smtp:
   port: 587
   from: Stars! <stars@mach12.net>
 
-# The AI pool, as the chatbot of mach12.net uses it.
+# The AI pool, as the chatbot of mach12.net uses it, but by its public address: the one inside the cluster
+# refuses pods on the pool's own node, storage, which is where the volume with the original keeps this server.
 chat:
-  url: http://cliproxyapi-gate.t3kube-edge.svc:8317/v1
+  url: https://api.mach12.net/llm/v1
   model: gpt-6.2-sol
   serviceTier: ultrafast
   # The emulators run on worker1, which only takes what tolerates its taint.
