@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/stars-client", "crates/stars-core", "crates/stars-dosbox", "crates/stars-formats", "crates/stars-protocol", "crates/stars-server", "crates/stars-web"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"

@@ -2678,7 +2678,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stars-client"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "png",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "stars-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "stars-formats",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "stars-dosbox"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "png",
@@ -2714,14 +2714,14 @@ dependencies = [
 
 [[package]]
 name = "stars-formats"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "stars-protocol"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "stars-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2758,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "stars-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
