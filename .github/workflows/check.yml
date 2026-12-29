@@ -15,7 +15,8 @@ concurrency:
 jobs:
   check:
     name: Rust
-    runs-on: ubuntu-24.04
+    # A stranger's pull request stays on GitHub's machines: precision is one of ours.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || 'precision' }}
     timeout-minutes: 30
     env:
       RUSTFLAGS: -D warnings
